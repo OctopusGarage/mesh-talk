@@ -3,15 +3,15 @@ import { platformSelect, element } from "./connection.js";
 
 // The fragment and its checksum are untrusted. Show the digest for visual
 // comparison with the desktop. Only the OS can grant trust.
-export async function readRoot(value, gateway) {
+export async function readRoot(value: string | undefined, gateway: string) {
   if (!value) return;
   const host = new URL(gateway).hostname;
-  const invalid = () => {
+  function invalid(): never {
     throw Error("Invalid desktop invitation");
-  };
+  }
   if (!/^[a-z0-9-]{1,63}\.local$/.test(host)) invalid();
   const [hash, encoded] = value.split(".");
-  let der;
+  let der: Uint8Array<ArrayBuffer>;
   try {
     der = Uint8Array.from(
       atob(encoded.replaceAll("-", "+").replaceAll("_", "/")),
@@ -46,7 +46,13 @@ export async function readRoot(value, gateway) {
   return { der, hash };
 }
 
-export function rootSetup(container, root, t, check, officeHost) {
+export function rootSetup(
+  container: HTMLElement,
+  root: Awaited<ReturnType<typeof readRoot>>,
+  t: Translate,
+  check: (button: HTMLButtonElement) => Promise<string>,
+  officeHost?: string,
+) {
   container.hidden = !root;
   container.replaceChildren();
   if (!root) return;
@@ -58,8 +64,8 @@ export function rootSetup(container, root, t, check, officeHost) {
     : "Mesh-Talk-Phone-CA.cer";
   const select = platformSelect(t);
   const steps = document.createElement("ol");
-  select.onchange = () => {
-    const instructions = {
+  const update = () => {
+    const instructions: Record<string, string[]> = {
       ios: [
         t(
           "Allow the download. If needed, open the file in Files → Downloads.",
@@ -95,12 +101,17 @@ export function rootSetup(container, root, t, check, officeHost) {
           "请在系统证书设置中安装已核对的 CA，用于 HTTPS。",
         ),
       ],
-    }[select.value];
-    steps.replaceChildren(...instructions.map((text) => element("li", text)));
+    };
+    steps.replaceChildren(
+      ...(instructions[select.value] ?? instructions.other).map((text) =>
+        element("li", text),
+      ),
+    );
   };
-  select.onchange();
+  select.onchange = update;
+  update();
   next.append(
-    element("code", root.hash.toUpperCase().match(/.{8}/g).join(" ")),
+    element("code", root.hash.toUpperCase().match(/.{8}/g)!.join(" ")),
     element(
       "p",
       officeHost

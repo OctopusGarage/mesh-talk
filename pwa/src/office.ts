@@ -1,11 +1,48 @@
 import { attachOfficeSession, mailRequest } from "./office-request.js";
 export { checkOffice, mailProof, mailRequest } from "./office-request.js";
 
+import type { Office, SigningDevice, Subscription } from "./office-request.js";
+
+import type { PublicDevice } from "./device.js";
+
+interface DesktopProof {
+  device: PublicDevice;
+  nonce: number[];
+  signature: string;
+}
+
+type Endpoint = Office | undefined;
+type Hint =
+  "changed" | "changed/1" | "changed/2" | "directory" | "ready" | "retry";
+interface Route {
+  scope: string;
+  url: string;
+  office?: Office;
+  mailbox?: string;
+  bias?: number;
+  proof(signal: AbortSignal): Promise<DesktopProof | Subscription | undefined>;
+}
+interface Link extends Route {
+  failures: number;
+  ready: boolean;
+  rtt: number;
+  samples?: boolean;
+  penalty?: number;
+  timer?: number;
+  controller?: AbortController;
+  socket?: WebSocket;
+  mailboxes: string[];
+  retry?: Set<string>;
+}
+
 // A notification has no delivery authority. Only replies() advances a cursor.
-export function officeListener(changed, status) {
-  const links = new Map();
-  const key = (office) => office?.key ?? "desktop";
-  function stop(link) {
+export function officeListener(
+  changed: (office: Endpoint, hint: Hint, mailbox?: string) => void,
+  status: (office: Endpoint, ready: boolean, rtt?: number) => void,
+) {
+  const links = new Map<string, Link>();
+  const key = (office: Endpoint) => office?.key ?? "desktop";
+  function stop(link: Link) {
     clearTimeout(link.timer);
     link.controller?.abort();
     if (link.socket) {
@@ -20,7 +57,7 @@ export function officeListener(changed, status) {
     for (const link of links.values()) stop(link);
     links.clear();
   }
-  function connect(link) {
+  function connect(link: Link) {
     stop(link);
     const controller = (link.controller = new AbortController());
     const current = () =>
@@ -43,14 +80,18 @@ export function officeListener(changed, status) {
         clearTimeout(link.timer);
         return;
       }
-      link.mailboxes = [
-        proof.mailbox,
-        ...(proof.also ?? []).map((item) => item.mailbox),
-      ];
+      const subscription = "mailbox" in proof ? proof : undefined;
+      if (!!link.office !== !!subscription) return fail();
+      link.mailboxes = subscription
+        ? [
+            subscription.mailbox,
+            ...(subscription.also ?? []).map((item) => item.mailbox),
+          ]
+        : [];
       const url = new URL("/v1/events", link.url);
       if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
-      const duplex = link.office && proof.duplex === 2;
+      const duplex = link.office && subscription?.duplex === 2;
       const socket = (link.socket = new WebSocket(url, [
         duplex ? "mt-mail-v2" : "mt-wake-v1",
         btoa(JSON.stringify(proof))
@@ -59,7 +100,8 @@ export function officeListener(changed, status) {
           .replace(/=+$/, ""),
       ]));
       socket.onclose = socket.onerror = fail;
-      let ping, reply;
+      let ping: number | undefined;
+      let reply: ReturnType<typeof attachOfficeSession> | undefined;
       socket.onmessage = ({ data }) => {
         if (!current()) return;
         if (reply && typeof data === "string" && data.startsWith("{"))
@@ -73,17 +115,17 @@ export function officeListener(changed, status) {
         ) {
           const index = data === "changed/1" ? 1 : data === "changed/2" ? 2 : 0;
           const mailbox = index
-            ? proof.also?.[index - 1]?.mailbox
-            : proof.mailbox;
+            ? subscription?.also?.[index - 1]?.mailbox
+            : subscription?.mailbox;
           if (index && !mailbox) return fail();
           return changed(link.office, data, mailbox);
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
-        if (!link.ready && duplex) {
+        if (!link.ready && duplex && link.office && subscription) {
           if (socket.protocol !== "mt-mail-v2") return fail();
           reply = attachOfficeSession(
             link.office,
-            proof,
+            subscription,
             socket,
             controller.signal,
             fail,
@@ -113,8 +155,8 @@ export function officeListener(changed, status) {
           for (const box of retry) changed(link.office, "retry", box);
         }
         if (data === "heartbeat-v1") {
-          changed(link.office, "ready", proof.mailbox);
-          for (const extra of proof.also ?? [])
+          changed(link.office, "ready", subscription?.mailbox);
+          for (const extra of subscription?.also ?? [])
             changed(link.office, "ready", extra.mailbox);
         }
       };
@@ -122,15 +164,17 @@ export function officeListener(changed, status) {
     link.timer = setTimeout(fail, 10000);
     void listen().catch(fail);
   }
-  function sync(routes) {
+  function sync(routes: readonly Route[]) {
     const desired = new Map(routes.slice(0, 6).map((r) => [key(r.office), r]));
     for (const [id, link] of links) {
       const route = desired.get(id);
       if (
-        route?.scope === link.scope &&
+        route &&
+        route.scope === link.scope &&
         route.url === link.url &&
         (route.mailbox === link.mailbox ||
-          link.mailboxes?.includes(route.mailbox))
+          (route.mailbox !== undefined &&
+            link.mailboxes.includes(route.mailbox)))
       ) {
         link.proof = route.proof;
         link.mailbox = route.mailbox;
@@ -141,27 +185,33 @@ export function officeListener(changed, status) {
     }
     for (const [id, route] of desired) {
       if (links.has(id)) continue;
-      const link = { ...route, failures: 0 };
+      const link: Link = {
+        ...route,
+        failures: 0,
+        rtt: 0,
+        ready: false,
+        mailboxes: [],
+      };
       links.set(id, link);
       connect(link);
     }
   }
-  function ready(office) {
+  function ready(office: Endpoint) {
     return !!links.get(key(office))?.ready;
   }
-  function cost(office) {
+  function cost(office: Endpoint) {
     const link = links.get(key(office));
     if (!link?.ready) return link?.failures ? 10000 : 5000;
     return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);
   }
-  function result(office, ok) {
+  function result(office: Endpoint, ok: boolean) {
     const link = links.get(key(office));
     if (link)
       link.penalty = ok
         ? (link.penalty ?? 0) / 2
         : Math.min(3000, (link.penalty ?? 0) + 750);
   }
-  function rank(routes) {
+  function rank<T extends Office>(routes: readonly T[]) {
     return [...routes].sort((a, b) => cost(a) - cost(b));
   }
   function report() {
@@ -170,7 +220,7 @@ export function officeListener(changed, status) {
         status(link.office, true, link.samples ? link.rtt : undefined);
   }
   // Reuse the heartbeat deadline for failed HTTPS reads on live standbys.
-  function retryRead(office, mailbox) {
+  function retryRead(office: Office, mailbox: string) {
     const link = links.get(key(office));
     if (link?.ready && link.mailboxes.includes(mailbox))
       (link.retry ??= new Set()).add(mailbox);
@@ -179,13 +229,20 @@ export function officeListener(changed, status) {
 }
 
 // A proxy may pass HTTPS but reject upgrades. Keep one cancellable long poll.
-export function legacyListener(changed) {
-  let current;
+export function legacyListener(changed: () => void) {
+  let current: AbortController | undefined;
   function reset() {
     current?.abort();
     current = undefined;
   }
-  function start(office, device, account, mailbox, kind, after) {
+  function start(
+    office: Office,
+    device: SigningDevice,
+    account: string,
+    mailbox: string,
+    kind: "events" | "watch" | undefined,
+    after: number,
+  ) {
     if (kind !== "watch" || current) return;
     const controller = (current = new AbortController());
     const route = { ...office, signal: controller.signal };
@@ -205,7 +262,7 @@ export function legacyListener(changed) {
           changed();
           break;
         }
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await new Promise<void>((resolve) => setTimeout(resolve, 1000));
       }
     })()
       .catch(() => {})

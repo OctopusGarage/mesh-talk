@@ -7,9 +7,9 @@
       "subject_file": "site/pwa/index.html",
       "context_files": [
         "site/pwa/app.js",
-        "site/pwa/root-setup.js",
-        "site/pwa/enroll.js",
-        "site/pwa/device.js",
+        "pwa/src/root-setup.ts",
+        "pwa/src/enroll.ts",
+        "pwa/src/device.ts",
         "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
@@ -32,7 +32,7 @@
         "site/pwa/app.js",
         "site/pwa/index.html",
         "site/pwa/outbox.js",
-        "site/pwa/device.js"
+        "pwa/src/device.ts"
       ],
       "min_score": 0.85,
       "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -139,7 +139,7 @@
     {
       "id": "MT-PWA-007",
       "name": "Forwarding and delivery language",
-      "subject_file": "site/pwa/routes.js",
+      "subject_file": "pwa/src/routes.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html"
@@ -160,7 +160,7 @@
       "name": "Narrow screen and accessibility",
       "subject_file": "site/pwa/chat.css",
       "context_files": [
-        "site/pwa/routes.js",
+        "pwa/src/routes.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
         "site/pwa/chat-tools.js",
@@ -184,7 +184,7 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/device.js",
+        "pwa/src/device.ts",
         "site/pwa/wire.js"
       ],
       "min_score": 0.85,
@@ -243,11 +243,11 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js",
-        "site/pwa/enroll.js",
+        "pwa/src/connection.ts",
+        "pwa/src/enroll.ts",
         "site/pwa/recipient.js",
-        "site/pwa/device.js",
-        "site/pwa/root-setup.js",
+        "pwa/src/device.ts",
+        "pwa/src/root-setup.ts",
         "site/pwa/wire.js"
       ],
       "min_score": 0.85,
@@ -264,7 +264,7 @@
     {
       "id": "MT-PWA-013",
       "name": "Install a managed certificate",
-      "subject_file": "site/pwa/root-setup.js",
+      "subject_file": "pwa/src/root-setup.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html"
@@ -283,7 +283,7 @@
     {
       "id": "MT-PWA-014",
       "name": "Connection and HTTP diagnostics",
-      "subject_file": "site/pwa/connection.js",
+      "subject_file": "pwa/src/connection.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html"
@@ -307,8 +307,8 @@
         "site/pwa/index.html",
         "site/pwa/chat-tools.js",
         "site/pwa/recipient.js",
-        "site/pwa/connection.js",
-        "site/pwa/device.js"
+        "pwa/src/connection.ts",
+        "pwa/src/device.ts"
       ],
       "min_score": 0.85,
       "scenario": "Load contacts, then simulate an empty or rejected directory. Review the supplied client source only. Describe runtime checks separately.",
@@ -368,9 +368,9 @@
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/outbox.js",
-        "site/pwa/connection.js",
+        "pwa/src/connection.ts",
         "site/pwa/recipient.js",
-        "site/pwa/office.js",
+        "pwa/src/office.ts",
         "site/pwa/message.js",
         "site/pwa/receipt.js"
       ],
@@ -393,9 +393,9 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js",
-        "site/pwa/office.js",
-        "site/pwa/connection.js",
+        "pwa/src/routes.ts",
+        "pwa/src/office.ts",
+        "pwa/src/connection.ts",
         "site/pwa/outbox.js",
         "site/pwa/envelope.js",
         "site/pwa/wire.js",
@@ -420,11 +420,11 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/connection.js",
-        "site/pwa/office.js",
+        "pwa/src/connection.ts",
+        "pwa/src/office.ts",
         "site/pwa/wire.js",
         "site/pwa/envelope.js",
-        "site/pwa/device.js"
+        "pwa/src/device.ts"
       ],
       "min_score": 0.85,
       "scenario": "Add an office manually and view its grant. Review the supplied client source only. Describe runtime checks separately.",
@@ -444,12 +444,12 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/routes.js",
-        "site/pwa/connection.js",
+        "pwa/src/routes.ts",
+        "pwa/src/connection.ts",
         "site/pwa/recipient.js",
         "site/pwa/outbox.js",
-        "site/pwa/device.js",
-        "site/pwa/office.js"
+        "pwa/src/device.ts",
+        "pwa/src/office.ts"
       ],
       "min_score": 0.85,
       "scenario": "Choose between a saved office, a backup and the computer. Review the supplied client source only. Describe runtime checks separately.",
@@ -585,7 +585,7 @@
         "pwa/worker/sw.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
-        "site/pwa/device.js"
+        "pwa/src/device.ts"
       ],
       "min_score": 0.85,
       "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
@@ -632,7 +632,7 @@
         "site/pwa/chat-tools.js",
         "site/pwa/chat.css",
         "site/pwa/shell.css",
-        "site/pwa/routes.js",
+        "pwa/src/routes.ts",
         "site/pwa/app.js"
       ],
       "min_score": 0.85,
@@ -651,9 +651,9 @@
     {
       "id": "MT-PWA-030",
       "name": "Office alerts and access controls",
-      "subject_file": "site/pwa/alerts.js",
+      "subject_file": "pwa/src/alerts.ts",
       "context_files": [
-        "site/pwa/office.js",
+        "pwa/src/office.ts",
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
         "pwa/worker/sw.ts",

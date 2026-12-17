@@ -376,7 +376,10 @@ test("the PWA development label follows the build and changes its offline revisi
   await buildPublicSite({ out });
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
-  for (const file of ["shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
+  for (const file of [
+    "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
+    "office.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+  ]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);
   }

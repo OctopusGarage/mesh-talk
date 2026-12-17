@@ -1,0 +1,67 @@
+// The browser-facing portion of the shared JS request adapter.
+export interface Office {
+  key: string;
+  url: string;
+  signal?: AbortSignal;
+  beforeRequest?: () => void;
+  capability?: (kind?: "events" | "watch") => void;
+  multiplex?: (enabled: boolean) => void;
+}
+
+export interface SigningDevice {
+  signing: CryptoKeyPair;
+  certificate?: { signature: number[] };
+}
+
+export interface Subscription {
+  account: string;
+  device: string;
+  mailbox: string;
+  nonce: string;
+  signature: string;
+  packet: string;
+  duplex?: 2;
+  also?: Subscription[];
+}
+
+export function attachOfficeSession(
+  office: Office,
+  proof: Subscription,
+  socket: WebSocket,
+  signal: AbortSignal,
+  fail: () => void,
+): (data: string) => void;
+
+export function checkOffice(office: Office): Promise<boolean>;
+export function mailProof(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "events",
+  value: '{"subscribe":true}',
+): Promise<Subscription | undefined>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "watch",
+  after: number,
+): Promise<{ items: unknown[] }>;
+export interface MobileReply {
+  id?: string;
+  challenge?: string;
+  enabled?: boolean;
+  ok?: boolean;
+  version?: number;
+  pushKey?: string;
+}
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "mobile",
+  packet: string,
+): Promise<MobileReply>;

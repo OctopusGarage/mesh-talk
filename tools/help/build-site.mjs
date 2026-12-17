@@ -78,12 +78,15 @@ export async function buildPublicSite({
     if (!outputs.length) throw Error("No TypeScript outputs from " + config);
     emitted.push(...outputs);
   }
+  const files = await readdir(join(source, "pwa"));
   // Replace source re-exports before hashing. The deployed shell can be
   // hosted at any subpath and must never fetch files outside its scope.
   for (const name of ["envelope", "wire", "mailbox", "http", "office-request"]) {
     const file = name + ".js";
     const target = join(pwa, file);
-    const shim = await readFile(target, "utf8");
+    const typed = !files.includes(file);
+    const shim = await readFile(typed ? join(root, "pwa/src", file) : target, "utf8");
+    if (typed) files.push(file);
     if (shim.trim() !== `export * from "../../packages/web-protocol/${file}";`)
       throw Error("Unexpected PWA protocol entry " + file);
     await cp(join(root, "packages/web-protocol", file), target);
@@ -128,7 +131,6 @@ export async function buildPublicSite({
   await cp(new URL("../LICENSE", decoder), join(pwa, "jsqr-license.txt"));
   const hash = createHash("sha256");
   const integrity = {};
-  const files = await readdir(join(source, "pwa"));
   files.push("jsqr.js", "jsqr-license.txt");
   for (const path of emitted) {
     const name = basename(path);

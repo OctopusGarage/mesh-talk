@@ -1,7 +1,33 @@
 import { ConnectionProblem, element } from "./connection.js";
 
+import type { Office } from "./office-request.js";
+type Endpoint = Office | undefined;
+type Peer = { account: string; device: string };
+type Binding = { gateway: string };
+type Health =
+  | "unknown"
+  | "reachable"
+  | "failed"
+  | "invalid"
+  | "denied"
+  | "offline"
+  | "stale"
+  | "error";
+interface Row {
+  office: Endpoint;
+  state: Health;
+  node: HTMLLIElement;
+  status: HTMLElement;
+  scope: string;
+  connected?: boolean;
+  active?: boolean;
+  rtt?: number;
+  time?: number;
+  token?: object;
+}
+
 // Classify the configured address only. DNS names may use split DNS or a VPN.
-export function addressScope(url) {
+export function addressScope(url: string) {
   const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]")
     return "local";
@@ -31,11 +57,13 @@ export function addressScope(url) {
   return "public";
 }
 
-export function routePanel(t, locale = navigator.language) {
-  const bar = document.getElementById("forwarding");
-  const list = document.getElementById("nodes");
-  let format, scope, labels;
-  function localize(locale) {
+export function routePanel(t: Translate, locale = navigator.language) {
+  const bar = document.getElementById("forwarding")!;
+  const list = document.getElementById("nodes")!;
+  let format: Intl.DateTimeFormat,
+    scope: Record<ReturnType<typeof addressScope>, string>,
+    labels: Record<Health, string>;
+  function localize(locale: string) {
     format = new Intl.DateTimeFormat(locale, {
       hour: "numeric",
       minute: "2-digit",
@@ -60,11 +88,12 @@ export function routePanel(t, locale = navigator.language) {
     };
   }
   localize(locale);
-  const id = (office) => (office ? office.url + "|" + office.key : "desktop");
-  let owner,
-    chat,
-    entries = new Map();
-  function live(office, ready, rtt) {
+  const id = (office: Endpoint) =>
+    office ? office.url + "|" + office.key : "desktop";
+  let owner: Binding | undefined,
+    chat: Peer | undefined,
+    entries = new Map<string, Row>();
+  function live(office: Endpoint, ready: boolean, rtt?: number) {
     const row = entries.get(id(office));
     if (!row) return;
     row.connected = ready;
@@ -78,7 +107,7 @@ export function routePanel(t, locale = navigator.language) {
     }
     paint(row);
   }
-  function paint(row) {
+  function paint(row: Row) {
     const state = !navigator.onLine
       ? "offline"
       : row.time && Date.now() - row.time > 60000
@@ -96,32 +125,40 @@ export function routePanel(t, locale = navigator.language) {
 
     if (chat && row.active) {
       bar.dataset.state = state;
-      bar.querySelector("strong").textContent =
+      bar.querySelector("strong")!.textContent =
         (row.office ? t("Post office", "邮局") : t("My PC", "我的电脑")) +
         " · " +
         row.scope;
-      bar.querySelector("span").textContent = label;
+      bar.querySelector("span")!.textContent = label;
     }
   }
   function refresh() {
     for (const row of entries.values()) paint(row);
   }
-  function configure(binding, peer, current, backup, saved) {
+  function configure(
+    binding: Binding | undefined,
+    peer: Peer | undefined,
+    current: Endpoint,
+    backup: Endpoint,
+    saved: readonly Office[],
+  ) {
     bar.hidden = !peer;
     list.hidden = !binding;
-    const old = binding === owner && chat === peer ? entries : new Map();
+    const old =
+      binding === owner && chat === peer ? entries : new Map<string, Row>();
     owner = binding;
     chat = peer;
     entries = new Map();
     if (!binding) return;
-    function add(office, role, active = false) {
+    const gateway = binding.gateway;
+    function add(office: Endpoint, role: string, active = false) {
       const key = id(office);
       if (entries.has(key)) return;
-      const url = office?.url ?? binding.gateway;
+      const url = office?.url ?? gateway;
       const name = office
         ? t("Post office", "邮局")
         : t("Same-account PC", "同账号电脑");
-      const row = old.get(key) ?? {
+      const row: Row = old.get(key) ?? {
         office,
         state: "unknown",
         scope: scope[addressScope(url)],
@@ -148,15 +185,16 @@ export function routePanel(t, locale = navigator.language) {
     if (peer && backup) add(backup, t("Backup", "备用"));
     for (const office of saved) add(office, t("Saved", "已保存"));
     list
-      .querySelector("ul")
+      .querySelector("ul")!
       .replaceChildren(...Array.from(entries.values(), (r) => r.node));
   }
-  async function watch(office, work) {
+  async function watch<T>(office: Endpoint, work: () => Promise<T>) {
     const row = entries.get(id(office));
     if (!row) return work();
     const token = (row.token = {});
-    function record(state) {
-      if (entries.get(id(office)) !== row || row.token !== token) return;
+    function record(state: Health) {
+      if (!row || entries.get(id(office)) !== row || row.token !== token)
+        return;
       row.state = state;
       row.time = Date.now();
       paint(row);
@@ -166,11 +204,22 @@ export function routePanel(t, locale = navigator.language) {
       if (result !== 0) record("reachable");
       return result;
     } catch (error) {
-      if (error.status === 403 || error.status === 401) record("denied");
-      else if (error.status >= 400) record("error");
+      const status =
+        error &&
+        typeof error === "object" &&
+        "status" in error &&
+        typeof error.status === "number"
+          ? error.status
+          : 0;
+      if (status === 403 || status === 401) record("denied");
+      else if (status >= 400) record("error");
       else if (error instanceof ConnectionProblem && !error.status)
         record("failed");
-      else if (error.message?.includes("identity changed")) record("invalid");
+      else if (
+        error instanceof Error &&
+        error.message.includes("identity changed")
+      )
+        record("invalid");
       throw error;
     }
   }
@@ -185,13 +234,16 @@ export function routePanel(t, locale = navigator.language) {
 }
 
 // Only callers that already have consent for this conversation may add rows.
-export function orderedOffices(choices, preferred) {
-  const unique = new Map();
+export function orderedOffices<T extends Office>(
+  choices: readonly (T | undefined)[],
+  preferred?: T,
+) {
+  const unique = new Map<string, T>();
   for (const office of [preferred, ...choices]) {
     if (office && !unique.has(office.key)) unique.set(office.key, office);
     if (unique.size === 8) break;
   }
-  const rank = (o) =>
+  const rank = (o: T) =>
     o.key === preferred?.key
       ? -1
       : ({ local: 0, lan: 1, unknown: 2, public: 3 }[addressScope(o.url)] ?? 2);

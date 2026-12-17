@@ -3,12 +3,22 @@ import { federatedMailbox } from "./mailbox.js";
 import { mailRequest } from "./office.js";
 import { localPreference } from "./outbox.js";
 import { hex } from "./wire.js";
-const random = (n) => crypto.getRandomValues(new Uint8Array(n));
-const decode = (s) =>
+import type { PublicDevice } from "./device.js";
+import type { MobileReply, Office } from "./office-request.js";
+
+type Selection = {
+  peer?: { public: PublicDevice };
+  office?: Office;
+};
+
+const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
+const decode = (s: string) =>
   Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
-export async function credential(op, info) {
+export async function credential(op: string, info: MobileReply) {
+  if (!info.challenge || (op !== "register" && !info.id))
+    throw Error("changed");
   const common = { challenge: decode(info.challenge), timeout: 60000 };
   const c =
     op === "register"
@@ -28,17 +38,19 @@ export async function credential(op, info) {
       : await navigator.credentials.get({
           publicKey: {
             ...common,
-            allowCredentials: [{ type: "public-key", id: decode(info.id) }],
+            allowCredentials: [{ type: "public-key", id: decode(info.id!) }],
             userVerification: "required",
           },
         });
+  if (!(c instanceof PublicKeyCredential)) throw Error("changed");
   return c.toJSON();
 }
-export function alerts(t, current) {
-  const section = document.getElementById("alerts");
-  const status = document.getElementById("alert-status");
+export function alerts(t: Translate, current: () => Selection) {
+  const section = document.getElementById("alerts")!;
+  const status = document.getElementById("alert-status")!;
   const buttons = section.querySelectorAll("button");
   section.onclick = async (event) => {
+    if (!(event.target instanceof Element)) return;
     const op = event.target.closest("button")?.dataset.op;
     if (!op) return;
     const { peer, office } = current();
@@ -78,9 +90,11 @@ export function alerts(t, current) {
       }
       status.textContent = t("Checking…", "正在检查…");
       const device = await loadDevice();
-      const { certificate } = await savedBinding();
+      const binding = await savedBinding();
+      if (!binding) throw Error("changed");
+      const { certificate } = binding;
       const box = await federatedMailbox(device, peer);
-      const request = async (data) => {
+      const request = async (data: object) => {
         const selected = current();
         if (selected.office !== office || selected.peer !== peer)
           throw Error("changed");
@@ -106,16 +120,23 @@ export function alerts(t, current) {
         ].join(" · ");
         return;
       }
-      const data = { op };
+      const data: {
+        op: string;
+        subscription?: PushSubscriptionJSON;
+        token?: string;
+      } = { op };
       if (op === "subscribe") {
         if (!info.pushKey) throw Error("config");
         const registration = await navigator.serviceWorker.getRegistration();
+        if (!registration) throw Error("install");
         const manager = registration.pushManager;
         const prior = await manager.getSubscription();
         const key = decode(info.pushKey);
         if (
           prior &&
-          hex(new Uint8Array(prior.options.applicationServerKey)) !== hex(key)
+          (!prior.options.applicationServerKey ||
+            hex(new Uint8Array(prior.options.applicationServerKey)) !==
+              hex(key))
         )
           throw Error("primary");
         const sub =
@@ -126,7 +147,11 @@ export function alerts(t, current) {
           }));
         data.subscription = sub.toJSON();
         const name = "push-token/" + office.key + "/" + hex(box.id);
-        data.token = (await localPreference(name)) || hex(random(16));
+        const existing = await localPreference(name);
+        data.token =
+          typeof existing === "string" && /^[a-f0-9]{32}$/.test(existing)
+            ? existing
+            : hex(random(16));
         await localPreference(name, data.token);
         await localPreference("push-target/" + data.token, peer);
       }
@@ -146,25 +171,28 @@ export function alerts(t, current) {
           ? t("Test queued.", "测试通知已排队。")
           : t("Updated.", "已更新。");
     } catch (error) {
+      const messages: Record<string, string> = {
+        install: t(
+          "Open from your Home Screen on a supported device.",
+          "请在支持通知的设备上从主屏幕打开。",
+        ),
+        permission: t(
+          "Allow notifications in system settings.",
+          "请在系统设置允许通知。",
+        ),
+        config: t(
+          "Push is unavailable on this office.",
+          "此邮局尚未配置推送。",
+        ),
+        primary: t(
+          "Another office manages notifications.",
+          "另一邮局正在管理通知。",
+        ),
+      };
       status.textContent =
-        {
-          install: t(
-            "Open from your Home Screen on a supported device.",
-            "请在支持通知的设备上从主屏幕打开。",
-          ),
-          permission: t(
-            "Allow notifications in system settings.",
-            "请在系统设置允许通知。",
-          ),
-          config: t(
-            "Push is unavailable on this office.",
-            "此邮局尚未配置推送。",
-          ),
-          primary: t(
-            "Another office manages notifications.",
-            "另一邮局正在管理通知。",
-          ),
-        }[error.message] ||
+        (error instanceof Error &&
+          Object.hasOwn(messages, error.message) &&
+          messages[error.message]) ||
         t(
           "Could not update. Check office support and authorization.",
           "更新失败，请检查邮局支持情况与授权。",

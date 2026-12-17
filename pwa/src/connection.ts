@@ -11,12 +11,15 @@ function platform() {
   return "other";
 }
 
-export const element = (tag, text) => {
+export const element = <K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text: string,
+) => {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
 };
-export function platformSelect(t) {
+export function platformSelect(t: Translate) {
   const select = document.createElement("select");
   select.setAttribute("aria-label", t("Operating system", "操作系统"));
   for (const [value, label] of [
@@ -28,7 +31,12 @@ export function platformSelect(t) {
   select.value = platform();
   return select;
 }
-export function connectionGuide(container, problem, t, hasRoot = false) {
+export function connectionGuide(
+  container: HTMLElement,
+  problem: { origin: string; status: number },
+  t: Translate,
+  hasRoot = false,
+) {
   container.replaceChildren();
   container.hidden = false;
   if (problem.status) {
@@ -78,7 +86,7 @@ export function connectionGuide(container, problem, t, hasRoot = false) {
   const details = document.createElement("details");
   const select = platformSelect(t);
   const steps = element("p", "");
-  select.onchange = () => {
+  const update = () => {
     steps.textContent = {
       ios: t(
         "For an administrator-provided private CA, verify its fingerprint first. After installing the profile, go to Settings → General → About → Certificate Trust Settings.",
@@ -92,9 +100,10 @@ export function connectionGuide(container, problem, t, hasRoot = false) {
         "For a private CA, ask your administrator to verify the certificate in your system or browser trust store.",
         "如果使用私有 CA，请让管理员检查系统或浏览器的受信任证书列表。",
       ),
-    }[select.value];
+    }[select.value as ReturnType<typeof platform>];
   };
-  select.onchange();
+  select.onchange = update;
+  update();
   details.append(
     element(
       "summary",
@@ -114,7 +123,11 @@ export function connectionGuide(container, problem, t, hasRoot = false) {
 }
 
 // A QR can be forged. These details never authorize a request or change trust.
-export function certificateHint(container, hint, t) {
+export function certificateHint(
+  container: HTMLElement,
+  hint: string | undefined,
+  t: Translate,
+) {
   container.replaceChildren();
   container.hidden = !hint;
   if (!hint) return;
@@ -131,7 +144,7 @@ export function certificateHint(container, hint, t) {
     return;
   }
   const [, status, start, end, hash] = hint.split(".");
-  const now = Date.now();
+  const now = new Date();
   const from = new Date(Number(start) * 1000);
   const until = new Date(Number(end) * 1000);
   const warning =
@@ -172,7 +185,7 @@ export function certificateHint(container, hint, t) {
         "二维码中的服务器证书指纹（SHA-256），不能用于核对根证书。",
       ),
     ),
-    element("code", hash.toUpperCase().match(/.{4}/g).join(" ")),
+    element("code", hash.toUpperCase().match(/.{4}/g)?.join(" ") ?? ""),
   );
   container.append(details);
 }

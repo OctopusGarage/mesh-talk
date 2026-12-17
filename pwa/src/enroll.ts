@@ -3,8 +3,15 @@ import { loadDevice, saveBinding, savedBinding } from "./device.js";
 
 import { bytes, utf8, join } from "./wire.js";
 
-export async function enroll(text, verified) {
-  const invitation = JSON.parse(text);
+import type { Binding } from "./device.js";
+
+interface Invitation extends Pick<Binding, "gateway" | "source"> {
+  version: number;
+  code: string;
+  account: number[];
+}
+export async function enroll(text: string, verified: () => void) {
+  const invitation: Invitation = JSON.parse(text);
   const gateway = new URL(invitation.gateway);
   if (gateway.protocol === "http:") throw Error("HTTPS required");
   if (
@@ -28,7 +35,7 @@ export async function enroll(text, verified) {
   // Only a random challenge is sent before verifying the invited desktop.
   await gatewayChallenge(invitation);
   verified();
-  const code = Uint8Array.from(invitation.code.match(/../g), (b) =>
+  const code = Uint8Array.from(invitation.code.match(/../g)!, (b) =>
     parseInt(b, 16),
   );
   const device = await loadDevice();
@@ -98,7 +105,7 @@ export async function enroll(text, verified) {
   }
   if (!response.ok)
     throw new Error("Desktop declined pairing. Request a fresh invitation.");
-  const cert = await response.json();
+  const cert: Binding["certificate"] = await response.json();
   if (
     !bytes(cert.account_ed25519_pub, 32).every((v, i) => v === account[i]) ||
     !bytes(cert.device_ed25519_pub, 32).every((v, i) => v === ed[i])

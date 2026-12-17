@@ -1472,7 +1472,7 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
 });
 
 test("foreground nodes reuse sockets, bound subscriptions and retire stale callbacks", async (t) => {
-  const { officeListener } = await import("../../site/pwa/office.js");
+  const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const sockets = [],
     changes = [];

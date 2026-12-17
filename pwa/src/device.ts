@@ -4,13 +4,33 @@ import {
   restoreExchangePair,
 } from "./wire.js";
 
+import type { WrappedExchange } from "./wire.js";
+
+interface StoredDevice {
+  signing: CryptoKeyPair;
+  exchange: WrappedExchange | CryptoKeyPair;
+}
+export interface PublicDevice {
+  ed25519_pub: number[];
+  x25519_pub: number[];
+}
+export interface Binding {
+  gateway: string;
+  source: PublicDevice;
+  certificate: {
+    account_ed25519_pub: number[];
+    device_ed25519_pub: number[];
+    signature: number[];
+  };
+}
+
 // CryptoKeys are structured-cloned by IndexedDB. Private keys stay non-extractable.
 const databaseName = "mesh-talk-pwa-devices";
 const storeName = "identity";
 const localDevice = "local";
 
 export function openDatabase() {
-  return new Promise((resolve, reject) => {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 4);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -32,8 +52,8 @@ export function openDatabase() {
   });
 }
 
-function readDevice(db) {
-  return new Promise((resolve, reject) => {
+function readDevice(db: IDBDatabase) {
+  return new Promise<StoredDevice | undefined>((resolve, reject) => {
     const request = db
       .transaction(storeName)
       .objectStore(storeName)
@@ -43,8 +63,8 @@ function readDevice(db) {
   });
 }
 
-async function createDevice() {
-  const signing = await crypto.subtle.generateKey({ name: "Ed25519" }, false, [
+async function createDevice(): Promise<StoredDevice> {
+  const signing = await crypto.subtle.generateKey("Ed25519", false, [
     "sign",
     "verify",
   ]);
@@ -60,14 +80,14 @@ export async function loadDevice() {
       const candidate = await createDevice();
       // Concurrent launches share the first committed identity. Verify the copy
       // IndexedDB returns, including on the launch that created it.
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction(storeName, "readwrite");
         const store = transaction.objectStore(storeName);
         const request = store.get(localDevice);
         request.onsuccess = () => {
           if (request.result === undefined) store.add(candidate, localDevice);
         };
-        transaction.oncomplete = resolve;
+        transaction.oncomplete = () => resolve();
         transaction.onabort = () =>
           reject(transaction.error ?? new Error("Device storage aborted"));
       });
@@ -88,7 +108,7 @@ export async function loadDevice() {
   }
 }
 
-export async function deviceId(device) {
+export async function deviceId(device: Pick<StoredDevice, "signing">) {
   const key = new Uint8Array(
     await crypto.subtle.exportKey("raw", device.signing.publicKey),
   );
@@ -98,7 +118,7 @@ export async function deviceId(device) {
 export async function savedBinding() {
   const db = await openDatabase();
   try {
-    return await new Promise((resolve, reject) => {
+    return await new Promise<Binding | undefined>((resolve, reject) => {
       const read = db
         .transaction(storeName)
         .objectStore(storeName)
@@ -111,15 +131,16 @@ export async function savedBinding() {
   }
 }
 
-export async function saveBinding(binding) {
+export async function saveBinding(binding: Binding) {
   const db = await openDatabase();
   try {
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeName, "readwrite");
       const store = tx.objectStore(storeName);
       const request = store.get("binding");
       request.onsuccess = () => {
-        const prior = request.result?.certificate.account_ed25519_pub;
+        const saved: Binding | undefined = request.result;
+        const prior = saved?.certificate.account_ed25519_pub;
         if (
           prior &&
           !prior.every(
@@ -131,7 +152,7 @@ export async function saveBinding(binding) {
           store.put(binding, "binding");
         }
       };
-      tx.oncomplete = resolve;
+      tx.oncomplete = () => resolve();
       tx.onabort = () =>
         reject(new Error("Could not save this account binding"));
     });
