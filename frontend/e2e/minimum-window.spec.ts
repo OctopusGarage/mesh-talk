@@ -475,6 +475,8 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
               return [++japaneseAttempts === 1 ? 2 : 0, ""];
             if (input.online)
               document.body.dataset.onlinePurpose = input.online.purpose;
+            if ((input as { text?: string }).text === "缺少语言包")
+              return [2, ""];
             return input.online ? [4, ""] : [1, ""];
           }
           return invoke(cmd, args);
@@ -487,6 +489,22 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await openBobDm(page);
       const header = page.getByTestId("conversation-header");
       const originalHeader = await header.innerText();
+      if (platform === "Macintosh") {
+        const editor = page.getByTestId("composer-input");
+        await editor.fill("缺少语言包");
+        const recovery = page.locator("[data-language-recovery]");
+        await expect(recovery).toBeVisible();
+        await page.getByTestId("conversation-more").press("Enter");
+        await page.getByTestId("translation-menu").press("Enter");
+        await page
+          .getByTestId("translation-options")
+          .getByRole("button", { name: /This language pair needs a download/ })
+          .press("Enter");
+        await expect(page.getByTestId("translation-options")).toHaveCount(0);
+        await expect(page.getByTestId("conversation-actions")).toHaveCount(0);
+        await expect(recovery).toBeFocused();
+        await editor.fill("");
+      }
       await page.getByTestId("conversation-more").press("Enter");
       await page.getByTestId("translation-menu").press("Enter");
       const panel = page.getByTestId("translation-options");
@@ -1569,7 +1587,19 @@ for (const preview of [false, true]) {
         await page.keyboard.press("Escape");
         await page.keyboard.press("Escape");
         await input.focus();
+        for (const hidden of [true, false]) {
+          await page.evaluate((hidden) => {
+            Object.defineProperty(document, "hidden", {
+              configurable: true,
+              value: hidden,
+            });
+            document.dispatchEvent(new Event("visibilitychange"));
+          }, hidden);
+          await expect(button).toHaveCount(hidden ? 0 : 1);
+        }
+        await page.evaluate(() => Reflect.deleteProperty(document, "hidden"));
         await translate();
+        await expect(button).toHaveAttribute("aria-keyshortcuts", "Escape");
         await expect(page.getByTestId("composer-send")).toBeDisabled();
         await expect(
           page.getByTestId("composer").getByText("Translating…"),

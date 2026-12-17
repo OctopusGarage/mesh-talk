@@ -112,12 +112,14 @@ function restoreControl(control: HTMLElement | null) {
 const OpenRelayEditor = createContext<RelaySlot | undefined>(undefined);
 function Options({
   onSetup,
+  onRecover,
   state,
   defaults = false,
 }: {
   state: State;
   defaults?: boolean;
   onSetup?: () => void;
+  onRecover?: (button: HTMLElement) => void;
 }) {
   const { t, i18n } = useTranslation();
   const conversation = useContext(ConversationRoot);
@@ -595,7 +597,7 @@ function Options({
                     return;
                   }
                   showPackHint("");
-                  restoreControl(button);
+                  onRecover?.(button);
                 }}
               >
                 <Download />
@@ -875,7 +877,13 @@ function preserveMovedFocus(event: Event) {
   )
     event.preventDefault();
 }
-function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
+function TranslationMenuItem({
+  onSetup,
+  onRecover,
+}: {
+  onSetup: () => void;
+  onRecover: (button: HTMLElement) => void;
+}) {
   const state = useContext(TranslationContext);
   const { t, i18n } = useTranslation();
   const loading = useContext(TranslationRestoreContext);
@@ -974,7 +982,12 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
         data-testid="translation-options"
         className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
       >
-        <Options key={state.scope} state={state} onSetup={onSetup} />
+        <Options
+          key={state.scope}
+          state={state}
+          onSetup={onSetup}
+          onRecover={onRecover}
+        />
       </PopoverContent>
     </Popover>
   );
@@ -990,7 +1003,21 @@ export function ConversationMore({
   const { t } = useTranslation();
   const internal = useRef<HTMLButtonElement>(null);
   const more = triggerRef ?? internal;
+  const destination = useRef<HTMLElement | null>(null);
+  function onRecover(button: HTMLElement) {
+    destination.current = button;
+    setOpen(false);
+    if (state?.picking) state.pickTarget(false);
+  }
   function closePicker(event: Event) {
+    const button = destination.current;
+    if (button) {
+      destination.current = null;
+      if (state) state.pickerReturn.current = undefined;
+      event.preventDefault();
+      restoreControl(button.isConnected ? button : more.current);
+      return;
+    }
     preserveMovedFocus(event);
     const focus = state?.pickerReturn?.current;
     if (!focus || !state) {
@@ -1077,7 +1104,12 @@ export function ConversationMore({
             }}
             className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
           >
-            <Options key={state.scope} state={state} onSetup={onSetup} />
+            <Options
+              key={state.scope}
+              state={state}
+              onSetup={onSetup}
+              onRecover={onRecover}
+            />
           </PopoverContent>
         ) : (
           <PopoverContent
@@ -1086,7 +1118,7 @@ export function ConversationMore({
             data-testid="conversation-actions"
             className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
           >
-            <TranslationMenuItem onSetup={onSetup} />
+            <TranslationMenuItem onSetup={onSetup} onRecover={onRecover} />
             {children}
           </PopoverContent>
         )}

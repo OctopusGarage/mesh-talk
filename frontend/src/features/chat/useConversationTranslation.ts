@@ -506,7 +506,9 @@ export function useMessageTranslation(
   // Returning to a previous combination must not resurrect permission to send.
   useEffect(() => {
     choose((previous) => (previous?.key === key ? previous : undefined));
-  }, [key]);
+    if (draft)
+      setPendingDraft((previous) => (previous === key ? previous : ""));
+  }, [key, draft]);
   // Carry an explicit retry across a target correction only for the initiating
   // message. A new service, edit, dismissal or chat change retires the intent.
   const correcting = useRef<{
@@ -553,6 +555,10 @@ export function useMessageTranslation(
       : cached;
   const primary = source?.provider ?? "system";
   const once = comparison?.once;
+  // Keep the listener for an already submitted preview. Hiding the window
+  // still cancels the debounce, and editing or changing recipients cancels both.
+  const mayRun =
+    context?.visible || (kind === "draft" && !!key && pendingDraft === key);
   const needsLanguage = current?.status === 2 && wanted;
   useEffect(() => {
     if (!needsLanguage || !markMissing) return;
@@ -572,7 +578,7 @@ export function useMessageTranslation(
       !key ||
       (!draft && !visible) ||
       !wanted ||
-      !context?.visible ||
+      !mayRun ||
       current
     )
       return;
@@ -624,6 +630,7 @@ export function useMessageTranslation(
     if (!draft || explicitDraft) return run();
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
+      if (document.hidden) return;
       setPendingDraft(key);
       cancel = run();
     }, 450);
@@ -637,7 +644,7 @@ export function useMessageTranslation(
     identity,
     visible,
     wanted,
-    context?.visible,
+    mayRun,
     current,
     scope,
     target,

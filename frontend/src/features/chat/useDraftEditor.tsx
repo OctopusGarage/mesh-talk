@@ -65,7 +65,7 @@ export function useDraftEditor({
   const target = context?.draft_target || context?.target;
   const allowed =
     enabled &&
-    context?.visible &&
+    context &&
     !context.retryLoad &&
     (isRelay(provider)
       ? !!config
@@ -89,7 +89,8 @@ export function useDraftEditor({
   const caret = useRef<Range | undefined>(undefined);
   const current = (value?: Snapshot) =>
     !!scope && value?.scope === scope && value.text === text;
-  const active = current(intent) && !composing ? intent : undefined;
+  const active =
+    current(intent) && context?.visible && !composing ? intent : undefined;
   const suppressed = current(dismissed);
   const input =
     !scope || composing || suppressed || (!active && !context?.preview)
@@ -310,6 +311,7 @@ export function useDraftEditor({
     : text;
   const button =
     scope &&
+    context?.visible &&
     !composing &&
     (!ready || selection) &&
     (waiting || eligibleText(candidate)) ? (
@@ -322,7 +324,7 @@ export function useDraftEditor({
         aria-label={waiting ? t("common.cancel") : label}
         title={waiting ? t("common.cancel") : label}
         disabled={context?.saving && !waiting}
-        aria-keyshortcuts={ariaShortcut(shortcut)}
+        aria-keyshortcuts={waiting ? "Escape" : ariaShortcut(shortcut)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           if (waiting) {
