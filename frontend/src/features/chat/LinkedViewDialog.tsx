@@ -37,11 +37,21 @@ export function LinkedViewDialog({
   const [recovering, setRecovering] = useState(false);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
+  const [monitor, setMonitor] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [actualSize, setActualSize] = useState(false);
   const [resolution, setResolution] = useState("");
   const [
-    { phase, stream, route, control, requested, endReason, videoFailure },
+    {
+      phase,
+      stream,
+      route,
+      control,
+      requested,
+      endReason,
+      videoFailure,
+      monitors,
+    },
     setState,
   ] = useState<ViewState>({
     phase: host ? "waiting" : "connecting",
@@ -123,6 +133,7 @@ export function LinkedViewDialog({
         },
         undefined,
         input,
+        monitor,
       );
       session.current = view;
       setActualSize(false);
@@ -138,7 +149,7 @@ export function LinkedViewDialog({
       session.current = null;
       view?.close();
     };
-  }, [owner, peer, host, allowed, requestInput, attempt]);
+  }, [owner, peer, host, allowed, requestInput, attempt, monitor]);
   useLayoutEffect(() => {
     const el = video.current;
     if (!el || !stream) return;
@@ -292,6 +303,24 @@ export function LinkedViewDialog({
             <Button onClick={() => void session.current?.verify()}>
               {t("linkedView.control")}
             </Button>
+          )}
+          {!host && phase === "viewing" && monitors && (
+            <label>
+              {t("linkedView.monitor")}{" "}
+              <select
+                value={monitor}
+                onChange={(e) => {
+                  session.current?.close();
+                  setMonitor(Number(e.target.value));
+                }}
+              >
+                {Array.from({ length: monitors }, (_, i) => (
+                  <option value={i} key={i}>
+                    {i + 1}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           {host && phase === "sharing" && !control && (
             <Button

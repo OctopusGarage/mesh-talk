@@ -1,3 +1,4 @@
+import { captureDesktop } from "./desktopCapture";
 import { create } from "zustand";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { isLinuxDesktop, supportsLinkedInputHost } from "@/lib/platform";
@@ -37,6 +38,7 @@ type Phase =
 export type HostApprovalFailure =
   "monitorRequired" | "hostControlFailed" | "prepareFailed";
 export type ViewState = {
+  monitors?: number;
   phase: Phase;
   endReason?:
     | HostApprovalFailure
@@ -261,6 +263,7 @@ export class LinkedView {
   private deadline?: ReturnType<typeof linkedDeadline>;
   private id = "";
   private offer = "";
+  private monitors = 1;
   private awaitingAnswer = false;
   private visitMinutes: LinkedLimits["visitMinutes"] =
     defaultLimits.visitMinutes;
@@ -286,6 +289,7 @@ export class LinkedView {
       retire(): void;
     },
     private readonly requestInput = false,
+    private readonly monitor = 0,
   ) {
     this.visitMinutes = prepared?.visitMinutes ?? defaultLimits.visitMinutes;
   }
@@ -413,6 +417,7 @@ export class LinkedView {
       ...(this.videoFailure && { videoFailure: this.videoFailure }),
       ...(this.route && connected ? { route: this.route } : {}),
       ...(control ? { control: true } : {}),
+      ...(connected && this.monitors > 1 ? { monitors: this.monitors } : {}),
       ...(phase === "approve" && this.requested ? { requested: true } : {}),
     });
   }
@@ -465,6 +470,12 @@ export class LinkedView {
           id: this.id,
           type,
           sdp,
+          ...(type === "offer" && this.monitor
+            ? { monitor: this.monitor }
+            : {}),
+          ...(type === "answer" && this.monitors > 1
+            ? { monitors: this.monitors }
+            : {}),
           ...(type === "answer" &&
           this.visitMinutes !== defaultLimits.visitMinutes
             ? { visitMinutes: this.visitMinutes }
@@ -504,6 +515,10 @@ export class LinkedView {
       msg.id === this.id &&
       msg.type === "answer"
     ) {
+      const count = msg.monitors ?? 1;
+      if (!Number.isInteger(count) || count <= this.monitor || count > 8)
+        return this.close("failed");
+      this.monitors = count;
       if (msg.visitMinutes !== undefined) {
         if (!sessionMinutes.includes(msg.visitMinutes))
           return this.close("failed");
@@ -597,6 +612,28 @@ export class LinkedView {
       this.abort.signal.removeEventListener("abort", abort);
       abort();
       this.switching = false;
+    }
+  }
+
+  async acceptDesktop(index: number, refresh: () => Promise<boolean>) {
+    if (!this.current() || this.phase !== "approve" || !this.prepared) return;
+    this.publish("connecting");
+    try {
+      if (!(await refresh()) || !this.current()) return this.close("failed");
+      const opened = await captureDesktop(
+        this.owner,
+        this.peer,
+        index,
+        this.visitMinutes,
+        this.abort.signal,
+        () => this.close("failed"),
+      );
+      if (!this.current()) return;
+      this.capture = opened.track;
+      this.monitors = opened.count;
+      await this.negotiate(opened.track, opened.token, refresh);
+    } catch {
+      this.close("failed");
     }
   }
 

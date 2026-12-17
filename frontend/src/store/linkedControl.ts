@@ -1,8 +1,11 @@
+import { nativeScreens } from "./desktopCapture";
 import { create } from "zustand";
 import { linkedInput, type LinkedAction } from "@/lib/api/calls";
 
 export const controlLabel = (id: string) => "mesh-linked-input/1/" + id;
 export function monitorSize(track: MediaStreamTrack) {
+  const native = nativeScreens.get(track);
+  if (native && track.readyState === "live") return native;
   const { width, height, displaySurface } = track.getSettings();
   if (
     track.readyState !== "live" ||

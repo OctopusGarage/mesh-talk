@@ -25,6 +25,9 @@ import { linkedDeadline } from "@/store/linkedControl";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import {
+  desktopPolicy,
+  detachDesktop,
+  useDesktopPolicy,
   type PreparationFailure,
   pausePreparedInput,
   prepareView,
@@ -85,6 +88,7 @@ function AccessStatus() {
   const { t } = useTranslation();
   const status = usePreparedView((s) => s.status);
   if (!status) return null;
+  const policy = useDesktopPolicy.getState();
   const permission = t(
     status.control ? "linkedView.readyControl" : "linkedView.ready",
   );
@@ -124,7 +128,9 @@ function AccessStatus() {
           <span>{t("linkedView.choose")}</span>
         ) : (
           <span>
-            {Number.isFinite(status.until) ? (
+            {status.saved ? (
+              t("linkedView.remembered")
+            ) : Number.isFinite(status.until) ? (
               <>
                 {permission} {new Date(status.until).toLocaleString()}
               </>
@@ -140,7 +146,7 @@ function AccessStatus() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         {status.activeInput && <LinkedClipboard />}
-        {status.control && status.phase !== "choosing" && (
+        {status.control && !status.saved && status.phase !== "choosing" && (
           <Button size="sm" variant="outline" onClick={pausePreparedInput}>
             {t("linkedView.pauseInput")}
           </Button>
@@ -150,7 +156,15 @@ function AccessStatus() {
             {t("linkedView.disconnect")}
           </Button>
         )}
-        <Button size="sm" variant="outline" onClick={revokePreparedView}>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() =>
+            status.saved && policy.owner
+              ? void desktopPolicy(policy.owner, "forget")
+              : revokePreparedView()
+          }
+        >
           {t("linkedView.revoke")}
         </Button>
       </div>
@@ -161,14 +175,18 @@ function AccessStatus() {
 export function PreparedViewBanner({ owner }: { owner: string }) {
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const active = usePreparedView((s) => s.status !== null);
+  const ready = useChat((s) => s.ready);
+  const runtime = useChat(runtimeKey);
   useLayoutEffect(() => {
-    if (!enabled) revokePreparedView();
-    window.addEventListener("pagehide", revokePreparedView);
+    if (enabled && ready && supportsLinkedInputHost())
+      void desktopPolicy(owner, "restore");
+    else if (!enabled) detachDesktop();
+    window.addEventListener("pagehide", detachDesktop);
     return () => {
-      window.removeEventListener("pagehide", revokePreparedView);
-      revokePreparedView();
+      window.removeEventListener("pagehide", detachDesktop);
+      detachDesktop();
     };
-  }, [owner, enabled]);
+  }, [owner, enabled, ready, runtime]);
   if (!active) return null;
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
@@ -212,6 +230,7 @@ function AccessSetup({
 }) {
   const { t } = useTranslation();
   const active = usePreparedView((s) => s.status !== null);
+  const policy = useDesktopPolicy();
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
   const [peer, setPeer] = useState("");
   const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
@@ -320,8 +339,32 @@ function AccessSetup({
       >
         {t("linkedView.access")} <RemoteViewStage />
       </h3>
+      {policy.owner === owner && policy.error && (
+        <p role="alert">{t("linkedView.policyError")}</p>
+      )}
       {active ? (
         <AccessStatus />
+      ) : policy.owner === owner && policy.saved ? (
+        <div className="space-y-2">
+          <p className="break-all">
+            {t("linkedView.remembered")} · {policy.saved.peer} ·{" "}
+            {t("linkedView.hostControlFailed")}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void desktopPolicy(owner, "restore")}
+          >
+            {t("common.retry")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void desktopPolicy(owner, "forget")}
+          >
+            {t("linkedView.revoke")}
+          </Button>
+        </div>
       ) : lacksSystemWindowPicker() ||
         typeof navigator.mediaDevices?.getDisplayMedia !== "function" ||
         typeof RTCPeerConnection === "undefined" ? (
@@ -432,6 +475,23 @@ function AccessSetup({
                       count: limits.windowHours,
                     })
                   : t("linkedView.longControl")}
+              </Button>
+              <p className="text-xs">{t("linkedView.rememberHint")}</p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  if (!current() || !devices || devices !== snapshot.current)
+                    return;
+                  discard();
+                  void desktopPolicy(owner, {
+                    peer,
+                    minutes: limits.visitMinutes,
+                  });
+                }}
+              >
+                {t("linkedView.remember")}
               </Button>
             </>
           )}

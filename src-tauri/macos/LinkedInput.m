@@ -3,7 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
-uint64_t mesh_input_display(void) {
+bool mesh_console_ready(void) {
     @autoreleasepool {
         if (@available(macOS 10.15, *)) {
             if (!CGPreflightPostEventAccess()) return 0;
@@ -12,6 +12,13 @@ uint64_t mesh_input_display(void) {
         if (![session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue] ||
             ![session[(__bridge NSString *)kCGSessionLoginDoneKey] boolValue] ||
             [session[@"CGSSessionScreenIsLocked"] boolValue] || IsSecureEventInputEnabled()) return 0;
+        return true;
+    }
+}
+
+uint64_t mesh_input_display(void) {
+    @autoreleasepool {
+        if (!mesh_console_ready()) return 0;
         CGDirectDisplayID screens[2];
         uint32_t count = 0;
         if (CGGetActiveDisplayList(2, screens, &count) != kCGErrorSuccess ||

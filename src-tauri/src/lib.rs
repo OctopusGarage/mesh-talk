@@ -657,6 +657,14 @@ pub fn run_tauri_configured(
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 linked_input::watch_linked_display,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::saved_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::remember_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::open_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::desktop_frame,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 linked_input::unwatch_linked_display,
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 linked_input::authorize_linked_input,

@@ -464,7 +464,7 @@ sender, and a recipient with no local copy.
 **Status:** Experimental viewing supports one-time approval and
 [pre-authorized viewing](remote-control-requirements.md#prepare-a-computer-before-leaving)
 between linked desktops. [Experimental Mac and Windows control](remote-control-requirements.md#experimental-desktop-input)
-adds explicit keyboard and pointer permission for a single display.
+adds explicit keyboard and pointer permission for one display per visit.
 A macOS, Windows or Linux desktop can request control of a linked Mac or Windows PC.
 Linux hosts remain view-only.
 Physical LAN and cross-network acceptance remain open. Require explicit host authorization,
@@ -478,9 +478,10 @@ provisions both services. Desktop setup can consult two trusted offices.
 The foreground viewer can recover from up to three interruptions with
 fresh authorization after each established visit. The initial media route
 sets the requested video budget. Prepared access supports adjustable grant
-and visit limits and explicit text exchange during control. A grant ends
-when capture stops. Cross-restart access needs native capture bound to
-the approved display. Multi-display input and Linux host control remain open.
+and visit limits and explicit text exchange during control. Picker grants end
+when capture stops. [Saved access and monitor switching](remote-control-requirements.md#saved-access-and-monitor-switching)
+use a separate local policy with fresh native capture on macOS 14+ and Windows.
+Physical restart and mixed-DPI acceptance and Linux host control remain open.
 
 Evaluate live signaling through the public Cloudflare post office with a
 real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).

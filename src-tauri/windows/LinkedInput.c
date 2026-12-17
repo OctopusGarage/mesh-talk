@@ -89,10 +89,10 @@ void mesh_unwatch_display(uintptr_t window, uint32_t generation) {
 }
 
 // Only the unlocked, local default desktop with a single active monitor.
-uint64_t mesh_input_display(void) {
+static bool consoleReady(void) {
     DWORD session;
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &session) ||
-        session != WTSGetActiveConsoleSessionId() || GetSystemMetrics(SM_CMONITORS) != 1) return 0;
+        session != WTSGetActiveConsoleSessionId()) return 0;
     HDESK desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     if (!desk) return 0;
     WCHAR name[32];
@@ -100,7 +100,34 @@ uint64_t mesh_input_display(void) {
     bool active = GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), &length) &&
                   lstrcmpiW(name, L"Default") == 0;
     CloseDesktop(desk);
-    if (!active) return 0;
+    return active;
+}
+
+typedef struct { uint32_t id; int32_t x,y; uint32_t w,h; uint8_t identity[16]; } Panel;
+
+int mesh_panels(Panel *out) {
+    if (!consoleReady()) return 0;
+    int count=0;
+    for (DWORD i=0; i<128; ++i) {
+        DISPLAY_DEVICEW device={0}, monitor={0};
+        device.cb=sizeof(device); monitor.cb=sizeof(monitor);
+        if (!EnumDisplayDevicesW(NULL,i,&device,0)) break;
+        if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) continue;
+        DEVMODEW m={0}; m.dmSize=sizeof(m);
+        if (count>=8 || !EnumDisplaySettingsW(device.DeviceName, ENUM_CURRENT_SETTINGS, &m) ||
+            !EnumDisplayDevicesW(device.DeviceName,0,&monitor,EDD_GET_DEVICE_INTERFACE_NAME) ||
+            !monitor.DeviceID[0]) return 0;
+        Panel *p=&out[count++];
+        p->id=i; p->x=m.dmPosition.x; p->y=m.dmPosition.y;
+        p->w=m.dmPelsWidth; p->h=m.dmPelsHeight;
+        for(int j=0; monitor.DeviceID[j]; ++j)
+            p->identity[j%16]=(uint8_t)(p->identity[j%16]*31+monitor.DeviceID[j]);
+    }
+    return count==GetSystemMetrics(SM_CMONITORS)?count:0;
+}
+
+uint64_t mesh_input_display(void) {
+    if (!consoleReady() || GetSystemMetrics(SM_CMONITORS) != 1) return 0;
     DEVMODEW mode = {0};
     mode.dmSize = sizeof(mode);
     if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode) ||
@@ -124,16 +151,21 @@ void mesh_cancel_drag(void) {
     SendInput(1, &release, sizeof(INPUT));
 }
 
-bool mesh_input_pointer(int kind, double x, double y, int delta) {
+static bool pointerAt(int kind, double x, double y, int delta, bool multi) {
     INPUT events[3] = {0};
     for (int i = 0; i < 3; ++i) events[i].type = INPUT_MOUSE;
     uint64_t display = mesh_input_display();
     DWORD w = (display >> 16) & 0xffff, h = display & 0xffff;
+    if (multi) {
+        if (!consoleReady()) return false;
+        x-=GetSystemMetrics(SM_XVIRTUALSCREEN); y-=GetSystemMetrics(SM_YVIRTUALSCREEN);
+        w=GetSystemMetrics(SM_CXVIRTUALSCREEN); h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    }
     if (w < 2 || h < 2 || !(x >= 0 && x <= w - 1 && y >= 0 && y <= h - 1) ||
         !modifiersClear()) return false;
     events[0].mi.dx = (LONG)(x * 65535.0 / (w - 1) + 0.5);
     events[0].mi.dy = (LONG)(y * 65535.0 / (h - 1) + 0.5);
-    events[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE;
+    events[0].mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | (multi ? MOUSEEVENTF_VIRTUALDESK : 0);
     UINT count = 1;
     switch (kind) {
     case 0: case 2: break;
@@ -162,6 +194,12 @@ bool mesh_input_pointer(int kind, double x, double y, int delta) {
     return sent == count;
 }
 
+bool mesh_input_pointer(int kind, double x, double y, int delta) {
+    return pointerAt(kind,x,y,delta,false);
+}
+bool mesh_panel_pointer(int kind, double x, double y, int delta) {
+    return pointerAt(kind,x,y,delta,true);
+}
 static INPUT keyEvent(WORD key, WORD scan, DWORD flags) {
     INPUT event = {0};
     event.type = INPUT_KEYBOARD;
@@ -172,7 +210,7 @@ static INPUT keyEvent(WORD key, WORD scan, DWORD flags) {
 }
 
 bool mesh_input_key(uint16_t code, bool command, const uint16_t *text, size_t length) {
-    if (!mesh_input_display() || !modifiersClear()) return false;
+    if (!consoleReady() || (GetSystemMetrics(SM_CMONITORS)==1 && !mesh_input_display()) || !modifiersClear()) return false;
     INPUT events[4] = {0};
     UINT count = 0;
     if (length) {

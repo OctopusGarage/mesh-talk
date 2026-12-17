@@ -3,11 +3,11 @@
   "contracts": [
     {
       "id": "desktop-linked-input",
-      "paths": ["src-tauri/src/linked_controller.rs", "src-tauri/src/linked_input.rs", "src-tauri/macos/LinkedInput.m", "src-tauri/macos/LinkedInputTests.m", "src-tauri/windows/LinkedInput.c", "src-tauri/windows/LinkedInputTests.c", "src-tauri/build.rs"],
-      "rust": [{"package": "mesh-talk", "filters": ["linked_input::tests::", "linked_controller::tests::", "app_lock::tests::sensitive_"]}],
+      "paths": ["src-tauri/src/linked_controller.rs", "src-tauri/src/linked_input.rs", "src-tauri/src/linked_input/desktop.rs", "src-tauri/macos/LinkedDesktop.m", "src-tauri/macos/LinkedInput.m", "src-tauri/macos/LinkedInputTests.m", "src-tauri/windows/LinkedInput.c", "src-tauri/windows/LinkedInputTests.c", "src-tauri/build.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["linked_input::tests::", "linked_input::desktop::tests::", "linked_controller::tests::", "app_lock::tests::sensitive_"]}],
       "consumers": ["frontend-linked-view"],
       "capability": {
-        "summary": "Verify a linked desktop controller and separately authorize input on a single-display Mac or Windows host.",
+        "summary": "Verify a linked desktop controller and separately authorize input on a Mac or Windows host with a selected display.",
         "guide": "docs/remote-control-requirements.md#experimental-desktop-input",
         "invariants": [
           {"name": "Local verification and matching capture generation, session, display, peer keys, visit, sequence and freshness are required for input. Session and power interruptions retire only their own observer generation. Input inherits the capture deadline. Both clocks bound admission, visit lifetime and silence. Expired input cannot prolong a drag or retire a different visit. Cancellation before admission consumes the visit ID in the same bounded grant and cannot release another visit. Only an exact console display-on setting can preserve access on a Windows power setting change. Normal release uses the final position. Native input failure retires the visit. Teardown releases only an owned drag at the current cursor.", "reference": "docs/remote-control-requirements.md#input-admission-and-verification"}

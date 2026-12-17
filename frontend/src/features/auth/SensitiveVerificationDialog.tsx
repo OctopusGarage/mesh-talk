@@ -18,6 +18,8 @@ import { useAppLock } from "@/store/appLock";
 
 const actionKey = (command: string) => {
   switch (command) {
+    case "remember_desktop":
+      return "linkedView.remember";
     case "authorize_linked_input":
       return "linkedView.allowInput";
     case "verify_linked_controller":

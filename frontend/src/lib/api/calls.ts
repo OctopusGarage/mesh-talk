@@ -79,3 +79,22 @@ export const linkedInput = {
   end: (token: string, session: string | null = null) =>
     invoke<void>("end_linked_input", { token, session }).catch(() => {}),
 };
+
+export type SavedDesktop = {
+  available: boolean;
+  peer: string;
+  count: number;
+  minutes: LinkedLimits["visitMinutes"];
+};
+export const desktops = {
+  saved: (owner: string, forget = false) =>
+    invoke<SavedDesktop | null>("saved_desktop", { owner, forget }),
+  remember: (owner: string, peer: string, minutes: number) =>
+    invokeSensitive<SavedDesktop>("remember_desktop", { owner, peer, minutes }),
+  open: (owner: string, peer: string, generation: number, index: number) =>
+    invoke<{ token: string; width: number; height: number; count: number }>(
+      "open_desktop",
+      { owner, peer, generation, index },
+    ),
+  frame: (token: string) => invoke<ArrayBuffer>("desktop_frame", { token }),
+};

@@ -119,6 +119,8 @@ struct ViewSignal<'a> {
     kind: &'a str,
     #[serde(rename = "visitMinutes")]
     visit_minutes: Option<u16>,
+    monitor: Option<u8>,
+    monitors: Option<u8>,
     sdp: Option<String>,
 }
 
@@ -129,6 +131,13 @@ impl RelayScope {
                 return None;
             }
             let msg: ViewSignal<'_> = serde_json::from_slice(raw).ok()?;
+            if msg.monitor.is_some_and(|i| msg.kind != "offer" || i >= 8)
+                || msg
+                    .monitors
+                    .is_some_and(|n| msg.kind != "answer" || !(1..=8).contains(&n))
+            {
+                return None;
+            }
             if let Some(minutes) = msg.visit_minutes
                 && (msg.kind != "answer" || !matches!(minutes, 0 | 10 | 30 | 60 | 240))
             {
@@ -1003,6 +1012,19 @@ mod tests {
             &proof,
         );
         let payload = VIEW_OFFER;
+        for (kind, field, value, accepted) in [
+            ("offer", "monitor", 7, true),
+            ("offer", "monitor", 8, false),
+            ("answer", "monitor", 0, false),
+            ("offer", "monitors", 2, false),
+            ("answer", "monitors", 2, true),
+            ("answer", "monitors", 0, false),
+        ] {
+            let frame = format!(
+                r#"linked-view/1 {{"type":"{kind}","id":"12345678-1234-4123-8123-123456789abc","sdp":"x","{field}":{value}}}"#
+            );
+            assert_eq!(RelayScope::parse(frame.as_bytes()).is_some(), accepted);
+        }
         for (kind, minutes, accepted) in [
             ("offer", 60, false),
             ("answer", 60, true),

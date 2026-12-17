@@ -1,5 +1,6 @@
 //! One local, non-persistent input authorization. Only the host WebView receives
 //! its random capability. The remote channel never supplies native key codes.
+pub(crate) mod desktop;
 use crate::{
     chat_commands::NodeState, commands::CommandError, runtime_admission::RuntimeAdmission,
     settings::SettingsState, state::AppState,
@@ -10,6 +11,8 @@ use std::{
 };
 
 unsafe extern "C" {
+    #[cfg(all(windows, not(test)))]
+    fn mesh_panel_pointer(kind: i32, x: f64, y: f64, delta: i32) -> bool;
     fn mesh_input_display() -> u64;
     #[cfg(not(test))]
     fn mesh_input_pointer(kind: i32, x: f64, y: f64, delta: i32) -> bool;
@@ -258,6 +261,7 @@ pub(crate) fn unwatch_linked_display(generation: u32) {
 }
 
 struct Grant {
+    panel: Option<desktop::Selected>,
     limits: AccessLimits,
     token: String,
     peer: String,
@@ -307,6 +311,7 @@ impl Visits {
             started: now,
             last: now,
             limit: self.limit.unwrap_or(SESSION),
+            origin: None,
             dragging: false,
         });
         Ok(cancelled)
@@ -327,6 +332,7 @@ struct Visit {
     next: u64,
     started: TimeSample,
     last: TimeSample,
+    origin: Option<(i32, i32)>,
     dragging: bool,
     _retired: tokio::sync::oneshot::Sender<()>,
 }
@@ -479,8 +485,20 @@ impl Visit {
                     (Action::Wheel, false) => 5,
                     _ => return false,
                 };
-                // SAFETY: checked single-display coordinates, bounded scroll and known action.
-                if !unsafe { mesh_input_pointer(kind, x, y, delta) } {
+                let (ox, oy) = self.origin.unwrap_or_default();
+                let (x, y) = (x + f64::from(ox), y + f64::from(oy));
+                // SAFETY: use only the host-authorized origin, never remote offsets.
+                let posted = unsafe {
+                    #[cfg(all(windows, not(test)))]
+                    if self.origin.is_some() {
+                        mesh_panel_pointer(kind, x, y, delta)
+                    } else {
+                        mesh_input_pointer(kind, x, y, delta)
+                    }
+                    #[cfg(any(not(windows), test))]
+                    mesh_input_pointer(kind, x, y, delta)
+                };
+                if !posted {
                     return false;
                 }
                 self.dragging = matches!(kind, 1 | 2);
@@ -561,6 +579,7 @@ pub(crate) async fn authorize_linked_input(
                     return Err(denied());
                 }
                 *slot = Some(Grant {
+                    panel: None,
                     token: token.clone(),
                     peer: peer.clone(),
                     keys,
@@ -620,13 +639,13 @@ pub(crate) async fn linked_input(
         at,
         input,
     } = packet;
-    let (admission, revision, keys) = {
+    let (admission, revision, keys, panel) = {
         let slot = GRANT.lock().map_err(|_| denied())?;
         let g = slot
             .as_ref()
             .filter(|g| g.token == token && g.peer == peer && g.owner == owner)
             .ok_or_else(denied)?;
-        (g.admission.clone(), g.revision, g.keys)
+        (g.admission.clone(), g.revision, g.keys, g.panel)
     };
     let mut watchdog = None;
     admission
@@ -640,7 +659,10 @@ pub(crate) async fn linked_input(
             {
                 return Err(denied());
             }
-            let screen = display().ok();
+            let screen = match panel {
+                Some(p) => desktop::valid(p).then(|| p.screen.geometry()),
+                None => display().ok(),
+            };
             app.app_lock().with_unchanged_revision(revision, || {
                 let mut slot = GRANT.lock().map_err(|_| denied())?;
                 let g = slot
@@ -661,6 +683,9 @@ pub(crate) async fn linked_input(
                         return Err(denied());
                     }
                     let cancelled = g.visits.begin(&session, now)?;
+                    if let Some(v) = g.visits.active.as_mut() {
+                        v.origin = panel.map(|p| (p.screen.x, p.screen.y));
+                    }
                     watchdog = Some((cancelled, now, g.started, g.limits.window));
                     return Ok(());
                 }
@@ -800,6 +825,7 @@ mod tests {
             started: now,
             last: now,
             limit: SESSION,
+            origin: None,
             dragging: false,
         };
         let mut active = Some(visit);
@@ -882,6 +908,7 @@ mod tests {
                 started: start,
                 last,
                 limit: SESSION,
+                origin: None,
                 dragging: true,
                 _retired: retired,
             });
@@ -915,6 +942,7 @@ mod tests {
             last: now,
             started: now,
             limit: SESSION,
+            origin: None,
             dragging: false,
             _retired: tokio::sync::oneshot::channel().0,
         };

@@ -23,6 +23,7 @@
         "frontend/src/features/auth/SensitiveVerificationDialog.tsx",
         "frontend/src/features/chat/linkedInputEvents.ts",
         "frontend/src/features/chat/linkedInputEvents.test.ts",
+        "frontend/src/store/desktopCapture.ts",
         "frontend/src/store/linkedControl.ts",
         "frontend/src/store/linkedControl.test.ts",
         "frontend/src/store/preparedView.ts",
@@ -49,6 +50,10 @@
         "summary": "View a linked screen and separately authorize experimental Mac and Windows control.",
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
+          {
+            "name": "Saved access is explicitly authorized. Restart restores policy only. A new visit must validate membership and the selected display. Revocation discards pending frames.",
+            "reference": "docs/remote-control-requirements.md#saved-access-and-monitor-switching"
+          },
           {
             "name": "Only a visible viewer may retry up to three interruptions after established playback. Clipboard exchange requires negotiated control, explicit actions and a live unexpired offer. Stop, revocation and teardown cancel recovery. Recheck membership and verify control afresh.",
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"

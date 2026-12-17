@@ -198,9 +198,45 @@ expiry and existing timers. No additional polling is required.
 
 Stop on failed membership refresh, system capture
 end, calls disabled, app lock, runtime replacement, page exit or expiry.
-A delayed picker or ICE result cannot restore access. No grant is synchronized
+A delayed picker or ICE result cannot restore access. No picker grant is synchronized
 or restored after restart. There is no new idle poll. Measure capture power,
 memory, expiry while backgrounded and return to idle on native hosts.
+
+### Saved access and monitor switching
+
+On macOS 14+ or Windows, sign in, enable calls and open the experimental
+remote access settings. Choose a linked PC and a visit limit. **Allow control
+after restart** is a separate, opt-in permission for **all displays connected
+at approval**. Confirm locally. It lasts until revoked. The timed picker
+option remains available for temporary access. Neither mode starts the app,
+signs in, unlocks the computer or changes OS permissions.
+
+The host stores one policy per local owner in the OS credential store.
+It binds the account, host device, peer ID and public keys, visit limit and
+display identities, positions and dimensions. After sign-in, read this
+policy once and check permissions and membership. An unavailable policy
+can be retried or revoked. Never persist frames, input, visit identifiers,
+live tokens or passwords in this item. **End session** preserves the policy.
+**Revoke access** disconnects and deletes it. A failed delete must be retried.
+Turning calls off or locking blocks visits without deleting the policy.
+
+On the controller choose **Display** during a visit. The primary screen
+is first, followed by the other displays in coordinate order. A switch
+ends the current visit and releases any drag. Reauthenticate for control.
+The new offer selects a zero-based monitor, and the answer advertises
+the count (1–8). Old peers default to the first screen. Reject unknown
+indices or changed layouts. A new local approval is required for a new
+layout. Pointer coordinates use the approved origin, including negative
+offsets. Keyboard events follow OS focus. Click the intended window first.
+
+Only an admitted visit creates a native capture. ScreenCaptureKit on Mac
+and xcap on Windows supply a canvas video track. Allow one native frame
+in flight and wait at least 125 ms after decoding before requesting another.
+Limit the long edge to 1920 pixels. Recheck session authority before and
+after capture. Abort cancels subsequent requests and discards late results.
+Verify restart, revoke while capturing, switch during drag, duplicate-size
+displays, mixed DPI, unplug, OS lock and return to idle on isolated hosts.
+Physical performance and platform acceptance remain open.
 
 ## Experimental desktop input
 
@@ -208,7 +244,7 @@ Use a Mac or Windows host and a linked macOS, Windows or Linux desktop
 controller. Enable calls on both. On a Mac host, grant Mesh Talk
 Accessibility and screen recording access in System Settings. On Windows,
 use the local console and verify your Mesh Talk password on the host.
-Connect one display. Sharing a window remains view-only.
+Connect one display for picker-based control. Sharing a window remains view-only.
 The host must be signed in and awake. Only enable input for a PC trusted to interact with the entire desktop.
 
 - Before leaving, choose **Allow control for 8 hours** for the exact PC in
@@ -237,7 +273,7 @@ The host must be signed in and awake. Only enable input for a PC trusted to inte
   negotiation or during control. It preserves the original viewing deadline.
   Late data channels and subsequent visits cannot restore input.
   **Revoke access** releases the capture and input. Control requires a new
-  explicit authorization after downgrade. A closed app never restores grants.
+  explicit authorization after downgrade. A closed app never restores a picker grant.
   Linux hosts support only viewing. Browser and mobile clients do not
   expose controller actions. Verify each desktop pairing before deployment.
 

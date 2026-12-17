@@ -1,5 +1,7 @@
 import {
   linkedInput,
+  desktops,
+  type SavedDesktop,
   type LinkedLimits,
   defaultLimits,
   grantHours,
@@ -30,6 +32,7 @@ export type PreparationFailure = HostApprovalFailure | "devicesFailed";
 type PreparationEnd = "cancelled" | PreparationFailure;
 type PreparationResult = "ready" | PreparationEnd;
 type Status = {
+  saved?: boolean;
   route?: ViewState["route"];
   activeInput: boolean;
   control: boolean;
@@ -43,7 +46,7 @@ export const usePreparedView = create<{ status: Status | null }>(() => ({
   status: null,
 }));
 
-// The selected capture is the grant. No device permission survives WebView loss.
+// A saved policy only advertises availability. Each visit requires native admission.
 class Preparation {
   private readonly deadline: ReturnType<typeof linkedDeadline>;
   private abort = new AbortController();
@@ -63,6 +66,7 @@ class Preparation {
     private control: boolean,
     private readonly peerName: string | undefined,
     private readonly limits: LinkedLimits,
+    private readonly saved?: SavedDesktop,
   ) {
     this.deadline = linkedDeadline(
       limits.windowHours === 0 ? Infinity : limits.windowHours * 3600000,
@@ -80,6 +84,7 @@ class Preparation {
       usePreparedView.setState({
         status: {
           activeInput,
+          ...(this.saved ? { saved: true } : {}),
           route,
           control: this.control,
           peer: this.peer,
@@ -94,7 +99,7 @@ class Preparation {
     return (
       current === this &&
       this.deadline.remaining() > 0 &&
-      liveDisplay(this.source)
+      (!!this.saved || liveDisplay(this.source))
     );
   }
   private canPrepare() {
@@ -106,18 +111,20 @@ class Preparation {
     if (Number.isFinite(remaining))
       this.timer = setTimeout(() => this.end(), remaining);
     try {
-      const track = await chooseDisplay(
-        this.owner,
-        () => this.end(),
-        this.abort.signal,
-        this.limits,
-      );
-      if (current !== this) {
-        releaseDisplay(track);
-        return this.end();
+      if (!this.saved) {
+        const track = await chooseDisplay(
+          this.owner,
+          () => this.end(),
+          this.abort.signal,
+          this.limits,
+        );
+        if (current !== this) {
+          releaseDisplay(track);
+          return this.end();
+        }
+        this.source = track;
+        track.enabled = false;
       }
-      this.source = track;
-      track.enabled = false;
       // Subscribe before the first snapshot. A change during the system
       // prompt can retire this capture before native approval returns.
       this.unsubscribe = subscribeSyncInvalidation((change) => {
@@ -125,11 +132,11 @@ class Preparation {
       });
       if (!(await this.refresh())) return this.end("devicesFailed");
       if (!this.canPrepare()) return this.end();
-      if (this.control) {
+      if (this.control && this.source) {
         const { token, failure } = await authorizeDisplay(
           this.owner,
           this.peer,
-          track,
+          this.source,
         );
         if (failure) return this.end(failure);
         if (!this.canPrepare()) {
@@ -182,7 +189,7 @@ class Preparation {
     if (
       from !== this.peer ||
       !this.ready ||
-      !this.source ||
+      (!this.source && !this.saved) ||
       !payload.startsWith(LINKED_PREFIX) ||
       payload.length > 65536
     )
@@ -216,6 +223,13 @@ class Preparation {
       this.end();
       return;
     }
+    const index = message.monitor ?? 0;
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= (this.saved?.count ?? 1)
+    )
+      return;
     const source = this.source;
     const key = Symbol();
     const session = new LinkedView(
@@ -224,9 +238,13 @@ class Preparation {
       true,
       ({ phase, control, route }) => {
         if (this.session !== session || current !== this) return;
-        if (phase === "approve")
-          void session.acceptPrepared(source, this.token, () => this.refresh());
-        else if (phase === "connecting" || phase === "sharing")
+        if (phase === "approve") {
+          if (source)
+            void session.acceptPrepared(source, this.token, () =>
+              this.refresh(),
+            );
+          else void session.acceptDesktop(index, () => this.refresh());
+        } else if (phase === "connecting" || phase === "sharing")
           this.publish(phase, control, route);
         else if (phase === "ended" || phase === "failed") {
           this.session = undefined;
@@ -295,4 +313,52 @@ export function revokePreparedView() {
 }
 export function prepareIncomingView(event: CallSignalEvent) {
   current?.offer(event);
+}
+
+export const useDesktopPolicy = create<{
+  owner?: string;
+  saved?: SavedDesktop;
+  error?: boolean;
+}>(() => ({}));
+let policyEpoch = 0;
+export function detachDesktop() {
+  ++policyEpoch;
+  useDesktopPolicy.setState({
+    owner: undefined,
+    saved: undefined,
+    error: false,
+  });
+  revokePreparedView();
+}
+export async function desktopPolicy(
+  owner: string,
+  action: "restore" | "forget" | { peer: string; minutes: number },
+) {
+  const epoch = ++policyEpoch;
+  if (action === "forget") revokePreparedView();
+  try {
+    const saved =
+      typeof action === "string"
+        ? await desktops.saved(owner, action === "forget")
+        : await desktops.remember(owner, action.peer, action.minutes);
+    if (epoch !== policyEpoch) return;
+    useDesktopPolicy.setState({
+      owner,
+      saved: saved ?? undefined,
+      error: false,
+    });
+    if (!saved?.available || current || linkedViewBusy()) return;
+    current = new Preparation(
+      owner,
+      saved.peer,
+      true,
+      undefined,
+      { windowHours: 0, visitMinutes: saved.minutes },
+      saved,
+    );
+    await current.open();
+  } catch {
+    if (epoch === policyEpoch)
+      useDesktopPolicy.setState({ owner, error: true });
+  }
 }

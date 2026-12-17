@@ -153,8 +153,10 @@ Keep linked-device reconciliation bidirectional and preserve relay retries.
 Phase 1 needs host pre-authorization for one selected linked PC. Keep manual
 approval available. The WebView prototype holds one locally selected screen
 or window for a limited time. Granting view access never grants input.
-A durable host policy needs separate native permission checks before it can
-survive restart. See the [access decision](remote-control-requirements.md#unattended-access-decision).
+Keep restart authorization separate in the OS credential store. Bind it to
+the original account, host, controller keys and approved display layout.
+Restore only the policy. Switching monitors closes the visit before fresh
+native capture and admission. See the [access decision](remote-control-requirements.md#unattended-access-decision).
 
 ## Start remote control with linked PCs
 

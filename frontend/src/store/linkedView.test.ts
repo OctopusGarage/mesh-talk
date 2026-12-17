@@ -1,4 +1,7 @@
 import {
+  desktopPolicy,
+  detachDesktop,
+  useDesktopPolicy,
   prepareView,
   pausePreparedInput,
   prepareIncomingView,
@@ -16,7 +19,7 @@ import {
   clearLinkedActivity,
   useLinkedActivity,
 } from "./linkedView";
-import { calls, linkedInput } from "@/lib/api/calls";
+import { calls, desktops, linkedInput } from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
 import { gatherComplete } from "./calls";
 
@@ -1858,3 +1861,108 @@ it.each([0, 30, -1, "30"])(
     view.close();
   },
 );
+
+it("restores only the selected peer, captures the requested display on demand and retires it on revoke", async () => {
+  mockConnection();
+  mockInputHost();
+  const policy = {
+    available: true,
+    peer: "viewer",
+    count: 2,
+    minutes: 30 as const,
+  };
+  const save = vi.spyOn(desktops, "remember").mockResolvedValue(policy);
+  const read = vi
+    .spyOn(desktops, "saved")
+    .mockResolvedValueOnce(policy)
+    .mockResolvedValue(null);
+  const open = vi.spyOn(desktops, "open").mockResolvedValue({
+    token: "private",
+    width: 1280,
+    height: 900,
+    count: 2,
+  });
+  const frame = vi
+    .spyOn(desktops, "frame")
+    .mockResolvedValue(new ArrayBuffer(2));
+  const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+  const next = { readyState: "live", stop: vi.fn() };
+  vi.stubGlobal("document", {
+    createElement: () => ({
+      getContext: () => ({ drawImage: vi.fn() }),
+      captureStream: () => ({ getVideoTracks: () => [next] }),
+    }),
+  });
+  vi.stubGlobal("createImageBitmap", async () => ({ close: vi.fn() }));
+  await desktopPolicy("owner", { peer: "viewer", minutes: 30 });
+  expect(save).toHaveBeenCalledWith("owner", "viewer", 30);
+  detachDesktop();
+  await desktopPolicy("owner", "restore");
+  expect(usePreparedView.getState().status?.saved).toBe(true);
+  expect(picker).not.toHaveBeenCalled();
+  expect(frame).not.toHaveBeenCalled();
+  incoming("stranger");
+  const send = (monitor: number) => {
+    const ev = {
+      from: "viewer",
+      payload:
+        "linked-view/1 " +
+        JSON.stringify({ id, type: "offer", sdp: "remote", monitor }),
+    };
+    prepareIncomingView(ev);
+    dispatchLinkedView(ev);
+  };
+  send(2);
+  expect(open).not.toHaveBeenCalled();
+  send(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(open).toHaveBeenCalledWith("owner", "viewer", 42, 1);
+  expect(frame).toHaveBeenCalledOnce();
+  expect(calls.signal).toHaveBeenCalledWith(
+    "viewer",
+    expect.stringContaining('"monitors":2'),
+  );
+  await desktopPolicy("owner", "forget");
+  expect(read).toHaveBeenLastCalledWith("owner", true);
+  expect(end).toHaveBeenCalledWith("private");
+  expect(useDesktopPolicy.getState().saved).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(frame).toHaveBeenCalledOnce();
+  detachDesktop();
+});
+it("cannot restore a retired runtime from a late keychain read", async () => {
+  mockConnection();
+  vi.spyOn(desktops, "saved").mockResolvedValue({
+    available: true,
+    peer: "viewer",
+    count: 1,
+    minutes: 10,
+  });
+  const restore = desktopPolicy("owner", "restore");
+  detachDesktop();
+  await restore;
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(useDesktopPolicy.getState().saved).toBeUndefined();
+});
+
+it("keeps an unavailable stored policy revocable without admitting an offer", async () => {
+  mockConnection();
+  const read = vi
+    .spyOn(desktops, "saved")
+    .mockResolvedValueOnce({
+      available: false,
+      peer: "viewer",
+      minutes: 10,
+      count: 2,
+    })
+    .mockResolvedValue(null);
+  const open = vi.spyOn(desktops, "open");
+  await desktopPolicy("owner", "restore");
+  incoming("viewer");
+  expect(open).not.toHaveBeenCalled();
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(useDesktopPolicy.getState().saved?.peer).toBe("viewer");
+  await desktopPolicy("owner", "forget");
+  expect(read).toHaveBeenLastCalledWith("owner", true);
+  detachDesktop();
+});
