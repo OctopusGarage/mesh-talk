@@ -3101,7 +3101,9 @@ send timeout or qualify production behavior under network pressure.
 ### Test selection and browser observations
 
 For session cache regressions, navigate through views where the feature is
-unavailable. Hold the refresh response while checking the returning view,
+unavailable. Also [unmount the entire page](../frontend/src/features/chat/useConversationTranslation.test.ts)
+with work in flight and prove that changing the account retires pending writes.
+Hold the refresh response while checking the returning view,
 then count work at dispatch. Eventual visibility can hide a blank interval
 or duplicate request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
 

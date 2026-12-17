@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -36,7 +36,19 @@ vi.mock("@tauri-apps/api/event", () => ({
     },
   ),
 }));
-vi.mock("@/features/chat/ChatApp", () => ({ ChatApp: () => null }));
+// A replacement page with no chat internals must inherit the unlocked session.
+vi.mock("@/features/chat/ChatApp", () => ({
+  ChatApp() {
+    const session = useContext(SessionContext);
+    return session
+      ? createElement(
+          "output",
+          { "data-testid": "session-owner" },
+          [session.owner, session.account, session.generation].join("/"),
+        )
+      : null;
+  },
+}));
 vi.mock("@/features/chat/AboutDialog", () => ({
   AboutDialog: ({
     open,
@@ -99,6 +111,7 @@ vi.mock("@/lib/initialPresentation", async (original) => {
   };
 });
 import App from "./App";
+import { SessionContext } from "@/features/chat/translationSession";
 import { useAppBrand } from "@/lib/appIconTheme";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
@@ -456,4 +469,18 @@ it("updates the window title, handles entry-screen About navigation, and reflect
   mounted = false;
   await emitTray("about");
   expect(probes.listenUnlisten).toHaveBeenCalled();
+});
+
+it("owns translations above the page boundary only while unlocked", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const owner = () =>
+    host.querySelector('[data-testid="session-owner"]')?.textContent;
+  await act(async () => useAuth.setState({ generation: 8 }));
+  expect(owner()).toBe("alice/account/8");
+  await act(async () => useAppLock.setState({ locked: true }));
+  expect(owner()).toBeUndefined();
+  await act(async () => useAppLock.setState({ locked: false }));
+  expect(owner()).toBe("alice/account/8");
+  await act(async () => useChat.setState({ myAccountId: "second" }));
+  expect(owner()).toBe("alice/second/8");
 });

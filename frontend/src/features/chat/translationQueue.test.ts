@@ -1,9 +1,6 @@
+import { TranslationCache } from "./translationSession";
 import { expect, it } from "vitest";
-import {
-  TranslationCache,
-  TranslationQueue,
-  eligibleText,
-} from "./translationQueue";
+import { TranslationQueue, eligibleText } from "./translationQueue";
 it("filters non-text, oversized and invalid input but keeps short and mixed messages", () => {
   for (const value of [
     "",

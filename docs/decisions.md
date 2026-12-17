@@ -1946,8 +1946,8 @@ Keep system Translation frameworks weakly linked and create the SwiftUI host
 on demand on macOS 15. Keep device preferences and authorization in
 the Rust desktop host. Conversation overrides take precedence over device
 defaults. Only an explicit action can copy a draft preview into the editor.
-The unlocked conversation pane owns bounded in-memory results, including
-while visiting views without translation. Restore exact automatic results
+The unlocked account session owns bounded results above page navigation.
+Unmounting any chat view must preserve them. Restore exact automatic results
 during policy reads, but require current approval for new work. Never cache authorization,
 drafts or expiring messages. Drop results on lock and account changes.
 Keep chat translation in More for direct and group chats, even when enabled.

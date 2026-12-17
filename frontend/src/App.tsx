@@ -1,3 +1,4 @@
+import { TranslationSessionProvider } from "@/features/chat/TranslationSessionProvider";
 import { nativeAppearance } from "@/lib/appearancePersistence";
 import { initializeAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
@@ -359,13 +360,19 @@ export default function App() {
         {user && locked ? (
           <LockScreen />
         ) : user ? (
-          <Suspense
-            fallback={
-              <Unlocking appearance label={t("redesign.loadingContacts")} />
-            }
+          <TranslationSessionProvider
+            owner={user.id}
+            account={accountId}
+            generation={generation}
           >
-            <ChatApp />
-          </Suspense>
+            <Suspense
+              fallback={
+                <Unlocking appearance label={t("redesign.loadingContacts")} />
+              }
+            >
+              <ChatApp />
+            </Suspense>
+          </TranslationSessionProvider>
         ) : loggingOut ? (
           <Unlocking label={t("common.loading")} />
         ) : booting ? (

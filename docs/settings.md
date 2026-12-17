@@ -651,14 +651,15 @@ or mistake their language.
 
 The desktop device profile owns defaults and up to 2,048 overrides per local
 user and account. The host reads at most 512 KiB. No message or translation
-is written to disk by this feature. The unlocked chat view reuses up to 512
+is written to disk by this feature. The unlocked account session reuses up to 512
 completed translations or unchanged results across eligible conversations.
 Keys (including original text) and output together are limited to 1,048,576
 UTF-16 code units, evicting the oldest entries first. Reuse requires matching
 user, account, session generation, conversation, message ID, text, direction,
 automatic eligibility, service and target. Drafts, expiring messages and errors
 are never cached. Personal storage, empty views and read-only history cannot
-use translations but preserve other conversations' results. Locking, signing
+use translations but preserve other conversations' results. This also applies
+when navigation unmounts the entire chat page. Locking, signing
 out or switching accounts drops the cache. While local settings reload, up to
 512 conversations can restore a previous automatic result using the last
 confirmed service, direction and target. Only a fresh policy can start work.

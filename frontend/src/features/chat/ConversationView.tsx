@@ -1,5 +1,4 @@
 import { Close as CloseMore } from "@radix-ui/react-popover";
-import { useTranslationSession } from "./useConversationTranslation";
 import { ConversationMain, ConversationMore } from "./ConversationTranslation";
 import {
   ForwardDialog,
@@ -189,11 +188,6 @@ export function ConversationView() {
   const authGeneration = useAuth((s) => s.generation);
   const receptionScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
   const myAccountId = useChat((s) => s.myAccountId);
-  const translationSession = useTranslationSession(
-    owner,
-    myAccountId,
-    authGeneration,
-  );
   const isPersonal = active?.kind === "account" && active.id === myAccountId;
   const isChannel = active?.kind === "channel";
   const activeChannel = useChat((s) =>
@@ -666,7 +660,6 @@ export function ConversationView() {
     // message/image wraps within the pane instead of pushing it past the window edge (and
     // getting clipped under the shell's overflow-hidden / behind the sidebar).
     <ConversationMain
-      session={translationSession}
       scope={
         owner &&
         myAccountId &&

@@ -1,3 +1,4 @@
+import { useTranslationSession, type Policy } from "./translationSession";
 import { languageName } from "./translationQueue";
 import {
   useState,
@@ -31,7 +32,6 @@ import {
   useConversationTranslation,
   nativeRequest,
   useMessageTranslation,
-  type Policy,
 } from "./useConversationTranslation";
 
 import { useTranslation } from "react-i18next";
@@ -39,13 +39,12 @@ import { Button } from "@/components/ui/button";
 
 export function ConversationMain({
   scope,
-  session,
   ...props
 }: ComponentProps<"main"> & {
   scope: Parameters<typeof useConversationTranslation>[0];
-  session: Parameters<typeof useConversationTranslation>[1];
 }) {
-  const translation = useConversationTranslation(scope, session);
+  const session = useTranslationSession(scope);
+  const translation = useConversationTranslation(scope);
   const key = scope && !translation && session ? JSON.stringify(scope) : "";
   const display = session?.displays.get(key);
   return (

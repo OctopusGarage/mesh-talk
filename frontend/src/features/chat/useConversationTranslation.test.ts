@@ -2,11 +2,16 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import {
+  useTranslationSession,
+  type TranslationCache,
+} from "./translationSession";
+import { TranslationSessionProvider } from "./TranslationSessionProvider";
 import { invoke } from "@tauri-apps/api/core";
 import {
   TranslationContext,
+  nativeRequest,
   useConversationTranslation,
-  useTranslationSession,
   useMessageTranslation,
 } from "./useConversationTranslation";
 
@@ -555,16 +560,12 @@ it("keeps hidden results across row remounts and scopes missing language warning
     );
   }
   function List({ row }: { row: boolean }) {
-    const session = useTranslationSession("u", "a", 1);
-    const value = useConversationTranslation(
-      {
-        owner: "u",
-        account: "a",
-        generation: 1,
-        peer: "bob",
-      },
-      session,
-    );
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      generation: 1,
+      peer: "bob",
+    });
     return createElement(
       TranslationContext.Provider,
       { value },
@@ -575,18 +576,27 @@ it("keeps hidden results across row remounts and scopes missing language warning
   }
   const host = document.createElement("div");
   const root = createRoot(host);
-  const render = (row: boolean) =>
-    act(async () => root.render(createElement(List, { row })));
+  const render = (row: boolean | null) =>
+    act(async () =>
+      root.render(
+        createElement(
+          TranslationSessionProvider,
+          { owner: "u", account: "a", generation: 1 },
+          row === null ? createElement("aside") : createElement(List, { row }),
+        ),
+      ),
+    );
   try {
     await render(false);
     expect(host.textContent).toBe("true");
     await render(true);
     expect(host.textContent).toBe("trueHello");
     await act(async () => host.querySelectorAll("button")[1].click());
+    await render(null);
     await render(false);
     await render(true);
     expect(host.textContent).toBe("true");
-    expect(ipc).toHaveBeenCalledTimes(3);
+    expect(ipc).toHaveBeenCalledTimes(5);
     await act(async () => host.querySelector("button")!.click());
     expect(host.textContent).toBe("false");
   } finally {
@@ -814,7 +824,7 @@ it.each([{ target: "ja" }, { direction: "incoming" as const }])(
   },
 );
 
-it("reuses only exact unlocked session results across row and peer switches, including an in-flight Google request", async () => {
+it("reuses only exact unlocked session results across full page unmounts, including an in-flight Google request", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "IntersectionObserver",
@@ -866,7 +876,6 @@ it("reuses only exact unlocked session results across row and peer switches, inc
     );
   }
   function List({ peer, row }: { peer: string; row: boolean }) {
-    const session = useTranslationSession("local", "a", generation);
     const value = useConversationTranslation(
       peer
         ? {
@@ -876,7 +885,6 @@ it("reuses only exact unlocked session results across row and peer switches, inc
             peer,
           }
         : null,
-      session,
     );
     return createElement(
       TranslationContext.Provider,
@@ -887,17 +895,31 @@ it("reuses only exact unlocked session results across row and peer switches, inc
   const host = document.createElement("div");
   const root = createRoot(host);
   const render = (peer: string, row = true) =>
-    act(async () => root.render(createElement(List, { peer, row })));
+    act(async () =>
+      root.render(
+        lock.locked
+          ? null
+          : createElement(
+              TranslationSessionProvider,
+              { owner: "local", account: "a", generation },
+              peer === "other-page"
+                ? createElement("aside")
+                : createElement(List, { peer, row }),
+            ),
+      ),
+    );
   try {
     await render("bob");
     await render("alice", false);
     await render("", false);
+    await render("other-page");
     await render("bob");
     await act(async () => finish([0, "tomorrow"]));
     expect(host.textContent).toBe("tomorrow");
     expect(requests).toBe(1);
     await render("alice");
     expect(host.textContent).toBe("result-2");
+    await render("other-page");
     await render("bob");
     expect(host.textContent).toBe("tomorrow");
     await render("bob", false);
@@ -932,6 +954,64 @@ it("reuses only exact unlocked session results across row and peer switches, inc
     expect(host.textContent).toBe("result-9");
   } finally {
     lock.locked = false;
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retires the cache even if an old account's translation completes on another page", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let finish!: (v: [number, string]) => void;
+  const pending = new Promise<[number, string]>((resolve) => {
+    finish = resolve;
+  });
+  const ipc = vi.mocked(invoke).mockReset().mockReturnValueOnce(pending);
+  const done = vi.fn();
+  let cache!: TranslationCache;
+  const scope = { owner: "local", account: "first", generation: 1 };
+  function Probe() {
+    cache = useTranslationSession(scope)!.cache;
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TranslationSessionProvider, scope, createElement(Probe)),
+      ),
+    );
+    cache.remember("existing", 0, "hello");
+    cache.setHidden("first", "id", true);
+    const send = (key: string) =>
+      nativeRequest(
+        JSON.stringify({ ...scope, peer: "bob" }),
+        "en",
+        "hola",
+        0,
+        done,
+        false,
+        "incoming",
+        { cache, key },
+      );
+    send("running");
+    send("queued");
+    await act(async () =>
+      root.render(
+        createElement(
+          TranslationSessionProvider,
+          { ...scope, account: "second" },
+          createElement("aside"),
+        ),
+      ),
+    );
+    await act(async () => finish([0, "late"]));
+    expect(cache.get("existing")).toBeUndefined();
+    expect(cache.get("running")).toBeUndefined();
+    expect(cache.isHidden("first", "id")).toBe(false);
+    expect(ipc).toHaveBeenCalledTimes(1);
+    expect(done).not.toHaveBeenCalled();
+  } finally {
+    finish([0, "late"]);
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }

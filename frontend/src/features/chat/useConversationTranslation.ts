@@ -4,17 +4,19 @@ import {
   useContext,
   useEffect,
   useRef,
-  useMemo,
   useState,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@/lib/platform";
 import { useAppLock } from "@/store/appLock";
+import { eligibleText, TranslationQueue } from "./translationQueue";
 import {
-  eligibleText,
-  TranslationCache,
-  TranslationQueue,
-} from "./translationQueue";
+  refreshDefaults,
+  useTranslationSession,
+  type Display,
+  type Policy,
+  type TranslationCache,
+} from "./translationSession";
 
 type Scope = {
   owner: string;
@@ -22,67 +24,20 @@ type Scope = {
   peer: string;
   generation: number;
 };
-export type Policy = {
-  provider?: "system" | "google";
-  enabled: boolean;
-  target: string;
-  direction: "both" | "incoming" | "outgoing";
-  preview: boolean;
-};
 type Effective = Policy & {
   inherited: boolean;
   native_available?: boolean;
   device_defaults?: Policy;
 };
 const queue = new TranslationQueue();
-const refreshDefaults = new Set<() => void>();
-
-// The unlocked conversation pane survives empty views, personal storage and
-// history navigation. None of those destinations may read message results.
-type Display = Pick<Policy, "provider" | "target" | "direction">;
-export function useTranslationSession(
-  owner: string | null,
-  account: string | null,
-  generation: number,
-) {
-  const locked = useAppLock((s) => s.locked);
-  const identity =
-    owner && account && !locked && isTauri()
-      ? JSON.stringify([owner, account, generation])
-      : "";
-  const session = useMemo(
-    () =>
-      identity
-        ? {
-            cache: new TranslationCache(),
-            displays: new Map<string, Display>(),
-          }
-        : undefined,
-    [identity],
-  );
-  useEffect(() => {
-    if (!session) return;
-    const invalidate = () => session.displays.clear();
-    refreshDefaults.add(invalidate);
-    return () => {
-      refreshDefaults.delete(invalidate);
-      invalidate();
-      session.cache.clear();
-    };
-  }, [session]);
-  return session;
-}
-type Session = ReturnType<typeof useTranslationSession>;
 export const TranslationRestoreContext = createContext<{
   cache: TranslationCache;
   scope: string;
   display: Display | undefined;
 } | null>(null);
 
-export function useConversationTranslation(
-  scope: Scope | null,
-  session?: Session,
-) {
+export function useConversationTranslation(scope: Scope | null) {
+  const session = useTranslationSession(scope);
   const locked = useAppLock((s) => s.locked);
   const key = scope && !locked && isTauri() ? JSON.stringify(scope) : "";
   const cache = session?.cache;
@@ -272,7 +227,9 @@ export function nativeRequest(
   reuse?: { cache: TranslationCache; key: string },
 ) {
   let live = true;
+  const epoch = reuse?.cache.epoch;
   const remove = queue.add(async () => {
+    if (reuse && reuse.cache.epoch !== epoch) return;
     // A remount can queue behind its own still-running request. Check again
     // at dispatch before sending the same text to the service a second time.
     const hit = reuse?.cache.get(reuse.key);
@@ -295,6 +252,7 @@ export function nativeRequest(
     }
     // An already dispatched request may finish offscreen. Only its original
     // session can reuse the result. Never update a detached row.
+    if (reuse && reuse.cache.epoch !== epoch) return;
     reuse?.cache.remember(reuse.key, ...result);
     if (live) done(...result);
   }, priority);
