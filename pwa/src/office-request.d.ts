@@ -41,7 +41,8 @@ export function liveRequest(
   mailbox: string,
   peer: string,
   visit: string,
-  operation: Uint8Array | ((sealed: Uint8Array) => void),
+  operation: Uint8Array | ((sealed: Uint8Array<ArrayBuffer>) => void),
+  signal?: AbortSignal,
 ): Promise<void>;
 
 export function checkOffice(office: Office): Promise<boolean>;

@@ -891,6 +891,18 @@ verifies the sender signature, visit, destination and deadline. The call owner
 must supply the visit ID, seal and decrypt the frame and check user consent.
 The adapter alone does not initiate calls or enable remote input.
 
+For WebRTC, the PWA `liveCall` adapter uses separate visits for offer and
+answer. The foreground owner supplies a verified peer, a connection with
+consented tracks, and an abort signal. Wait for ICE gathering to complete.
+Seal a fresh 32-byte random nonce input and the UTF-8 JSON array
+`["mt-call-v1", visit, kind, sdp]` with the pair mailbox keys. Keep the
+length prefix and plaintext within the 32 KiB padding bucket. Never submit
+this envelope for custody. Register the receiver before sending. Apply the
+returned description once, only after checking its marker, visit, kind,
+cancellation and wall-clock deadline. The owner must abort on exit or peer
+change and close the connection and media tracks. The adapter provides no
+incoming call discovery, consent UI or ICE credentials.
+
 Each socket retains at most one permit for up to 20 seconds. Office hibernation,
 disconnection or revocation requires fresh authorization. No office polling,
 durable signal queue, HTTPS submission or automatic retry is involved.

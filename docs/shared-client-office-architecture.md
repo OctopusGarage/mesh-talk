@@ -113,7 +113,10 @@ authenticated destination registration, loop detection, a finite hop budget
 and an end-to-end deadline. Test stale leases and loss in each direction.
 Native federation supports one intermediate office using the
 [bounded signaling route](post-office-federation.md#one-to-one-call-deployment).
-The Worker mailbox socket does not carry these Noise frames.
+The Worker mailbox socket does not carry these Noise frames. Two foreground
+PWA devices on one account can exchange encrypted WebRTC descriptions over
+[one-use WSS permits](post-office-federation.md#foreground-phone-notifications)
+when their call owner has already shared the visits and obtained consent.
 Favor verified direct routes where appropriate. Rank allowed alternatives
 per operation using health, network cost and recent success. Preserve private
 LAN restrictions. Keep actual WebRTC ICE selection independent of signaling.

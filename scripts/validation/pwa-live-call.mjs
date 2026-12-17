@@ -1,0 +1,339 @@
+// Real browser WebRTC over the local HTTPS/WSS Worker facade. No microphone
+// permission, desktop account, public endpoint or production credentials.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomUUID,
+  sign,
+  X509Certificate,
+} from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import {
+  chromium,
+  devices,
+} from "../../frontend/node_modules/playwright/index.mjs";
+import { prepareOffice, officeModules } from "./pwa-office-fixture.mjs";
+const { Miniflare } = createRequire(
+  new URL("../../services/public-post-office/package.json", import.meta.url),
+)("miniflare");
+const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
+const root = await mkdtemp(resolve("tmp/live-call-"));
+let server, browser, worker;
+const sockets = new Set();
+try {
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-days",
+      "1",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=IP:127.0.0.1",
+      "-keyout",
+      "key",
+      "-out",
+      "cert",
+    ],
+    { cwd: root, stdio: "ignore" },
+  );
+  const tls = {
+    key: await readFile(join(root, "key")),
+    cert: await readFile(join(root, "cert")),
+  };
+  const endpoint = await prepareOffice(tls, async (s) => {
+    server = s;
+    s.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
+    s.listen(0, "127.0.0.1");
+    await once(s, "listening");
+    return "https://127.0.0.1:" + s.address().port;
+  });
+  const origin = endpoint.office;
+  const office = { key: endpoint.key, url: origin };
+  const admin = "Bearer " + randomUUID();
+  const keys = generateKeyPairSync("ed25519");
+  const account = Buffer.from(
+    keys.publicKey.export({ format: "jwk" }).x,
+    "base64url",
+  ).toString("hex");
+  worker = endpoint.worker = new Miniflare({
+    ...(await officeModules()),
+    compatibilityDate: "2026-07-01",
+    durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+    bindings: {
+      ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+      ACCOUNT_KEYS: account,
+      NODE_SIGNING_PKCS8: endpoint.secret,
+      PWA_ORIGIN: origin,
+    },
+  });
+  const pin = createHash("sha256")
+    .update(
+      new X509Certificate(tls.cert).publicKey.export({
+        type: "spki",
+        format: "der",
+      }),
+    )
+    .digest("base64");
+  browser = await chromium.launch({
+    args: [
+      "--ignore-certificate-errors-spki-list=" + pin,
+      "--autoplay-policy=no-user-gesture-required",
+    ],
+  });
+  const pages = [],
+    ids = [];
+  for (const model of ["iPhone 13", "iPad Pro 11"]) {
+    const page = await browser.newPage({
+      ...devices[model],
+      serviceWorkers: "block",
+    });
+    pages.push(page);
+    // Playwright fulfills the document, so Chromium treats the loopback
+    // WebSocket as a local network request. Limit permission to this origin.
+    await page.context().grantPermissions(["local-network-access"], { origin });
+    page.setDefaultTimeout(12000);
+    await page.route(origin + "/pwa/**", async (route) => {
+      const name = new URL(route.request().url()).pathname.slice(5);
+      if (!name)
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<!doctype html><title>Call</title>",
+        });
+      if (!/^[a-z0-9_-]+\.(js|wasm)$/i.test(name)) return route.abort();
+      await route.fulfill({ path: join(site, name) });
+    });
+    await page.goto(origin + "/pwa/");
+    ids.push(
+      await page.evaluate(async () => {
+        const { loadDevice } = await import("./device.js");
+        const device = (window.device = await loadDevice());
+        const raw = async (pair) =>
+          Array.from(
+            new Uint8Array(
+              await crypto.subtle.exportKey("raw", pair.publicKey),
+            ),
+          );
+        return {
+          ed25519_pub: await raw(device.signing),
+          x25519_pub: await raw(device.exchange),
+        };
+      }),
+    );
+  }
+  assert.notDeepEqual(ids[0], ids[1]);
+  const replies = [];
+  endpoint.trackSocketReply = (r) => replies.push(r);
+  for (const [i, page] of pages.entries()) {
+    const mailbox = await page.evaluate(
+      async ({ account, office, peer }) => {
+        const { liveCall } = await import("./live-call.js");
+        const connection = (window.pc = new RTCPeerConnection({
+          iceServers: [],
+        }));
+        const audio = (window.audio = new AudioContext());
+        await audio.resume();
+        const tone = audio.createOscillator(),
+          out = audio.createMediaStreamDestination();
+        tone.connect(out);
+        tone.start();
+        connection.addTrack(out.stream.getAudioTracks()[0], out.stream);
+        const control = (window.control = new AbortController());
+        window.call = await liveCall({
+          device: window.device,
+          office,
+          peer,
+          account,
+          connection,
+          signal: control.signal,
+        });
+        return window.call.mailbox;
+      },
+      { account, office, peer: ids[1 - i] },
+    );
+    const pub = Buffer.from(ids[i].ed25519_pub);
+    const certificate = sign(
+      null,
+      Buffer.concat([
+        Buffer.from("mesh-talk-device-cert-v1"),
+        Buffer.from(account, "hex"),
+        pub,
+      ]),
+      keys.privateKey,
+    ).toString("hex");
+    const grant = await worker.dispatchFetch("https://office.test/v1/grant", {
+      method: "POST",
+      headers: { Authorization: admin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        account,
+        mailbox,
+        device: pub.toString("hex"),
+        role: "device",
+        certificate,
+      }),
+    });
+    assert.equal(grant.status, 200);
+    await page.evaluate(
+      async ({ account, office, mailbox }) => {
+        const { officeListener, mailProof } = await import("./office.js");
+        window.listener = officeListener(
+          () => {},
+          (_, ready) => {
+            window.ready = ready;
+          },
+        );
+        window.listener.sync([
+          {
+            office,
+            url: office.url,
+            mailbox,
+            scope: account,
+            proof: () =>
+              mailProof(
+                office,
+                window.device,
+                account,
+                mailbox,
+                "events",
+                '{"subscribe":true}',
+              ),
+          },
+        ]);
+      },
+      { account, office, mailbox },
+    );
+    await page.waitForFunction(() => window.ready);
+  }
+  const [a, b] = pages;
+  for (const [sender, receiver, kind] of [
+    [a, b, "offer"],
+    [b, a, "answer"],
+  ]) {
+    const visit = createHash("sha256").update(randomUUID()).digest("hex");
+    await sender.evaluate(() => window.pc.setLocalDescription());
+    await sender.waitForFunction(
+      () => window.pc.iceGatheringState === "complete",
+    );
+    await receiver.evaluate(
+      async (args) => {
+        window.applySignal = await window.call.listen(...args);
+      },
+      [kind, visit],
+    );
+    await sender.evaluate((args) => window.call.send(...args), [kind, visit]);
+    await receiver.evaluate(() => window.applySignal());
+    await assert.rejects(
+      receiver.evaluate(() => window.applySignal()),
+      /already used/,
+    );
+  }
+  for (const page of pages) {
+    await page.waitForFunction(async () => {
+      const stats = await window.pc.getStats();
+      const audio = [...stats.values()].find(
+        (x) => x.type === "inbound-rtp" && x.kind === "audio",
+      );
+      if (!audio?.totalAudioEnergy) return false;
+      window.first ??= audio.totalSamplesReceived;
+      return audio.totalSamplesReceived > window.first;
+    });
+  }
+
+  assert.equal(
+    replies.filter((r) => r.action === "live" && r.status === 200).length,
+    4,
+  );
+  await b.evaluate(() => window.pc.setLocalDescription());
+  await b.waitForFunction(() => window.pc.iceGatheringState === "complete");
+  // A correctly signed offer cannot stand in for the expected answer.
+  for (const scenario of ["wrong-kind", "expired", "cancelled"]) {
+    const visit = createHash("sha256").update(randomUUID()).digest("hex");
+    await a.evaluate(
+      async ({ visit, scenario }) => {
+        window.applySignal = await window.call.listen(
+          scenario === "wrong-kind" ? "answer" : "offer",
+          visit,
+        );
+      },
+      { visit, scenario },
+    );
+    if (scenario === "cancelled")
+      await a.evaluate(() => window.control.abort());
+    await b.evaluate((visit) => window.call.send("offer", visit), visit);
+    if (scenario === "expired") {
+      // Let verification finish, then simulate resuming a suspended page
+      // at the last asynchronous boundary before applying the description.
+      await a.evaluate(() => {
+        const decrypt = crypto.subtle.decrypt.bind(crypto.subtle);
+        window.originalClock = Date.now;
+        crypto.subtle.decrypt = async (...args) => {
+          const result = await decrypt(...args);
+          Date.now = () => window.originalClock() + 21000;
+          crypto.subtle.decrypt = decrypt;
+          return result;
+        };
+      });
+    }
+    await assert.rejects(
+      a.evaluate(() => window.applySignal()),
+      scenario === "cancelled"
+        ? /AbortError|aborted/
+        : scenario === "expired"
+          ? /receiver expired/
+          : /Invalid call description/,
+    );
+    if (scenario === "expired")
+      await a.evaluate(() => {
+        Date.now = window.originalClock;
+      });
+    assert.equal(await a.evaluate(() => window.pc.signalingState), "stable");
+  }
+  assert.equal(
+    replies.filter((r) => r.action === "live" && r.status === 200).length,
+    10,
+  );
+  // Leave during the device proof, after the mailbox envelope was sealed.
+  await assert.rejects(
+    b.evaluate(async (visit) => {
+      const sign = crypto.subtle.sign.bind(crypto.subtle);
+      crypto.subtle.sign = async (algorithm, key, data) => {
+        const result = await sign(algorithm, key, data);
+        if (key === window.device.signing.privateKey) window.control.abort();
+        return result;
+      };
+      await window.call.send("offer", visit);
+    }, createHash("sha256").update(randomUUID()).digest("hex")),
+    /AbortError|aborted/,
+  );
+  assert.equal(replies.filter((r) => r.action === "live").length, 10);
+  assert.equal(endpoint.deposits, 0);
+  for (const page of pages)
+    await page.evaluate(async () => {
+      window.control.abort();
+      window.listener.reset();
+      window.pc.close();
+      await window.audio.close();
+    });
+  console.log(
+    "Two foreground WSS sessions negotiated WebRTC. Both received advancing non-silent audio. No custody deposits.",
+  );
+} finally {
+  await browser?.close();
+  for (const socket of sockets) socket.destroy();
+  server?.close();
+  await worker?.dispose();
+  await rm(root, { recursive: true, force: true });
+}

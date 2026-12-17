@@ -319,7 +319,9 @@ export async function liveRequest(
   peer,
   visit,
   operation,
+  signal,
 ) {
+  signal?.throwIfAborted();
   const send = sessions.get(office.key);
   if (!send) throw Error("No live office session");
   unhex(peer, 32);
@@ -340,13 +342,14 @@ export async function liveRequest(
     ...(listen ? { listen: true } : { sealed: hex(operation) }),
   });
   const proof = await mailProof(
-    office,
+    signal ? { ...office, signal: office.signal ? AbortSignal.any([office.signal, signal]) : signal } : office,
     device,
     account,
     mailbox,
     "live",
     packet,
   );
+  signal?.throwIfAborted();
   if (!proof || sessions.get(office.key) !== send || Date.now() >= expires)
     throw Error("Live office session changed");
   const response = await send(
@@ -357,8 +360,10 @@ export async function liveRequest(
       ? { account, mailbox, peer, visit, expires, receive: operation }
       : undefined,
   );
+  signal?.throwIfAborted();
   if (!response?.ok) throw Error("Live office route unavailable");
   const value = await response.json();
+  signal?.throwIfAborted();
   if (sessions.get(office.key) !== send || Date.now() >= expires)
     throw Error("Live office session changed");
   if ((listen ? value.listening : value.forwarded) !== true)
