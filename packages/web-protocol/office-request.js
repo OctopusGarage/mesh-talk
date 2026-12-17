@@ -93,11 +93,13 @@ async function request(office, action, body) {
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
-      signal: AbortSignal.any([
-        ...(office.signal ? [office.signal] : []),
-        ...(office.lifetimeSignal ? [office.lifetimeSignal] : []),
-        AbortSignal.timeout(office.signal || action === "watch" ? 25000 : 15000),
-      ]),
+      signal: office.signal || office.lifetimeSignal
+        ? AbortSignal.any([
+            ...(office.signal ? [office.signal] : []),
+            ...(office.lifetimeSignal ? [office.lifetimeSignal] : []),
+            AbortSignal.timeout(office.signal || action === "watch" ? 25000 : 15000),
+          ])
+        : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
       referrerPolicy: "no-referrer",
       headers: {
         "Content-Type": "application/json",

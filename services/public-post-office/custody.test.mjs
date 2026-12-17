@@ -43,6 +43,33 @@ test("office entry points build without the PWA source tree", async () => {
     assert.doesNotMatch(file.replaceAll("\\", "/"), /(?:^|\/)site\/pwa\//);
 });
 
+test("ordinary office HTTPS requires only a timeout signal", async (t) => {
+  const { checkOffice } = await import("../../packages/web-protocol/office-request.js");
+  const issuer = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  const key = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", issuer.publicKey)),
+  );
+  t.mock.method(AbortSignal, "any", () => {
+    assert.fail("An ordinary HTTPS request has no parent signal to combine");
+  });
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    const { client } = JSON.parse(request.body);
+    const signature = await crypto.subtle.sign(
+      "Ed25519",
+      issuer.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + client),
+    );
+    return Response.json({
+      accountAccess: true,
+      signature: hex(new Uint8Array(signature)),
+    });
+  });
+  assert.equal(await checkOffice({ url: "https://office.test", key }), true);
+});
+
 // Exercise the real Node entry on an ephemeral loopback port. Each run must
 // finish before the next verifier opens the same private SQLite directory.
 async function withNodeOffice(dir, verifier, run) {
