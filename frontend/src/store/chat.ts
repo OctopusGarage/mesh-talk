@@ -832,13 +832,18 @@ function accountRosterProjection(peers: PeerInfo[]): string {
 
 function transientIdentityRead(error: unknown) {
   return (
-    error instanceof NativeReadUnavailable ||
-    (typeof error === "object" &&
-      error !== null &&
-      "kind" in error &&
-      error.kind === "internal" &&
-      "message" in error &&
-      error.message === "runtime admission timed out")
+    error instanceof NativeReadUnavailable || runtimeAdmissionTimeout(error)
+  );
+}
+
+function runtimeAdmissionTimeout(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "kind" in error &&
+    error.kind === "internal" &&
+    "message" in error &&
+    error.message === "runtime admission timed out"
   );
 }
 
@@ -1366,7 +1371,19 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         reception: state.reception,
       };
     };
+    const delayedSave =
+      "Saving received messages is taking longer than usual. Automatically retrying.";
+    let retryingAdmission = false;
+    function resetAdmission() {
+      if (retryingAdmission && lease.current() && get().error === delayedSave)
+        set({ error: null });
+      retryingAdmission = false;
+    }
     const failReception = (error: unknown) => {
+      if (retryingAdmission && runtimeAdmissionTimeout(error)) {
+        if (lease.current() && !get().error) set({ error: delayedSave });
+        return;
+      }
       const message = `Couldn't save received messages: ${errorMessage(error)}`;
       if (lease.current() && get().error !== message) set({ error: message });
     };
@@ -1386,8 +1403,24 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
           while (queued) {
             const next = queued;
             queued = null;
-            if (receiptScope === next.scope && lease.current())
+            if (receiptScope !== next.scope || !lease.current()) continue;
+            // Native admission expires before staging the snapshot. Re-enter
+            // once after that five-second wait, preferring a newer queued edit.
+            // Repeated failures belong to the delivery pump's normal backoff.
+            try {
               await saveReceptionSnapshot(next.scope, next.value);
+            } catch (error) {
+              if (receiptScope !== next.scope || !lease.current()) continue;
+              if (runtimeAdmissionTimeout(error)) {
+                if (!retryingAdmission) {
+                  retryingAdmission = true;
+                  queued ??= next;
+                  continue;
+                }
+              } else resetAdmission();
+              throw error;
+            }
+            if (receiptScope === next.scope) resetAdmission();
           }
         } finally {
           running = null;
@@ -1404,6 +1437,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       deliveryRuntime = runtime;
       receiptCursor = null;
       receiptScope = null;
+      resetAdmission();
       receiptPending = false;
       receiptDirty = false;
       if (!runtime || !lease.current() || !lease.owner) return;

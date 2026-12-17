@@ -200,6 +200,113 @@ it("pulls bounded native receipts through the existing unread owner and commits 
   }
 });
 
+it.each(["recover", "repeated", "superseded", "denied", "logout"])(
+  "handles snapshot runtime admission before ACK (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const scope = {
+      owner: "host",
+      account_id: "myacct",
+      device_id: "me",
+      runtime_id: "installed",
+    };
+    const cursor = { epoch: "0123456789abcdef0123456789abcdef", sequence: "1" };
+    let attempts = 0;
+    let acks = 0;
+    let saved = false;
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem(key: string, value: string) {
+        if (
+          !key.startsWith("mesh-talk-reception-commit-v1:") ||
+          JSON.parse(value).cursor.sequence !== "1"
+        )
+          return;
+        attempts++;
+        if (
+          attempts === 1 ||
+          (attempts === 2 &&
+            ["repeated", "superseded", "logout"].includes(scenario))
+        )
+          throw {
+            kind: scenario === "denied" ? "authorization" : "internal",
+            message: "runtime admission timed out",
+          };
+        saved = true;
+      },
+    });
+    invoke.mockImplementation((command: string) => {
+      if (command === "owner_node_identity")
+        return Promise.resolve({ ...scope, supports_bounded_delivery: true });
+      if (command === "owner_reception_page")
+        return Promise.resolve({
+          scope,
+          token: "page",
+          after: { ...cursor, sequence: "0" },
+          next: cursor,
+          through: cursor,
+          complete: true,
+          receipts: [
+            {
+              kind: "dm",
+              event: {
+                message_id: "pending-message",
+                from_account: "friend",
+                from: "peer",
+                from_name: "Friend",
+                text: "hello",
+              },
+            },
+          ],
+        });
+      if (command === "owner_reception_ack") {
+        expect(saved).toBe(true);
+        acks++;
+        return Promise.resolve(false);
+      }
+      return Promise.resolve([]);
+    });
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useChat.getState().unread["account:friend"]).toBe(1);
+      if (scenario === "denied") {
+        expect(attempts).toBe(1);
+        expect(acks).toBe(0);
+        expect(useChat.getState().error).toContain(
+          "runtime admission timed out",
+        );
+        return;
+      }
+      expect(attempts).toBe(2);
+      if (scenario !== "recover") {
+        expect(acks).toBe(0);
+        expect(useChat.getState().error).toContain("retrying");
+        if (scenario === "logout") {
+          stop();
+          await vi.advanceTimersByTimeAsync(4000);
+          expect(attempts).toBe(2);
+          expect(acks).toBe(0);
+          return;
+        }
+        if (scenario === "superseded")
+          useChat.setState({ error: "another issue" });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(attempts).toBe(3);
+      }
+      expect(acks).toBe(1);
+      expect(useChat.getState().unread["account:friend"]).toBe(1);
+      expect(useChat.getState().error).toBe(
+        scenario === "superseded" ? "another issue" : null,
+      );
+    } finally {
+      if (scenario !== "logout") stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("keeps recovery observations and unchanged empty pages out of durable receipt writes", async () => {
   vi.useFakeTimers();
   const values = new Map<string, string>();

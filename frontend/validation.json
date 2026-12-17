@@ -3709,7 +3709,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Cursor and unread/mention/batch state persist atomically before ACK; quota failures retry without replaying applied effects. Consecutive automatic retries use bounded backoff, reset after an ACK and stop with the owner. UI-only recovery observations and clean empty pages at the committed prefix do not rewrite the snapshot.",
+            "name": "Cursor and unread/mention/batch state persist atomically before ACK; quota failures retry without replaying applied effects. A pre-staging runtime timeout permits one same-owner retry before warning and normal backoff. Consecutive automatic retries use bounded backoff, reset after an ACK and stop with the owner. UI-only recovery observations and clean empty pages at the committed prefix do not rewrite the snapshot.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

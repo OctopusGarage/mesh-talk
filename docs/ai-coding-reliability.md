@@ -640,6 +640,11 @@ unbounded. A generic timeout error also triggers the wrong retry/recovery path.
 Use the existing owning budget for the whole logical operation, including permit
 waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
+A mutation may retry immediately only when its owner establishes that admission
+ended before staging or commit, or provides an idempotency guarantee. Preserve
+the same scope and bound consecutive attempts. The [desktop reception tests](../frontend/src/store/chat.test.ts)
+cover delayed admission, no premature ACK, replacement errors and logout.
+
 Scope a failed integrity check to the independently verifiable range.
 For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
 the verified offset advances. Transport failure retires the holder for the
