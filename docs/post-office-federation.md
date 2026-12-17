@@ -724,10 +724,23 @@ A lost receipt results in resubmission of the same sealed envelope.
 The leased profile caps outbound checkpoints at 64 scopes and retained
 historical exclusion IDs at the relay event count limit.
 
+Add `"start_on_phone": "<device public key>"` with publication enabled
+to activate both directions through one approved phone. Start the LAN
+office with `--bridge` and grant the embedded office identity bridge access and
+the phone local presence access for the same account and mailbox. The
+native LAN presence verifier checks the phone's signed, unexpired lease
+before the relay commits activation and its historical export boundary.
+Reconnect and restart resume that activation. Later foreground leases
+renew directory presence through a scoped WSS hint. The connector checks
+for the latest lease during signed HTTPS recovery. A locally revoked
+phone or bridge loses connector authority while the LAN office stays available.
+
 Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
 with a current test binary and Worker bundle to verify WSS notification,
 historical exclusions, restart after a lost custody receipt, HTTPS fallback
-and revocation against an empty native profile.
+and revocation against an empty native profile. Set
+`PWA_TEST_UPSTREAM_PHONE=1` to verify the signed phone gate against the
+same two hosts.
 
 ### Exchange custody with a native office
 

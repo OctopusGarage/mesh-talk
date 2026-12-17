@@ -108,7 +108,7 @@ impl Accounts {
             && !self.revoked(scope)
     }
 }
-struct Office {
+pub(super) struct Office {
     exclusions: std::path::PathBuf,
     denial_change: tokio::sync::watch::Sender<()>,
     denial_writer: Mutex<()>,
@@ -174,7 +174,7 @@ pub(super) fn router(
     origin: HeaderValue,
     inbox: Option<super::office_lan::Inbox>,
     public_custody: Option<PublicCustody>,
-) -> std::io::Result<Router> {
+) -> std::io::Result<(Router, Arc<Office>)> {
     let mut data = Vec::new();
     std::fs::File::open(grants)?
         .take(128 * 1024 + 1)
@@ -260,7 +260,27 @@ pub(super) fn router(
             }
         }
     }
-    Ok(Router::new()
+    let office = Arc::new(Office {
+        inbox,
+        identity,
+        store,
+        public_custody,
+        watch_capacity: tokio::sync::Semaphore::new(4),
+        phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
+        watchers,
+        accounts,
+        exclusions,
+        denial_writer: Mutex::new(()),
+        denial_change: tokio::sync::watch::channel(()).0,
+        grants: allowed,
+        devices,
+        paired,
+        revoked,
+        directory,
+        snapshots: Mutex::default(),
+        challenges: Mutex::default(),
+    });
+    let router = Router::new()
         .route("/v1/{action}", post(handler))
         .route(
             "/v1/events",
@@ -273,26 +293,8 @@ pub(super) fn router(
                 .allow_methods([Method::POST])
                 .allow_headers([header::CONTENT_TYPE]),
         )
-        .with_state(Arc::new(Office {
-            inbox,
-            identity,
-            store,
-            public_custody,
-            watch_capacity: tokio::sync::Semaphore::new(4),
-            phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
-            watchers,
-            accounts,
-            exclusions,
-            denial_writer: Mutex::new(()),
-            denial_change: tokio::sync::watch::channel(()).0,
-            grants: allowed,
-            devices,
-            paired,
-            revoked,
-            directory,
-            snapshots: Mutex::default(),
-            challenges: Mutex::default(),
-        })))
+        .with_state(office.clone());
+    Ok((router, office))
 }
 async fn events(
     State(office): State<Arc<Office>>,
@@ -633,7 +635,7 @@ async fn handler(
         }));
     }
     if action == "presence" {
-        return office.presence(&scope, field(&body, "packet")?);
+        return office.presence(&scope, field(&body, "packet")?, None);
     }
     if action == "watch" {
         // Authenticated phones share a separate budget. Preserve four bridge
@@ -712,7 +714,87 @@ impl Office {
                 .contains(&(scope.account.clone(), scope.mailbox.clone())))
             && !self.revoked.contains(scope)
     }
-    fn presence(&self, scope: &Scope, packet: &str) -> Result<Json<Value>, Error> {
+    pub(super) fn upstream_phone_allowed(&self, account: &str, mailbox: &str, phone: &str) -> bool {
+        let id = Scope {
+            account: account.into(),
+            device: phone.into(),
+            mailbox: mailbox.into(),
+        };
+        let actor = Scope {
+            device: hex::encode(self.identity.public().ed25519_pub),
+            ..id.clone()
+        };
+        self.public_custody.is_none()
+            && self.directory.is_some()
+            && self.phone_allowed(&id)
+            && self.bridge_allowed(&actor)
+    }
+
+    fn phone_allowed(&self, id: &Scope) -> bool {
+        !self.revoked.contains(id)
+            && !self.accounts.revoked(id)
+            && (self.devices.contains(id) || self.paired_mailbox(id))
+    }
+
+    fn bridge_allowed(&self, scope: &Scope) -> bool {
+        !self.revoked.contains(scope)
+            && !self.accounts.revoked(scope)
+            && (self.accounts.bridge(scope)
+                || (self.grants.contains(scope) && !self.devices.contains(scope)))
+    }
+
+    pub(super) fn with_upstream_phone<T>(
+        &self,
+        account: &str,
+        mailbox: &str,
+        phone: &str,
+        operation: impl FnOnce() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let _writer = self.denial_writer.lock().expect("denial writer");
+        if !self.upstream_phone_allowed(account, mailbox, phone) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        operation()
+    }
+
+    pub(super) fn activate_upstream_phone(
+        &self,
+        account: &str,
+        mailbox: &str,
+        phone: &[u8; 32],
+        progress: &mesh_talk_core::postoffice::office_ingress::OfficeIngress,
+        packet: &str,
+    ) -> std::io::Result<Option<Value>> {
+        // Serialize acceptance and its durable boundary with local device denial.
+        let phone_key = hex::encode(phone);
+        self.with_upstream_phone(account, mailbox, &phone_key, || {
+            let actor = Scope {
+                account: account.into(),
+                device: hex::encode(self.identity.public().ed25519_pub),
+                mailbox: mailbox.into(),
+            };
+            match self.presence(&actor, packet, Some(&phone_key)) {
+                Ok(Json(result)) => {
+                    progress
+                        .activate_export(phone)
+                        .map_err(std::io::Error::other)?;
+                    Ok(Some(result))
+                }
+                Err(_) => Ok(None),
+            }
+        })
+    }
+
+    pub(super) fn subscribe_denials(&self) -> tokio::sync::watch::Receiver<()> {
+        self.denial_change.subscribe()
+    }
+
+    fn presence(
+        &self,
+        scope: &Scope,
+        packet: &str,
+        phone: Option<&str>,
+    ) -> Result<Json<Value>, Error> {
         let directory = self.directory.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         if packet.len() > 8192 {
             return Err(StatusCode::BAD_REQUEST);
@@ -733,12 +815,9 @@ impl Office {
         let a = lease.announce;
         if scope.account != id.account
             || scope.mailbox != id.mailbox
-            || self.revoked.contains(&id)
-            || self.accounts.revoked(&id)
-            || (!self.devices.contains(&id) && !self.paired_mailbox(&id))
-            || (scope != &id
-                && !self.accounts.bridge(scope)
-                && (!self.grants.contains(scope) || self.devices.contains(scope)))
+            || phone.is_some_and(|expected| id.device != expected)
+            || !self.phone_allowed(&id)
+            || (scope != &id && !self.bridge_allowed(scope))
             || lease.expires <= now
             || lease.expires > now + 15
             || decode::<16>(&lease.target).is_err()
@@ -961,7 +1040,7 @@ mod tests {
         )
         .unwrap();
         let public = storage.enable_public_custody().unwrap();
-        let endpoint = router(
+        let (endpoint, _) = router(
             storage,
             DeviceIdentity::from_secret_bytes(ed, x),
             &grants,

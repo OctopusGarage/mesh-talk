@@ -18,6 +18,7 @@ import {
   officeRequestText,
   text,
 } from "../../packages/web-protocol/envelope.js";
+import { fingerprint } from "../../packages/web-protocol/wire.js";
 import { officeModules, prepareOffice } from "./pwa-office-fixture.mjs";
 
 const require = createRequire(
@@ -32,7 +33,14 @@ let worker;
 const binary = resolve(
   process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node",
 );
-const account = "11".repeat(32);
+const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
+const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
+  "sign",
+  "verify",
+]);
+const account = hex(
+  new Uint8Array(await crypto.subtle.exportKey("raw", accountKeys.publicKey)),
+);
 const mailbox = "4d544633" + "21".repeat(28);
 const admin = "Bearer " + randomUUID();
 
@@ -194,6 +202,7 @@ try {
         String(port),
         "--office-http-grants",
         grants,
+        ...(gated ? ["--bridge"] : []),
         ...extra,
       ],
       { stdio: ["ignore", "ignore", "inherit"] },
@@ -225,6 +234,121 @@ try {
     );
     assert.equal(granted.status, 200);
   }
+  async function enrollPhone() {
+    const keys = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const ed = new Uint8Array(
+      await crypto.subtle.exportKey("raw", keys.publicKey),
+    );
+    const x = crypto.getRandomValues(new Uint8Array(32));
+    const device = hex(ed);
+    const sign = async (key, message) =>
+      new Uint8Array(await crypto.subtle.sign("Ed25519", key, message));
+    const certificate = await sign(
+      accountKeys.privateKey,
+      concat(text("mesh-talk-device-cert-v1"), bytes(account, 32), ed),
+    );
+    assert.equal(
+      (
+        await call(
+          "grant",
+          { role: "device", mailbox, device, certificate: hex(certificate) },
+          true,
+        )
+      ).status,
+      200,
+    );
+    const prefix = (value) => {
+      const length = new Uint8Array(4);
+      new DataView(length.buffer).setUint32(0, value.length);
+      return concat(length, value);
+    };
+    const userId = await fingerprint("mesh-talk-id-v1", ed);
+    const announce = {
+      user_id: userId,
+      ed25519_pub: [...ed],
+      x25519_pub: [...x],
+      name: "Phone",
+      tcp_port: 443,
+      post_office: false,
+      account_cert: {
+        account_ed25519_pub: [...bytes(account, 32)],
+        device_ed25519_pub: [...ed],
+        signature: [...certificate],
+      },
+      sig: [
+        ...(await sign(
+          keys.privateKey,
+          concat(
+            text("mesh-talk-announce-v1"),
+            prefix(text(userId)),
+            ed,
+            x,
+            prefix(text("Phone")),
+            Uint8Array.of(1, 187, 0),
+            prefix(bytes(account, 32)),
+          ),
+        )),
+      ],
+    };
+    async function renew({ tamper = false, invalidAnnouncement = false } = {}) {
+      const lease = JSON.stringify({
+        account,
+        mailbox,
+        device,
+        target: "ab".repeat(16),
+        announce: invalidAnnouncement
+          ? { ...announce, name: "Unsigned name" }
+          : announce,
+        expires: Math.floor(Date.now() / 1000) + 15,
+      });
+      const packet = JSON.stringify({
+        lease: tamper ? lease.replace('"Phone"', '"Other phone"') : lease,
+        signature: hex(
+          await sign(
+            keys.privateKey,
+            text("mesh-talk-office-presence-v1\n" + lease),
+          ),
+        ),
+      });
+      const scope = { mailbox, device, certificate: hex(certificate) };
+      const challenge = await call("challenge", scope);
+      assert.equal(challenge.status, 200);
+      const { nonce } = await challenge.json();
+      const proof = await officeRequestText(
+        "presence",
+        account,
+        device,
+        mailbox,
+        nonce,
+        hex(await digest(text(packet))),
+      );
+      const reply = await call("presence", {
+        ...scope,
+        packet,
+        nonce,
+        signature: hex(await sign(keys.privateKey, text(proof))),
+      });
+      assert.equal(reply.status, tamper ? 403 : 200);
+    }
+    return { device, renew };
+  }
+  const phone = gated ? await enrollPhone() : undefined;
+  const wrongPhone = gated ? await enrollPhone() : undefined;
+  if (gated) {
+    await writeFile(
+      grants,
+      JSON.stringify([
+        { role: "bridge", account, device, mailbox },
+        { role: "account", account },
+        { role: "account-bridge", account, device: local.key },
+        { role: "revocation-source", account, key: account },
+      ]),
+    );
+  }
+
   async function deposit(post = call) {
     const body = crypto.getRandomValues(new Uint8Array(540));
     const fields = new Uint8Array(108 + body.length);
@@ -282,6 +406,7 @@ try {
     mailbox,
     ca_der: join(dir, "ca.der"),
     publish: true,
+    ...(phone ? { start_on_phone: phone.device } : {}),
   };
   const scope = { account, device, mailbox };
   const localPost = (action, body) =>
@@ -291,7 +416,7 @@ try {
       body: JSON.stringify({ ...scope, ...body }),
       signal: AbortSignal.timeout(2000),
     });
-  async function read(post = localPost) {
+  async function read(post = localPost, after = 0) {
     const challenge = await post("challenge", { device, mailbox });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
@@ -301,7 +426,7 @@ try {
       device,
       mailbox,
       nonce,
-      "page-v1:0",
+      `page-v1:${after}`,
     );
     const signature = hex(
       new Uint8Array(
@@ -311,7 +436,7 @@ try {
     const result = await post("read", {
       device,
       mailbox,
-      after: 0,
+      after,
       nonce,
       signature,
     });
@@ -340,6 +465,39 @@ try {
   endpoint.trackDeposit = (body) =>
     socketDeposits.push(body.event.slice(0, 64));
   const connector = await start(["--office-upstream", settings]);
+  const historical = [prior];
+  if (phone) {
+    await awaitValue(
+      () => endpoint.subscribed && endpoint.presenceReads > 0,
+      "Parked phone gate",
+    );
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      [prior],
+    );
+    assert.deepEqual(socketReads, []);
+    const before = endpoint.presenceReads;
+    await wrongPhone.renew();
+    await awaitValue(
+      () => endpoint.presenceReads > before,
+      "Wrong phone lease observed",
+    );
+    await phone.renew({ tamper: true });
+    const readsBeforeInvalidAnnouncement = endpoint.presenceReads;
+    await phone.renew({ invalidAnnouncement: true });
+    await awaitValue(
+      () => endpoint.presenceReads > readsBeforeInvalidAnnouncement,
+      "Worker admitted lease with an invalid LAN announcement",
+    );
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      [prior],
+    );
+    assert.deepEqual(socketReads, []);
+    assert.deepEqual(endpoint.depositIds, []);
+    historical.push(await deposit(localPost));
+    await phone.renew();
+  }
   await awaitValue(async () => {
     const page = await read();
     return page.items.some((item) => item.id === first);
@@ -348,11 +506,11 @@ try {
   const second = await deposit();
   const page = await awaitValue(async () => {
     const result = await read();
-    return result.items.length === 3 && result;
+    return result.items.length === historical.length + 2 && result;
   }, "Envelope imported after a Worker wake");
   assert.deepEqual(
     page.items.map((item) => item.id),
-    [prior, first, second],
+    [...historical, first, second],
   );
   assert.equal(
     endpoint.depositIds.length,
@@ -360,6 +518,16 @@ try {
     "Historical and imported mail stayed local",
   );
   assert.ok(socketReads.includes(0) && socketReads.includes(1));
+  if (phone) {
+    const before = endpoint.presenceReplies;
+    const mailReads = socketReads.length;
+    await phone.renew();
+    await awaitValue(
+      () => endpoint.presenceReplies > before,
+      "Renewed phone lease returned a LAN directory result",
+    );
+    assert.equal(socketReads.length, mailReads);
+  }
   const live = await deposit(localPost);
   await awaitValue(async () => {
     const page = await read(call);
@@ -379,6 +547,11 @@ try {
     1,
   );
   await stop(connector);
+  if (phone) {
+    // Revocation clears volatile leases. The LAN profile keeps its
+    // approved activation and outbound boundary.
+    await call("revoke", { device: wrongPhone.device }, true);
+  }
   endpoint.blockUpgrade = true;
   const offlineSocket = await start(["--office-upstream", settings]);
   // Lose the reply after the Worker commits custody. The connector must
@@ -411,20 +584,64 @@ try {
     const page = await read();
     return page.items.some((item) => item.id === third);
   }, "HTTPS import with the socket blocked");
-  const revoked = await call("revoke", { device: local.key }, true);
-  assert.equal(revoked.status, 200);
-  assert.equal(
-    (await call("challenge", { device: local.key, mailbox })).status,
-    403,
-  );
-  await deposit();
-  assert.deepEqual(
-    (await read()).items.map((item) => item.id),
-    [prior, first, second, live, disconnected, forwarded, third],
-  );
-  await stop(reopened);
+  const received = [
+    ...historical,
+    first,
+    second,
+    live,
+    disconnected,
+    forwarded,
+    third,
+  ];
+  if (phone) {
+    const signature = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          accountKeys.privateKey,
+          text(`mesh-talk-office-deny-v1\n${account}\n${phone.device}`),
+        ),
+      ),
+    );
+    const denied = await localPost("deny", { device: phone.device, signature });
+    assert.equal(denied.status, 200);
+    await stop(reopened);
+    const upstreamRequests = endpoint.requests;
+    const parked = await start(["--office-upstream", settings]);
+    await deposit();
+    const retained = await deposit(localPost);
+    const head = await read();
+    assert.equal(head.more, true);
+    const tail = await read(localPost, head.items.at(-1).cursor);
+    assert.equal(tail.more, false);
+    assert.deepEqual(
+      [...head.items, ...tail.items].map((item) => item.id),
+      [...received, retained],
+    );
+    assert.equal(
+      endpoint.requests,
+      upstreamRequests,
+      "Local revocation parked the upstream connector after restart",
+    );
+    await stop(parked);
+  } else {
+    const revoked = await call("revoke", { device: local.key }, true);
+    assert.equal(revoked.status, 200);
+    assert.equal(
+      (await call("challenge", { device: local.key, mailbox })).status,
+      403,
+    );
+    await deposit();
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      received,
+    );
+    await stop(reopened);
+  }
   console.log(
-    "Native upstream exchanged opaque custody over WSS, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
+    gated
+      ? "Native phone lease gated both directions, excluded prior mail and retained activation after restart."
+      : "Native upstream exchanged opaque custody over WSS, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
   );
 } finally {
   try {

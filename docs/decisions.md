@@ -2035,4 +2035,10 @@ Commit local custody and the import checkpoint together. Enable export
 explicitly, snapshot retained envelope IDs before forwarding and advance
 after verifying upstream custody or applying an exclusion. Join admitted
 work before releasing the lease.
+For phone-gated publication, the existing LAN presence authority verifies the
+configured phone's signed lease under the same local denial owner used by
+HTTP. Commit the approving phone, historical exclusions and export boundary
+in one relay transaction. Resume that approval on restart. Lease renewals
+update directory presence through the live session and preserve the original
+lease expiry.
 See the [implementation plan](shared-client-office-architecture.md).

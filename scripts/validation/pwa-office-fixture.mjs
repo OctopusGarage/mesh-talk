@@ -80,6 +80,8 @@ export async function prepareOffice(tls, listen) {
     unverifiedRequests: 0,
     deposits: 0,
     depositIds: [],
+    presenceReads: 0,
+    presenceReplies: 0,
   };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
@@ -97,6 +99,12 @@ export async function prepareOffice(tls, listen) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(body).packet === "{}"
+      )
+        endpoint.presenceReads++;
       if (req.method === "POST" && req.url === "/v1/read" && endpoint.trackRead)
         endpoint.trackRead(JSON.parse(body).after);
       if (
@@ -130,6 +138,13 @@ export async function prepareOffice(tls, listen) {
           ...(body.length ? { body } : {}),
         },
       );
+      if (
+        response.ok &&
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(JSON.parse(body).packet).result
+      )
+        endpoint.presenceReplies++;
       if (
         response.ok &&
         req.method === "POST" &&

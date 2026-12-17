@@ -13,6 +13,7 @@ pub(super) struct MailSocket {
     pub(super) stream: Socket,
     next_id: u64,
     changed: bool,
+    presence: bool,
     active: bool,
 }
 
@@ -29,12 +30,25 @@ impl MailSocket {
             stream,
             next_id: 1,
             changed: false,
+            presence: false,
             active: false,
         }
     }
 
     pub(super) fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    pub(super) fn take_presence(&mut self) -> bool {
+        std::mem::take(&mut self.presence)
+    }
+
+    pub(super) fn note_change(&mut self, presence: bool) {
+        if presence {
+            self.presence = true;
+        } else {
+            self.changed = true;
+        }
     }
 
     pub(super) fn take_activity(&mut self) -> bool {
@@ -67,7 +81,8 @@ impl MailSocket {
             self.active = true;
             match message {
                 Message::Text(message) => match message.as_str() {
-                    "changed" => self.changed = true,
+                    "changed" => self.note_change(false),
+                    "presence" => self.note_change(true),
                     "heartbeat-v1" | "pong" => {}
                     message => {
                         let reply: Reply = serde_json::from_str(message)

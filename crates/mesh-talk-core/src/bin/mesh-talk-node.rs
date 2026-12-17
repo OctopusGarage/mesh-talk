@@ -827,16 +827,6 @@ async fn run_post_office(
     // Install real service signals before announcing readiness or spawning work.
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
-    if let Some(path) = &args.office_upstream {
-        let connector = office_upstream::OfficeUpstream::open(
-            path,
-            DeviceIdentity::from_secret_bytes(ed, x),
-            store.clone(),
-        )?;
-        let (stop, rx) = tokio::sync::watch::channel(false);
-        background.office_upstream = Some((stop, tokio::spawn(connector.run(rx))));
-    }
-
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));
     let socket = Arc::new(discovery_socket(args.discovery_port)?);
@@ -905,9 +895,11 @@ async fn run_post_office(
     } else {
         None
     };
-    if let (Some(port), Some(grants)) = (args.office_http_port, args.office_http_grants.as_ref()) {
+    let local_office = if let (Some(port), Some(grants)) =
+        (args.office_http_port, args.office_http_grants.as_ref())
+    {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let router = office_http::router(
+        let (router, office) = office_http::router(
             store.clone(),
             DeviceIdentity::from_secret_bytes(ed, x),
             grants,
@@ -927,18 +919,34 @@ async fn run_post_office(
                     .await;
             }),
         ));
-    } else if office_lan::attach(
-        &mut background,
-        std::path::Path::new(&args.keystore),
-        store.clone(),
-        DeviceIdentity::from_secret_bytes(ed, x),
-        directory.clone(),
-    )
-    .await
-    .is_err()
-    {
-        // A stale interface after DHCP changes must not take federation offline.
-        emit("operation=lan_office_start state=unavailable");
+        Some(office)
+    } else {
+        match office_lan::attach(
+            &mut background,
+            std::path::Path::new(&args.keystore),
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            directory.clone(),
+        )
+        .await
+        {
+            Ok(office) => office,
+            Err(_) => {
+                // A stale interface after DHCP changes must not take federation offline.
+                emit("operation=lan_office_start state=unavailable");
+                None
+            }
+        }
+    };
+    if let Some(path) = &args.office_upstream {
+        let connector = office_upstream::OfficeUpstream::open(
+            path,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            store.clone(),
+            local_office,
+        )?;
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        background.office_upstream = Some((stop, tokio::spawn(connector.run(rx))));
     }
 
     let trust = network.clone().map(IndexedRelayTrust::Network).or_else(|| {

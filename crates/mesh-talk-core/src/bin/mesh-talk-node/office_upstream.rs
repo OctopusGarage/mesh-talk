@@ -3,6 +3,7 @@
 mod socket;
 
 use self::socket::MailSocket;
+use super::office_http::Office;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
 use futures_util::{SinkExt, StreamExt};
@@ -59,6 +60,13 @@ struct Settings {
     ca_der: Option<PathBuf>,
     #[serde(default)]
     publish: bool,
+    start_on_phone: Option<String>,
+}
+
+struct PhoneGate {
+    key: String,
+    phone: [u8; 32],
+    office: Arc<Office>,
 }
 
 pub(super) struct OfficeUpstream {
@@ -72,6 +80,7 @@ pub(super) struct OfficeUpstream {
     store: IndexedPostOffice,
     progress: OfficeIngress,
     publish: bool,
+    gate: Option<PhoneGate>,
     client: reqwest::Client,
     socket_tls: Connector,
 }
@@ -133,6 +142,7 @@ impl OfficeUpstream {
         path: &Path,
         device: DeviceIdentity,
         store: IndexedPostOffice,
+        local_office: Option<Arc<Office>>,
     ) -> io::Result<Self> {
         let data = read_file(path, 4096)?;
         let settings: Settings = serde_json::from_slice(&data)
@@ -172,11 +182,27 @@ impl OfficeUpstream {
         let progress = store
             .office_ingress(key, account, mailbox_id)
             .map_err(io::Error::other)?;
-        if settings.publish {
-            progress.enable_export().map_err(io::Error::other)?;
-        }
+        let gate = if let Some(phone) = settings.start_on_phone {
+            if !settings.publish {
+                return Err(invalid("phone activation requires publication"));
+            }
+            let office = local_office.ok_or(invalid("phone activation requires a LAN office"))?;
+            let key = fixed_hex(&phone)?;
+            progress.export_activated(&key).map_err(io::Error::other)?;
+            Some(PhoneGate {
+                key: phone,
+                phone: key,
+                office,
+            })
+        } else {
+            if settings.publish {
+                progress.enable_export().map_err(io::Error::other)?;
+            }
+            None
+        };
         Ok(Self {
             publish: settings.publish,
+            gate,
             url,
             key,
             account: settings.account,
@@ -256,6 +282,9 @@ impl OfficeUpstream {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
         let mut body = self.proof("presence-bridge", &payload).await?;
         body["packet"] = json!(SUBSCRIBE);
+        if self.gate.is_some() {
+            body["directional"] = json!(true);
+        }
         let mut url = self.url.join("/v1/wake").map_err(io::Error::other)?;
         url.set_scheme("wss")
             .map_err(|_| invalid("invalid office socket origin"))?;
@@ -299,6 +328,92 @@ impl OfficeUpstream {
             return Err(invalid("office did not accept mailbox protocol"));
         }
         Ok(socket)
+    }
+
+    fn with_phone_authority<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        match &self.gate {
+            Some(gate) => {
+                gate.office
+                    .with_upstream_phone(&self.account, &self.mailbox, &gate.key, operation)
+            }
+            None => operation(),
+        }
+    }
+
+    fn check_phone_authority(&self) -> io::Result<()> {
+        if self.gate.as_ref().is_some_and(|gate| {
+            !gate
+                .office
+                .upstream_phone_allowed(&self.account, &self.mailbox, &gate.key)
+        }) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    async fn bridge_presence(&self, packet: &str) -> io::Result<Value> {
+        let payload = hex::encode(Sha256::digest(packet.as_bytes()));
+        let mut body = self.proof("presence-bridge", &payload).await?;
+        body["packet"] = json!(packet);
+        self.post("presence-bridge", &body).await
+    }
+
+    async fn refresh_gate(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<bool> {
+        let Some(gate) = &self.gate else {
+            return Ok(true);
+        };
+        let upstream = Arc::clone(self);
+        let phone = gate.phone;
+        let ready = tokio::task::spawn_blocking(move || {
+            upstream.with_phone_authority(|| {
+                upstream
+                    .progress
+                    .export_activated(&phone)
+                    .map_err(io::Error::other)
+            })
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let reply = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(false),
+            reply = self.bridge_presence("{}") => reply?,
+        };
+        let Some(packet) = reply["packet"].as_str() else {
+            return Ok(ready);
+        };
+        let packet = packet.to_owned();
+        let accepted = packet.clone();
+        let upstream = Arc::clone(self);
+        let office = gate.office.clone();
+        let phone = gate.phone;
+        let result = tokio::task::spawn_blocking(move || {
+            office.activate_upstream_phone(
+                &upstream.account,
+                &upstream.mailbox,
+                &phone,
+                &upstream.progress,
+                &accepted,
+            )
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let Some(result) = result else {
+            return Ok(ready);
+        };
+        let response = json!({"lease":packet,"result":result}).to_string();
+        tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(false),
+            result = self.bridge_presence(&response) => {
+                if let Err(error) = result
+                    && error.kind() == io::ErrorKind::PermissionDenied
+                {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(true)
     }
 
     async fn send_mail(
@@ -385,9 +500,11 @@ impl OfficeUpstream {
                 .reject_trailing_bytes()
                 .deserialize(&wire)
                 .map_err(|_| invalid("invalid upstream event"))?;
-            self.store
-                .import_office_mail(&self.progress, &event, cursor, item.cursor)
-                .map_err(io::Error::other)?;
+            self.with_phone_authority(|| {
+                self.store
+                    .import_office_mail(&self.progress, &event, cursor, item.cursor)
+                    .map_err(io::Error::other)
+            })?;
             cursor = item.cursor;
             bytes += size;
         }
@@ -472,7 +589,7 @@ impl OfficeUpstream {
     }
 
     async fn export_page(
-        &self,
+        self: &Arc<Self>,
         stop: &mut watch::Receiver<bool>,
         socket: &mut Option<MailSocket>,
     ) -> io::Result<bool> {
@@ -500,24 +617,32 @@ impl OfficeUpstream {
                 .map_err(io::Error::other)?
                 .map_err(io::Error::other)?;
             if !excluded {
+                self.check_phone_authority()?;
                 tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
                     result = self.deposit(&item.id, &item.wire, socket) => result?,
                 }
             }
-            let checkpoint = self.progress.clone();
+            let upstream = Arc::clone(self);
             let next = item.cursor;
-            tokio::task::spawn_blocking(move || checkpoint.advance_export(cursor, next, &id))
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?;
+            tokio::task::spawn_blocking(move || {
+                upstream.with_phone_authority(|| {
+                    upstream
+                        .progress
+                        .advance_export(cursor, next, &id)
+                        .map_err(io::Error::other)
+                })
+            })
+            .await
+            .map_err(io::Error::other)??;
             cursor = next;
         }
         Ok(page.more)
     }
 
     async fn session(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
+        self.check_phone_authority()?;
         let mut changes = self.store.subscribe_changes();
         let subscription = tokio::select! {
             biased;
@@ -533,19 +658,28 @@ impl OfficeUpstream {
                 ) =>
             {
                 // A proxy can drop WSS while signed HTTPS reads still succeed.
-                self.catch_up(stop, &mut None).await?;
-                if self.publish {
-                    while self.export_page(stop, &mut None).await? {}
+                if self.refresh_gate(stop).await? {
+                    self.catch_up(stop, &mut None).await?;
+                    if self.publish {
+                        while self.export_page(stop, &mut None).await? {}
+                    }
                 }
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
-        self.catch_up(stop, &mut socket).await?;
+        let mut denied = self
+            .gate
+            .as_ref()
+            .map(|gate| gate.office.subscribe_denials());
+        let mut armed = self.refresh_gate(stop).await?;
+        if armed {
+            self.catch_up(stop, &mut socket).await?;
+        }
         let mut deadline = Instant::now() + Duration::from_secs(25);
         let mut awaiting_reply = false;
         let mut stopping = stop.clone();
-        let mut export_pending = self.publish;
+        let mut export_pending = self.publish && armed;
         let mut export_retry = Instant::now();
         loop {
             let Some(active) = socket.as_mut() else {
@@ -555,10 +689,17 @@ impl OfficeUpstream {
                 deadline = Instant::now() + Duration::from_secs(25);
                 awaiting_reply = false;
             }
-            if active.take_changed() {
-                self.catch_up(stop, &mut socket).await?;
-                deadline = Instant::now() + Duration::from_secs(25);
-                awaiting_reply = false;
+            let presence = active.take_presence();
+            let changed = active.take_changed();
+            if presence || changed {
+                let was_armed = armed;
+                if presence || !armed {
+                    armed = self.refresh_gate(stop).await?;
+                }
+                if armed && (changed || !was_armed) {
+                    self.catch_up(stop, &mut socket).await?;
+                    export_pending |= self.publish && !was_armed;
+                }
                 continue;
             }
             tokio::select! {
@@ -576,11 +717,16 @@ impl OfficeUpstream {
                     awaiting_reply = true;
                     deadline = Instant::now() + IO_TIMEOUT;
                 }
+                _ = async {
+                    match &mut denied {
+                        Some(receiver) => { let _ = receiver.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => self.check_phone_authority()?,
                 message = active.stream.next() => {
                     match message {
-                        Some(Ok(Message::Text(message))) if message == "changed" => {
-                            self.catch_up(stop, &mut socket).await?;
-                        }
+                        Some(Ok(Message::Text(message))) if message == "changed" => active.note_change(false),
+                        Some(Ok(Message::Text(message))) if message == "presence" => active.note_change(true),
                         Some(Ok(Message::Text(message))) if message == "heartbeat-v1" || message == "pong" => {}
                         Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1008 => return Err(io::ErrorKind::PermissionDenied.into()),
                         Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -589,7 +735,7 @@ impl OfficeUpstream {
                     awaiting_reply = false;
                     deadline = Instant::now() + Duration::from_secs(25);
                 }
-                _ = changes.changed(), if self.publish => {
+                _ = changes.changed(), if self.publish && armed => {
                     export_pending = true;
                 }
                 _ = sleep_until(export_retry), if export_pending && !awaiting_reply => {
@@ -674,8 +820,13 @@ mod tests {
                 DeviceIdentity::from_secret_bytes(ed, x),
             )
             .unwrap();
-            OfficeUpstream::open(&settings, DeviceIdentity::from_secret_bytes(ed, x), store)
-                .unwrap()
+            OfficeUpstream::open(
+                &settings,
+                DeviceIdentity::from_secret_bytes(ed, x),
+                store,
+                None,
+            )
+            .unwrap()
         };
         let make_item = |cursor, event: &Event| MailItem {
             cursor,
@@ -728,9 +879,26 @@ mod tests {
                 .len(),
             1
         );
+        let gated = upstream
+            .store
+            .office_ingress([8; 32], [12; 32], *first.conversation_id.as_bytes())
+            .unwrap();
+        let phone = [21; 32];
+        assert!(!gated.export_activated(&phone).unwrap());
+        assert!(upstream.progress.activate_export(&phone).is_err());
+        gated.activate_export(&phone).unwrap();
+        assert!(gated.export_excluded(first.id.as_bytes()).unwrap());
+        assert!(gated.export_activated(&[22; 32]).is_err());
+        assert!(gated.enable_export().is_err());
+        drop(gated);
         drop(upstream);
 
         let upstream = open();
+        let gated = upstream
+            .store
+            .office_ingress([8; 32], [12; 32], *first.conversation_id.as_bytes())
+            .unwrap();
+        assert!(gated.export_activated(&phone).unwrap());
         let saved = upstream.progress.cursor().unwrap();
         assert_eq!(saved, 1);
         let retry = MailPage {

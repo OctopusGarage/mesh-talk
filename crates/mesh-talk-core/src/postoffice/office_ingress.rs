@@ -35,6 +35,10 @@ impl OfficeIngress {
                     scope BLOB PRIMARY KEY CHECK(length(scope)=96),
                     cursor INTEGER NOT NULL CHECK(cursor BETWEEN 0 AND 9007199254740991)
                 ) STRICT, WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS office_export_activation(
+                    scope BLOB PRIMARY KEY REFERENCES office_export_checkpoint(scope),
+                    phone BLOB NOT NULL CHECK(length(phone)=32)
+                ) STRICT, WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS office_export_exclusion(
                     scope BLOB NOT NULL REFERENCES office_export_checkpoint(scope),
                     id BLOB NOT NULL CHECK(length(id)=32),
@@ -67,26 +71,69 @@ impl OfficeIngress {
     /// Capture the export boundary and excluded envelope IDs in the same transaction.
     /// An earlier envelope readmitted at a later ordinal must still stay local.
     pub fn enable_export(&self) -> Result<(), LogError> {
+        self.enable_export_for(None)
+    }
+
+    pub fn activate_export(&self, phone: &[u8; 32]) -> Result<(), LogError> {
+        self.enable_export_for(Some(phone))
+    }
+
+    pub fn export_activated(&self, phone: &[u8; 32]) -> Result<bool, LogError> {
+        self.profile
+            .database()
+            .read(|db| self.export_ready_on(db, Some(phone)))
+    }
+
+    fn export_ready_on(
+        &self,
+        db: &rusqlite::Connection,
+        phone: Option<&[u8; 32]>,
+    ) -> Result<bool, LogError> {
+        let approval: Option<Option<[u8; 32]>> = db
+            .prepare_cached(
+                "SELECT a.phone FROM office_export_checkpoint c
+                 LEFT JOIN office_export_activation a ON a.scope=c.scope WHERE c.scope=?1",
+            )?
+            .query_row([self.scope.as_slice()], |row| row.get(0))
+            .optional()?;
+        match approval {
+            None => Ok(false),
+            Some(existing) if existing.as_ref() == phone => Ok(true),
+            Some(_) => Err(LogError::AdmissionRejected(
+                "office export authority changed".into(),
+            )),
+        }
+    }
+
+    fn enable_export_for(&self, phone: Option<&[u8; 32]>) -> Result<(), LogError> {
         self.profile.database().transaction(|db| {
+            if self.export_ready_on(db, phone)? {
+                return Ok(());
+            }
             let mailbox = &self.scope[64..];
             let created = db.execute(
                 "INSERT INTO office_export_checkpoint(scope,cursor)
                  SELECT ?1,coalesce((SELECT max(commit_ordinal)+1 FROM retained_events
                    WHERE domain=?2 AND conversation=?3),0)
-                 WHERE EXISTS(SELECT 1 FROM office_export_checkpoint WHERE scope=?1)
-                   OR (SELECT count(*) FROM office_export_checkpoint)<64
-                 ON CONFLICT(scope) DO NOTHING",
+                 WHERE (SELECT count(*) FROM office_export_checkpoint)<64",
                 params![self.scope.as_slice(), RELAY_EVENTS.0.as_slice(), mailbox],
             )?;
             if created == 0 {
-                return self.export_cursor_on(db).map(|_| ());
+                return Err(LogError::RelayCapacityUnavailable);
             }
             db.execute(
                 "INSERT INTO office_export_exclusion(scope,id)
                  SELECT ?1,id FROM retained_events WHERE domain=?2 AND conversation=?3",
                 params![self.scope.as_slice(), RELAY_EVENTS.0.as_slice(), mailbox],
             )?;
-            Self::check_exclusion_budget(db)
+            Self::check_exclusion_budget(db)?;
+            if let Some(phone) = phone {
+                db.execute(
+                    "INSERT INTO office_export_activation(scope,phone) VALUES(?1,?2)",
+                    params![self.scope.as_slice(), phone.as_slice()],
+                )?;
+            }
+            Ok(())
         })
     }
 

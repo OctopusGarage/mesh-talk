@@ -89,10 +89,10 @@ pub(super) async fn attach(
     store: IndexedPostOffice,
     identity: DeviceIdentity,
     directory: Option<FederationDirectory>,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Option<std::sync::Arc<office_http::Office>>, Box<dyn std::error::Error>> {
     let base = keystore.with_extension("lan-office");
     if !base.try_exists()? {
-        return Ok(());
+        return Ok(None);
     }
     let meta = base.symlink_metadata()?;
     if !meta.is_dir() {
@@ -129,7 +129,7 @@ pub(super) async fn attach(
         account,
         path: base.join("pending.json"),
     });
-    let router = office_http::router(
+    let (router, office) = office_http::router(
         store,
         identity,
         &base.join("grants.json"),
@@ -150,7 +150,7 @@ pub(super) async fn attach(
             .await;
         }),
     ));
-    Ok(())
+    Ok(Some(office))
 }
 
 #[cfg(test)]

@@ -329,6 +329,8 @@ export function accountClass(Base, checks) {
           return response({}, 403);
         if (b.mailbox === control && !this.bridge(b))
           return response({}, 403);
+        if (b.mailbox !== control && b.directional === true)
+          tags.push("presence-hints");
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
           if (b.directional === true) tags.push("directional");
@@ -983,7 +985,17 @@ export function accountClass(Base, checks) {
                   tag.startsWith("slot/") && tag.endsWith("/" + b.mailbox),
               )
               ?.split("/")[1];
-            this.sendSocket(socket, index > 0 ? "changed/" + index : "changed");
+            const presence =
+              action === "presence" &&
+              this.ctx.getTags(socket).includes("presence-hints");
+            this.sendSocket(
+              socket,
+              presence
+                ? "presence"
+                : index > 0
+                  ? "changed/" + index
+                  : "changed",
+            );
           } catch {
             /* Reconnect drains committed mail. */
           }
