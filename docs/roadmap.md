@@ -475,7 +475,12 @@ Desktop users can select a [trusted STUN and TURN issuer](post-office-federation
 Verify mapped direct paths and automatic TURN selection across independent
 public networks. The [Linux installer](post-office-release.md#linux-office-with-coturn)
 provisions both services. Desktop setup can consult two trusted offices.
-The foreground viewer can retry one interrupted visit with fresh authorization.
+The foreground viewer can recover from up to three interruptions with
+fresh authorization after each established visit. The initial media route
+sets the requested video budget. Prepared access supports adjustable grant
+and visit limits and explicit text exchange during control. A grant ends
+when capture stops. Cross-restart access needs native capture bound to
+the approved display. Multi-display input and Linux host control remain open.
 
 Evaluate live signaling through the public Cloudflare post office with a
 real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).

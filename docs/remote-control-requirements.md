@@ -21,7 +21,12 @@ says nothing about the other computer's permissions or software version. On the 
 screen** next to the host on the viewing PC. Check the device ID on the
 host and select **Choose screen or window**. Use the system picker to
 approve a single display or window. No microphone, camera or input channel
-is requested. Close either dialog to stop. Leaving the conversation also
+is requested. While sharing an attended read-only visit, the host can
+choose another window or monitor with the picker. Cancellation keeps the
+old source. Success releases it without extending the deadline. Closing
+during selection or replacement discards the new track. Prepared grants
+and keyboard/mouse control never follow a source change.
+Close either dialog to stop. Leaving the conversation also
 unmounts the session. After a failed attempt, **Retry** starts a new
 negotiation with the same device ID and repeats membership checks. Requests for input require fresh
 controller authentication. An attended host must be waiting again. A
@@ -31,18 +36,18 @@ A matching stop from the selected computer ends the visit without offering
 a retry. Do not infer whether the user declined, revoked or closed the window.
 A disconnected or failed WebRTC connection releases input and media immediately
 and offers a manual retry. After playback has started the visible viewer
-also attempts one fresh visit after 2.5 seconds, or when the network comes
+attempts a fresh visit after 2.5 seconds, or when the network comes
 online within 30 seconds if offline. A prepared host can signal
 `interrupted` for that visit over authenticated signaling. The frame has
 only an ID and type. Older receivers may ignore it. A matching stop, local
 close, visibility change, new visit, revocation or runtime teardown cancels
 pending recovery. No polling runs. Never retry a failed setup, a failed
-verification, a user stop or a playback error automatically. Do not repeat
-the automatic retry until the user starts another attempt. Always release
+verification, a user stop or a playback error automatically. Only another established visit can trigger another retry. Wait 5 and 10
+seconds on the next two interruptions, then require manual retry. Always release
 old input first. A control visit requires fresh controller authentication.
 A downgraded session reconnects read-only. The host grant deadline never
 moves. An attended host still needs to approve the fresh request. Distinguish
-the one-minute setup timeout from the ten-minute visit limit, including when
+the one-minute setup timeout from the selected visit limit, including when
 a resumed WebView processes an event before the overdue timer. These outcomes
 use the existing visit deadline and connection events. They add no idle work or signaling fields.
 
@@ -107,7 +112,13 @@ lost inventory, disabled calls, or runtime teardown retires the session.
 A picker that resolves after cancellation must release all returned tracks.
 
 One active session per desktop, a 60-second setup deadline, 15 fps capture
-ceiling and 10-minute viewing limit bound the experiment. No extra idle
+ceiling and 10-minute default viewing limit bound the experiment.
+After connection the host uses the initial selected candidate pair to
+request a balanced trade-off between resolution and frame rate. Cap a single
+encoding at 4 Mbps and 15 fps for direct paths or 2 Mbps and 10 fps for TURN.
+Keep stricter limits. WebRTC manages congestion. Missing statistics or
+unsupported parameters leave the browser defaults in place. No periodic
+route sampling is added. These ceilings are not measured throughput. No extra idle
 poll, durable grant or background capture is permitted. Verify first
 decoded frame, native picker behavior, host stop, lock, sleep and return
 to idle on each platform before claiming support. Physical desktop and
@@ -141,9 +152,16 @@ The name is a display hint. Authorization always uses the selected device identi
 Check that it says viewing is allowed before
 leaving. On the other PC, use Message Yourself → Devices → View screen.
 
-The host accepts fresh requests from that PC for eight hours, including
+The host accepts fresh requests from that PC for eight hours by default, including
 after closing Settings, changing conversations or ending a viewing session.
-Each viewing session still lasts at most ten minutes. The window never slides
+Choose a window of 1, 8, 24 or 168 hours or allow access until stopped
+or locked. Each visit defaults to ten minutes. Choose 30, 60 or 240 minutes
+or the rest of the grant. The earlier deadline wins. The host validates
+these choices before opening the picker and again at native registration.
+The authenticated answer carries optional `visitMinutes` for a nondefault
+visit. Zero means no additional visit timer. A default answer omits the
+field for compatibility. Use updated peers for other limits. An attended
+visit retains its ten-minute limit. The window never slides
 on reconnect. The banner and Settings show the current activity separately
 from the rights allowed on future visits. During setup or sharing, **End session**
 disconnects only that visit, releases any held input and keeps the selected
@@ -171,7 +189,7 @@ A missing device or failed read retires the entire grant, including its
 selected capture and native token. Restoring membership cannot revive it.
 A late result from a retired grant cannot cancel a replacement.
 
-Measure setup, visits, the eight-hour grant and device reads against both
+Measure setup, visits, the selected grant and device reads against both
 wall time and monotonic elapsed time. At each admission check, use the larger
 elapsed interval. If either clock precedes its starting value, treat the
 deadline as expired. This covers a paused elapsed clock during suspend and
@@ -205,8 +223,15 @@ The host must be signed in and awake. Only enable input for a PC trusted to inte
 - Wait for the keyboard and mouse indicator. Click the picture to focus
   keyboard input. Use primary or secondary click, drag, vertical scrolling,
   printable keys, editing and arrow keys, and standard select all, copy,
-  paste, cut, undo and save shortcuts on the host. Clipboard contents stay
-  on the host. Esc closes the viewer locally. Composition via an IME,
+  paste, cut, undo and save shortcuts on the host. These shortcuts act on the host clipboard.
+  When both ends advertise text support in their first control heartbeat,
+  either user can explicitly send plain text and the recipient can choose
+  to copy it under local sensitive-copy settings. Keep one pending offer
+  for up to 30 seconds, with at most 1,024 UTF-16 code units and no NUL.
+  Drop further offers while one is pending. Clear it on disconnect or
+  downgrade. Never write automatically, log the text or forward it to
+  native input. A controller with desktop access can interact with the
+  host UI, so trust it with the contents of the host clipboard. Esc closes the viewer locally. Composition via an IME,
   arbitrary modifier chords and reserved system keys are outside this build.
 - **Switch to view only** retires the input grant between visits, during
   negotiation or during control. It preserves the original viewing deadline.
@@ -337,12 +362,12 @@ late packet, even if the heartbeat timer has yet to run. Compare both
 local wall time and monotonic elapsed time. Reject negative ages and
 enforce the earlier cutoff. Recheck the challenge and the 800 ms local
 queue budget immediately before forwarding input to native code.
-The host checks order, limits incoming JSON to 512 characters, serializes
+The host checks order, limits input JSON to 512 characters (6,400 for escaped clipboard envelopes), serializes
 at most 16 pending events and rejects local IPC delayed over 800 ms.
 The sender stops above 8 KiB of buffered data. Native visits expire after
-four seconds of silence or ten minutes, whichever comes first.
+four seconds of silence or at the configured visit or grant deadline, whichever comes first.
 
-Native input inherits the eight-hour deadline from display registration.
+Native input inherits the selected access window from display registration.
 Completing a local approval prompt never starts a new window. At approval,
 on every packet and at watchdog wake, compare the applicable wall and
 monotonic elapsed times. Use the earlier cutoff and reject clock rollback

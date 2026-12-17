@@ -26,6 +26,7 @@
         "frontend/src/store/linkedControl.ts",
         "frontend/src/store/linkedControl.test.ts",
         "frontend/src/store/preparedView.ts",
+        "frontend/src/features/chat/LinkedClipboard.tsx",
         "frontend/src/features/chat/LinkedViewDialog.tsx",
         "frontend/src/features/chat/PersonalDevices.tsx",
         "frontend/src/store/linkedView.ts",
@@ -49,7 +50,7 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
-            "name": "Only a visible viewer may retry one interrupted established visit. Stop, revocation and teardown cancel recovery. Recheck membership and verify control afresh.",
+            "name": "Only a visible viewer may retry up to three interruptions after established playback. Clipboard exchange requires negotiated control, explicit actions and a live unexpired offer. Stop, revocation and teardown cancel recovery. Recheck membership and verify control afresh.",
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
           },
           {

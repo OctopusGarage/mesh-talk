@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { linkedInput } from "@/lib/api/calls";
-import { LinkedControl, monitorSize } from "./linkedControl";
+import { LinkedControl, monitorSize, useVisitClipboard } from "./linkedControl";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -220,4 +220,65 @@ it("does not extend an old challenge when wall time stalls", async () => {
   expect(failed).toHaveBeenCalledOnce();
   expect(linkedInput.deliver).toHaveBeenCalledTimes(1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["host", "controller"] as const)(
+  "negotiates bounded explicit text on the %s without native input",
+  async (role) => {
+    const { control, channel, send } = endpoint(role);
+    await vi.advanceTimersByTimeAsync(1);
+    const message = (body: object) =>
+      channel.onmessage?.(
+        new MessageEvent("message", { data: JSON.stringify(body) }),
+      );
+    const pulse = (seq: number) =>
+      message({
+        epoch:
+          role === "host"
+            ? JSON.parse(send.mock.calls[send.mock.calls.length - 1][0]).epoch
+            : crypto.randomUUID(),
+        seq,
+        input: { kind: "pulse" },
+        clipboard: true,
+      });
+    const state = useVisitClipboard.getState;
+    message({ type: "clipboard", text: "early" });
+    expect(state().offer).toBeUndefined();
+    pulse(1);
+    await vi.advanceTimersByTimeAsync(1);
+    const share = state().send!;
+    expect(share("a".repeat(1025))).toBe(false);
+    expect(share("secret")).toBe(true);
+    expect(JSON.parse(send.mock.calls[send.mock.calls.length - 1][0])).toEqual({
+      type: "clipboard",
+      text: "secret",
+    });
+    const count = vi.mocked(linkedInput.deliver).mock.calls.length;
+    for (const text of ["", "\0", "a".repeat(1025), "first", "second"])
+      message({ type: "clipboard", text });
+    const first = state().offer!;
+    expect(first.text).toBe("first");
+    expect(first.valid()).toBe(true);
+    expect(linkedInput.deliver).toHaveBeenCalledTimes(count);
+    for (let i = 2; i <= 32; i++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      pulse(i);
+    }
+    expect(first.valid()).toBe(false);
+    expect(state().offer).toBeUndefined();
+    message({ type: "clipboard", text: "new" });
+    expect(state().offer?.valid()).toBe(true);
+    control.close();
+    expect(state().offer).toBeUndefined();
+    expect(state().send).toBeUndefined();
+    expect(share("late")).toBe(false);
+  },
+);
+it("does not share text with an older controller", async () => {
+  const { control, receive } = host();
+  await vi.advanceTimersByTimeAsync(1);
+  receive(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(useVisitClipboard.getState().send).toBeUndefined();
+  control.close();
 });

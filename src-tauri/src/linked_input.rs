@@ -76,7 +76,35 @@ impl TimeSample {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AccessLimits {
+    window: Duration,
+    visit: Duration,
+}
+
+impl AccessLimits {
+    fn parse(hours: Option<u16>, minutes: Option<u16>) -> Result<Self, CommandError> {
+        let window = match hours {
+            None | Some(8) => WINDOW,
+            Some(0) => Duration::MAX,
+            Some(h @ (1 | 24 | 168)) => Duration::from_secs(u64::from(h) * 3600),
+            _ => return Err(denied()),
+        };
+        let visit = match minutes {
+            None | Some(10) => SESSION,
+            Some(0) => window,
+            Some(m @ (30 | 60 | 240)) => Duration::from_secs(u64::from(m) * 60),
+            _ => return Err(denied()),
+        };
+        Ok(Self {
+            window,
+            visit: visit.min(window),
+        })
+    }
+}
+
 struct Capture {
+    limits: AccessLimits,
     started: TimeSample,
     #[cfg(windows)]
     observer: usize,
@@ -135,7 +163,10 @@ pub(crate) async fn watch_linked_display(
     state: tauri::State<'_, NodeState>,
     owner: String,
     invalidated: tauri::ipc::Channel<()>,
+    window_hours: Option<u16>,
+    visit_minutes: Option<u16>,
 ) -> Result<u32, CommandError> {
+    let limits = AccessLimits::parse(window_hours, visit_minutes)?;
     let mut locked = app.app_lock().subscribe_authorization()?;
     let mut switched = app.session().subscribe_changes();
     RuntimeAdmission::capture(&app, &state, &owner)?;
@@ -148,6 +179,7 @@ pub(crate) async fn watch_linked_display(
             return Err(denied());
         }
         *slot = Some(Capture {
+            limits,
             started,
             #[cfg(windows)]
             observer: 0,
@@ -167,7 +199,13 @@ pub(crate) async fn watch_linked_display(
         tokio::select! {
             _=locked.changed()=>{},
             _=switched.changed()=>{},
-            _=tokio::time::sleep(started.remaining(TimeSample::now(), WINDOW))=>{},
+            _=async {
+                if limits.window == Duration::MAX {
+                    std::future::pending::<()>().await;
+                } else {
+                    tokio::time::sleep(started.remaining(TimeSample::now(), limits.window)).await;
+                }
+            }=>{},
             _=cancelled=>return,
         }
         retire_capture(generation, true);
@@ -220,6 +258,7 @@ pub(crate) fn unwatch_linked_display(generation: u32) {
 }
 
 struct Grant {
+    limits: AccessLimits,
     token: String,
     peer: String,
     owner: String,
@@ -235,6 +274,7 @@ struct Grant {
 struct Visits {
     seen: Vec<[u8; 36]>,
     active: Option<Visit>,
+    limit: Option<Duration>,
 }
 
 impl Visits {
@@ -266,6 +306,7 @@ impl Visits {
             next: 1,
             started: now,
             last: now,
+            limit: self.limit.unwrap_or(SESSION),
             dragging: false,
         });
         Ok(cancelled)
@@ -281,6 +322,7 @@ impl Visits {
 }
 
 struct Visit {
+    limit: Duration,
     id: String,
     next: u64,
     started: TimeSample,
@@ -399,7 +441,7 @@ fn apply_to_visit(
 impl Visit {
     fn remaining(&self, now: TimeSample) -> Duration {
         self.started
-            .remaining(now, SESSION)
+            .remaining(now, self.limit)
             .min(self.last.remaining(now, SILENCE))
     }
     fn apply(&mut self, input: Input, display: u64) -> bool {
@@ -504,13 +546,18 @@ pub(crate) async fn authorize_linked_input(
             }
             proof.commit_at_revision(revision, || {
                 let active = CAPTURE.lock().map_err(|_| denied())?;
-                let started = active
+                let selected = active
                     .as_ref()
                     .filter(|c| c.generation == capture)
-                    .ok_or_else(denied)?
-                    .started;
+                    .ok_or_else(denied)?;
+                let started = selected.started;
+                let limits = selected.limits;
                 let mut slot = GRANT.lock().map_err(|_| denied())?;
-                if slot.is_some() || started.remaining(TimeSample::now(), WINDOW).is_zero() {
+                if slot.is_some()
+                    || started
+                        .remaining(TimeSample::now(), limits.window)
+                        .is_zero()
+                {
                     return Err(denied());
                 }
                 *slot = Some(Grant {
@@ -522,7 +569,11 @@ pub(crate) async fn authorize_linked_input(
                     admission: admission.clone(),
                     display: screen,
                     started,
-                    visits: Visits::default(),
+                    limits,
+                    visits: Visits {
+                        limit: Some(limits.visit),
+                        ..Default::default()
+                    },
                 });
                 Ok(())
             })
@@ -597,7 +648,7 @@ pub(crate) async fn linked_input(
                     .filter(|g| g.token == token)
                     .ok_or_else(denied)?;
                 let now = TimeSample::now();
-                if g.started.remaining(now, WINDOW).is_zero() {
+                if g.started.remaining(now, g.limits.window).is_zero() {
                     *slot = None;
                     return Err(denied());
                 }
@@ -610,19 +661,19 @@ pub(crate) async fn linked_input(
                         return Err(denied());
                     }
                     let cancelled = g.visits.begin(&session, now)?;
-                    watchdog = Some((cancelled, now, g.started));
+                    watchdog = Some((cancelled, now, g.started, g.limits.window));
                     return Ok(());
                 }
                 apply_to_visit(&mut g.visits.active, &session, seq, now, input, screen)
             })
         })
         .await?;
-    if let Some((mut cancelled, started, capture_started)) = watchdog {
+    if let Some((mut cancelled, started, capture_started, window)) = watchdog {
         tauri::async_runtime::spawn(async move {
             let now = TimeSample::now();
             let mut delay = started
                 .remaining(now, SILENCE)
-                .min(capture_started.remaining(now, WINDOW));
+                .min(capture_started.remaining(now, window));
             loop {
                 tokio::select! {
                     _=&mut cancelled=>return,
@@ -636,7 +687,7 @@ pub(crate) async fn linked_input(
                     return;
                 };
                 let now = TimeSample::now();
-                let grant_left = g.started.remaining(now, WINDOW);
+                let grant_left = g.started.remaining(now, g.limits.window);
                 if grant_left.is_zero() {
                     *slot = None;
                     return;
@@ -712,6 +763,34 @@ mod tests {
     }
 
     #[test]
+    fn selected_access_limits_bound_native_input() {
+        let defaults = AccessLimits::parse(None, None).unwrap();
+        assert_eq!((defaults.window, defaults.visit), (WINDOW, SESSION));
+        assert!(AccessLimits::parse(Some(7), None).is_err());
+        assert!(AccessLimits::parse(None, Some(61)).is_err());
+        let bounded = AccessLimits::parse(Some(1), Some(240)).unwrap();
+        assert_eq!(bounded.visit, Duration::from_secs(3600));
+        let limits = AccessLimits::parse(Some(0), Some(0)).unwrap();
+        assert_eq!(limits.visit, Duration::MAX);
+        let start = TimeSample::now();
+        let mut visits = Visits {
+            limit: Some(limits.visit),
+            ..Default::default()
+        };
+        let _lease = visits
+            .begin("11111111-1111-4111-8111-111111111111", start)
+            .unwrap();
+        let visit = visits.active.as_mut().unwrap();
+        let later = TimeSample {
+            wall: start.wall + WINDOW,
+            steady: start.steady + WINDOW,
+        };
+        assert!(visit.remaining(later).is_zero());
+        visit.last = later;
+        assert_eq!(visit.remaining(later), SILENCE);
+    }
+
+    #[test]
     fn rejects_other_visits_duplicate_input_and_silence() {
         let now = TimeSample::now();
         let visit = Visit {
@@ -720,6 +799,7 @@ mod tests {
             next: 4,
             started: now,
             last: now,
+            limit: SESSION,
             dragging: false,
         };
         let mut active = Some(visit);
@@ -801,6 +881,7 @@ mod tests {
                 next: 1,
                 started: start,
                 last,
+                limit: SESSION,
                 dragging: true,
                 _retired: retired,
             });
@@ -833,6 +914,7 @@ mod tests {
             next: 1,
             last: now,
             started: now,
+            limit: SESSION,
             dragging: false,
             _retired: tokio::sync::oneshot::channel().0,
         };

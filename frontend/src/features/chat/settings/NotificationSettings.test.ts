@@ -457,10 +457,25 @@ it("explains a window-only selection and clears the alert on explicit retry", as
       select.value = "other";
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    const [, windowSelect, visitSelect] = host.querySelectorAll("select");
+    expect(windowSelect.value).toBe("8");
+    expect(visitSelect.value).toBe("10");
+    await act(async () => {
+      windowSelect.value = "24";
+      windowSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      visitSelect.value = "60";
+      visitSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     const control = Array.from(host.querySelectorAll("button")).find(
-      (button) => button.textContent === "Allow control for 8 hours",
+      (button) => button.textContent === "Allow control for 24 hours",
     )!;
     await act(async () => control.click());
+    expect(observer).toHaveBeenCalledWith("alice", expect.any(Function), {
+      windowHours: 24,
+      visitMinutes: 60,
+    });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "Select the entire screen",
     );
@@ -749,3 +764,42 @@ it.each([
     }
   },
 );
+
+it("never forwards a pending clipboard read into a replacement visit or copies an expired offer", async () => {
+  const { LinkedClipboard } = await import("../LinkedClipboard");
+  const { useVisitClipboard } = await import("@/store/linkedControl");
+  const read = defer<string>();
+  const readText = vi.fn(() => read.promise);
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { readText, writeText } });
+  const send = vi.fn();
+  const replacement = vi.fn();
+  useVisitClipboard.setState({ send, offer: undefined });
+  try {
+    await act(async () => root.render(createElement(LinkedClipboard)));
+    expect(readText).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    expect(readText).toHaveBeenCalledOnce();
+    await act(async () => {
+      useVisitClipboard.setState({
+        send: replacement,
+        offer: {
+          text: "private",
+          received: { wall: 0, elapsed: 0 },
+          valid: () => false,
+        },
+      });
+      read.resolve("old clipboard");
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(replacement).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("private");
+    await act(async () => host.querySelectorAll("button")[1].click());
+    expect(writeText).not.toHaveBeenCalled();
+    expect(useVisitClipboard.getState().offer).toBeUndefined();
+  } finally {
+    await act(async () =>
+      useVisitClipboard.setState({ send: undefined, offer: undefined }),
+    );
+  }
+});

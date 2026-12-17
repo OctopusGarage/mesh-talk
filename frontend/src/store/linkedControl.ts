@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import { linkedInput, type LinkedAction } from "@/lib/api/calls";
 
 export const controlLabel = (id: string) => "mesh-linked-input/1/" + id;
@@ -41,6 +42,23 @@ export function linkedDeadline(durationMs: number) {
   };
 }
 
+// Clipboard offers are local to the live input channel. No background reads
+// or writes. Keep at most one unaccepted text and expire it on the heartbeat.
+type ClipboardOffer = { text: string; received: Stamp; valid: () => boolean };
+export const useVisitClipboard = create<{
+  send?: (text: string) => boolean;
+  offer?: ClipboardOffer;
+}>(() => ({}));
+
+function validText(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 1024 &&
+    !value.includes("\0")
+  );
+}
+
 // A host-generated challenge bounds the age of in-flight input without
 // comparing clocks across computers. Only one native write can be outstanding.
 export class LinkedControl {
@@ -72,6 +90,25 @@ export class LinkedControl {
     channel.onopen = () => void this.open().catch(() => this.fail());
     if (channel.readyState === "open")
       void this.open().catch(() => this.fail());
+  }
+  private clipboard = false;
+  private sendText = (text: string) => {
+    if (
+      this.closed ||
+      !this.current() ||
+      !this.live(sample()) ||
+      !this.clipboard ||
+      !validText(text)
+    )
+      return false;
+    this.write({ type: "clipboard", text });
+    return !this.closed;
+  };
+  private activate(supported: boolean) {
+    this.clipboard = supported;
+    if (supported)
+      useVisitClipboard.setState({ send: this.sendText, offer: undefined });
+    this.ready();
   }
   private started = false;
   private async open() {
@@ -105,12 +142,15 @@ export class LinkedControl {
     if (this.closed || !this.current()) return;
     const now = sample();
     if (!this.live(now)) return;
+    const { send, offer } = useVisitClipboard.getState();
+    if (send === this.sendText && offer && age(offer.received, now) >= 30000)
+      useVisitClipboard.setState({ offer: undefined });
     if (this.sink) {
       for (const [id, time] of this.challenges)
         if (age(time, now) >= 2000) this.challenges.delete(id);
       const epoch = crypto.randomUUID();
       this.challenges.set(epoch, now);
-      this.write({ epoch });
+      this.write({ epoch, clipboard: true });
     }
     if (!this.closed) this.timer = setTimeout(() => this.tick(), 1000);
   }
@@ -133,8 +173,34 @@ export class LinkedControl {
   }
   private receive(data: unknown) {
     if (this.closed || !this.current()) return;
-    if (typeof data !== "string" || data.length > 512) return this.fail();
-    const { epoch, seq, input } = JSON.parse(data);
+    if (typeof data !== "string" || data.length > 6400) return this.fail();
+    const { epoch, seq, input, clipboard, type, text } = JSON.parse(data);
+    if (type === "clipboard") {
+      const now = sample();
+      if (!this.clipboard || !validText(text) || !this.live(now)) return;
+      if (
+        useVisitClipboard.getState().send !== this.sendText ||
+        useVisitClipboard.getState().offer
+      )
+        return;
+      const offer: ClipboardOffer = {
+        text,
+        received: now,
+        valid: () => {
+          const stamp = sample();
+          return (
+            useVisitClipboard.getState().offer === offer &&
+            !this.closed &&
+            this.current() &&
+            this.live(stamp) &&
+            age(now, stamp) < 30000
+          );
+        },
+      };
+      useVisitClipboard.setState({ offer });
+      return;
+    }
+    if (data.length > 512) return this.fail();
     if (typeof epoch !== "string" || epoch.length !== 36) return this.fail();
     const now = sample();
     // A queued message can run before an overdue heartbeat timer.
@@ -143,8 +209,13 @@ export class LinkedControl {
       const first = !this.epoch;
       this.epoch = epoch;
       this.last = now;
-      this.write({ epoch, seq: ++this.seq, input: { kind: "pulse" } });
-      if (first && !this.closed) this.ready();
+      this.write({
+        epoch,
+        seq: ++this.seq,
+        input: { kind: "pulse" },
+        clipboard: true,
+      });
+      if (first && !this.closed) this.activate(clipboard === true);
       return;
     }
     const issued = this.challenges.get(epoch);
@@ -181,7 +252,7 @@ export class LinkedControl {
           input,
         });
         if (!this.closed && seq === 1 && this.current() && this.live(sample()))
-          this.ready();
+          this.activate(clipboard === true);
       })
       .catch(() => this.fail())
       .finally(() => {
@@ -196,6 +267,8 @@ export class LinkedControl {
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (useVisitClipboard.getState().send === this.sendText)
+      useVisitClipboard.setState({ send: undefined, offer: undefined });
     clearTimeout(this.timer);
     this.channel.onmessage =
       this.channel.onclose =

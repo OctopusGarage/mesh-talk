@@ -150,7 +150,10 @@ adding a mobile PWA controller. Evaluate a public-office relay and optional
 embedded Tailscale against the same cross-network scenarios. Keep the route
 choice open and host authorization independent of messaging grants.
 The experimental viewer can reuse one host-selected capture for one certified
-PC for up to eight hours. A live post-office introduction can carry sealed
+PC during a host-selected window (eight hours by default). Even an open-ended
+window ends on lock, capture loss or restart. Bound native input by both
+the original window and the selected visit duration. Allow explicit text
+exchange only inside negotiated control. A live post-office introduction can carry sealed
 signaling. Neither the viewing grant nor the route permits input.
 Authenticate each control request on the controller with the existing
 desktop identity check. Windows and Linux use the local password prompt.

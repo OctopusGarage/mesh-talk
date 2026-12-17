@@ -21,15 +21,32 @@ export type LinkedAction =
     }
   | { kind: "key"; key: string; command: boolean };
 
+export const grantHours = [1, 8, 24, 168, 0] as const;
+export const sessionMinutes = [10, 30, 60, 240, 0] as const;
+export type LinkedLimits = {
+  windowHours: (typeof grantHours)[number];
+  visitMinutes: (typeof sessionMinutes)[number];
+};
+export const defaultLimits: Readonly<LinkedLimits> = {
+  windowHours: 8,
+  visitMinutes: 10,
+};
+
 export const linkedInput = {
   verifyController: (owner: string, peer: string) =>
     invokeSensitive<void>("verify_linked_controller", { owner, peer }),
-  watch: async (owner: string, stop: () => void) => {
+  watch: async (
+    owner: string,
+    stop: () => void,
+    limits: LinkedLimits = defaultLimits,
+  ) => {
     const invalidated = new Channel<void>();
     invalidated.onmessage = stop;
     const generation = await invoke<number>("watch_linked_display", {
       owner,
       invalidated,
+      windowHours: limits.windowHours,
+      visitMinutes: limits.visitMinutes,
     });
     return {
       generation,

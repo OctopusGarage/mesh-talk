@@ -635,6 +635,32 @@ async function checkViewerRetry(
     expect(connection.addTransceiver).toHaveBeenCalledTimes(
       mode === "recover" || mode === "offline" ? 2 : 1,
     );
+    if (mode === "recover") {
+      for (const delay of [5000, 10000, 20000]) {
+        connection.connectionState = "connected";
+        await act(async () => connection.ontrack!({ track }));
+        await act(async () => {
+          document
+            .querySelector("video")!
+            .dispatchEvent(new Event("loadeddata"));
+        });
+        const attempts = connection.addTransceiver.mock.calls.length;
+        await act(async () => {
+          connection.connectionState = "disconnected";
+          connection.onconnectionstatechange!();
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(delay - 1);
+        });
+        expect(connection.addTransceiver).toHaveBeenCalledTimes(attempts);
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(1);
+        });
+        expect(connection.addTransceiver).toHaveBeenCalledTimes(
+          Math.min(4, attempts + 1),
+        );
+      }
+    }
     return;
   }
   const retry = [...document.querySelectorAll("button")].find(

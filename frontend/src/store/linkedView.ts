@@ -8,7 +8,14 @@ import {
   linkedDeadline,
   monitorSize,
 } from "./linkedControl";
-import { calls, linkedInput, type LinkedAction } from "@/lib/api/calls";
+import {
+  calls,
+  linkedInput,
+  type LinkedAction,
+  type LinkedLimits,
+  defaultLimits,
+  sessionMinutes,
+} from "@/lib/api/calls";
 import { chat } from "@/lib/api/chat";
 import { gatherComplete, hasSiteRelay } from "./calls";
 
@@ -17,7 +24,7 @@ import { gatherComplete, hasSiteRelay } from "./calls";
 export const LINKED_PREFIX = "linked-view/1 ";
 const PRESENTATION_LIMIT_MS = 2000;
 const SETUP_MS = 60_000;
-const LIMIT_MS = 10 * 60_000;
+
 type Phase =
   | "verify"
   | "waiting"
@@ -155,11 +162,7 @@ export function releaseDisplay(track: MediaStreamTrack) {
   registrations.get(track)?.release();
   registrations.delete(track);
 }
-export async function chooseDisplay(
-  owner: string,
-  stop: () => void,
-  signal: AbortSignal,
-) {
+async function pickDisplay(signal: AbortSignal) {
   const capture = await navigator.mediaDevices.getDisplayMedia({
     audio: false,
     video: { frameRate: { max: 15 } },
@@ -181,16 +184,34 @@ export async function chooseDisplay(
     capture.getTracks().forEach((t) => t.stop());
     throw new Error("Unsupported capture");
   }
+  return track;
+}
+
+export async function chooseDisplay(
+  owner: string,
+  stop: () => void,
+  signal: AbortSignal,
+  limits: LinkedLimits = defaultLimits,
+) {
+  const track = await pickDisplay(signal);
+  if (signal.aborted || !liveDisplay(track)) {
+    track.stop();
+    throw new Error("Capture retired");
+  }
   track.onended = track.onmute = stop;
   if (supportsLinkedInputHost()) {
     let retired = false;
     const cancel = () => track.stop();
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      const registration = await linkedInput.watch(owner, () => {
-        retired = true;
-        stop();
-      });
+      const registration = await linkedInput.watch(
+        owner,
+        () => {
+          retired = true;
+          stop();
+        },
+        limits,
+      );
       if (signal.aborted || retired || !liveDisplay(track)) {
         registration.release();
         throw new Error("Capture retired");
@@ -241,6 +262,8 @@ export class LinkedView {
   private id = "";
   private offer = "";
   private awaitingAnswer = false;
+  private visitMinutes: LinkedLimits["visitMinutes"] =
+    defaultLimits.visitMinutes;
   private control?: LinkedControl;
   private enabled = false;
   private requested = false;
@@ -258,11 +281,14 @@ export class LinkedView {
     private update: (state: ViewState) => void,
     private readonly prepared?: {
       key: symbol;
+      visitMinutes?: LinkedLimits["visitMinutes"];
       valid(): boolean;
       retire(): void;
     },
     private readonly requestInput = false,
-  ) {}
+  ) {
+    this.visitMinutes = prepared?.visitMinutes ?? defaultLimits.visitMinutes;
+  }
 
   watchRecovery(cancel: () => void) {
     const pending = { peer: this.peer, id: this.id, cancel };
@@ -394,7 +420,7 @@ export class LinkedView {
   private limit(ms: number) {
     clearTimeout(this.timer);
     this.deadline = linkedDeadline(ms);
-    this.timer = setTimeout(() => this.expire(), ms);
+    if (Number.isFinite(ms)) this.timer = setTimeout(() => this.expire(), ms);
   }
 
   private expire() {
@@ -434,7 +460,16 @@ export class LinkedView {
   private send(type: string, sdp?: string) {
     return calls.signal(
       this.peer,
-      LINKED_PREFIX + JSON.stringify({ id: this.id, type, sdp }),
+      LINKED_PREFIX +
+        JSON.stringify({
+          id: this.id,
+          type,
+          sdp,
+          ...(type === "answer" &&
+          this.visitMinutes !== defaultLimits.visitMinutes
+            ? { visitMinutes: this.visitMinutes }
+            : {}),
+        }),
     );
   }
 
@@ -469,6 +504,11 @@ export class LinkedView {
       msg.id === this.id &&
       msg.type === "answer"
     ) {
+      if (msg.visitMinutes !== undefined) {
+        if (!sessionMinutes.includes(msg.visitMinutes))
+          return this.close("failed");
+        this.visitMinutes = msg.visitMinutes;
+      }
       this.awaitingAnswer = false;
       void this.pc
         ?.setRemoteDescription({ type: "answer", sdp: msg.sdp })
@@ -507,6 +547,56 @@ export class LinkedView {
       await this.negotiate(track, this.localToken);
     } catch {
       this.close("failed", true, this.capture ? undefined : "prepareFailed");
+    }
+  }
+
+  private switching = false;
+
+  // The local host may replace an attended, view-only track. The desktop
+  // observer and the deadline still belong to this same visit.
+  async changeDisplay() {
+    const previous = this.capture;
+    if (
+      !this.host ||
+      !previous ||
+      this.prepared ||
+      this.localToken ||
+      this.enabled ||
+      this.switching ||
+      this.phase !== "sharing" ||
+      !this.current()
+    )
+      return;
+    const sender = this.pc?.getTransceivers()[0]?.sender;
+    if (!sender) return;
+    this.switching = true;
+    let next: MediaStreamTrack | undefined;
+    const abort = () => {
+      if (next) {
+        releaseDisplay(next);
+        next = undefined;
+      }
+    };
+    try {
+      next = await pickDisplay(this.abort.signal);
+      if (!this.current() || !liveDisplay(next)) return;
+      this.abort.signal.addEventListener("abort", abort, { once: true });
+      next.onended = next.onmute = () => this.close("ended");
+      await sender.replaceTrack(next);
+      if (!this.current()) return;
+      if (!liveDisplay(next)) return this.close("ended");
+      const observer = registrations.get(previous);
+      registrations.delete(previous);
+      if (observer) registrations.set(next, observer);
+      this.capture = next;
+      next = undefined;
+      releaseDisplay(previous);
+    } catch {
+      // Cancelling the picker or rejecting replaceTrack leaves the old source live.
+    } finally {
+      this.abort.signal.removeEventListener("abort", abort);
+      abort();
+      this.switching = false;
     }
   }
 
@@ -560,7 +650,9 @@ export class LinkedView {
         this.phase === "connecting" &&
         pc.connectionState === "connected"
       ) {
-        this.limit(LIMIT_MS);
+        this.limit(
+          this.visitMinutes === 0 ? Infinity : this.visitMinutes * 60_000,
+        );
         this.publish("sharing");
         void this.initialRoute();
       }
@@ -682,9 +774,32 @@ export class LinkedView {
     ) {
       if (!this.hasVideo()) return this.playbackFailed();
       if (this.requestInput) this.player = player;
-      this.limit(LIMIT_MS);
+      this.limit(
+        this.visitMinutes === 0 ? Infinity : this.visitMinutes * 60_000,
+      );
       this.publish("viewing", stream);
       void this.initialRoute();
+    }
+  }
+
+  // Sample once per visit. WebRTC handles congestion within the route budget.
+  private async configureVideo(sender: RTCRtpSender, relay: boolean) {
+    try {
+      const params = sender.getParameters();
+      if (params.encodings.length !== 1) return;
+      const encoding = params.encodings[0];
+      encoding.maxBitrate = Math.min(
+        encoding.maxBitrate ?? Infinity,
+        relay ? 2000000 : 4000000,
+      );
+      encoding.maxFramerate = Math.min(
+        encoding.maxFramerate ?? Infinity,
+        relay ? 10 : 15,
+      );
+      params.degradationPreference = "balanced";
+      await sender.setParameters(params);
+    } catch {
+      // Unsupported sender controls must not interrupt a working screen.
     }
   }
 
@@ -712,6 +827,10 @@ export class LinkedView {
               ? "mapped"
               : "direct";
         this.publish(this.phase, this.stream);
+        if (this.host && this.current()) {
+          const sender = this.pc?.getTransceivers()[0]?.sender;
+          if (sender) await this.configureVideo(sender, this.route === "turn");
+        }
         return;
       }
     } catch {

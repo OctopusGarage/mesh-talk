@@ -1,3 +1,4 @@
+import { LinkedClipboard } from "../LinkedClipboard";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -14,6 +15,12 @@ import {
   lacksSystemWindowPicker,
 } from "@/lib/platform";
 import { useLinkedActivity, clearLinkedActivity } from "@/store/linkedView";
+import {
+  defaultLimits,
+  grantHours,
+  sessionMinutes,
+  type LinkedLimits,
+} from "@/lib/api/calls";
 import { linkedDeadline } from "@/store/linkedControl";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
@@ -117,11 +124,22 @@ function AccessStatus() {
           <span>{t("linkedView.choose")}</span>
         ) : (
           <span>
-            {permission} {new Date(status.until).toLocaleTimeString()}
+            {Number.isFinite(status.until) ? (
+              <>
+                {permission} {new Date(status.until).toLocaleString()}
+              </>
+            ) : (
+              t(
+                status.control
+                  ? "linkedView.longControl"
+                  : "linkedView.longView",
+              )
+            )}
           </span>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
+        {status.activeInput && <LinkedClipboard />}
         {status.control && status.phase !== "choosing" && (
           <Button size="sm" variant="outline" onClick={pausePreparedInput}>
             {t("linkedView.pauseInput")}
@@ -196,6 +214,7 @@ function AccessSetup({
   const active = usePreparedView((s) => s.status !== null);
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
   const [peer, setPeer] = useState("");
+  const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
   const [failure, setFailure] = useState<PreparationFailure>();
   const [busy, setBusy] = useState(false);
   // A rendered button may still receive a click before React commits an
@@ -230,6 +249,7 @@ function AccessSetup({
     snapshot.current = null;
     setDevices(null);
     setPeer("");
+    setLimits(defaultLimits);
     setBusy(false);
   }
   const load = async () => {
@@ -283,7 +303,7 @@ function AccessSetup({
     if (!peer || !devices || devices !== snapshot.current || !current()) return;
     discard();
     setFailure(undefined);
-    const attempt = prepareView(owner, peer, control, devices[peer]);
+    const attempt = prepareView(owner, peer, control, devices[peer], limits);
     approval.current = attempt;
     void attempt.then((result) => {
       if (approval.current !== attempt) return;
@@ -331,6 +351,7 @@ function AccessSetup({
                 aria-label={t("personal.devices")}
                 onChange={(e) => {
                   setPeer(e.target.value);
+                  setLimits(defaultLimits);
                   setFailure(undefined);
                 }}
               >
@@ -342,8 +363,62 @@ function AccessSetup({
                 ))}
               </select>
               {peer && <p className="break-all font-mono text-xs">{peer}</p>}
+              {peer && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(["windowHours", "visitMinutes"] as const).map((field) => {
+                    const window = field === "windowHours";
+                    const values = window ? grantHours : sessionMinutes;
+                    return (
+                      <label
+                        key={field}
+                        className="flex min-w-0 flex-col gap-1 text-xs"
+                      >
+                        {t(
+                          window
+                            ? "linkedView.accessDuration"
+                            : "linkedView.visitDuration",
+                        )}
+                        <select
+                          className={SELECT_CLASS + " w-full"}
+                          value={limits[field]}
+                          onChange={(e) => {
+                            const value = Number(e.target.value);
+                            if (values.some((v) => v === value))
+                              setLimits((prev) => ({
+                                ...prev,
+                                [field]: value,
+                              }));
+                          }}
+                        >
+                          {values.map((value) => (
+                            <option key={value} value={value}>
+                              {value === 0
+                                ? t(
+                                    window
+                                      ? "linkedView.untilStop"
+                                      : "linkedView.untilAccess",
+                                  )
+                                : t(
+                                    window
+                                      ? "linkedView.hours"
+                                      : "linkedView.minutes",
+                                    { n: value },
+                                  )}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
               <Button size="sm" disabled={!peer} onClick={() => prepare(false)}>
-                {t("linkedView.enable")}
+                {limits.windowHours
+                  ? t("linkedView.enable", {
+                      n: limits.windowHours,
+                      count: limits.windowHours,
+                    })
+                  : t("linkedView.choose")}
               </Button>
             </>
           )}
@@ -351,7 +426,12 @@ function AccessSetup({
             <>
               <p className="text-xs">{t("linkedView.inputDetail")}</p>
               <Button variant="outline" size="sm" onClick={() => prepare(true)}>
-                {t("linkedView.prepareInput")}
+                {limits.windowHours
+                  ? t("linkedView.prepareInput", {
+                      n: limits.windowHours,
+                      count: limits.windowHours,
+                    })
+                  : t("linkedView.longControl")}
               </Button>
             </>
           )}

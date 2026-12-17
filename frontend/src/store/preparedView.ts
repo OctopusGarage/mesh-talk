@@ -1,4 +1,10 @@
-import { linkedInput } from "@/lib/api/calls";
+import {
+  linkedInput,
+  type LinkedLimits,
+  defaultLimits,
+  grantHours,
+  sessionMinutes,
+} from "@/lib/api/calls";
 import { linkedDeadline } from "./linkedControl";
 import { create } from "zustand";
 import type { CallSignalEvent } from "@/lib/types";
@@ -20,7 +26,6 @@ import {
   isLinkedDevice,
 } from "./linkedView";
 
-const WINDOW_MS = 8 * 60 * 60_000;
 export type PreparationFailure = HostApprovalFailure | "devicesFailed";
 type PreparationEnd = "cancelled" | PreparationFailure;
 type PreparationResult = "ready" | PreparationEnd;
@@ -40,7 +45,7 @@ export const usePreparedView = create<{ status: Status | null }>(() => ({
 
 // The selected capture is the grant. No device permission survives WebView loss.
 class Preparation {
-  private readonly deadline = linkedDeadline(WINDOW_MS);
+  private readonly deadline: ReturnType<typeof linkedDeadline>;
   private abort = new AbortController();
   private token?: string;
   private source?: MediaStreamTrack;
@@ -56,8 +61,13 @@ class Preparation {
     private owner: string,
     private peer: string,
     private control: boolean,
-    private readonly peerName?: string,
-  ) {}
+    private readonly peerName: string | undefined,
+    private readonly limits: LinkedLimits,
+  ) {
+    this.deadline = linkedDeadline(
+      limits.windowHours === 0 ? Infinity : limits.windowHours * 3600000,
+    );
+  }
   private publish(
     phase: Status["phase"],
     activeInput = false,
@@ -92,12 +102,15 @@ class Preparation {
   }
   async open(): Promise<PreparationResult> {
     this.publish("choosing");
-    this.timer = setTimeout(() => this.end(), WINDOW_MS);
+    const remaining = this.deadline.remaining();
+    if (Number.isFinite(remaining))
+      this.timer = setTimeout(() => this.end(), remaining);
     try {
       const track = await chooseDisplay(
         this.owner,
         () => this.end(),
         this.abort.signal,
+        this.limits,
       );
       if (current !== this) {
         releaseDisplay(track);
@@ -222,6 +235,7 @@ class Preparation {
       },
       {
         key,
+        visitMinutes: this.limits.visitMinutes,
         valid: () => this.available(),
         retire: () => this.end(),
       },
@@ -259,10 +273,18 @@ export function prepareView(
   peer: string,
   control = false,
   peerName?: string,
+  limits: LinkedLimits = defaultLimits,
 ): Promise<PreparationResult> {
-  if (!owner || !peer || current || linkedViewBusy())
+  if (
+    !owner ||
+    !peer ||
+    current ||
+    linkedViewBusy() ||
+    !grantHours.includes(limits.windowHours) ||
+    !sessionMinutes.includes(limits.visitMinutes)
+  )
     return Promise.resolve("prepareFailed");
-  current = new Preparation(owner, peer, control, peerName);
+  current = new Preparation(owner, peer, control, peerName, { ...limits });
   return current.open();
 }
 export function pausePreparedInput() {

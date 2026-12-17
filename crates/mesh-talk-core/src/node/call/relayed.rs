@@ -117,6 +117,8 @@ struct ViewSignal<'a> {
     id: &'a str,
     #[serde(rename = "type")]
     kind: &'a str,
+    #[serde(rename = "visitMinutes")]
+    visit_minutes: Option<u16>,
     sdp: Option<String>,
 }
 
@@ -127,6 +129,11 @@ impl RelayScope {
                 return None;
             }
             let msg: ViewSignal<'_> = serde_json::from_slice(raw).ok()?;
+            if let Some(minutes) = msg.visit_minutes
+                && (msg.kind != "answer" || !matches!(minutes, 0 | 10 | 30 | 60 | 240))
+            {
+                return None;
+            }
             let valid = match msg.kind {
                 "offer" | "answer" => msg.sdp.is_some_and(|s| !s.is_empty()),
                 "stop" | "interrupted" => msg.sdp.is_none(),
@@ -996,6 +1003,17 @@ mod tests {
             &proof,
         );
         let payload = VIEW_OFFER;
+        for (kind, minutes, accepted) in [
+            ("offer", 60, false),
+            ("answer", 60, true),
+            ("answer", 0, true),
+            ("answer", 1, false),
+        ] {
+            let frame = format!(
+                r#"linked-view/1 {{"type":"{kind}","id":"12345678-1234-4123-8123-123456789abc","sdp":"x","visitMinutes":{minutes}}}"#
+            );
+            assert_eq!(RelayScope::parse(frame.as_bytes()).is_some(), accepted);
+        }
         assert!(RelayScope::parse(br#"linked-view/1 {"type":"offer"}"#).is_none());
         assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc"}"#).is_some());
         assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc","sdp":"x"}"#).is_none());

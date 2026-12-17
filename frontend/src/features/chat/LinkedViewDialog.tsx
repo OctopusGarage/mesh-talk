@@ -1,3 +1,4 @@
+import { LinkedClipboard } from "./LinkedClipboard";
 import { supportsLinkedInputHost } from "@/lib/platform";
 import { captureInput } from "./linkedInputEvents";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
@@ -65,6 +66,7 @@ export function LinkedViewDialog({
       setRecovering(false);
     };
     cancelPending.current = cancel;
+    let retries = 0;
     const start = (input: boolean, retry: boolean) => {
       let watching = false;
       let controlling = false;
@@ -81,7 +83,7 @@ export function LinkedViewDialog({
           }
           if (
             host ||
-            retry ||
+            retries >= 3 ||
             !watching ||
             next.endReason !== "connectionLost" ||
             document.hidden
@@ -105,6 +107,7 @@ export function LinkedViewDialog({
               deadline.remaining() > 0 &&
               session.current === view
             ) {
+              retries++;
               start(controlling, true);
             }
           };
@@ -114,7 +117,7 @@ export function LinkedViewDialog({
             setState({ phase: "ended", endReason: "peerEnded" });
           });
           pending = resume;
-          timer = setTimeout(resume, 2500);
+          timer = setTimeout(resume, 2500 * 2 ** retries);
           window.addEventListener("online", resume);
           document.addEventListener("visibilitychange", cancel);
         },
@@ -259,6 +262,7 @@ export function LinkedViewDialog({
           </div>
         )}
         <div className="flex flex-wrap justify-end gap-2">
+          {control && <LinkedClipboard />}
           {stream && (
             <Button
               variant="outline"
@@ -287,6 +291,14 @@ export function LinkedViewDialog({
           {phase === "verify" && (
             <Button onClick={() => void session.current?.verify()}>
               {t("linkedView.control")}
+            </Button>
+          )}
+          {host && phase === "sharing" && !control && (
+            <Button
+              variant="outline"
+              onClick={() => void session.current?.changeDisplay()}
+            >
+              {t("linkedView.choose")}
             </Button>
           )}
           {control && host && (

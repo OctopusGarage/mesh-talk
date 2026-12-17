@@ -183,10 +183,65 @@ it("negotiates send-only once and releases the track when the viewer stops", asy
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it.each(["replace", "cancel", "late", "pending", "reject"])(
+  "keeps attended display replacement scoped to the visit on %s",
+  async (mode) => {
+    const { video } = mockConnection();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    const view = host();
+    view.start();
+    frame();
+    picker.mockResolvedValueOnce(capture);
+    await view.approve();
+    Object.assign(pc, { connectionState: "connected" });
+    pc.onconnectionstatechange!({} as Event);
+    const next = { ...track, stop: vi.fn() };
+    const stream = { getTracks: () => [next], getVideoTracks: () => [next] };
+    let finish!: () => void;
+    if (mode === "cancel") picker.mockRejectedValueOnce(new Error("cancel"));
+    else picker.mockResolvedValueOnce(stream);
+    if (mode === "pending")
+      video.sender.replaceTrack.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      );
+    if (mode === "reject")
+      video.sender.replaceTrack.mockRejectedValueOnce(new Error("unsupported"));
+    const task = view.changeDisplay();
+    await view.changeDisplay();
+    if (mode === "late") view.close();
+    if (mode === "pending") {
+      await vi.advanceTimersByTimeAsync(1);
+      view.close();
+      expect(next.stop).toHaveBeenCalledOnce();
+      finish();
+    }
+    await task;
+    expect(picker).toHaveBeenCalledTimes(2);
+    if (mode === "replace") {
+      expect(video.sender.replaceTrack).toHaveBeenLastCalledWith(next);
+      expect(stop).toHaveBeenCalledOnce();
+      expect(next.stop).not.toHaveBeenCalled();
+    } else if (mode === "cancel" || mode === "reject")
+      expect(stop).not.toHaveBeenCalled();
+    view.close();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(next.stop).toHaveBeenCalledTimes(mode === "cancel" ? 0 : 1);
+  },
+);
+
 function mockConnection() {
   const video = {
     receiver: { track: { kind: "video" } },
-    sender: { replaceTrack: vi.fn() },
+    sender: {
+      replaceTrack: vi.fn(),
+      getParameters: () => ({ encodings: [{}] }),
+      setParameters: vi.fn(),
+    },
     direction: "",
   };
   const close = vi.fn();
@@ -335,6 +390,44 @@ it.each(["replace", "clear", "revoke"])(
       expect(usePreparedView.getState().status?.phase).toBe("connecting");
       expect(close).toHaveBeenCalledOnce();
     }
+  },
+);
+
+it.each(["host", "relay", "unsupported"])(
+  "applies best-effort %s video limits only after connection",
+  async (route) => {
+    const { video } = mockConnection();
+    if (route === "unsupported")
+      video.sender.setParameters.mockRejectedValue(new Error("unsupported"));
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    const view = host();
+    view.start();
+    frame();
+    picker.mockResolvedValueOnce(capture);
+    await view.approve();
+    expect(video.sender.setParameters).not.toHaveBeenCalled();
+    Object.assign(pc, {
+      connectionState: "connected",
+      getStats: async () => selectedPair(route === "relay" ? "relay" : "host"),
+    });
+    pc.onconnectionstatechange!({} as Event);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(video.sender.setParameters).toHaveBeenCalledWith({
+      encodings: [
+        {
+          maxBitrate: route === "relay" ? 2000000 : 4000000,
+          maxFramerate: route === "relay" ? 10 : 15,
+        },
+      ],
+      degradationPreference: "balanced",
+    });
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: "sharing" }),
+    );
+    view.close();
   },
 );
 
@@ -737,6 +830,71 @@ it.each(["elapsed", "rollback"])(
   },
 );
 
+it.each([0, 30, 240] as const)(
+  "enforces host visit minutes %i independently of grant expiry",
+  async (visitMinutes) => {
+    mockConnection();
+    const pc = new RTCPeerConnection();
+    vi.stubGlobal("RTCPeerConnection", function () {
+      return pc;
+    });
+    mockInputHost();
+    const { cloneStop } = prepareCapture();
+    const limits = { windowHours: 1 as const, visitMinutes };
+    expect(await prepareView("owner", "viewer", false, undefined, limits)).toBe(
+      "ready",
+    );
+    expect(linkedInput.watch).toHaveBeenCalledWith(
+      "owner",
+      expect.any(Function),
+      limits,
+    );
+    incoming("viewer");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.signal).toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"visitMinutes":' + visitMinutes),
+    );
+    Object.assign(pc, { connectionState: "connected" });
+    pc.onconnectionstatechange!({} as Event);
+    await vi.advanceTimersByTimeAsync(600001);
+    expect(cloneStop).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1200000);
+    expect(cloneStop).toHaveBeenCalledTimes(visitMinutes === 30 ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(1800000);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(cloneStop).toHaveBeenCalledOnce();
+    expect(usePreparedView.getState().status).toBeNull();
+  },
+);
+
+it("keeps an open-ended grant local to the current capture and adds no idle timer", async () => {
+  mockConnection();
+  prepareCapture();
+  expect(
+    await prepareView("owner", "viewer", false, undefined, {
+      windowHours: 0,
+      visitMinutes: 0,
+    }),
+  ).toBe("ready");
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(30 * 86400000);
+  expect(usePreparedView.getState().status?.phase).toBe("ready");
+  revokePreparedView();
+  expect(stop).toHaveBeenCalledOnce();
+  expect(usePreparedView.getState().status).toBeNull();
+});
+
+it("refuses invalid limits before opening the system picker", async () => {
+  expect(
+    await prepareView("owner", "viewer", false, undefined, {
+      windowHours: 8,
+      visitMinutes: -1 as 10,
+    }),
+  ).toBe("prepareFailed");
+  expect(picker).not.toHaveBeenCalled();
+});
+
 it("does not renew the original grant when an offer arrives before expiry", async () => {
   mockConnection();
   const { cloneStop } = prepareCapture();
@@ -773,6 +931,7 @@ async function startViewer(
     addTransceiver: vi.fn(),
     createOffer: vi.fn(),
     setLocalDescription: vi.fn(),
+    setRemoteDescription: vi.fn().mockResolvedValue(undefined),
     getStats: async () => stats,
     close: vi.fn(),
     ontrack: undefined as
@@ -1669,3 +1828,33 @@ it("rejects input without a registered native display even for a monitor", async
   expect(authorize).not.toHaveBeenCalled();
   expect(stop).toHaveBeenCalledOnce();
 });
+
+it.each([0, 30, -1, "30"])(
+  "checks viewer visit duration %s before applying the answer",
+  async (visitMinutes) => {
+    const { view, play, pc } = await startViewer();
+    const offer = JSON.parse(
+      vi.mocked(calls.signal).mock.calls[0][1].slice("linked-view/1 ".length),
+    );
+    view.receive(
+      JSON.stringify({
+        type: "answer",
+        id: offer.id,
+        sdp: "answer",
+        visitMinutes,
+      }),
+    );
+    if (visitMinutes !== 0 && visitMinutes !== 30) {
+      expect(pc.setRemoteDescription).not.toHaveBeenCalled();
+      expect(pc.close).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(pc.setRemoteDescription).toHaveBeenCalledOnce();
+    play();
+    vi.advanceTimersByTime(1799999);
+    expect(pc.close).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(pc.close).toHaveBeenCalledTimes(visitMinutes === 0 ? 0 : 1);
+    view.close();
+  },
+);
