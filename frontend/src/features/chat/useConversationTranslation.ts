@@ -42,7 +42,7 @@ const queues = {
 };
 type ComparisonPurpose =
   | { compare: { primary: Service; provider: Service } }
-  | { parallel: { primary: Service; authored_at: number; outgoing: boolean } };
+  | { parallel: { primary: Service; outgoing: boolean } };
 export const TranslationRestoreContext = createContext<{
   cache: TranslationCache;
   scope: string;
@@ -367,7 +367,6 @@ export function useMessageTranslation(
   comparison?: {
     service: Service;
     once: boolean;
-    authoredAt: number;
     anchor: React.RefObject<HTMLSpanElement | null>;
   },
 ) {
@@ -482,7 +481,6 @@ export function useMessageTranslation(
       : cached;
   const primary = source?.provider ?? "system";
   const once = comparison?.once;
-  const authoredAt = comparison?.authoredAt;
   const needsLanguage = current?.status === 2 && wanted;
   useEffect(() => {
     if (!needsLanguage || !markMissing) return;
@@ -525,13 +523,12 @@ export function useMessageTranslation(
         },
         manual || draft || once,
         online
-          ? authoredAt !== undefined
+          ? once !== undefined
             ? once || manual
               ? { compare: { primary, provider } }
               : {
                   parallel: {
                     primary,
-                    authored_at: authoredAt,
                     outgoing: mine,
                   },
                 }
@@ -576,7 +573,6 @@ export function useMessageTranslation(
     primary,
     provider,
     once,
-    authoredAt,
     relayRevision,
     installation,
     prepared,
@@ -642,7 +638,6 @@ export function useComparison(
   id: string,
   text: string,
   mine: boolean,
-  authoredAt: number,
   expiring: boolean,
 ) {
   const state = useContext(TranslationContext);
@@ -658,7 +653,6 @@ export function useComparison(
       id,
       text,
       mine,
-      authoredAt,
       expiring,
       state?.enabled,
       state?.direction,
@@ -695,10 +689,9 @@ export function useComparison(
   const extra =
     once ??
     (tx.wanted && tx.automatic
-      ? services.filter((s) => {
-          const since = source?.compare?.[s];
-          return s !== primary && !!since && authoredAt > since;
-        })
+      ? services.filter(
+          (s) => s !== primary && source?.compare?.[s] !== undefined,
+        )
       : []);
   const active = !!source && !!extra.length && !!tx.wanted;
   const entry = active && !once ? tx.entry : undefined;
@@ -756,7 +749,6 @@ export function useComparison(
             id,
             text,
             mine,
-            authoredAt,
             expiring,
             extra,
             primary,

@@ -631,23 +631,22 @@ To compare one message, right-click it and choose **Compare translations**.
 Select additional services and confirm. Select **Hide sources** before confirming
 to start blind, then reveal the sources to inspect any failures. This does not change your chat settings.
 For ongoing comparison, turn on **Auto-translate messages** in that chat and
-expand **Compare translations**. Each checked service also receives visible
-messages in the selected direction dated after you added it, based on the
-message timestamp and this device's clock. Drafts use only the primary service.
+expand **Compare translations**. Each checked service receives visible
+messages in the selected direction, including earlier messages as you scroll.
+This applies to previously selected services too. No background history scan runs. Drafts use only the primary service.
 Online services receive the original text and may charge separately. Uncheck a
 service to stop new requests. Turning off automatic translation clears the list.
 Changing the relay removes it from comparisons until selected again.
 
 Results appear under the original as each service responds. Identical translations
-share a row. Copy or retry individual results. Choose **Hide sources** to shuffle
+share a row. Copy or retry individual results. Open **…** in the comparison and choose **Hide sources** to shuffle
 the results, pick a favorite and **Reveal sources** to see who produced it.
 For ongoing comparisons the anonymous order and vote follow the cached primary
 result across navigation, until reveal, dismissal or cache eviction. A one-time
 comparison ends when its message view unmounts. **Preferred service** opens the chat's
 service picker under More. Confirming a different service turns off automatic
 translation and draft previews.
-A relay label shows the configured host and model or routing alias, which may
-route to different models.
+Hover over **Custom Relay** to see the host and model or routing alias.
 
 Google receives the text of each manual request, visible messages matching
 the enabled directions, and unsent drafts only if preview is enabled. Choosing

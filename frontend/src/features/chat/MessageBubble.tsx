@@ -1029,7 +1029,6 @@ export function MessageBubble({
     translationId,
     translationText,
     mine,
-    m.wallClock,
     m.expiresAtMs != null,
   );
   const translated = translation.result;

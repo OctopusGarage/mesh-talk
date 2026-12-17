@@ -3,7 +3,7 @@
     "revealFix": "출처를 표시하고 문제 해결",
     "reenterKey": "API 키를 다시 입력하세요.",
     "compare": "번역 비교",
-    "compareNew": "새 메시지를 다른 서비스로도 번역합니다.",
+    "compareVisible": "화면에 보이는 이전 메시지와 새 메시지를 비교합니다.",
     "compareOnce": "이 메시지만 비교합니다.",
     "compareNotice": "선택한 온라인 서비스에 원문이 전송되며 요금이 부과될 수 있습니다.",
     "blind": "출처 숨기기",

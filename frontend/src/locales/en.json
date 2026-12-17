@@ -3,7 +3,7 @@
     "revealFix": "Reveal sources to fix",
     "reenterKey": "Re-enter the API key.",
     "compare": "Compare translations",
-    "compareNew": "Also translate new messages with these services.",
+    "compareVisible": "Compare new and earlier messages as they come into view.",
     "compareOnce": "This message only.",
     "compareNotice": "Selected online services receive the text and may charge you.",
     "blind": "Hide sources",

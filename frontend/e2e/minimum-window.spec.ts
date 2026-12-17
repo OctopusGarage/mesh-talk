@@ -909,7 +909,9 @@ test("compare translations only on confirmation, retry one service and reveal bl
   ).toHaveCSS("animation-name", "none");
   await expect(dialog.getByRole("checkbox", { name: /Apple/ })).toBeChecked();
   await dialog.getByRole("checkbox", { name: "Google Translate" }).check();
-  await dialog.getByRole("checkbox", { name: /3425/ }).check();
+  await dialog
+    .getByRole("checkbox", { name: "Custom Relay", exact: true })
+    .check();
   await expect(page.locator("body")).not.toHaveAttribute("data-requests", /.+/);
   await dialog.getByRole("button", { name: "Compare translations" }).click();
   const results = page.getByTestId("translation-comparison");
@@ -925,7 +927,12 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await retry.press("Enter");
   await expect(results).toBeFocused();
   await expect(results.getByText("ようこそ", { exact: true })).toHaveCount(1);
-  await results.getByRole("button", { name: "Hide sources" }).click();
+  const more = results.getByRole("button", {
+    name: /Compare translations · More/,
+  });
+  await more.focus();
+  await more.press("Enter");
+  await page.getByRole("button", { name: "Hide sources" }).click();
   await expect(results).not.toContainText("Google");
   await message.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
@@ -954,9 +961,13 @@ test("compare translations only on confirmation, retry one service and reveal bl
     .getByRole("button", { name: "Prefer this" })
     .click();
   await results.getByRole("button", { name: "Reveal sources" }).click();
-  await expect(results).toContainText("Google Translate");
-  await expect(results).toContainText("Apple · On device ✓");
-  await expect(results).toContainText("auto/auto ✓");
+  await expect(results).toContainText("Google");
+  await expect(results).toContainText("Apple ✓");
+  await expect(results).toContainText("Custom Relay ✓");
+  await expect(results).not.toContainText(/3425|auto\/auto/);
+  await expect(
+    results.getByText("Custom Relay", { exact: true }),
+  ).toHaveAttribute("title", "127.0.0.1:3425 · auto/auto");
   await message.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
   await expect(
@@ -968,28 +979,28 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await dialog.getByRole("checkbox", { name: "Google Translate" }).uncheck();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(results).toContainText("auto/auto ✓");
+  await expect(results).toContainText("Custom Relay ✓");
   await expect(results).toContainText("こんにちは");
   await expect(page.locator("body")).toHaveAttribute(
     "data-requests",
     JSON.stringify({ system: 2, google: 2, relay: 3 }),
   );
   await expectNoHorizontalOverflow(page, "translation comparison");
-  await results.getByRole("button", { name: /Preferred service/ }).click();
+  await more.click();
+  await page.getByRole("button", { name: /Preferred service/ }).click();
   const panel = page.getByTestId("translation-options");
   await expect(panel.getByRole("button", { name: /Apple/ })).toBeDisabled();
   await expect(
     panel.getByRole("button", { name: "Google Translate" }),
   ).toBeEnabled();
   await page.keyboard.press("Escape");
-  await expect(
-    results.getByRole("button", { name: /Preferred service/ }),
-  ).toBeFocused();
+  await expect(more).toBeFocused();
   await expect(page.locator("body")).toHaveAttribute(
     "data-policy",
     '["system",false,false]',
   );
-  await results.getByRole("button", { name: /Preferred service/ }).click();
+  await more.click();
+  await page.getByRole("button", { name: /Preferred service/ }).click();
   const selectGoogle = panel.getByRole("button", { name: "Google Translate" });
   await selectGoogle.focus();
   await selectGoogle.press("Enter");
@@ -1005,7 +1016,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await expect(page.getByTestId("conversation-more")).toBeFocused();
 });
 
-test("comparison retry names the online recipient, preserves focus and excludes history", async ({
+test("comparison retry names the recipient and translates visible history only after saving", async ({
   page,
 }) => {
   await enterChat(page);
@@ -1065,13 +1076,14 @@ test("comparison retry names the online recipient, preserves focus and excludes 
   });
   await expect(retry).toBeVisible();
   await expect(google).not.toBeChecked();
-  await retry.click();
-  await expect(google).toBeChecked();
-  await expect(panel.getByRole("alert")).toHaveCount(0);
   await expect(page.locator("body")).not.toHaveAttribute(
     "data-forwarded",
     "yes",
   );
+  await retry.click();
+  await expect(google).toBeChecked();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute("data-forwarded", "yes");
   await expectNoHorizontalOverflow(page, "comparison permissions");
 });
 
@@ -1149,7 +1161,9 @@ test("blind comparison conceals sources from the first result and sends a reject
   expect(
     await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);
-  await dialog.getByRole("checkbox", { name: /3425/ }).check();
+  await dialog
+    .getByRole("checkbox", { name: "Custom Relay", exact: true })
+    .check();
   await dialog.getByRole("checkbox", { name: "Hide sources" }).check();
   await dialog.getByRole("button", { name: "Compare translations" }).click();
   const results = page.getByTestId("translation-comparison");

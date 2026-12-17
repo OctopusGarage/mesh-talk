@@ -127,7 +127,8 @@ fn update(
         {
             return Err(invalid());
         }
-        // The host owns the start of each grant. Never backdate it from IPC.
+        // Keep the existing per-service selection timestamps for profile compatibility.
+        // Membership alone determines eligibility, just like the primary service.
         for (service, since) in &mut next.compare {
             *since = previous.compare.get(service).copied().unwrap_or_else(|| {
                 std::time::SystemTime::now()
@@ -456,7 +457,7 @@ mod tests {
         ));
     }
     #[test]
-    fn comparisons_are_peer_scoped_and_never_authorize_drafts_or_history() {
+    fn comparisons_are_peer_scoped_and_cover_visible_history_but_never_drafts() {
         use online::Purpose::*;
         let mut prefs = Preferences::default();
         let peer = "a".repeat(32);
@@ -472,21 +473,23 @@ mod tests {
             .policy;
         let since = p.compare[&Provider::Google];
         assert!(since > 1);
-        let parallel = |authored_at, outgoing| Parallel {
+        let parallel = |outgoing| Parallel {
             primary: Provider::System,
-            authored_at,
             outgoing,
         };
         let allowed = |p: &Policy, purpose| online::authorized(p, Provider::Google, "en", purpose);
-        assert!(allowed(&p, parallel(since + 1, false)));
-        assert!(!allowed(&p, parallel(since - 1, false)));
-        assert!(!allowed(&p, parallel(since + 1, true)));
+        assert!(allowed(&p, parallel(false)));
+        let reopened = update(&mut prefs, peer.clone(), None, false)
+            .unwrap()
+            .policy;
+        assert!(allowed(&reopened, parallel(false)));
+        assert!(!allowed(&p, parallel(true)));
         assert!(!allowed(&p, Draft));
         assert!(!allowed(&p, Manual));
         let other = update(&mut prefs, "b".repeat(32), None, false)
             .unwrap()
             .policy;
-        assert!(!allowed(&other, parallel(since + 1, false)));
+        assert!(!allowed(&other, parallel(false)));
         assert!(allowed(
             &other,
             Compare {
@@ -505,7 +508,7 @@ mod tests {
         p.enabled = false;
         let off = update(&mut prefs, peer, Some(p), false).unwrap().policy;
         assert!(off.compare.is_empty());
-        assert!(!allowed(&off, parallel(since + 1, false)));
+        assert!(!allowed(&off, parallel(false)));
     }
     #[test]
     fn full_comparison_preferences_fit_the_read_budget() {

@@ -1,5 +1,10 @@
-import { Copy } from "lucide-react";
-import { useContext, useState } from "react";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@/components/ui/popover";
+import { Copy, Ellipsis, EyeOff, Settings2 } from "lucide-react";
+import { useContext, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,17 +31,15 @@ export function ServiceName({
   source: Display;
 }) {
   const { t } = useTranslation();
-  return <>{serviceName(service, source, t)}</>;
+  const detail =
+    service === "relay" && source.relay
+      ? [new URL(source.relay.endpoint).host, source.relay.model]
+          .filter(Boolean)
+          .join(" · ")
+      : undefined;
+  return <span title={detail}>{serviceName(service, t)}</span>;
 }
-function serviceName(
-  service: Service,
-  source: Display,
-  t: (key: string) => string,
-) {
-  if (service === "relay" && source.relay)
-    return [new URL(source.relay.endpoint).host, source.relay.model]
-      .filter(Boolean)
-      .join(" · ");
+function serviceName(service: Service, t: (key: string) => string) {
   return t(
     service === "system"
       ? "translation.apple"
@@ -79,7 +82,9 @@ function Choices({
 export function ComparisonSettings({ state }: { state: State }) {
   const { t } = useTranslation();
   if (!alternatives(state).length) return null;
-  const selected = alternatives(state).filter((s) => state.compare?.[s]);
+  const selected = alternatives(state).filter(
+    (s) => state.compare?.[s] !== undefined,
+  );
   return (
     <details className="border-t pt-2" open={selected.length > 0 || undefined}>
       <summary className="cursor-pointer py-1 font-medium">
@@ -87,14 +92,14 @@ export function ComparisonSettings({ state }: { state: State }) {
         {selected.length > 0 && " · " + (selected.length + 1)}
       </summary>
       <p className="text-xs text-muted-foreground">
-        {t("translation.compareNew")} {t("translation.compareNotice")}
+        {t("translation.compareVisible")} {t("translation.compareNotice")}
       </p>
       <Choices
         state={state}
         selected={selected}
         toggle={(s) => {
           const compare = { ...state.compare };
-          if (compare[s]) delete compare[s];
+          if (compare[s] !== undefined) delete compare[s];
           else compare[s] = 0;
           void state.update({ compare });
         }}
@@ -197,7 +202,6 @@ type Props = {
   id: string;
   text: string;
   mine: boolean;
-  authoredAt: number;
   expiring: boolean;
   extra: Service[];
   primary: Service;
@@ -211,7 +215,7 @@ type Props = {
   correctTarget: () => void;
 };
 function useExtra(
-  { id, text, mine, expiring, once, authoredAt, tx }: Props,
+  { id, text, mine, expiring, once, tx }: Props,
   service?: Service,
 ) {
   return useMessageTranslation(
@@ -219,7 +223,7 @@ function useExtra(
     service ? text : "",
     mine,
     expiring ? "expiring" : "message",
-    service ? { service, once, authoredAt, anchor: tx.ref } : undefined,
+    service ? { service, once, anchor: tx.ref } : undefined,
   );
 }
 export function ComparisonResults(
@@ -267,6 +271,10 @@ function Results(props: Props & { copy: (text: string) => void }) {
     else groups.push({ names: [service], row });
   }
 
+  const [actions, showActions] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLSpanElement>(null);
+  const handoff = useRef(false);
   if (!groups.length) return null;
   const canVote =
     ready &&
@@ -279,11 +287,12 @@ function Results(props: Props & { copy: (text: string) => void }) {
     "inline-flex min-h-7 items-center justify-center rounded-md border border-current/30 bg-background/60 px-2 py-1 text-xs font-medium text-foreground hover:bg-background focus-visible:outline-2 disabled:opacity-50";
   return (
     <span
+      ref={panel}
       data-testid="translation-comparison"
       tabIndex={-1}
       role="group"
       aria-label={t("translation.compare")}
-      className="mt-2 block focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal whitespace-normal border-t border-current/20 pt-2 [overflow-wrap:anywhere]"
+      className="relative mt-2 block space-y-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal whitespace-normal border-t border-current/15 pt-2 [overflow-wrap:anywhere]"
       onClick={(e) => e.stopPropagation()}
     >
       {groups.map(({ names, row }, i) => {
@@ -303,22 +312,40 @@ function Results(props: Props & { copy: (text: string) => void }) {
           ? String.fromCharCode(
               65 + (!props.grouped ? blind.indexOf(names[0]) : i),
             )
-          : names.map((s) => serviceName(s, source, t)).join(", ");
+          : names.map((s) => serviceName(s, t)).join(", ");
         return (
-          <span key={names[0]} className="mb-2 block">
-            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium">
-              {blind
-                ? label
-                : names.map((s) => (
-                    <span key={s} className="min-w-0">
-                      <ServiceName service={s} source={source} />
-                      {vote?.includes(s) ? " ✓" : ""}
-                    </span>
-                  ))}
+          <span key={names[0]} className="group/translation-row block">
+            <span
+              className={`flex items-center gap-1 text-[0.75rem] font-medium leading-5 ${i === 0 && state && !blind ? "pr-7" : ""}`}
+            >
+              <span className="min-w-0 opacity-75">
+                {blind
+                  ? label
+                  : names.map((s, index) => (
+                      <span key={s} title={serviceName(s, t)}>
+                        {index > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="mx-1.5 opacity-65"
+                          >
+                            ·
+                          </span>
+                        )}
+                        {s === "system" ? (
+                          "Apple"
+                        ) : s === "google" ? (
+                          "Google"
+                        ) : (
+                          <ServiceName service={s} source={source} />
+                        )}
+                        {vote?.includes(s) ? " ✓" : ""}
+                      </span>
+                    ))}
+              </span>
               {state && result?.text && (
                 <button
                   type="button"
-                  className="ml-auto rounded p-1 hover:bg-background/50 focus-visible:outline-2"
+                  className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-current/10 focus-visible:outline-2 [@media(hover:hover)]:opacity-0 group-hover/translation-row:opacity-80 focus-visible:opacity-100"
                   title={t("translation.copy")}
                   aria-label={t("translation.copy") + " · " + label}
                   onClick={() => props.copy(result.text)}
@@ -330,7 +357,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
             <span
               role="status"
               aria-atomic="true"
-              className="block whitespace-pre-wrap"
+              className="block whitespace-pre-wrap text-sm leading-relaxed"
               dir="auto"
               lang={result?.text ? tx.target : i18n.language}
             >
@@ -358,12 +385,8 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   className={action}
                   data-language-recovery={result.status === 2 ? "" : undefined}
                   aria-label={recovery + " · " + label}
-                  onClick={(event) => {
-                    event.currentTarget
-                      .closest<HTMLElement>(
-                        '[data-testid="translation-comparison"]',
-                      )
-                      ?.focus({ preventScroll: true });
+                  onClick={() => {
+                    panel.current?.focus({ preventScroll: true });
                     if (result.status === 5) row.setupRelay();
                     else if (result.status === 4) props.correctTarget();
                     else row.request(true);
@@ -390,54 +413,86 @@ function Results(props: Props & { copy: (text: string) => void }) {
           </span>
         );
       })}
-      {state && (
-        <span className="flex flex-wrap items-center gap-2">
-          {(blind || canVote) && (
-            <button
-              type="button"
-              className={action}
-              data-language-recovery={
-                blind && groups.some((g) => g.row.result?.status === 2)
-                  ? ""
-                  : undefined
-              }
-              onClick={() => {
-                if (blind) {
-                  shuffle(undefined);
-                  return;
+      {state &&
+        (blind ? (
+          <button
+            type="button"
+            className={action}
+            data-language-recovery={
+              groups.some((g) => g.row.result?.status === 2) ? "" : undefined
+            }
+            onClick={() => {
+              panel.current?.focus({ preventScroll: true });
+              shuffle(undefined);
+            }}
+          >
+            {t(revealToFix ? "translation.revealFix" : "translation.reveal")}
+          </button>
+        ) : (
+          <Popover open={actions} onOpenChange={showActions}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                ref={trigger}
+                className="absolute right-0 top-2 inline-flex size-6 cursor-pointer items-center justify-center rounded-md opacity-70 hover:bg-current/10 hover:opacity-100 focus-visible:outline-2"
+                aria-label={
+                  t("translation.compare") + " · " + t("sidebar.moreActions")
                 }
-                const order = shuffled(groups.map((group) => group.names));
-                pick(undefined);
-                shuffle(order.flat());
+                title={t("sidebar.moreActions")}
+              >
+                <Ellipsis className="size-4" />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-52"
+              aria-label={t("translation.compare")}
+              onCloseAutoFocus={(event) => {
+                if (handoff.current) {
+                  event.preventDefault();
+                  handoff.current = false;
+                }
               }}
             >
-              {t(
-                revealToFix
-                  ? "translation.revealFix"
-                  : blind
-                    ? "translation.reveal"
-                    : "translation.blind",
+              {canVote && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-auto min-h-9 w-full justify-start whitespace-normal text-left"
+                  onClick={() => {
+                    showActions(false);
+                    pick(undefined);
+                    panel.current?.focus({ preventScroll: true });
+                    shuffle(
+                      shuffled(groups.map((group) => group.names)).flat(),
+                    );
+                  }}
+                >
+                  <EyeOff />
+                  {t("translation.blind")}
+                </Button>
               )}
-            </button>
-          )}
-          {!blind && (
-            <button
-              className={action}
-              type="button"
-              aria-haspopup="dialog"
-              onClick={(e) => {
-                const trigger = e.currentTarget;
-                state.pickPreferred(list, () => {
-                  if (trigger.isConnected)
-                    trigger.focus({ preventScroll: true });
-                });
-              }}
-            >
-              {t("translation.preferred")}…
-            </button>
-          )}
-        </span>
-      )}
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-auto min-h-9 w-full justify-start whitespace-normal text-left"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  handoff.current = true;
+                  showActions(false);
+                  state.pickPreferred(list, () =>
+                    trigger.current?.focus({ preventScroll: true }),
+                  );
+                }}
+              >
+                <Settings2 />
+                {t("translation.preferred")}…
+              </Button>
+            </PopoverContent>
+          </Popover>
+        ))}
     </span>
   );
 }

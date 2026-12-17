@@ -1213,18 +1213,24 @@ it("retires visible and late relay translations before a delayed policy reload",
   }
 });
 
-it("runs comparisons independently, reuses each result and limits new services to eligible messages", async () => {
+it("runs comparisons independently, reuses each result and includes visible history in the selected direction", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let historyVisible = false;
+  const observers = new Set<() => void>();
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(
         private notify: (entries: { isIntersecting: boolean }[]) => void,
       ) {}
-      observe() {
-        this.notify([{ isIntersecting: true }]);
+      private reveal = () => this.notify([{ isIntersecting: true }]);
+      observe(el: HTMLElement) {
+        if (el.dataset.history && !historyVisible) observers.add(this.reveal);
+        else this.reveal();
       }
-      disconnect() {}
+      disconnect() {
+        observers.delete(this.reveal);
+      }
     },
   );
   const { ComparisonResults } = await import("./TranslationComparison");
@@ -1283,12 +1289,12 @@ it("runs comparisons independently, reuses each result and limits new services t
     mine?: boolean;
   }) {
     const tx = useMessageTranslation(text, text, mine);
-    const control = useComparison(tx, text, text, mine, at, false);
+    const control = useComparison(tx, text, text, mine, false);
     if (at === 300) comparison = control;
     const { results } = control;
     return createElement(
       "span",
-      { ref: tx.ref },
+      { ref: tx.ref, "data-history": at === 100 ? "true" : undefined },
       results
         ? createElement(ComparisonResults, { ...results, copy: vi.fn() })
         : tx.result?.text,
@@ -1317,26 +1323,39 @@ it("runs comparisons independently, reuses each result and limits new services t
     );
   try {
     await mount(true);
+    expect(requests.sort()).toEqual([
+      "google 新消息",
+      "relay 新消息",
+      "system 新消息",
+    ]);
+    expect(observers.size).toBe(3);
+    await act(async () => {
+      historyVisible = true;
+      observers.forEach((reveal) => reveal());
+    });
     expect(requests.sort()).toEqual(
       [
         "google 新消息",
         "relay 新消息",
         "system 新消息",
         "system 旧消息",
+        "relay 旧消息",
       ].sort(),
     );
     expect(host.textContent).toContain("relay result");
     expect(host.textContent).toContain("translation.translating");
     await mount(false);
+    expect(observers.size).toBe(0);
     pending = new Promise((resolve) => {
       resume = resolve;
     });
     await mount(true);
     expect(host.textContent).toContain("relay result");
     expect(host.textContent).not.toContain("translation.translating");
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(5);
     await act(async () => resume(policy));
     await act(async () => release([0, "google result"]));
+    expect(requests).toContain("google 旧消息");
     expect(host.textContent).toContain("google result");
     await mount(false);
     await mount(true);
@@ -1346,7 +1365,7 @@ it("runs comparisons independently, reuses each result and limits new services t
       Array.from(host.querySelectorAll("button")).find(
         (b) => b.textContent === text,
       )!;
-    act(() => button("translation.blind").click());
+    act(() => comparison.results!.shuffle(["google", "relay", "system"]));
     act(() => button("translation.prefer").click());
     const selected = host
       .querySelector("[aria-pressed=true]")
@@ -1354,19 +1373,23 @@ it("runs comparisons independently, reuses each result and limits new services t
     expect(selected).toContain("translation.prefer");
     await mount(false);
     await mount(true);
-    expect(host.textContent).not.toContain("translation.google");
+    expect(
+      host.querySelector("[data-testid=translation-comparison]")?.textContent,
+    ).not.toContain("Google");
     expect(
       host.querySelector("[aria-pressed=true]")?.getAttribute("aria-label"),
     ).toBe(selected);
     act(() => button("translation.reveal").click());
-    expect(host.textContent).toContain("translation.google");
-    act(() => button("translation.blind").click());
+    expect(host.textContent).toContain("Google");
+    act(() => comparison.results!.shuffle(["google", "relay", "system"]));
     act(() => comparison.open());
     await act(async () => comparison.dialog!.confirm(["relay"]));
     expect(host.textContent).toContain("relay result");
-    expect(host.textContent).not.toContain("google result");
+    expect(
+      host.querySelector("[data-testid=translation-comparison]")?.textContent,
+    ).not.toContain("google result");
     expect(host.querySelector("[aria-pressed=true]")).toBeNull();
-    expect(requests).toHaveLength(4);
+    expect(requests).toHaveLength(6);
   } finally {
     release([0, "done"]);
     act(() => root.unmount());

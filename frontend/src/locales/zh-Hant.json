@@ -3,7 +3,7 @@
     "revealFix": "揭曉來源以處理問題",
     "reenterKey": "請重新輸入 API 金鑰。",
     "compare": "比較譯文",
-    "compareNew": "選取其他服務，一起翻譯新訊息。",
+    "compareVisible": "對比畫面中的新訊息和歷史訊息。",
     "compareOnce": "只比較這則訊息。",
     "compareNotice": "選取的線上服務會收到原文，可能產生費用。",
     "blind": "隱藏來源",

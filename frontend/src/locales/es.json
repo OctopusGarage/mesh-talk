@@ -3,7 +3,7 @@
     "revealFix": "Mostrar fuentes para corregir",
     "reenterKey": "Vuelve a introducir la clave de API.",
     "compare": "Comparar traducciones",
-    "compareNew": "Traduce también los mensajes nuevos con estos servicios.",
+    "compareVisible": "Compara los mensajes nuevos y anteriores que aparezcan en pantalla.",
     "compareOnce": "Solo este mensaje.",
     "compareNotice": "Los servicios en línea elegidos recibirán el texto y podrían cobrarte.",
     "blind": "Ocultar fuentes",

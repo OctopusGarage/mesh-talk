@@ -30,7 +30,6 @@ pub(crate) enum Purpose {
     },
     Parallel {
         primary: Provider,
-        authored_at: u64,
         outgoing: bool,
     },
     Incoming,
@@ -54,18 +53,11 @@ pub(super) fn authorized(
             primary,
             provider: confirmed,
         } => primary == policy.provider && confirmed == provider && primary != provider,
-        Purpose::Parallel {
-            primary,
-            authored_at,
-            outgoing,
-        } => {
+        Purpose::Parallel { primary, outgoing } => {
             primary == policy.provider
                 && primary != provider
                 && policy.enabled
-                && policy
-                    .compare
-                    .get(&provider)
-                    .is_some_and(|since| authored_at > *since)
+                && policy.compare.contains_key(&provider)
                 && matches!(
                     (&policy.direction, outgoing),
                     (Direction::Both, _)

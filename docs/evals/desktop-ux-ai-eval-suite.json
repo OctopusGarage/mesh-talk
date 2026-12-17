@@ -1039,7 +1039,7 @@
         "Check that Use device defaults looks actionable without hovering. Keep the affected service and defaults distinct from the button label. Verify keyboard reset and navigation to the relay editor from an unconfigured conversation.",
         "Check that searching settings for Custom Relay opens Chat translation under Appearance & language, loopback HTTP works with a blank model, and a relay that needs an explicit model gives actionable feedback.",
         "Check that Custom Relay setup uses synthetic test text, keeps saved keys out of the UI, identifies the recipient, and resets automation and cached result eligibility on replacement.",
-        "Compare a single message only after explicit confirmation. Check ongoing comparison in one chat, separate retries, merged duplicates, blind voting and reveal. Keep drafts on the primary service and exclude older messages from automatic comparison.",
+        "Compare a single message only after explicit confirmation. Check ongoing comparison in one chat, separate retries, merged duplicates, blind voting and reveal. Keep drafts on the primary service and compare visible history on the same terms as new messages. Check that offscreen history is never scanned and that Custom Relay appears by name.",
         "Check Google opt-in on Windows, Linux and macOS, local Apple translation on supported Macs, disclosure of draft uploads and clearing both switches on a service change.",
         "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
         "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
