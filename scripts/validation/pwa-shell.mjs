@@ -283,6 +283,7 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       if ("layout-shift" in metrics) assert.ok(metrics["layout-shift"] <= 0.1);
       if ("event" in metrics) assert.ok(metrics.event <= 200);
       if (!useWebKit && standalone) {
+        await verifyPrivatePush(page, home);
         await page.emulateMedia({
           forcedColors: "active",
           reducedMotion: "reduce",
@@ -346,5 +347,79 @@ export async function verifyShell(browser, options, origin, useWebKit) {
   console.log(
     "Passed display mode guards, input selection, installation dismissal, public sharing and legacy text preference removal.",
     browser.version(),
+  );
+}
+
+// Dispatch to the installed worker. Keep OS notifications and new windows off
+// the developer's desktop and observe only the arguments at those boundaries.
+export async function verifyPrivatePush(page, home) {
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const url = await page.evaluate(
+    () => navigator.serviceWorker.controller.scriptURL,
+  );
+  const worker = page
+    .context()
+    .serviceWorkers()
+    .find((w) => w.url() === url);
+  assert.ok(worker);
+  const token = "ab".repeat(16);
+  const result = await worker.evaluate(async (token) => {
+    const shown = [],
+      opened = [];
+    let closed = 0;
+    async function dispatch(event) {
+      const pending = [];
+      event.waitUntil = (promise) => pending.push(promise);
+      self.dispatchEvent(event);
+      await Promise.all(pending);
+    }
+    self.registration.showNotification = async (title, options) => {
+      shown.push({ title, ...options });
+    };
+    self.clients.openWindow = async (url) => opened.push(url);
+    self.navigator.setAppBadge = async () => {
+      throw Error("badge unavailable");
+    };
+    try {
+      for (const data of [
+        "{",
+        '{"token":"bad"}',
+        JSON.stringify({
+          token,
+          body: "private text",
+          sender: "private sender",
+        }),
+      ]) {
+        await dispatch(new PushEvent("push", { data }));
+      }
+      for (const data of [{ token: "../other" }, shown[0]?.data]) {
+        const click = new ExtendableEvent("notificationclick");
+        Object.defineProperty(click, "notification", {
+          value: { data, close: () => closed++ },
+        });
+        await dispatch(click);
+      }
+      return { shown, opened, closed };
+    } finally {
+      delete self.registration.showNotification;
+      delete self.clients.openWindow;
+      delete self.navigator.setAppBadge;
+    }
+  }, token);
+  assert.deepEqual(result, {
+    shown: [
+      {
+        title: "Mesh Talk",
+        body: "New mailbox activity",
+        icon: home + "icon-192.png",
+        tag: token,
+        data: { token },
+      },
+    ],
+    opened: [home + "#alert=" + token],
+    closed: 2,
+  });
+  console.log(
+    "Installed worker rejected malformed pushes and opened only the opaque mailbox alert.",
   );
 }

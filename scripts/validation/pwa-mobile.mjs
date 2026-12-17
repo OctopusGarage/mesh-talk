@@ -1,45 +1,63 @@
-import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
+import {
+  chromium,
+  devices,
+} from "../../frontend/node_modules/playwright/index.mjs";
 import assert from "node:assert/strict";
 
 export async function checkMobile(request) {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage();
-    page.setDefaultTimeout(6000);
-    page.on("pageerror", (e) => console.error(e.message));
-    await page.route("https://example.org/**", async (route) => {
-      const file =
-        new URL(route.request().url()).pathname.split("/").pop() ||
-        "index.html";
-      try {
-        await route.fulfill({
-          path: new URL("../../tmp/site/pwa/" + file, import.meta.url).pathname,
-        });
-      } catch {
-        await route.abort();
-      }
-    });
-    const client = await page.context().newCDPSession(page);
-    await client.send("WebAuthn.enable");
-    const { authenticatorId } = await client.send(
-      "WebAuthn.addVirtualAuthenticator",
-      {
-        options: {
-          protocol: "ctap2",
-          ctap2Version: "ctap2_1",
-          transport: "internal",
-          hasResidentKey: true,
-          hasUserVerification: true,
-          isUserVerified: true,
-          hasPrf: true,
-          automaticPresenceSimulation: true,
+    async function install(model) {
+      const page = await browser.newPage(devices[model]);
+      page.setDefaultTimeout(6000);
+      page.on("pageerror", (e) => console.error(e.message));
+      await page.route("https://example.org/**", async (route) => {
+        const file =
+          new URL(route.request().url()).pathname.split("/").pop() ||
+          "index.html";
+        try {
+          await route.fulfill({
+            path: new URL("../../tmp/site/pwa/" + file, import.meta.url)
+              .pathname,
+          });
+        } catch {
+          await route.abort();
+        }
+      });
+      const client = await page.context().newCDPSession(page);
+      await client.send("WebAuthn.enable");
+      const { authenticatorId } = await client.send(
+        "WebAuthn.addVirtualAuthenticator",
+        {
+          options: {
+            protocol: "ctap2",
+            ctap2Version: "ctap2_1",
+            transport: "internal",
+            hasResidentKey: true,
+            hasUserVerification: true,
+            isUserVerified: true,
+            hasPrf: true,
+            automaticPresenceSimulation: true,
+          },
         },
-      },
-    );
-    await page.goto("https://example.org/mesh-talk/pwa/");
-    const ready = () =>
-      page.waitForFunction(() => document.querySelector("#launch").hidden);
-    await ready();
+      );
+      await page.goto("https://example.org/mesh-talk/pwa/");
+      const ready = () =>
+        page.waitForFunction(() => document.querySelector("#launch").hidden);
+      await ready();
+      return { page, client, authenticatorId, ready };
+    }
+    const identity = (page) =>
+      page.evaluate(async () => {
+        const { loadDevice, deviceId, savedBinding } =
+          await import("./device.js");
+        return {
+          id: await deviceId(await loadDevice()),
+          paired: !!(await savedBinding()),
+        };
+      });
+    const { page, client, authenticatorId, ready } = await install("iPhone 13");
+    const phone = await identity(page);
     const read = (value) =>
       page.evaluate(
         async (value) =>
@@ -83,32 +101,93 @@ export async function checkMobile(request) {
     console.log(
       "Passkey rotation, lock, unlock, protected write and removal passed",
     );
-    const run = async (op, params = {}) => {
+    const run = async (op, params = {}, actor = page, expected = 200) => {
       const info = await request({ op, ...params });
       assert.ok(info.challenge);
-      const response = await page.evaluate(
+      const response = await actor.evaluate(
         async ({ op, info }) =>
           (await import("./alerts.js")).credential(op, info),
         { op, info },
       );
-      assert.equal((await request({ op, response, ...params })).ok, true);
+      const packet = { op, response, ...params };
+      const result = await request(packet, expected);
+      if (expected === 200) assert.equal(result.ok, true);
+      return packet;
     };
     await run("register");
     assert.ok((await request({ op: "status" })).id);
     const state = await request({ op: "status" });
-    await run("subscribe", {
-      token: "ab".repeat(16),
-      subscription: {
-        endpoint: "https://web.push.apple.com/fake",
-        keys: {
-          auth: Buffer.alloc(16).toString("base64url"),
-          p256dh: state.pushKey,
+    // Model an OS-synced office passkey. Never copy PWA storage or the PRF lock.
+    const tablet = await install("iPad Pro 11");
+    const fresh = await identity(tablet.page);
+    assert.notEqual(fresh.id, phone.id);
+    assert.equal(fresh.paired, false);
+    const { credentials } = await client.send("WebAuthn.getCredentials", {
+      authenticatorId,
+    });
+    const officeKey = credentials.find(
+      (c) =>
+        Buffer.from(c.credentialId, "base64").toString("base64url") ===
+        state.id,
+    );
+    assert.ok(officeKey);
+    await tablet.client.send("WebAuthn.addCredential", {
+      authenticatorId: tablet.authenticatorId,
+      credential: officeKey,
+    });
+    const subscription = await run(
+      "subscribe",
+      {
+        token: "ab".repeat(16),
+        subscription: {
+          endpoint: "https://web.push.apple.com/fake",
+          keys: {
+            auth: Buffer.alloc(16).toString("base64url"),
+            p256dh: state.pushKey,
+          },
         },
       },
-    });
+      tablet.page,
+    );
+    await tablet.page.reload();
+    await tablet.ready();
+    assert.deepEqual(await identity(tablet.page), fresh);
+    assert.equal(
+      await tablet.page.evaluate(async () =>
+        (await import("./outbox.js")).localPreference("sample"),
+      ),
+      undefined,
+    );
+    assert.equal(await read(), "updated");
     assert.equal((await request({ op: "status" })).enabled, true);
     await request({ op: "unsubscribe" });
     assert.equal((await request({ op: "status" })).enabled, false);
+    // Use a fresh device proof so that rejection is due to the consumed assertion.
+    await request(subscription, 403);
+    assert.equal((await request({ op: "status" })).enabled, false);
+    await tablet.client.send("WebAuthn.clearCredentials", {
+      authenticatorId: tablet.authenticatorId,
+    });
+    const challenge = await request({ op: "remove" });
+    assert.equal(challenge.id, state.id);
+    const missing = await tablet.page.evaluate(async (info) => {
+      try {
+        await (await import("./alerts.js")).credential("remove", info);
+        return "unexpected success";
+      } catch (error) {
+        return error.name;
+      }
+    }, challenge);
+    assert.equal(missing, "NotAllowedError");
+    assert.equal((await request({ op: "status" })).id, state.id);
+    await tablet.page.context().close();
+    console.log(
+      "Independent phone and tablet identities, synced office assertion, replay and credential loss passed",
+    );
+    // The two virtual authenticators advance separate nonzero counters.
+    // The phone's first assertion repeats the tablet's last counter.
+    await run("remove", {}, page, 403);
+    assert.equal((await request({ op: "status" })).id, state.id);
     await run("remove");
     assert.equal((await request({ op: "status" })).id, null);
     console.log("Verified registration and assertion against real Worker code");
@@ -126,6 +205,23 @@ export async function checkMobile(request) {
       () => document.querySelector("#privacy-status").textContent.length > 0,
     );
     await assert.rejects(read(), /Locked/);
+    await client.send("WebAuthn.setUserVerified", {
+      authenticatorId,
+      isUserVerified: true,
+    });
+    await client.send("WebAuthn.clearCredentials", { authenticatorId });
+    await page.reload();
+    await page.locator("#privacy-action").filter({ hasText: "Unlock" }).click();
+    await page
+      .locator("#privacy-status")
+      .filter({ hasText: "Your data was kept" })
+      .waitFor();
+    await assert.rejects(read(), /Locked/);
+    await assert.rejects(read("replacement"), /Locked/);
+    assert.deepEqual(await identity(page), phone);
+    console.log(
+      "Missing local PRF credential kept the original installation locked after reload",
+    );
   } finally {
     await browser.close();
   }

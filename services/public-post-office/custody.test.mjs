@@ -1405,14 +1405,15 @@ test("custody survives process replacement, retries and account revocation", asy
     if (process.env.PWA_TEST_AUTHENTICATOR === "1") {
       const { checkMobile } =
         await import("../../scripts/validation/pwa-mobile.mjs");
-      await checkMobile(async (data) => {
+      await checkMobile(async (data, expected = 200) => {
         const packet = JSON.stringify(data);
         const result = await call(
           "mobile",
           owner,
           await signed("mobile", owner, { packet, certificate }),
         );
-        assert.equal(result.status, 200, data.op);
+        assert.equal(result.status, expected, data.op);
+        if (expected !== 200) return;
         return result.json();
       });
     }
