@@ -44,15 +44,32 @@ impl SqlIndex {
         for bit in usize::from(p.bits())..256 {
             upper[bit / 8] |= 128 >> (bit % 8);
         }
-        let edge = |order: &str| -> Result<Option<[u8; 32]>, LogError> {
-            let id:Option<Vec<u8>>=c.query_row(&format!("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id {order} LIMIT 1"),params![self.view.as_slice(),self.lane.as_slice(),p.key().as_slice(),upper.as_slice()],|r|r.get(0)).optional()?;
+        // Reuse the two plans only. Range contents can change inside the
+        // current transaction, so bind every boundary on every lookup.
+        const FIRST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id ASC LIMIT 1";
+        const LAST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id DESC LIMIT 1";
+        let edge = |sql: &str| -> Result<Option<[u8; 32]>, LogError> {
+            let id: Option<Vec<u8>> = c
+                .prepare_cached(sql)?
+                .query_row(
+                    params![
+                        self.view.as_slice(),
+                        self.lane.as_slice(),
+                        p.key().as_slice(),
+                        upper.as_slice()
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
             id.map(|v| v.try_into().map_err(|_| LogError::StaleCursor))
                 .transpose()
         };
-        let Some(first) = edge("ASC")? else {
+        let Some(first) = edge(FIRST)? else {
             return Ok(index::empty());
         };
-        let last = edge("DESC")?.ok_or(LogError::StaleCursor)?;
+        let last = edge(LAST)?.ok_or(LogError::StaleCursor)?;
         let base = Prefix::common(first, last);
         self.stored_summary(c, base)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?

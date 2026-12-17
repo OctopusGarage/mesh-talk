@@ -603,7 +603,16 @@ impl IndexedFileConsentStore {
         id: EventId,
         recipient: &[u8; 32],
     ) -> Result<Option<(Event, Decision)>, LogError> {
-        let bytes:Option<Vec<u8>>=c.query_row("SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",params![account,id.as_bytes().as_slice(),recipient.as_slice()],|r|r.get(0)).optional()?;
+        let bytes: Option<Vec<u8>> = c
+            .prepare_cached(
+                "SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END
+             FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",
+            )?
+            .query_row(
+                params![account, id.as_bytes().as_slice(), recipient.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
         bytes
             .map(|bytes| self.decode_control(&bytes, id, Some(recipient)))
             .transpose()
