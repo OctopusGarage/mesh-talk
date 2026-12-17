@@ -14,6 +14,14 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+## Check public versions at the remote tag boundary
+
+Use the [Stable version owner](../scripts/release/version.mjs) for public tags,
+including maintenance revisions. Keep three-part parsing scoped to native package
+versions. Exercise both absent and existing refs through the real Git lookup in
+[version automation tests](../scripts/diagnostics/version-automation.test.mjs)
+so draft creation and recovery accept the same identities as preflight.
+
 ## Verify publication across filesystem and database commits
 
 An attachment card proves the reference was captured. Require independent
