@@ -431,6 +431,11 @@ Freeze coverage for a watched pass. A shared retry cursor can move during an
 await and cannot prove that a captured set was visited. Test a partial last
 batch with a competing cursor writer in
 `watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice`.
+When a relay invalidates a subset, map the sorted scope order back to exact
+peer positions. Retain the absolute repair deadline across notifications and
+require a new baseline on local or membership changes. Exercise both mailbox
+forms, replacement stores and the highest mask bit in
+`watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
 Separate an idle deadline from a fairness cap when validated work can span
 multiple exchanges. Exercise both with `drain_budget_tests`.
 

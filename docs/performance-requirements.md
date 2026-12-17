@@ -61,6 +61,11 @@ Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
 
+After complete watched mailbox coverage, a change for one of 64 otherwise
+stable peers should schedule one peer exchange. Keep at most one bounded
+mapping per watch, drop it with the watch, and retain the five-minute full
+repair deadline. Measure full and delta passes separately from message delivery.
+
 ## Budgets and measurement
 
 These are initial project targets, **not industry standards or claims that the

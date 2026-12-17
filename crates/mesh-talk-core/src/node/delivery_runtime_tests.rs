@@ -14684,7 +14684,21 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
     let (a, _) = node(ad.path(), alice, aa, &bp);
     let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
-    b.replace_verified_dm_pull_peers(vec![ap.user_id.clone()]);
+    let mut verified = vec![ap.user_id.clone()];
+    if !rearm_gap {
+        let idle = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Idle",
+            9,
+        );
+        b.roster
+            .lock()
+            .unwrap()
+            .update(&idle, IpAddr::V4(Ipv4Addr::LOCALHOST), &b.user_id());
+        verified.push(idle.user_id);
+    }
+    b.replace_verified_dm_pull_peers(verified);
     let relay = DeviceIdentity::generate();
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
     let proof = Announce::new_post_office(&relay, "Modern", listener.local_addr().unwrap().port());
@@ -14753,10 +14767,15 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     };
     let gap_message = gap_event.as_ref().map(|(id, _)| *id);
     let prepared = Arc::new(AtomicUsize::new(0));
+    let deltas = Arc::new(AtomicUsize::new(0));
     *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let prepared = prepared.clone();
+        let deltas = deltas.clone();
         let injected = std::sync::atomic::AtomicBool::new(false);
         move |_, phase| {
+            if phase == "watch_delta selected=1 total=2" {
+                deltas.fetch_add(1, Ordering::SeqCst);
+            }
             if phase == "mailbox_watch_rearming"
                 && !injected.swap(true, Ordering::SeqCst)
                 && let Some((_, event)) = &gap_event
@@ -14873,6 +14892,7 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
         after_churn,
         "modern receive must become quiet again after source commits stop"
     );
+    let before_arrival = deltas.load(Ordering::SeqCst);
     let id = a
         .enqueue_to_account(&b.account_id(), b"event-driven receive", None)
         .await
@@ -14898,6 +14918,10 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
         .expect("watch must promptly wake receive")
         .unwrap();
     assert_eq!(message.text.as_slice(), b"event-driven receive");
+    assert!(
+        deltas.load(Ordering::SeqCst) > before_arrival,
+        "only the changed sender should need a new exchange"
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before_policy = prepared.load(Ordering::SeqCst);
     b.set_attachment_global_auto(true).unwrap();

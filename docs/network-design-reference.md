@@ -3316,6 +3316,17 @@ selection after its proof is persisted and policy rechecked. The existing receiv
 owner coalesces these notifications and rebuilds the scope set. Renewing a live
 lease or changing only the gateway port adds no receive work.
 
+After a successful full drain the receive owner retains the exact ordered
+device list, history-only roles, federation mode, local source epoch and
+token-to-peer mapping in the watch. A changed snapshot may select only
+affected peers while that evidence matches. Either mailbox selects the whole
+peer once. Keep original cursor positions and recheck live authority for each
+exchange. Equal tokens, a replaced store, destructive epoch change, revision
+regression or a different source require full coverage. A changed scope set
+requires fresh observation. Never renew the five-minute full reconciliation
+deadline on a delta. Discard the partial socket at the deadline and schedule
+a new observation. Incomplete work cannot supply a baseline.
+
 Each pass captures its starting offset once and visits at most eight scopes per
 connection batch. The last batch stops at the captured count. Record the next
 turn before awaiting each scope so cancellation leaves a fair restart point.

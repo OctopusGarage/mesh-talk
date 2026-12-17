@@ -85,7 +85,7 @@ struct Window {
     total: Cost,
     overflow: u64,
     unknown: u64,
-    work: [u64; Activity::WatchError as usize + 1],
+    work: [u64; Activity::WatchDelta as usize + 1],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -176,6 +176,7 @@ impl fmt::Display for Summary {
             (Activity::WatchAbort, "watch_abort"),
             (Activity::Explicit, "restart"),
             (Activity::WatchError, "watch_error"),
+            (Activity::WatchDelta, "delta"),
         ] {
             let count = w.work[event as usize];
             if count != 0 {
@@ -247,6 +248,7 @@ pub(crate) enum Activity {
     WatchAbort,
     Explicit,
     WatchError,
+    WatchDelta,
 }
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {

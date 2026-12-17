@@ -217,6 +217,7 @@ struct DrainKey {
 
 // Ordinary peers retain their existing exchange rights. A certificate alone
 // adds only a receive scope for the account's federated history mailbox.
+#[derive(Clone, PartialEq)]
 struct DrainPeer {
     public: crate::identity::device::PublicIdentity,
     history_only: bool,
@@ -4015,7 +4016,7 @@ impl Node {
         &self,
         po: &PeerRecord,
         peers: &[DrainPeer],
-        batch: std::ops::Range<usize>,
+        batch: impl Iterator<Item = usize> + Send,
         mut channel: Option<SecureChannel<TcpStream>>,
         background: bool,
     ) -> DrainBatchOutcome {

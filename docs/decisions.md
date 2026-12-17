@@ -25,6 +25,10 @@ only after processing the corresponding page. Mesh Talk retains the existing
 mailbox scheduler for retries and sparse recovery. Local cache hits cannot
 establish the current state of a remote mailbox.
 
+After full coverage, [mailbox notifications](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+can select changed peers under unchanged local evidence. Repeated hints cannot
+extend the full repair deadline or confer any admission or delivery credit.
+
 ## Reserve chat capacity in both directions
 
 Keep immediate chat, outbound mailbox retrieval and inbound acceptance

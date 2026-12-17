@@ -3135,7 +3135,8 @@ lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry
 owner's local pause classification. Attempt counters include ordinary drains
 as well as watched ones. A missing field means zero observations on builds
-with these counters enabled. The detailed trace appends resource, capacity
+with these counters enabled. The optional `drain_delta` counter records admission of a changed-peer
+pass, including passes later interrupted. The detailed trace appends resource, capacity
 and stale counts after yield. Existing labels retain their positions.
 Source wakes, dirty follow-ups, changed watch tokens, watch aborts, explicit
 restarts and watch errors use separate sparse counters. A source wake alone
