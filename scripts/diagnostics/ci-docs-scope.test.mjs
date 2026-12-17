@@ -633,3 +633,18 @@ test("version scope rejects mixed changes, lock drift, scripts, features and lar
   }
   assert.equal((await resolve(await versionFixture(t, undefined, 2))).full, true);
 });
+
+test("main reuse requires an exact one-parent generated patch at the checkout", async t => {
+  const { developmentPush } = await import("../ci/docs-scope.mjs");
+  const f = await versionFixture(t);
+  const { root, head, base, source } = f;
+  assert.equal(await developmentPush(f.event.pull_request.base.sha, source, root), false);
+  git(root, "checkout", "-q", "--detach", head);
+  assert.equal(await developmentPush(base, head, root), true);
+  assert.equal(await developmentPush(source, head, root), false);
+  assert.equal(await developmentPush(base, source, root), false);
+  await writeFile(path.join(root, "extra.rs"), "fn main() {}");
+  git(root, "add", "extra.rs");
+  git(root, "commit", "--amend", "--no-edit", "-q");
+  assert.equal(await developmentPush(base, git(root, "rev-parse", "HEAD"), root), false);
+});

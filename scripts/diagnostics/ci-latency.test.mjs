@@ -1372,3 +1372,26 @@ test("main publishes both UI reports or requires fresh unit and Linux browser ex
     }
   }
 });
+
+test("main version reuse retains current version consumers and seals only executed reports", () => {
+  const ci = read("ci.yml");
+  const frontend = workflowJob(ci, "frontend");
+  const validation = step(frontend, "Validate current version consumers on main");
+  assert.ok(frontend.indexOf("Install frontend dependencies") < frontend.indexOf(validation));
+  assert.ok(frontend.indexOf(validation) < frontend.indexOf("Publish workspace frontend"));
+  for (const required of ["refs/heads/main", "version.mjs check", "cargo metadata --locked",
+    "release-updater.test.mjs", "UpdatePanel.test.ts", "HelpDialog.test.ts"]) assert.ok(validation.includes(required));
+  assert.doesNotMatch(validation, /continue-on-error/u);
+  assert.match(workflowJob(ci, "verified-workspace"), /fetch-depth: 2/u);
+  const flows = step(read("e2e-ui.yml"), "Validate current version browser flows");
+  assert.ok(flows.includes("needs.scope.outputs.linux_source != '' && needs.scope.outputs.version_parent == 'true'"));
+  for (const spec of ["help", "site-discovery", "update-flow"]) assert.ok(flows.includes(`e2e/${spec}.spec.ts`));
+  assert.doesNotMatch(flows, /continue-on-error/u);
+  const browser = step(read("e2e-ui.yml"), "Preserve candidate browser line coverage");
+  assert.ok(browser.includes("github.ref == 'refs/heads/main' && needs.scope.outputs.linux_source == ''"));
+  for (const file of ["windows-workspace.yml", "linux-workspace-consumer.yml"]) {
+    const seal = read(file).split("name: Sealed Rust coverage artifact")[1].split("env:")[0];
+    assert.ok(seal.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+    if (file === "windows-workspace.yml") assert.ok(seal.includes("inputs.verified_source == ''"));
+  }
+});

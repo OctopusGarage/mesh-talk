@@ -259,3 +259,47 @@ test("a successful unrelated partial retry preserves only unchanged macOS first 
     await assert.rejects(sample.f.resolve());
   }
 });
+
+test("development patch accepts independent parent platforms and rejects ambiguous provenance", async () => {
+  const { versionParent, platformEvidence } = await import("../ci/verified-main-results.mjs");
+  const file = "ci.yml";
+  const f = fixture("ci");
+  const run = { ...f.run, event: "push", head_branch: "main", head_sha: before, conclusion: "failure" };
+  const jobs = [job("Linux"), { ...job("Windows"), conclusion: "failure" }].map(j => ({
+    ...j, head_sha: before, run_id: 42, status: "completed",
+  }));
+  const page = { jobs, total_count: 2 };
+  const pull = f.responses.get(`commits/${after}/pulls?per_page=100`)[0];
+  const responses = {
+    [`commits/${after}/pulls?per_page=100`]: [pull],
+    [`actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${before}&per_page=1`]: { workflow_runs: [run] },
+    "actions/runs/42/jobs?filter=latest&per_page=100": page,
+  };
+  const opts = { before, after, repo, read: key => structuredClone(responses[key]), now: () => now };
+  const parent = await versionParent(opts, file);
+  assert.equal(await platformEvidence(opts, { file }, parent, "Linux", "Imported"), parent);
+  await assert.rejects(platformEvidence(opts, { file }, parent, "Windows", "Imported"), /unsuccessful job/);
+  for (const [record, key, value] of [
+    [run, "event", "pull_request"], [run, "head_sha", head], [run, "head_branch", "dev"],
+    [run, "status", "in_progress"], [run, "path", ".github/workflows/other.yml"],
+    [run, "created_at", new Date(now - 86400001).toISOString()], [page, "total_count", 101],
+    [jobs[0], "run_id", 41], [jobs[0], "head_sha", after], [pull, "merged_at", null],
+    [pull.head.repo, "full_name", "fork/project"],
+  ]) {
+    const original = record[key];
+    record[key] = value;
+    await assert.rejects(versionParent(opts, file), undefined, key);
+    record[key] = original;
+  }
+});
+
+test("imported parent results must resolve to a full same-tree PR, never a chain of scoped pushes", async () => {
+  const { platformEvidence } = await import("../ci/verified-main-results.mjs");
+  const f = fixture("ci");
+  const parent = { run: { run_attempt: 1 }, jobs: [job("Linux", "Imported")] };
+  const options = { repo, before: after, after: tree, read: path => f.responses.get(path), now: () => now };
+  const resolve = () => platformEvidence(options, { file: "ci.yml", gate: "Full Rust CI candidate", label: "ci" }, parent, "Linux", "Imported");
+  assert.equal((await resolve()).candidate, candidate);
+  f.gate.steps = [];
+  await assert.rejects(resolve(), /missing full candidate receipt/);
+});

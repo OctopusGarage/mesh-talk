@@ -219,7 +219,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Sealed Rust coverage artifact ${{ steps.results.outputs.artifact-id }}
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && ((github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         env:
           ARTIFACT_ID: ${{ steps.results.outputs.artifact-id }}
         run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'

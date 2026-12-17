@@ -10,16 +10,26 @@ pub enum UpdateChannel {
     Nightly,
 }
 
-/// Canonical logical build identity. Ordering delegates directly to SemVer:
+/// Canonical logical build identity. Compare the SemVer base first, then the Stable hotfix revision:
 /// previous stable < next-target dev < next-target Nightly < final stable.
 /// Numeric native installer versions are a separate projection of the target.
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct ReleaseIdentity(semver::Version);
+pub(super) struct ReleaseIdentity(semver::Version, u64);
 
 impl ReleaseIdentity {
     pub(super) fn parse(tag: &str) -> Result<Self, String> {
         let invalid = || "The release build identity is invalid".to_string();
         let value = tag.strip_prefix('v').ok_or_else(invalid)?;
+        let (value, revision) = if !value.contains(['-', '+']) && value.split('.').count() == 4 {
+            let (base, suffix) = value.rsplit_once('.').ok_or_else(invalid)?;
+            let revision = suffix.parse::<u64>().map_err(|_| invalid())?;
+            if revision == 0 || revision > 9_007_199_254_740_991 || revision.to_string() != suffix {
+                return Err(invalid());
+            }
+            (base, revision)
+        } else {
+            (value, 0)
+        };
         let version = semver::Version::parse(value).map_err(|_| invalid())?;
         if version.to_string() != value || !version.build.is_empty() {
             return Err(invalid());
@@ -38,7 +48,16 @@ impl ReleaseIdentity {
                 return Err(invalid());
             }
         }
-        Ok(Self(version))
+        Ok(Self(version, revision))
+    }
+
+    // The installer API parses SemVer. The signed identity stays four-part.
+    pub(super) fn installer_version(&self) -> String {
+        if self.1 == 0 {
+            self.0.to_string()
+        } else {
+            format!("{}+hotfix.{}", self.0, self.1)
+        }
     }
 
     pub(super) fn published(
@@ -66,6 +85,26 @@ impl ReleaseIdentity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotfix_order_and_installer_identity() {
+        let parse =
+            |tag| ReleaseIdentity::published(tag, false, false, UpdateChannel::Stable).unwrap();
+        let first = parse("v0.4.9.1");
+        assert_eq!(first.installer_version(), "0.4.9+hotfix.1");
+        assert!(parse("v0.4.9") < first);
+        assert!(parse("v0.4.9.2") < parse("v0.4.9.10"));
+        assert!(parse("v0.4.9.10") < ReleaseIdentity::parse("v0.4.10-dev").unwrap());
+        for tag in [
+            "v0.4.9.0",
+            "v0.4.9.01",
+            "v0.4.9.1.2",
+            "v0.4.9+hotfix.1",
+            "v0.4.9.1-nightly.1.1",
+        ] {
+            assert!(ReleaseIdentity::parse(tag).is_err());
+        }
+    }
 
     #[test]
     fn stable_never_accepts_nightly_or_mislabelled_releases() {

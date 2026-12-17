@@ -21,9 +21,37 @@ function parts(version) {
   );
   return values;
 }
+// Cargo and native installers keep the three-component package version.
+export function stableParts(value) {
+  assert.equal(typeof value, "string", "numeric product version required");
+  const fields = value.split(".");
+  const base = parts(fields.slice(0, 3).join("."));
+  if (fields.length === 3) return [...base, 0];
+  assert.ok(
+    fields.length === 4 &&
+      /^[1-9]\d*$/.test(fields[3]) &&
+      Number.isSafeInteger(Number(fields[3])),
+    "invalid hotfix version",
+  );
+  return [...base, Number(fields[3])];
+}
+
+export function readStableVersion(root = process.cwd()) {
+  const base = readVersion(root);
+  const source = readFileSync(path.join(root, "Cargo.toml"), "utf8");
+  if (!source.includes("[workspace.metadata.hotfix]")) return base;
+  const revision = scalar(
+    section(source, "workspace.metadata.hotfix").text,
+    "revision",
+  );
+  const value = base + "." + revision;
+  stableParts(value);
+  return value;
+}
+
 export function compareVersions(left, right) {
-  const a = parts(left),
-    b = parts(right);
+  const a = stableParts(left),
+    b = stableParts(right);
   for (let index = 0; index < a.length; index++) {
     if (a[index] !== b[index]) return a[index] < b[index] ? -1 : 1;
   }
@@ -144,6 +172,7 @@ function projectionPlan(read, version) {
 }
 
 export function checkVersions(root = process.cwd()) {
+  readStableVersion(root);
   const version = readVersion(root);
   for (const [file, expected] of projectionPlan(reader(root), version)) {
     const current = readFileSync(path.join(root, file), "utf8");
@@ -203,9 +232,42 @@ export function matchesDevelopmentPatch(root, before, after) {
 }
 
 export function prepareVersion(version, root = process.cwd()) {
+  const revision = stableParts(version)[3];
+  const base = version.split(".").slice(0, 3).join(".");
+  const current = readStableVersion(root);
   assert.ok(
-    compareVersions(version, readVersion(root)) >= 0,
-    "next development target version cannot go backwards",
+    compareVersions(version, current) >= 0,
+    "version cannot go backwards",
+  );
+  if (revision) {
+    assert.equal(
+      base,
+      readVersion(root),
+      "hotfix version must use the current package base",
+    );
+    checkVersions(root);
+    const file = path.join(root, "Cargo.toml");
+    const source = readFileSync(file, "utf8");
+    const metadata =
+      '[workspace.metadata.hotfix]\nrevision = "' + revision + '"\n';
+    if (current !== base) {
+      const owned = section(source, "workspace.metadata.hotfix");
+      writeFileSync(
+        file,
+        source.slice(0, owned.start) +
+          owned.text.replace(
+            /^revision\s*=\s*"[^"]+"/m,
+            'revision = "' + revision + '"',
+          ) +
+          source.slice(owned.end),
+      );
+    } else writeFileSync(file, source.trimEnd() + "\n\n" + metadata);
+    return version;
+  }
+  assert.equal(
+    current,
+    readVersion(root),
+    "prepare ordinary versions on the development branch",
   );
   apply(root, preparationPlan(version, reader(root)));
   return version;
@@ -228,7 +290,13 @@ function main(args) {
     "Usage: version.mjs check|sync|prepare VERSION [--root PATH]",
   );
   const action = new Map([
-    ["check", checkVersions],
+    [
+      "check",
+      () => {
+        checkVersions(root);
+        return readStableVersion(root);
+      },
+    ],
     ["sync", syncVersions],
     ["prepare", () => prepareVersion(version, root)],
   ]).get(command);

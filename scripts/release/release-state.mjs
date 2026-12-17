@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { getReleaseByTag } from "./release-api.mjs";
 
 export function validateReleaseTag(tag, nightly = false) {
-  assert.match(tag, nightly ? /^v\d+\.\d+\.\d+-nightly\.[1-9]\d*\.[1-9]\d*$/ : /^v\d+\.\d+\.\d+$/, "invalid release tag for publication mode");
+  assert.match(tag, nightly ? /^v\d+\.\d+\.\d+-nightly\.[1-9]\d*\.[1-9]\d*$/ : /^v\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/, "invalid release tag for publication mode");
 }
 
 export function draftSnapshot(release, tag, nightly = false) {

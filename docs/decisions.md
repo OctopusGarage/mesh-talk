@@ -603,9 +603,16 @@ directly reachable device and keep the port, publication and upload shared.
 The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
 describes the corresponding office and member routes.
 
+## Stable maintenance releases
+
+Use a positive fourth public component for a fix on a released base. Keep native
+package versions three-part and approve the exact maintenance SHA on main.
+Keep the published tag and retire the matching temporary branch during release maintenance.
+See [Stable hotfixes](updates.md#stable-hotfixes) for compatibility and review.
+
 ## Release preflight consumes main-push evidence
 
-Nightly and Stable verify the selected main commit through workspace CI, Gitleaks
+Nightly and ordinary Stable verify the selected main commit through workspace CI, Gitleaks
 and CodeQL. Protected PR checks own health, E2E, sanitizer and mutation coverage.
 Release verification separately owns the signed artifacts, their provenance and
 the final source recheck. See [release policy](updates.md#publish-nightly-builds).
@@ -644,7 +651,9 @@ Message placement, spacing and reading size share one profile setting per prefer
 
 Use the version generator to prove the exact next patch before narrowing a PR.
 A manifest allowlist alone would also admit dependency and script changes.
-Keep update checks on the PR and full verification on main. See
+Keep update checks on the PR and main. For the same exact patch on main,
+allow each successful parent platform to supply its verified execution and
+coverage while rebuilding version consumers and running security checks. See
 [development patch scope](ci-maintenance.md#development-patch-pr-scope).
 
 ## Track first-pass reliability separately from time to green

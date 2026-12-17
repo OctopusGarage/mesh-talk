@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { candidateEvidence, githubReader, requireFirstExecution } from "./verified-main-results.mjs";
+import { developmentEvidence, platformEvidence, githubReader, requireFirstExecution } from "./verified-main-results.mjs";
 
 export function coverageArtifacts(platform, evidence, page) {
   const { run, candidate } = evidence;
@@ -59,11 +59,23 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     assert.ok(["", "enabled", "observe"].includes(REUSE_MODE ?? ""));
     const read = githubReader(repo, GH_TOKEN);
-    const evidence = await candidateEvidence({ repo, before, after, read }, { file: "ci.yml", gate: "Full Rust CI candidate", label: "ci" });
-    const page = await read(`actions/runs/${evidence.run.id}/artifacts?per_page=100`);
+    const options = { repo, before, after, read };
+    const policy = { file: "ci.yml", gate: "Full Rust CI candidate", label: "ci" };
+    const parent = await developmentEvidence(options, policy.file);
+    const ordinary = parent ? null : await platformEvidence(options, policy, null);
+    const inventories = new Map();
     for (const platform of ["linux", "windows"]) {
       try {
-        const reports = coverageArtifacts(platform, evidence, page);
+        const [gate, step] = platform === "linux"
+          ? ["checks (ubuntu-latest)", "Accept verified Linux execution with the current resource build"]
+          : ["windows / Windows workspace build", "Accept verified Windows execution and main coverage publication"];
+        if (parent && platform === "windows") {
+          for (let shard = 1; shard <= 8; shard++) requireFirstExecution(parent, `windows / Windows workspace tests (${shard}/8)`);
+        }
+        const evidence = ordinary ?? await platformEvidence(options, policy, parent, gate, step);
+        if (!inventories.has(evidence.run.id)) inventories.set(evidence.run.id,
+          await read(`actions/runs/${evidence.run.id}/artifacts?per_page=100`));
+        const reports = coverageArtifacts(platform, evidence, inventories.get(evidence.run.id));
         execFileSync("python3", ["-B", "scripts/ci/import-rust-coverage.py", join(process.env.RUNNER_TEMP, `verified-${platform}-coverage`)], {
           input: JSON.stringify({ repo, candidate: evidence.candidate, run: String(evidence.run.id), reports }), stdio: ["pipe", "inherit", "inherit"],
         });

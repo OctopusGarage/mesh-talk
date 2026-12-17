@@ -14,6 +14,8 @@ import { getReleaseByTag, getLatestPublishedStable } from "./release-api.mjs";
 import { renderReleaseNotes } from "./render-notes.mjs";
 import {
   readVersion,
+  readStableVersion,
+  stableParts,
   prepareVersion,
   checkVersions,
   compareVersions,
@@ -99,10 +101,10 @@ function parts(version) {
 export function nextDevelopmentVersion(current, stableTag) {
   assert.match(
     stableTag,
-    /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/,
+    /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.[1-9]\d*)?$/,
     "expected a Stable tag",
   );
-  const stable = parts(stableTag.slice(1));
+  const stable = stableParts(stableTag.slice(1)).slice(0, 3);
   const existing = parts(current);
   for (let index = 0; index < stable.length; index += 1) {
     if (existing[index] > stable[index]) return null;
@@ -114,7 +116,7 @@ export function nextDevelopmentVersion(current, stableTag) {
 }
 
 export function assertDraftBuild(tag, sha, release, tagSha) {
-  parts(tag.replace(/^v/, ""));
+  stableParts(tag.replace(/^v/, ""));
   assert.ok(tag.startsWith("v"), "Stable tag must start with v");
   assert.match(sha, /^[a-f\d]{40}$/, "exact release source required");
   assert.equal(release?.tag_name, tag, "draft tag changed");
@@ -181,7 +183,7 @@ function tagSource(repo, tag) {
 export function prepareStableDraft(input, effects) {
   const { repo, tag, version, sha, tagSha, release, latestStableTag } = input;
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
-  parts(version);
+  stableParts(version);
   assert.equal(
     tag,
     `v${version}`,
@@ -189,11 +191,8 @@ export function prepareStableDraft(input, effects) {
   );
   assert.match(sha, /^[a-f\d]{40}$/, "exact release source required");
   if (latestStableTag !== null) {
-    assert.equal(
-      latestStableTag,
-      `v${parts(latestStableTag.slice(1)).join(".")}`,
-      "invalid latest Stable tag",
-    );
+    assert.ok(latestStableTag.startsWith("v"), "invalid latest Stable tag");
+    stableParts(latestStableTag.slice(1));
     assert.ok(
       compareVersions(version, latestStableTag.slice(1)) > 0,
       "target must exceed published Stable",
@@ -222,7 +221,8 @@ export function prepareStableDraft(input, effects) {
 }
 
 export function existingTagSource(tag, { cwd } = {}) {
-  assert.equal(tag, `v${parts(tag.slice(1)).join(".")}`, "invalid Stable tag");
+  assert.ok(tag.startsWith("v"), "invalid Stable tag");
+  stableParts(tag.slice(1));
   // Exact refs distinguish an absent tag from authentication/network errors and
   // dereference annotated tags without accepting any other repository's ref.
   const ref = `refs/tags/${tag}`;
@@ -250,8 +250,24 @@ export function existingTagSource(tag, { cwd } = {}) {
   return refs.get(`${ref}^{}`) ?? refs.get(ref);
 }
 
+export function approvedHotfix(tag, approval) {
+  assert.ok(tag.startsWith("v") && stableParts(tag.slice(1))[3], "expected a hotfix tag");
+  assert.equal(approval.tag, tag, "hotfix not approved on main");
+  assert.match(approval.sha, /^[a-f0-9]{40}$/, "exact hotfix commit required");
+  return approval.sha;
+}
+
 function prepareDraft(repo, tag) {
-  const version = checkVersions();
+  if (tag.split(".").length === 4) {
+    // Resolve only the exact source reviewed on main, never a caller-supplied ref.
+    const approved = approvedHotfix(tag, JSON.parse(git(["show", "HEAD:.github/hotfix.json"])));
+    const base = tag.slice(0, tag.lastIndexOf("."));
+    git(["merge-base", "--is-ancestor", "refs/tags/" + base, approved]);
+    assert.equal(git(["rev-parse", "refs/remotes/origin/maintenance/" + tag]), approved);
+    git(["checkout", "--detach", approved]);
+  }
+  checkVersions();
+  const version = readStableVersion();
   assert.equal(tag, `v${version}`, "requested tag must match canonical Cargo");
   checkReleaseBaseline();
   const sha = git(["rev-parse", "HEAD"]);
@@ -335,6 +351,30 @@ function prepareDraft(repo, tag) {
   }
 }
 
+// Called only after validating the published Stable and its reviewed source.
+export function prunePublishedHotfix(repo, tag, approval, { cwd, api = gh } = {}) {
+  const sha = approvedHotfix(tag, approval);
+  const name = `maintenance/${tag}`;
+  const ref = `refs/heads/${name}`;
+  const tip = git(["ls-remote", "--heads", "origin", ref], cwd);
+  if (!tip) return "already absent";
+  if (tip !== `${sha}\t${ref}`) return "retained changed branch";
+
+  const branch = JSON.parse(api(["api", `repos/${repo}/branches/${encodeURIComponent(name)}`]));
+  if (branch.protected !== false || branch.commit?.sha !== sha || branch.name !== name)
+    return "retained protected or changed branch";
+  const openRefs = api([
+    "api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`,
+    "--jq", ".[] | .head.ref, .base.ref",
+  ]);
+  if (openRefs.split(/\r?\n/).includes(name)) return "retained branch with open PR";
+
+  assert.equal(existingTagSource(tag, { cwd }), sha, "published tag changed");
+  // Reject concurrent updates even after the last GitHub read.
+  git(["push", `--force-with-lease=${ref}:${sha}`, "origin", `:${ref}`], cwd);
+  return "deleted";
+}
+
 function prepareDevelopment(repo, tag) {
   const published = getReleaseByTag(repo, tag);
   assert.ok(
@@ -345,7 +385,13 @@ function prepareDevelopment(repo, tag) {
   const latest = getLatestPublishedStable(repo);
   assert.ok(latest, "no published Stable release found");
   const sha = tagSource(repo, latest.tag_name);
-  git(["merge-base", "--is-ancestor", sha, "HEAD"]);
+  if (stableParts(latest.tag_name.slice(1))[3]) {
+    const approval = JSON.parse(git(["show", "HEAD:.github/hotfix.json"]));
+    assert.equal(approvedHotfix(latest.tag_name, approval), sha);
+    if (latest.tag_name === tag) {
+      console.log(`maintenance/${tag} ${prunePublishedHotfix(repo, tag, approval)}`);
+    }
+  } else git(["merge-base", "--is-ancestor", sha, "HEAD"]);
   const next = nextDevelopmentVersion(readVersion(), latest.tag_name);
   output("changed", next !== null);
   if (next === null) return;

@@ -23,6 +23,14 @@ build of the oldest supported peer. Verify the peer's normal send and reply
 entry points, including retries after lost responses. A same-build fixture
 can silently depend on a new recipient protocol.
 
+## Check public versions at the remote tag boundary
+
+Use the [Stable version owner](../scripts/release/version.mjs) for public tags,
+including maintenance revisions. Keep three-part parsing scoped to native package
+versions. Exercise both absent and existing refs through the real Git lookup in
+[version automation tests](../scripts/diagnostics/version-automation.test.mjs)
+so draft creation and recovery accept the same identities as preflight.
+
 ## Verify publication across filesystem and database commits
 
 An attachment card proves the reference was captured. Require independent

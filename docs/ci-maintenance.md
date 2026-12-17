@@ -627,9 +627,31 @@ security scans, standards and hygiene and exercise the update panel, update
 state and restart. CodeQL, dependency review and Gitleaks remain independent.
 Publish real LCOV from the Node version tests because Codecov rejects empty
 uploads for the manifest and lockfile changes. Require a version owner record
-and executed lines before upload. Unrelated product
-matrices produce no execution receipts. The subsequent main push and release
-gates retain full verification.
+and executed lines before upload. Unrelated product matrices produce no
+execution receipts.
+
+### Development patch reuse on main
+
+Keep the full main workflow and release check identities. Only an ordinary
+single-parent push from a merged same-repository PR can reuse its immediate
+parent's work for the exact generated patch above. Verify the checked-out Git
+objects again. Never inherit a PR scope hint. Build the frontend, run version,
+signing, update and help checks, retain Linux resource measurements and native
+macOS Host coverage, and run CodeQL and Gitleaks for the new commit. When
+reusing browser coverage, run the help, site discovery and update flows again
+against the current version before publishing the reports.
+
+Check Linux, Windows, remaining macOS and browser results independently. The
+latest matching main push run must have finished within the 24-hour eligibility
+window measured from creation. An unrelated failed platform cannot qualify its
+own results or invalidate a successful sibling. Require the existing first-pass
+execution and artifact checks. If the parent imported coverage, trace it back
+to its full same-tree PR and validate the original artifacts again. Do not
+chain patch substitutions. Publish validated coverage for unchanged source
+lines with the original execution URL in the workflow summary. Missing,
+expired, incomplete or retried evidence falls back to fresh work for the
+affected platform. Set `MAIN_CI_REUSE=off` to require fresh execution throughout.
+Release preflight still checks the selected main SHA.
 
 ## Documentation-only PR scope
 

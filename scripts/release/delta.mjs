@@ -21,7 +21,7 @@ const native = fileURLToPath(new URL("delta_assets.py", import.meta.url));
 const MAX_TARGET = 256 * 1024 * 1024;
 const identity = (tag) => {
   const m =
-    /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.([1-9]\d*)\.([1-9]\d*))?$/.exec(
+    /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-nightly\.([1-9]\d*)\.([1-9]\d*)|\.([1-9]\d*))?$/.exec(
       tag,
     );
   return m ? m.slice(1).map((v) => (v === undefined ? null : BigInt(v))) : null;

@@ -157,16 +157,21 @@ fn signed_update<R: tauri::Runtime>(
     pubkey: &str,
 ) -> Result<Update, String> {
     let current = current_identity();
-    app.updater_builder().pubkey(pubkey).endpoints(vec![API_RELEASES.parse().expect("fixed HTTPS endpoint")]).map_err(|_| "Could not prepare the updater")?
+    let candidate = super::ReleaseIdentity::parse(&format!("v{version}"))?;
+    let installer_version = candidate.installer_version();
+    let mut update = app.updater_builder().pubkey(pubkey).endpoints(vec![API_RELEASES.parse().expect("fixed HTTPS endpoint")]).map_err(|_| "Could not prepare the updater")?
         // The Windows SDK invokes this before ShellExecuteW. Destructive
         // cleanup here would hide the app and retire its IPC even when launch
         // or UAC authorization fails. Successful handoff exits the process, at
         // which point Windows releases the instance mutex and native handles.
         .on_before_exit(|| {})
-        .version_comparator(move |_, remote| super::ReleaseIdentity::parse(&format!("v{}", remote.version)).is_ok_and(|candidate| candidate > current))
+        .version_comparator(move |_, remote| remote.version.to_string() == candidate.installer_version() && candidate > current)
         .build().map_err(|_| "Could not prepare the native installer")?
-        .restore_update(serde_json::json!({ "version": version, "url": payload.browser_download_url, "signature": signature.trim() }))
-        .map_err(|_| "The update metadata is invalid")?.ok_or_else(|| "This release is no longer an update".into())
+        .restore_update(serde_json::json!({ "version": installer_version, "url": payload.browser_download_url, "signature": signature.trim() }))
+        .map_err(|_| "The update metadata is invalid")?.ok_or("This release is no longer an update")?;
+    // Verification binds the trusted signature comment to the public tag.
+    update.version = version.to_owned();
+    Ok(update)
 }
 
 // Only host code constructs this context; none of these inputs come from IPC.

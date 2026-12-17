@@ -197,6 +197,7 @@
         ".github/workflows/release.yml",
         ".github/workflows/release-maintenance.yml",
         ".github/workflows/prepare-stable.yml",
+        ".github/hotfix.json",
         "release-please-config.json",
         ".release-please-manifest.json",
         "CHANGELOG.md",
@@ -261,6 +262,7 @@
         "scripts/ci/ubuntu-apt-source.test.mjs"
       ],
       "escalation": [
+        "After Stable hotfix publication, verify the approved tag survives branch retirement. Exercise missing, changed, protected and open-PR refs and lease rejection. Hosted cleanup requires release maintenance evidence.",
         "Native release inspection uses the single pinned, SHA256-verified sevenzip.py tool owner across native producers and both Ubuntu acceptance jobs. Run the genuine plugin/uninstaller NSIS smoke under the existing Linux portable health gate, preserve exact known-size and whole-payload equivalence, and reject decoder BadCmd before acceptance. Bootstrap fixtures do not establish native Windows tool execution or signed six-platform artifact/draft acceptance; those require hosted release evidence. See docs/updates.md#native-release-inspection.",
         "Release policy is owned by docs/updates.md. Stable publication remains explicit and tag-only; daily/manual main-only Nightly uses immutable vBASE-nightly.RUN.ATTEMPT prereleases, never latest, after exact-source hosted CI. Every desktop and relay platform must pass signatures, provenance, native installer metadata, downloaded draft digest/identity checks and source recheck before publication. Local fixtures do not establish signed hosted-native or actual publication evidence. Version projections require the owning check and standard SemVer source/Nightly/Stable identity tests. Release preflight fixtures own exact-version notes independently of the checkout changelog, while actual missing notes still reject before remote access or build outputs. Manual draft/maintenance changes require hosted evidence for explicit main-only preparation, unpublished draft-only creation, exact tagged build dispatch and reviewed next-target PR creation; local mocks do not prove those settings and actual preparation/publication requires explicit release intent. Nightly changes require a hosted main workflow run and checking stable latest remains unchanged; stable container publication retains its existing gate.",
         "Optional macOS/Windows delta publication requires SDK full-version authentication of prior canonical payloads, exact native representation equivalence, production Rust decoder round-trip, complete signed metadata savings of at least 25 percent and 1 MiB, and ZIP/standalone digest and provenance acceptance. Actual Windows complete NSIS installation/restart and transferred delta bytes require native hosted evidence; executable-only patches and fixture success do not establish acceptance. Linux remains canonical full update only."
@@ -269,6 +271,10 @@
         "summary": "Maintain one Cargo product target, curated version notes and reviewed version/next-target PRs, publishing complete exact-source verified Stable releases and immutable automatic main-branch Nightlies.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "A Stable hotfix binds the reviewed maintenance SHA, exact push checks and signed public revision to the original three-part package base.",
+            "reference": "docs/updates.md#stable-hotfixes"
+          },
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
