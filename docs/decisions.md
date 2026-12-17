@@ -1932,7 +1932,13 @@ More opens group settings directly. Keep shared information and history
 before device preferences and activity. Put confirmed departure and dissolution
 at the end, outside the roster. See [channels](help/topics/channels.md).
 
-## Keep chat translation local to the Mac
+## Require explicit selection for online chat translation
+
+Use Apple on supported Macs and leave translation off elsewhere by default.
+Never silently fall back to Google. Switching services clears automatic
+translation and draft previews. Check the effective device policy before
+dispatching online text, including the peer, target and purpose. Keep Google
+requests in the desktop host and exclude them from messaging and sync.
 
 Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
 a signing team and cannot load a separately signed custom translation library.
@@ -1942,7 +1948,7 @@ the Rust desktop host. Conversation overrides take precedence over device
 defaults. Only an explicit action can copy a draft preview into the editor.
 Keep chat translation in More for direct and group chats, even when enabled.
 Show the target there and keep identity-change warnings visible in the header.
-See [chat translation](settings.md#chat-translation-on-mac).
+See [chat translation](settings.md#desktop-chat-translation).
 
 ## Share protocol code below the browser and office entry points
 

@@ -197,3 +197,96 @@ test.describe("conversation actions on Mac", () => {
     });
   }
 });
+
+for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
+  test.describe(`Translation service on ${platform}`, () => {
+    test.use({ userAgent: `Mozilla/5.0 (${platform})` });
+    test("requires opting into Google and clears automatic requests on a switch", async ({
+      page,
+    }) => {
+      await enterChat(page);
+      await page.evaluate((native) => {
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (cmd: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke.bind(api);
+        let policy = {
+          provider: "system",
+          enabled: native,
+          preview: native,
+          direction: "both",
+          target: "en",
+        };
+        api.invoke = async (cmd, args) => {
+          const input = args as {
+            policy?: typeof policy;
+            online?: { purpose: string };
+            mode: number;
+          };
+          if (cmd === "conversation_translation") {
+            if (input.policy) policy = input.policy;
+            return {
+              ...policy,
+              native_available: native,
+              inherited: false,
+              device_defaults: {
+                ...policy,
+                provider: "google",
+                enabled: false,
+                preview: true,
+              },
+            };
+          }
+          if (cmd === "translate_message") {
+            if (input.mode === 1)
+              return [0, JSON.stringify({ en: true, ja: true })];
+            if (input.online)
+              document.body.dataset.onlinePurpose = input.online.purpose;
+            return [1, ""];
+          }
+          return invoke(cmd, args);
+        };
+      }, platform === "Macintosh");
+      await openBobDm(page);
+      await page.getByTestId("conversation-more").click();
+      await page.getByTestId("translation-menu").click();
+      const panel = page.getByTestId("translation-options");
+      const provider = panel.getByTestId("translation-provider");
+      await expect(provider).toHaveValue("system");
+      await expect(panel.getByRole("switch")).toHaveCount(
+        platform === "Macintosh" ? 2 : 0,
+      );
+      await expect(panel.getByRole("button", { name: /Google/ })).toContainText(
+        /Preview draft translation On/,
+      );
+      await provider.selectOption("google");
+      await expect(provider).toHaveValue("google");
+      await expect(provider).toBeFocused();
+      const toggles = panel.getByRole("switch");
+      await expect(toggles.first()).not.toBeChecked();
+      await expect(toggles.last()).not.toBeChecked();
+      await expect(page.locator("body")).not.toHaveAttribute(
+        "data-online-purpose",
+        /.+/,
+      );
+      await toggles.first().click();
+      await expect(page.locator("body")).toHaveAttribute(
+        "data-online-purpose",
+        /incoming|outgoing/,
+      );
+      await expect(toggles.last()).not.toBeChecked();
+      expect(
+        await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+      ).toBe(0);
+      await provider.selectOption("system");
+      await expect(provider).toHaveValue("system");
+      await expect(panel.getByRole("switch")).toHaveCount(
+        platform === "Macintosh" ? 2 : 0,
+      );
+    });
+  });
+}

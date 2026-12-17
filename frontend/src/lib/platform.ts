@@ -9,7 +9,7 @@
 // We mark the document root with `data-os="macos"` only when BOTH: we're inside the Tauri
 // webview (`__TAURI_INTERNALS__`) AND the platform looks like a Mac. CSS keys off it.
 
-function isTauri(): boolean {
+export function isTauri(): boolean {
   return (
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)

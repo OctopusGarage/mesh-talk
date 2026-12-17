@@ -1,6 +1,8 @@
 import { languageName } from "./translationQueue";
 import {
   useState,
+  useId,
+  useRef,
   useEffect,
   useContext,
   type ComponentProps,
@@ -48,17 +50,27 @@ function Options({
   defaults?: boolean;
 }) {
   const { t, i18n } = useTranslation();
+  const visibilityId = useId();
+  const restoreProviderFocus = useRef(false);
   const [languages, set] = useState<Record<string, boolean>>({});
   const [prepare, select] = useState("");
   const [error, fail] = useState<string | null>(null);
   const [reload, retry] = useState(0);
   const { scope, target, update } = state;
+  const online = state.provider === "google";
+  const native = state.native_available !== false;
+  const available = online || native;
+  useEffect(() => {
+    set({});
+    fail(null);
+    select("");
+  }, [online]);
   const accept = useEffectEvent((code: string) => {
     state.prepared();
     if (code !== target) void update({ target: code });
   });
   useEffect(() => {
-    if (state.retryLoad) return;
+    if (state.retryLoad || !available) return;
     return nativeRequest(
       scope,
       prepare || target,
@@ -71,14 +83,18 @@ function Options({
           else fail(prepare);
         } else {
           try {
-            set(JSON.parse(value));
+            const list = JSON.parse(value);
+            if (status || !Object.keys(list).length) throw new Error();
+            set(list);
           } catch {
             fail("");
           }
         }
       },
+      true,
+      online ? "manual" : undefined,
     );
-  }, [scope, prepare, target, reload, state.retryLoad]);
+  }, [scope, prepare, target, reload, state.retryLoad, online, available]);
   if (state.retryLoad)
     return (
       <div
@@ -86,8 +102,18 @@ function Options({
         className="flex items-center justify-between gap-2 text-sm"
       >
         {t("translation.failed")}
-        <Button size="sm" variant="ghost" onClick={state.retryLoad}>
-          {t("translation.retry")}
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-busy={state.saving}
+          onClick={() => {
+            if (!state.saving) {
+              restoreProviderFocus.current = true;
+              state.retryLoad?.();
+            }
+          }}
+        >
+          {t(state.saving ? "common.loading" : "translation.retry")}
         </Button>
       </div>
     );
@@ -114,98 +140,152 @@ function Options({
       className="min-w-0 space-y-1 text-sm"
     >
       <legend className="font-medium">{t("translation.title")}</legend>
-      <p className="mb-2 text-xs text-muted-foreground">
-        {t("translation.local")}
-      </p>
       <label className={row}>
-        {t("translation.auto")}
-        <Switch
-          checked={state.enabled}
-          onCheckedChange={(enabled) => void update({ enabled })}
-        />
-      </label>
-      <label className={row}>
-        {t("translation.target")}
+        {t("translation.provider")}
         <select
           className={control}
-          value={prepare || target}
-          aria-busy={!names.length && error === null}
-          disabled={!names.length}
+          ref={(node) => {
+            if (node && !state.saving && restoreProviderFocus.current) {
+              restoreProviderFocus.current = false;
+              node.focus();
+            }
+          }}
+          aria-describedby={visibilityId}
+          data-testid="translation-provider"
+          value={online ? "google" : "system"}
           onChange={(e) => {
-            const code = e.target.value;
-            if (languages[code]) {
-              fail(null);
-              void update({ target: code });
-            } else chooseLanguage(code);
+            restoreProviderFocus.current = true;
+            void update({
+              provider: e.target.value as Policy["provider"],
+              enabled: false,
+              preview: false,
+            });
           }}
         >
-          {!(target in languages) && (
-            <option value={target}>
-              {!names.length && error === null
-                ? t("common.loading")
-                : languageName(target, i18n.language)}
-            </option>
+          <option value="system">
+            {t(native ? "translation.apple" : "translation.off")}
+          </option>
+          <option value="google">{t("translation.google")}</option>
+        </select>
+      </label>
+      <p id={visibilityId} className="mb-2 text-xs text-muted-foreground">
+        {available && t("translation.local") + " "}
+        {t("translation.onlineNotice")}
+      </p>
+      {available && (
+        <>
+          <label className={row}>
+            {t("translation.auto")}
+            <Switch
+              aria-describedby={visibilityId}
+              checked={state.enabled}
+              onCheckedChange={(enabled) => void update({ enabled })}
+            />
+          </label>
+          <label className={row}>
+            {t("translation.target")}
+            <select
+              className={control}
+              title={languageName(prepare || target, i18n.language)}
+              value={prepare || target}
+              aria-busy={!names.length && error === null}
+              disabled={!names.length}
+              onChange={(e) => {
+                const code = e.target.value;
+                if (languages[code]) {
+                  fail(null);
+                  void update({ target: code });
+                } else chooseLanguage(code);
+              }}
+            >
+              {!(target in languages) && (
+                <option value={target}>
+                  {!names.length && error === null
+                    ? t("common.loading")
+                    : languageName(target, i18n.language)}
+                </option>
+              )}
+              {names.map(({ code, label }) => (
+                <option key={code} value={code}>
+                  {label}
+                  {languages[code] ? "" : " ↓"}
+                </option>
+              ))}
+            </select>
+          </label>
+          {prepare ? (
+            <p role="status" className="text-xs">
+              {t("translation.download")}…
+            </p>
+          ) : (
+            languages[target] === false && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => chooseLanguage(target)}
+              >
+                <Download />
+                {t("translation.download")}
+              </Button>
+            )
           )}
-          {names.map(({ code, label }) => (
-            <option key={code} value={code}>
-              {label}
-              {languages[code] ? "" : " ↓"}
-            </option>
-          ))}
-        </select>
-      </label>
-      {prepare ? (
-        <p role="status" className="text-xs">
-          {t("translation.download")}…
-        </p>
-      ) : (
-        languages[target] === false && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => chooseLanguage(target)}
-          >
-            <Download />
-            {t("translation.download")}
-          </Button>
-        )
+          {state.missing && (
+            <p role="status" className="text-xs text-muted-foreground">
+              {t("translation.pack")}
+            </p>
+          )}
+          <label className={row}>
+            {t("translation.direction")}
+            <select
+              className={control}
+              value={state.direction}
+              onChange={(e) =>
+                void update({
+                  direction: e.target.value as Policy["direction"],
+                })
+              }
+            >
+              {(["both", "incoming", "outgoing"] as const).map((dir) => (
+                <option key={dir} value={dir}>
+                  {t("translation." + dir)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={row}>
+            {t("translation.preview")}
+            <Switch
+              aria-describedby={visibilityId}
+              checked={state.preview}
+              onCheckedChange={(preview) => void update({ preview })}
+            />
+          </label>
+        </>
       )}
-      {state.missing && (
-        <p role="status" className="text-xs text-muted-foreground">
-          {t("translation.pack")}
-        </p>
-      )}
-      <label className={row}>
-        {t("translation.direction")}
-        <select
-          className={control}
-          value={state.direction}
-          onChange={(e) =>
-            void update({ direction: e.target.value as Policy["direction"] })
-          }
-        >
-          {(["both", "incoming", "outgoing"] as const).map((dir) => (
-            <option key={dir} value={dir}>
-              {t("translation." + dir)}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className={row}>
-        {t("translation.preview")}
-        <Switch
-          checked={state.preview}
-          onCheckedChange={(preview) => void update({ preview })}
-        />
-      </label>
       {!defaults && !state.inherited && (
         <Button
           size="sm"
           variant="ghost"
-          className="h-auto max-w-full px-0 py-1.5 text-xs text-muted-foreground whitespace-normal hover:bg-transparent hover:text-foreground"
+          className="block h-auto max-w-full text-left px-0 py-1.5 text-xs text-muted-foreground whitespace-normal hover:bg-transparent hover:text-foreground"
           onClick={() => void update(null)}
         >
           {t("translation.reset")}
+          {state.device_defaults?.provider === "google" && (
+            <span className="block">
+              Google · {t("translation.auto")}{" "}
+              {t(
+                state.device_defaults.enabled
+                  ? "translation.on"
+                  : "translation.off",
+              )}{" "}
+              · {t("translation.preview")}{" "}
+              {t(
+                state.device_defaults.preview
+                  ? "translation.on"
+                  : "translation.off",
+              )}
+            </span>
+          )}
         </Button>
       )}
       {(state.failed || error !== null) && (
@@ -289,7 +369,7 @@ function TranslationMenuItem() {
       <PopoverContent
         align="end"
         data-testid="translation-options"
-        className="w-80 p-4"
+        className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
       >
         <Options key={state.scope} state={state} />
       </PopoverContent>
@@ -338,13 +418,19 @@ export function DraftTranslation({
   text: string;
   apply: (v: string) => void;
 }) {
-  const { result, target, request } = useMessageTranslation(
+  const { result, target, request, pending } = useMessageTranslation(
     "draft",
     text,
     true,
     true,
   );
   const { t } = useTranslation();
+  if (pending)
+    return (
+      <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+        {t("translation.translating")}
+      </p>
+    );
   if (result && result.status > 1)
     return (
       <p role="status" className="px-3 py-2 text-xs text-muted-foreground">

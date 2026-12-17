@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { isMacOverlay } from "@/lib/platform";
+import { isTauri } from "@/lib/platform";
 import { useAppLock } from "@/store/appLock";
 import { eligibleText, TranslationQueue } from "./translationQueue";
 
@@ -11,18 +11,23 @@ type Scope = {
   generation: number;
 };
 export type Policy = {
+  provider?: "system" | "google";
   enabled: boolean;
   target: string;
   direction: "both" | "incoming" | "outgoing";
   preview: boolean;
 };
-type Effective = Policy & { inherited: boolean };
+type Effective = Policy & {
+  inherited: boolean;
+  native_available?: boolean;
+  device_defaults?: Policy;
+};
 const queue = new TranslationQueue();
 const refreshDefaults = new Set<() => void>();
 
 export function useConversationTranslation(scope: Scope | null) {
   const locked = useAppLock((s) => s.locked);
-  const key = scope && !locked && isMacOverlay() ? JSON.stringify(scope) : "";
+  const key = scope && !locked && isTauri() ? JSON.stringify(scope) : "";
   const [setting, set] = useState<(Effective & { scope: string }) | null>(null);
   const [recent, remember] = useState<string[]>([]);
   const [missing, markMissing] = useState("");
@@ -40,11 +45,11 @@ export function useConversationTranslation(scope: Scope | null) {
     };
     invalidate();
     set(null);
-    setLoadError("");
+    setLoadError((old) => (old === key ? old : ""));
     setFailedPatch(undefined);
     remember([]);
     markMissing("");
-    save(false);
+    save(!!key && reload > 0);
     fail(false);
     if (!key) return;
     const changed = () => show(!document.hidden);
@@ -56,13 +61,16 @@ export function useConversationTranslation(scope: Scope | null) {
       const revision = lifetime.current;
       void invoke<Effective | null>("conversation_translation", JSON.parse(key))
         .then((value) => {
-          if (ticket === read && revision === lifetime.current && value) {
+          if (ticket !== read || revision !== lifetime.current) return;
+          save(false);
+          if (value) {
             setLoadError("");
             set({ ...value, scope: key });
           }
         })
         .catch(() => {
           if (ticket === read && revision === lifetime.current) {
+            save(false);
             setLoadError(key);
           }
         });
@@ -79,19 +87,31 @@ export function useConversationTranslation(scope: Scope | null) {
     if (!key || saving || setting?.scope !== key) return;
     const current = ++lifetime.current;
     save(true);
-    const { enabled, target, direction, preview } = setting;
+    const { enabled, target, direction, preview, provider } = setting;
     const args = JSON.parse(key);
     try {
       const value = await invoke<Effective | null>("conversation_translation", {
         ...args,
         ...(patch
-          ? { policy: { enabled, target, direction, preview, ...patch } }
+          ? {
+              policy: {
+                enabled,
+                target,
+                direction,
+                preview,
+                provider,
+                ...patch,
+              },
+            }
           : { reset: true }),
       });
       if (args.peer === "defaults") refreshDefaults.forEach((load) => load());
       if (current !== lifetime.current) return;
       if (value) {
-        if (value.target !== target) {
+        if (value.provider !== provider) {
+          remember([]);
+          markMissing("");
+        } else if (value.target !== target) {
           remember((previous) =>
             [
               target,
@@ -142,7 +162,7 @@ export function useConversationTranslation(scope: Scope | null) {
         update,
         visible,
         recent,
-        missing: missing === active?.target,
+        missing: active?.provider !== "google" && missing === active?.target,
         markMissing,
       }
     : null;
@@ -162,13 +182,16 @@ export function nativeRequest(
   mode: number,
   done: (status: number, value: string) => void,
   priority = true,
+  purpose?: "draft" | "manual" | "incoming" | "outgoing",
 ) {
   let live = true;
   const remove = queue.add(async () => {
     let result: [number, string];
     try {
+      const args = JSON.parse(scope);
       result = await invoke<[number, string]>("translate_message", {
-        ...JSON.parse(scope),
+        ...args,
+        ...(purpose ? { online: { peer: args.peer, purpose } } : {}),
         target,
         text,
         mode,
@@ -195,6 +218,7 @@ export function useMessageTranslation(
   const [visible, show] = useState(false);
   const [choice, choose] = useState<{ key: string; show: boolean }>();
   const [result, set] = useState<Result>();
+  const [pendingDraft, setPendingDraft] = useState("");
   const scope = context?.scope,
     target = context?.target;
   const enabled = draft
@@ -202,9 +226,13 @@ export function useMessageTranslation(
     : context?.enabled &&
       (context.direction === "both" ||
         context.direction === (mine ? "outgoing" : "incoming"));
+  const online = context?.provider === "google";
   const key =
-    context && !context.retryLoad && eligibleText(text)
-      ? JSON.stringify([scope, target, enabled, id, text])
+    context &&
+    (online || context.native_available !== false) &&
+    !context.retryLoad &&
+    eligibleText(text)
+      ? JSON.stringify([scope, online, target, enabled, id, text])
       : "";
   const manual = choice?.key === key && choice.show;
   const wanted = choice?.key === key ? choice.show : enabled;
@@ -253,10 +281,20 @@ export function useMessageTranslation(
           set({ key, status, text: value, installation });
         },
         manual || draft,
+        online
+          ? draft
+            ? "draft"
+            : manual
+              ? "manual"
+              : mine
+                ? "outgoing"
+                : "incoming"
+          : undefined,
       );
     if (!draft) return run();
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
+      setPendingDraft(key);
       cancel = run();
     }, 450);
     return () => {
@@ -273,13 +311,23 @@ export function useMessageTranslation(
     target,
     text,
     manual,
+    mine,
+    online,
     markMissing,
     installation,
     draft,
   ]);
   return {
     ref,
+    pending:
+      draft &&
+      !!key &&
+      pendingDraft === key &&
+      !!wanted &&
+      context?.visible &&
+      !current,
     available: !!key,
+    online,
     target,
     manual,
     result: key && wanted ? current : undefined,

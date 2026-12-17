@@ -1030,12 +1030,13 @@
     },
     {
       "id": "MT-UX-068",
-      "name": "Translate messages and preview drafts on Mac",
+      "name": "Translate messages and preview drafts on desktop",
       "subject_file": "frontend/src/features/chat/ConversationTranslation.tsx",
       "min_score": 0.85,
       "scenario": "Open More in a direct chat and a group. Choose a target and direction, copy or hide a result, switch chats during translation, then preview and explicitly apply a draft. Reset the chat to device defaults.",
       "rubric": [
         "Use More as the only chat-level translation entry in both direct and group chats. Enabling translation must not add a header button or sentence. The More menu must have short localized action labels, aligned icons, no clipped labels and no horizontal scrolling at minimum width, with larger type and long target names. Preserve full accessible names. A width cap or hiding overflow alone does not count.",
+        "Check Google opt-in on Windows, Linux and macOS, local Apple translation on supported Macs, disclosure of draft uploads and clearing both switches on a service change.",
         "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
         "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
       ],
@@ -1048,6 +1049,8 @@
         "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
         "frontend/src/components/ui/button.tsx",
         "frontend/src/components/ui/popover.tsx",
+        "src-tauri/src/translation.rs",
+        "src-tauri/src/translation/google.rs",
         "frontend/src/features/chat/useConversationTranslation.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/ConversationView.tsx",

@@ -608,17 +608,32 @@ Regression owners are `events::presentation::tests::`,
 and delivery still require an installed application check on each supported OS;
 unit tests do not certify system banner appearance.
 
-## Chat translation on Mac
+## Desktop chat translation
 
-On macOS 15 or later, open **Settings → General → Chat translation** for
-defaults on this Mac. In an ordinary direct chat or group, open **More →
+Open **Settings → General → Chat translation** for
+defaults on this device. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
 messages or sent messages. The More menu shows the active target.
 **Use global settings** removes the conversation override.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
 
-The list comes from macOS. Installed pairs appear first, with recent targets
+Apple translation runs on device on macOS 15 and later. On Windows, Linux
+and older Macs the service starts off. Select **Google Translate** on any
+desktop to translate online. Switching services turns off automatic translation
+and draft previews. Turn each back on separately if desired. Check the target
+after switching. Unsupported Apple targets switch to English on Google.
+
+Google receives the text of each manual request, visible messages matching
+the enabled directions, and unsent drafts only if preview is enabled. Choosing
+Google for device defaults applies to every eligible chat without an override.
+Selecting the service or listing languages sends no text. Requests already
+sent cannot be recalled. The keyless Google web endpoint may change or rate
+limit requests. Mesh Talk makes one HTTPS POST per translation with a 15-second
+timeout and a 256 KiB response limit. Failed requests leave the original intact.
+No account, contact or group identifiers are included in the form.
+
+For Apple, the list comes from macOS. Installed pairs appear first, with recent targets
 prioritized within each section while the conversation stays open. A down arrow
 indicates a pair that may need a download. Choosing it requests system approval
 before saving the target. Availability uses English as a reference, or simplified

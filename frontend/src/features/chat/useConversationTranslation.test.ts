@@ -10,7 +10,7 @@ import {
 } from "./useConversationTranslation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@/lib/platform", () => ({ isMacOverlay: () => true }));
+vi.mock("@/lib/platform", () => ({ isTauri: () => true }));
 vi.mock("@/store/appLock", () => ({ useAppLock: () => false }));
 
 function Row() {
@@ -321,7 +321,9 @@ it("keeps the acknowledged target on download cancellation and updates an inheri
         ),
       ),
     );
-    const select = host.querySelector("select")!;
+    const select = host.querySelector<HTMLSelectElement>(
+      "select:not([data-testid])",
+    )!;
     const change = async (value: string) =>
       act(async () => {
         select.value = value;
@@ -346,6 +348,80 @@ it("keeps the acknowledged target on download cancellation and updates an inheri
     expect(writes).toEqual(["defaults"]);
     expect(host.querySelector("output")?.textContent).toBe("zh");
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retires an in-flight Google result when the same chat returns to local translation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const ipc = vi.mocked(invoke).mockReset();
+  const policy = {
+    target: "en",
+    direction: "both",
+    preview: false,
+    inherited: false,
+    native_available: true,
+  };
+  ipc
+    .mockResolvedValueOnce({ ...policy, enabled: true, provider: "google" })
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce({ ...policy, enabled: false, provider: "system" })
+    .mockResolvedValueOnce({ ...policy, enabled: true, provider: "system" })
+    .mockResolvedValueOnce([0, "Local result"]);
+  function ChatWithService() {
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      generation: 1,
+      peer: "bob",
+    });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement("button", {
+        onClick: () =>
+          value?.update(
+            value.provider === "google"
+              ? { provider: "system", enabled: false }
+              : { enabled: true },
+          ),
+      }),
+      createElement(Row),
+    );
+  }
+  try {
+    await act(async () => root.render(createElement(ChatWithService)));
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({ online: { peer: "bob", purpose: "incoming" } }),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => host.querySelector("button")!.click());
+    await act(async () => finish([0, "Old Google result"]));
+    expect(host.textContent).toBe("Local result");
+    expect(ipc.mock.calls[ipc.mock.calls.length - 1]?.[1]).not.toHaveProperty(
+      "online",
+    );
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

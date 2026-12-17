@@ -1546,6 +1546,7 @@ export function MessageBubble({
                           <ContextMenuItem
                             onSelect={() => translation.request(true)}
                           >
+                            {translation.online && "Google · "}
                             {translated && translated.status > 1
                               ? t("translation.retry")
                               : t("translation.translate", {
