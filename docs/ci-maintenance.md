@@ -943,8 +943,9 @@ not weaken either partition's failure semantics. The existing required
 producer and aggregate consumer success. Documentation scope independently
 revalidates its cheap required check without manufacturing execution receipts.
 The Linux ignored-test consumer also runs the browser enrollment and two-way
-post-office scenario against the archived, instrumented CLI. Chromium and the
-local Worker runtime are installed only for that consumer. The CLI processes
+post-office scenario against the archived, instrumented CLI. That consumer
+installs Chromium and builds the current Worker with the lock-resolved Rust
+binding. The local Workers runtime loads the packaged module. The CLI processes
 exit before the consumer exports its LCOV report.
 
 Linux retains complete instrumented default and ignored coverage through the

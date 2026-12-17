@@ -1998,8 +1998,9 @@ See [chat translation](settings.md#desktop-chat-translation).
 
 Keep service, bridge and browser imports directed toward shared modules.
 Release the native and Worker adapters with the current protocol and store
-schema on fresh profiles. Retire prototype paths as the shared implementation
-passes current-build acceptance. Preserve current account authority, receipts
+schema on fresh profiles. Build the Worker and Node adapter with the shared
+Rust request, envelope, certificate and admission rules. Retire prototype paths
+as the shared implementation passes current-build acceptance. Preserve current account authority, receipts
 and cursor progress across restart, expiry and interrupted delivery.
 The opt-in native public profile owns account-keyed custody and per-envelope
 expiry inside the leased relay database. The relay maintenance owner reuses

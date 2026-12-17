@@ -166,9 +166,11 @@ For the browser conformance run, use
 `node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site` followed by
 `node scripts/validation/pwa-wasm.mjs tmp/wasm-site`. The current Worker
 bundle is built with
-`MESH_TALK_OFFICE_VERIFIER=wasm npm run build --prefix services/public-post-office`
-and exercised with
-`PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office`.
+`npm run build --prefix services/public-post-office` and exercised with
+`PWA_TEST_OFFICE_BUNDLE=1 npm test --prefix services/public-post-office`.
+For the source custody suite, run `npm run build:protocol --prefix services/public-post-office`
+before `npm test --prefix services/public-post-office`. Both runs use the
+shared Rust binding.
 Packing thresholds and installed-device resource checks still apply.
 
 ## Implementation checkpoints

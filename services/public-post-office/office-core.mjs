@@ -13,18 +13,12 @@ import {
   join,
   text,
   verify,
-  verifyEnvelope,
-  verifyCertificate,
-  officeRequestText,
   custodyText,
 } from "../../packages/web-protocol/envelope.js";
 
 const retention = 7 * 86400000;
 const limit = 128 * 1024;
 const maximumRows = 256;
-export function publicCustodyAllows(rows, bytes, incomingBytes) {
-  return rows < 256 && bytes + incomingBytes <= 4 * 1024 * 1024;
-}
 const control = "4d544633" + "00".repeat(28);
 const response = (body, status = 200, headers = {}) =>
   Response.json(body, {
@@ -207,11 +201,7 @@ function pruneAlerts(sql) {
   }
 }
 
-export function accountClass(
-  Base,
-  checks = { verifyEnvelope, verifyCertificate, officeRequestText },
-) {
-  const allowsCustody = checks.publicCustodyAllows ?? publicCustodyAllows;
+export function accountClass(Base, checks) {
   function certified(b) {
     return (
       typeof b.certificate === "string" &&
@@ -937,7 +927,7 @@ export function accountClass(
             "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
           )
           .one();
-        if (!allowsCustody(usage.n, usage.bytes, wire.length))
+        if (!checks.publicCustodyAllows(usage.n, usage.bytes, wire.length))
           return [507, {}];
         const receipt = sql
           .exec(

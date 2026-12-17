@@ -182,7 +182,13 @@ test("Linux archives preserve the sole native cache writer and strict required a
 
   const consumer=read("linux-workspace-consumer.yml");
   assert.ok(producer.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
-  assert.doesNotMatch(consumer,/rust-cache|npm ci|npm run build|cargo (?:build|test|clippy)|frontend\//u);
+  const pwa = step(consumer, "Prepare Chromium and the packaged PWA Worker");
+  assert.match(pwa, /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && inputs\.kind == 'ignored' \}\}/u);
+  assert.match(pwa, /cargo pkgid --locked -p wasm-bindgen/u);
+  assert.match(pwa, /npm run build --prefix services\/public-post-office/u);
+  assert.match(consumer, /ignored\) .*PWA_TEST_OFFICE_BUNDLE=1 bash scripts\/ci\/linux-workspace\.sh ignored/u);
+  assert.doesNotMatch(consumer, /rust-cache|cargo (?:build|test|clippy)/u);
+  assert.doesNotMatch(consumer.replace(pwa, ""), /npm ci|npm run build|cargo install|frontend\//u);
   assert.match(consumer,/timeout-minutes: 90/u);
   for(const text of ["needs.checks.outputs.rustVersion","linux-workspace-consumer.yml"]) assert.ok(ci.includes(text));
   for(const text of ["llvm-tools-preview","libwebkit2gtk-4.1-0","gdb","linux-crash-diagnostics.mjs setup","linux-crash-diagnostics.mjs selftest","linux-crash-diagnostics.mjs collect","runner-storage.mjs --measure"]) assert.ok(consumer.includes(text),text);

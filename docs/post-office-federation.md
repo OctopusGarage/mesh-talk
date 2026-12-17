@@ -509,13 +509,12 @@ before adding a route. The probe does not advance the chat cursor.
    introductions. Ensure the phone has mailbox access on the native office
    even when a public bridge carries its signed presence.
 3. For an independently deployed public office, use
-   `services/public-post-office/` in a repository checkout. The Worker bundles
-   the same `packages/web-protocol/envelope.js` used by the phone and forwarding CLI. Use Node 24.22 or another supported version
-   listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
-   and `npm run build`. The Worker uses a SQLite-backed Durable Object per
-   admitted account. The static PWA and the Worker have
-   separate deployment lifecycles. For the shared Rust verifier, follow
-   [office envelope verifier](#office-envelope-verifier) before building.
+   `services/public-post-office/` in a repository checkout. Use Node 24.22 or
+   another version supported by the pinned Cloudflare CLI. Install dependencies
+   with `npm ci`, then build and test the shared Rust verifier as described in
+   [Office envelope verifier](#office-envelope-verifier). The Worker uses a
+   SQLite-backed Durable Object per admitted account. The static PWA and the
+   Worker have separate deployment lifecycles.
    For the Cloudflare development PWA, set `MESH_TALK_OFFICE_DEVELOPMENT=1`
    when building or deploying. This selects `mesh-talk-public-post-office-dev`
    for both the Worker and its Durable Object binding. Use a separate office
@@ -1104,17 +1103,15 @@ host as RP ID, a single-use challenge and user verification. Muting remains
 available with the device signature. A passkey grants no mailbox access on
 its own. Revoke a lost phone through office administration.
 
-For an independent host, run `npm ci --omit=dev` in
-`services/public-post-office` with Node 24. Run
-`node server.mjs /private/bindings.json /private/mail 8787` under a dedicated
-unprivileged account. Use a private persistent directory on a local filesystem.
-Updated Node offices acquire a writer lock before opening any account or
-starting its alarms. A second updated process using the same directory exits
-before accepting requests. The lock is released on process exit, including
-forced termination. Leave the control file `.office-writer.sqlite` in place.
-During rollback to an older program, stop the updated process first because
-the older program does not acquire this lock. The JSON object uses the same
-settings as the Worker. Front the
+For the Node office, run `npm ci --omit=dev` in `services/public-post-office`
+with Node 24. Build the [shared Rust verifier](#office-envelope-verifier).
+Run `node server.mjs /private/bindings.json /private/mail 8787` under a
+dedicated unprivileged account. Use a private persistent directory on a local
+filesystem. The process acquires a writer lock before opening any account or
+starting its alarms. A second process against the same directory exits before
+accepting requests. The lock is released on process exit, including forced
+termination. Leave the control file `.office-writer.sqlite` in place. The
+JSON object uses the same settings as the Worker. Front the
 loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
 WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
 and disable sensitive header logging. Stop the service before copying its
@@ -1212,23 +1209,23 @@ acceptance gates.
 
 ### Office envelope verifier
 
-Both public hosts default to the JS verifier. For the Rust verifier,
-[build and validate the shared binding](shared-client-office-architecture.md#building-and-testing-the-browser)
-from the same checkout as the host. Regenerate it after protocol changes.
-Keep the generated glue and WASM together under `packages/web-protocol/generated/`.
-Treat that directory as executable application code, read-only to the service.
+The Worker and Node host use the same Rust rules as the native public office
+for request signing input, device certificates, envelopes and custody
+admission. Install the Rust `wasm32-unknown-unknown` target and the
+`wasm-bindgen-cli` version resolved for `wasm-bindgen` in `Cargo.lock`.
+`cargo pkgid --locked -p wasm-bindgen` prints the exact version.
 
-- **Worker** — Set `MESH_TALK_OFFICE_VERIFIER=wasm` for every build, dry run
-  and deployment that rebuilds the bundle. Confirm the Worker manifest lists
-  the hashed WASM module. The setting applies at build time.
-- **Node** — Set the same variable in the process environment before
-  starting `server.mjs`. Include the generated directory in the deployment.
-  Missing or invalid bindings fail startup before opening the mail database.
+From `services/public-post-office`, `npm run build` and `npm run dev`
+generate the binding before invoking Cloudflare. Run `npm run build:protocol`
+before invoking `cf deploy` or `cf deploy --dry-run` directly, running
+the source custody suite, or starting the Node host. Regenerate the binding
+from the same checkout after protocol changes. Keep the generated glue and
+WASM together under `packages/web-protocol/generated/` and read-only to the
+service.
 
-This selects both outer envelope and account device certificate verification.
-Keep the same origin, signing key, access rules, receipt format and storage. To roll back, set the variable to
-`js` and rebuild the Worker or stop and restart the single Node writer.
-Never switch verifiers in response to rejection of an envelope or certificate.
+The [bundle acceptance](shared-client-office-architecture.md#building-and-testing-the-browser)
+checks the hashed module listed in the Worker manifest and loads it in the
+local Workers runtime.
 
 ### PWA app lock
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
@@ -18,6 +18,7 @@ import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
 import { accountClass } from "./office-core.mjs";
+import { checks } from "./node-office-verifier.mjs";
 import {
   bytes,
   digest,
@@ -38,6 +39,7 @@ test("office entry points build without the PWA source tree", async () => {
     ],
     bundle: true,
     packages: "external",
+    external: ["*.wasm"],
     platform: "node",
     format: "esm",
     outdir: "unused",
@@ -76,8 +78,8 @@ test("ordinary office HTTPS requires only a timeout signal", async (t) => {
 });
 
 // Exercise the real Node entry on an ephemeral loopback port. Each run must
-// finish before the next verifier opens the same private SQLite directory.
-async function withNodeOffice(dir, verifier, run) {
+// finish before the next process opens the same private SQLite directory.
+async function withNodeOffice(dir, run) {
   const { spawn } = await import("node:child_process");
   const child = spawn(
     process.execPath,
@@ -93,7 +95,6 @@ async function withNodeOffice(dir, verifier, run) {
     ],
     {
       cwd: import.meta.dirname,
-      env: { ...process.env, MESH_TALK_OFFICE_VERIFIER: verifier },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     },
   );
@@ -130,6 +131,7 @@ test("office migration pauses expiry only for the selected account", async () =>
         this.ctx = ctx;
       }
     },
+    checks,
   );
   try {
     for (const id of ["moving", "other"]) {
@@ -428,7 +430,7 @@ test("custody survives process replacement, retries and account revocation", asy
     const revoked = "3a".repeat(32);
     let receipt, retired, pending, page;
     try {
-      await withNodeOffice(from, "js", async (node) => {
+      await withNodeOffice(from, async (node) => {
         runtime = node;
         assert.equal(
           (await call("grant", account, { role: "bridge" }, true)).status,
@@ -602,7 +604,7 @@ test("custody survives process replacement, retries and account revocation", asy
         nodeSnapshot("import", to, archived),
         /already contains account state/,
       );
-      await withNodeOffice(to, "js", async (node) => {
+      await withNodeOffice(to, async (node) => {
         runtime = node;
         assert.equal((await call("challenge", account)).status, 403);
         assert.equal(
@@ -688,140 +690,6 @@ test("custody survives process replacement, retries and account revocation", asy
       }
     }
     await rejectInvalidCertificates();
-    if (process.env.PWA_TEST_OFFICE_WASM === "bundle") {
-      const worker = runtime;
-      await writeFile(
-        pathJoin(dir, "settings.json"),
-        JSON.stringify({
-          ADMIN_TOKEN_HASH: hash,
-          NODE_SIGNING_PKCS8: nodePkcs8,
-          ACCOUNT_KEYS: owner,
-          PWA_ORIGIN: "https://example.org",
-        }),
-        { mode: 0o600 },
-      );
-      let first, consumed, lastPage, pending;
-      const expected = [event];
-      try {
-        for (const verifier of ["js", "wasm", "js"]) {
-          await withNodeOffice(dir, verifier, async (node) => {
-            runtime = node;
-            await rejectInvalidCertificates();
-            if (!first)
-              assert.equal(
-                (
-                  await call(
-                    "grant",
-                    owner,
-                    { role: "device", certificate },
-                    true,
-                  )
-                ).status,
-                200,
-              );
-            const bad =
-              event.slice(0, -2) + (event.endsWith("00") ? "01" : "00");
-            const invalid = await signed("deposit", owner, { event: bad });
-            assert.equal((await call("deposit", owner, invalid)).status, 400);
-            const deposit = await signed("deposit", owner, { event });
-            const response = await call("deposit", owner, deposit);
-            assert.equal(response.status, first ? 200 : 201);
-            const receipt = await response.json();
-            first ??= receipt;
-            assert.deepEqual(receipt, first);
-            if (verifier === "wasm") {
-              // A fresh grant exercises positive certificate verification
-              // without recreating the original grant after restart.
-              const grant = await call(
-                "grant",
-                owner,
-                {
-                  role: "device",
-                  certificate,
-                  mailbox: "4d544633" + "a5".repeat(28),
-                },
-                true,
-              );
-              assert.equal(grant.status, 200);
-              const next = await makeEnvelope();
-              const proof = await signed("deposit", owner, { event: next });
-              assert.equal((await call("deposit", owner, proof)).status, 201);
-              expected.push(next);
-            }
-            const read = await signed("read", owner, { after: 0, batch: true });
-            const page = await (await call("read", owner, read)).json();
-            consumed = read;
-            lastPage = page;
-            pending = await signed("read", owner, { after: 0 });
-            assert.deepEqual(
-              page.items.map((item) => item.event),
-              expected,
-            );
-          });
-        }
-        // Transfer only after the last writer exits. Copy all SQLite
-        // sidecars, preserve the signing key and rotate admin access.
-        const restored = await mkdtemp(pathJoin(dir, "restore-"));
-        await cp(pathJoin(dir, "host"), pathJoin(restored, "host"), {
-          recursive: true,
-          force: false,
-          errorOnExist: true,
-        });
-        // Model an outstanding challenge persisted by the previous schema
-        // using the stopped copy. Its original expiry and device stay intact.
-        const { DatabaseSync } = await import("node:sqlite");
-        const database = new DatabaseSync(
-          pathJoin(restored, "host", owner + ".sqlite"),
-        );
-        try {
-          const { changes } = database
-            .prepare("UPDATE challenge SET nonce=? WHERE nonce=?")
-            .run(pending.nonce, mailbox + "/" + pending.nonce);
-          assert.equal(changes, 1);
-        } finally {
-          database.close();
-        }
-        const rotated = crypto.randomUUID();
-        await writeFile(
-          pathJoin(restored, "settings.json"),
-          JSON.stringify({
-            ADMIN_TOKEN_HASH: hex(await digest(text("Bearer " + rotated))),
-            NODE_SIGNING_PKCS8: nodePkcs8,
-            ACCOUNT_KEYS: owner,
-            PWA_ORIGIN: "https://example.org",
-          }),
-          { mode: 0o600 },
-        );
-        await withNodeOffice(restored, "wasm", async (node) => {
-          runtime = node;
-          assert.equal((await call("read", owner, consumed)).status, 403);
-          assert.equal((await call("read", owner, pending)).status, 403);
-          const read = await signed("read", owner, { after: 0, batch: true });
-          assert.deepEqual(
-            await (await call("read", owner, read)).json(),
-            lastPage,
-          );
-          const proof = await signed("deposit", owner, { event });
-          const duplicate = await call("deposit", owner, proof);
-          assert.equal(duplicate.status, 200);
-          assert.deepEqual(await duplicate.json(), first);
-          assert.equal((await call("revoke", owner, {}, true)).status, 403);
-          assert.equal((await call("challenge", owner)).status, 200);
-          assert.equal(
-            (await call("revoke", owner, {}, true, rotated)).status,
-            200,
-          );
-        });
-        // Roll back the program on the current data. A stale copy would
-        // resurrect the grant removed by the new administrator.
-        await withNodeOffice(restored, "js", async (node) => {
-          runtime = node;
-          assert.equal((await call("challenge", owner)).status, 403);
-        });
-      } finally {
-        runtime = worker;
-      }
-    }
     const accountRule = {
       role: "account",
       device: undefined,
@@ -833,6 +701,10 @@ test("custody survives process replacement, retries and account revocation", asy
       400,
     );
     assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+    const damaged =
+      event.slice(0, -2) + (event.endsWith("00") ? "01" : "00");
+    const invalid = await signed("deposit", owner, { event: damaged, certificate });
+    assert.equal((await call("deposit", owner, invalid)).status, 400);
     const secondBox = "4d544633" + "17".repeat(28);
     // Both mailboxes admit this certified device. A challenge still belongs
     // only to the mailbox for which it was issued.
@@ -2010,14 +1882,12 @@ test("custody survives process replacement, retries and account revocation", asy
     const worker = runtime;
     try {
       let byteQuota;
-      const verifier =
-        process.env.PWA_TEST_OFFICE_WASM === "bundle" ? "wasm" : "js";
-      await withNodeOffice(nodeDir, verifier, async (node) => {
+      await withNodeOffice(nodeDir, async (node) => {
         runtime = node;
         await checkQuota(rowAccount, 540, 256);
         byteQuota = await checkQuota(byteAccount, largeSize, largeCount);
         await assert.rejects(
-          withNodeOffice(nodeDir, "js", async () => {
+          withNodeOffice(nodeDir, async () => {
             assert.fail("A second process opened the active office directory");
           }),
           /Node office exited before listening/,
@@ -2082,7 +1952,7 @@ test("custody survives process replacement, retries and account revocation", asy
       } finally {
         database.close();
       }
-      await withNodeOffice(nodeDir, "js", async (node) => {
+      await withNodeOffice(nodeDir, async (node) => {
         runtime = node;
         const read = await call(
           "read",

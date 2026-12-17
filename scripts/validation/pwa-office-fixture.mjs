@@ -30,7 +30,7 @@ export async function officeModules() {
     modulesRoot,
     "packages/web-protocol/generated/mesh_talk_protocol_bg.wasm",
   );
-  if (process.env.PWA_TEST_OFFICE_WASM === "bundle") {
+  if (process.env.PWA_TEST_OFFICE_BUNDLE === "1") {
     // Exercise the actual cf output, including its hashed module specifier.
     const dir = join(
       modulesRoot,
@@ -57,22 +57,21 @@ export async function officeModules() {
       ],
     };
   }
-  const compare = process.env.PWA_TEST_OFFICE_WASM === "1";
   const { outputFiles } = await require("esbuild").build({
-    entryPoints: [
-      compare
-        ? join(modulesRoot, "scripts/validation/pwa-office-wasm.mjs")
-        : path,
-    ],
+    entryPoints: [path],
     bundle: true,
     write: false,
     platform: "browser",
     format: "esm",
     external: ["cloudflare:workers", "node:crypto", "*.wasm"],
   });
-  const modules = [{ type: "ESModule", path, contents: outputFiles[0].text }];
-  if (compare) modules.push({ type: "CompiledWasm", path: binding });
-  return { modules, modulesRoot };
+  return {
+    modulesRoot,
+    modules: [
+      { type: "ESModule", path, contents: outputFiles[0].text },
+      { type: "CompiledWasm", path: binding },
+    ],
+  };
 }
 
 export async function prepareOffice(tls, listen) {

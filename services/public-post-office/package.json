@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:protocol": "npm run build:wasm --prefix ../../packages/web-protocol",
+    "prebuild": "npm run build:protocol",
     "build": "cf build",
+    "predev": "npm run build:protocol",
     "dev": "cf dev",
     "test": "node --test custody.test.mjs"
   },

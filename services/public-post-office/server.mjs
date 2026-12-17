@@ -4,7 +4,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import office, { accountClass } from "./office-core.mjs";
-import { officeVerifier } from "./office-wasm.mjs";
+import { checks } from "./node-office-verifier.mjs";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { acquireWriterLease } from "./node-writer-lease.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
@@ -18,20 +18,6 @@ if (
   !env.ADMIN_TOKEN_HASH
 )
   throw Error("Incomplete office bindings");
-const verifier = process.env.MESH_TALK_OFFICE_VERIFIER ?? "js";
-if (verifier !== "js" && verifier !== "wasm")
-  throw Error("Unknown office verifier");
-let checks;
-if (verifier === "wasm") {
-  const base = new URL(
-    "../../packages/web-protocol/generated/",
-    import.meta.url,
-  );
-  checks = officeVerifier(
-    await import(new URL("mesh_talk_protocol.js", base).href),
-    readFileSync(new URL("mesh_talk_protocol_bg.wasm", base)),
-  );
-}
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 // Reserve this directory before opening any mailbox or starting its alarm.
 const writerLease = acquireWriterLease(
