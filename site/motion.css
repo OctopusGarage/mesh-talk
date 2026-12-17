@@ -271,7 +271,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .reel::before, .reel-bar small { transition: color 280ms ease-out; }
+  .reel::before, .reel-bar small { transition: color 420ms ease-out; }
   .peers button { transition: background-color 220ms, border-color 220ms; }
   .peers [data-copy] small, .resources[open] div, .section[role=tabpanel]:not([hidden]) {
     animation: settle 260ms cubic-bezier(.16,1,.3,1);

@@ -20,7 +20,7 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "Serverless LAN chat Decentralized. Encrypted.",
   );
   await expect(page.locator(".hero__sub")).toContainText(
-    "open-source, decentralized LAN messenger",
+    "even when the internet goes down",
   );
   const description = page.locator('meta[name="description"]');
   await expect(description).toHaveAttribute(
@@ -91,7 +91,7 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "help/calls.html#sketch-together-on-a-whiteboard",
   ];
   for (const href of evidenceLinks) {
-    await expect(page.locator(`a[href="${href}"]`)).toBeVisible();
+    await expect(page.locator(`#features a[href="${href}"]`)).toHaveCount(0);
     const [path, anchor] = href.split("#");
     const response = await request.get(base + path);
     expect(response.status(), path).toBe(200);
@@ -103,7 +103,12 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "href",
     "help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation",
   );
-  await page.goto(base + "help/about-mesh-talk.html");
+  await page.getByRole("link", { name: "More ways to use Mesh-Talk" }).click();
+  for (const href of evidenceLinks) {
+    await expect(
+      page.locator(`article a[href$="${href.slice(5)}"]`).first(),
+    ).toBeVisible();
+  }
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "About Mesh-Talk",
   );
@@ -136,7 +141,7 @@ test("language links open translated HTML without scripts", async ({
   await page.locator('a[hreflang="zh-Hans"]').click();
   await expect(page).toHaveURL(/\/zh-hans\/$/);
   await expect(page).toHaveTitle(/局域网聊天/);
-  await expect(page.locator(".hero__sub")).toContainText("无需互联网");
+  await expect(page.locator(".hero__sub")).toContainText("即使断网");
   await expect(page.locator(".hero h1")).toContainText("局域网");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
   await page.locator('a[hreflang="ja"]').click();

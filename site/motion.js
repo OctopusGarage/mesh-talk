@@ -132,7 +132,7 @@
 
   const features = document.querySelectorAll(".cap-art");
   function illustrate(art) {
-    play(art.querySelector("i"), [{ transform: "scaleX(.05)" }, { transform: "scaleX(1)" }], 540);
+    play(art.querySelector("i"), [{ opacity: 0, transform: "translateX(-8px)" }, { opacity: 1, transform: "none" }], 320);
     play(art.querySelector("svg"), [{ transform: "translateY(6px) scale(.8)" }, { transform: "none" }], 320);
   }
   if ("IntersectionObserver" in window) {

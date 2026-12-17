@@ -13,7 +13,6 @@
   "Language": "Idioma",
   "Serverless LAN chat": "Chat sem servidor em rede local",
   "Decentralized. Encrypted.": "Descentralizado. Criptografado.",
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.": "Mesh-Talk é um mensageiro de código aberto para redes locais. Converse, faça chamadas e envie arquivos sem internet nem servidor central.",
   "Get Mesh-Talk": "Baixar Mesh-Talk",
   "Explore the app": "Explorar o app",
   "Other platforms and architectures": "Outras plataformas e arquiteturas",
@@ -368,7 +367,6 @@
   "Unlock a protected message and watch it disappear.": "Desbloqueie uma mensagem protegida e veja como ela desaparece.",
   "See what happens when a temporary chat expires.": "Veja o que acontece quando uma conversa temporária expira.",
   "Change your theme, avatar and stickers.": "Troque o tema, o avatar e os adesivos.",
-  "Try a disappearing message": "Experimente uma mensagem temporária",
   "Send a note, then open it on the other side. Nothing leaves this page.": "Envie uma nota e abra do outro lado. Tudo fica nesta página.",
   "Message": "Mensagem",
   "View once": "Ver uma vez",
@@ -389,5 +387,16 @@
   "Ready to connect?": "Vamos nos conectar?",
   "Play": "Reproduzir",
   "Pause": "Pausar",
-  "Exit full screen": "Sair da tela cheia"
+  "Exit full screen": "Sair da tela cheia",
+  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.": "Converse, ligue e compartilhe arquivos na rede local mesmo sem internet. O Mesh-Talk é de código aberto.",
+  "Try a private chat": "Experimente uma conversa privada",
+  "Normal": "Normal",
+  "Protected": "Protegida",
+  "Simulate verification": "Simular verificação",
+  "Voice": "Voz",
+  "Video": "Vídeo",
+  "Group": "Grupo",
+  "Direct": "Privado",
+  "Reconnect": "Reconectar",
+  "Expiry": "Expiração"
 }

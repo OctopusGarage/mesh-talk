@@ -49,7 +49,33 @@ export async function servePublicSite() {
         "Content-Type",
         types[extname(file)] ?? "application/octet-stream",
       );
-      response.end(await readFile(file));
+      const body = await readFile(file);
+      // Match hosted MP4 seeking, including WebKit's initial two-byte probe.
+      if (file.endsWith(".mp4")) {
+        response.setHeader("Accept-Ranges", "bytes");
+        const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+        if (range) {
+          const start = Number(range[1]);
+          const end = Math.min(
+            Number(range[2] || body.length - 1),
+            body.length - 1,
+          );
+          if (start > end) {
+            response.writeHead(416, {
+              "Content-Range": `bytes */${body.length}`,
+            });
+            response.end();
+            return;
+          }
+          response.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${body.length}`,
+            "Content-Length": end - start + 1,
+          });
+          response.end(body.subarray(start, end + 1));
+          return;
+        }
+      }
+      response.end(body);
     } catch {
       response.writeHead(404, { "Content-Type": "text/html" });
       response.end(await readFile(resolve(root, "404.html")));

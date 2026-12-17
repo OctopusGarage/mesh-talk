@@ -68,8 +68,10 @@ test("capture current desktop surfaces for the site and README", async ({
     "clubs",
     "google-noto",
   ]);
-  await page.addInitScript(() =>
-    localStorage.setItem("mesh-talk-theme", "dark"),
+  const light = process.env.MESH_TALK_CAPTURE_LIGHT === "1";
+  await page.addInitScript(
+    (theme) => localStorage.setItem("mesh-talk-theme", theme),
+    light ? "light" : "dark",
   );
   await enterChat(page, "Cesc Fàbregas", "/?data=site");
 
@@ -98,7 +100,10 @@ test("capture current desktop surfaces for the site and README", async ({
   expect(avatarImages.count).toBeGreaterThan(0);
   expect(avatarImages.broken).toBe(0);
   const neutral = await page.screenshot({
-    path: resolve(output, "app-conversations.png"),
+    path: resolve(
+      output,
+      light ? "app-conversations-light.png" : "app-conversations.png",
+    ),
     scale: "device",
   });
   expect(neutral.readUInt32BE(16)).toBe(2560);
@@ -107,9 +112,13 @@ test("capture current desktop surfaces for the site and README", async ({
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await page.screenshot({
-    path: resolve(output, "app-verification.png"),
+    path: resolve(
+      output,
+      light ? "app-verification-light.png" : "app-verification.png",
+    ),
     scale: "device",
   });
+  if (light) return;
   await page.keyboard.press("Escape");
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await expect(

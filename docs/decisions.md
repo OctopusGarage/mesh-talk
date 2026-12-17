@@ -7,7 +7,9 @@ verification when they affect future work.
 
 Use a single muted player for the visible selection. Keep controls outside
 the image, including during loading and manual playback. Start after navigation
-settles and advance on completion. Keep manual selection available with
+settles and advance on completion. Scroll to the tour only for a direct link.
+Switching scenes or clips preserves the reader's position. Resume a suspended
+autoplay session on return and keep explicit pauses in force. Keep manual selection available with
 autoplay off, including by default for reduced motion or data saving. Keep timed
 explanations in English to match the recorded interface. The interactive
 delivery example runs locally with illustrative data and never contacts a

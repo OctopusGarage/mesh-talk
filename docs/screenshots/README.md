@@ -1,7 +1,7 @@
 # Desktop screenshots
 
 These images show the current React interface against deterministic demo data.
-`app-conversations` and `app-verification` use the default dark appearance; the
+`app-conversations` and `app-verification` have dark and light variants; the
 three `hero-*` captures show optional Barcelona, Argentina and Messi themes.
 They are UI examples, not captures of a real network or evidence of message delivery.
 
@@ -19,8 +19,9 @@ To refresh them after a frontend visual change (requires `cwebp`):
 ```bash
 cd frontend
 MESH_TALK_CAPTURE_SITE=1 npm run e2e -- --reporter=line e2e/site-capture.spec.ts
+MESH_TALK_CAPTURE_SITE=1 MESH_TALK_CAPTURE_LIGHT=1 npm run e2e -- --reporter=line e2e/site-capture.spec.ts
 cd ..
-for capture_name in app-conversations app-verification hero-barcelona hero-argentina hero-messi verify settings themes stickers avatars-players avatars-clubs; do
+for capture_name in app-conversations app-verification app-conversations-light app-verification-light hero-barcelona hero-argentina hero-messi verify settings themes stickers avatars-players avatars-clubs; do
   capture_png="tmp/site-captures/$capture_name.png"
   cwebp -quiet -lossless -m 6 "$capture_png" -o "site/screenshots/$capture_name@2x.webp"
   cwebp -quiet -lossless -m 6 -resize 1280 800 "$capture_png" -o "site/screenshots/$capture_name.webp"
@@ -48,13 +49,24 @@ Present the tour as silent moving images. Keep playback chrome, duration,
 progress and close controls off the artwork. Fade from cover to first frame.
 Use the frame or the text action below the thumbnails to pause or retry.
 Start muted and advance on completion. Respect manual pause and dismissal.
-Pause offscreen or in background tabs. Release the player on dismissal and
+Pause offscreen or in background tabs. Only resume automatic playback interrupted
+by visibility changes. Keep the scroll position fixed during clip changes and
+center the selected thumbnail inside its strip after resizing. When editing a
+recording, check the scene offsets and English cues together. Scene buttons seek
+within the same player. Release the player on dismissal and
 switches. Reduced motion and data saving default to manual playback. Preserve
 direct MP4 links without JavaScript.
 
 For theme comparison, frame the default and themed captures around the same
 conversation. Support both dragging the divider and adjusting the range by
-keyboard. Keep the selected theme available at full resolution.
+keyboard. Keep the selected theme available at full resolution. Match the
+default chat, comparison and verification captures to the page appearance.
+A successful theme selection also updates the illustrative sticker preview.
+
+The two-person example keeps one note on the page. Normal messages appear
+immediately. Simulated verification reveals protected text for 30 seconds
+without collecting a credential. View once clears the note five seconds after
+opening. Replacement, reset and page exit cancel the previous deadline.
 
 Each network tab selects a distinct topology with matching packet paths.
 Pause, reset, visibility changes and reduced motion must stop obsolete motion.

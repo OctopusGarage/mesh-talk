@@ -13,7 +13,6 @@
   "Language": "語言",
   "Serverless LAN chat": "無中央伺服器的區域網路聊天",
   "Decentralized. Encrypted.": "去中心化，端對端加密。",
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.": "Mesh-Talk 是開源的去中心化區域網路通訊工具。無需網際網路或中央伺服器，即可聊天、通話和傳送檔案。",
   "Get Mesh-Talk": "下載 Mesh-Talk",
   "Explore the app": "探索應用程式",
   "Other platforms and architectures": "其他平台與架構",
@@ -368,7 +367,6 @@
   "Unlock a protected message and watch it disappear.": "解鎖受保護的訊息，體驗閱後即焚。",
   "See what happens when a temporary chat expires.": "查看臨時對話到期後如何自動消失。",
   "Change your theme, avatar and stickers.": "更換佈景主題、頭像和貼圖。",
-  "Try a disappearing message": "體驗閱後即焚",
   "Send a note, then open it on the other side. Nothing leaves this page.": "傳送訊息，再從另一端開啟。內容只留在此頁。",
   "Message": "訊息",
   "View once": "閱後即焚",
@@ -389,5 +387,16 @@
   "Ready to connect?": "準備好開始聊天了嗎？",
   "Play": "播放",
   "Pause": "暫停",
-  "Exit full screen": "退出全螢幕"
+  "Exit full screen": "退出全螢幕",
+  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.": "即使網際網路中斷，也能在區域網路內聊天、通話和分享檔案。Mesh-Talk 採用開放原始碼。",
+  "Try a private chat": "試試私聊",
+  "Normal": "一般",
+  "Protected": "受保護",
+  "Simulate verification": "模擬驗證",
+  "Voice": "語音",
+  "Video": "視訊",
+  "Group": "群組",
+  "Direct": "私聊",
+  "Reconnect": "重新連線",
+  "Expiry": "到期"
 }

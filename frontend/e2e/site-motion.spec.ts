@@ -365,6 +365,40 @@ test("offline simulation distinguishes custody, missing sources and delivery", a
   await expect(page).toHaveURL(/#how$/);
 });
 
+test("scene links seek within one player and switching never moves the page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(hosted.url + "#tour-calls");
+  const player = page.locator(".reel video");
+  await expect(player).toHaveJSProperty("paused", false);
+  await page.locator(".scenes button").last().click();
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThanOrEqual(15);
+  await expect(page.locator(".reel-note")).toBeInViewport({ ratio: 1 });
+  await page.evaluate(() => scrollBy({ top: 210, behavior: "instant" }));
+  const before = await page.evaluate(() => scrollY);
+  await page.locator('[data-clip="files"]').click();
+  await expect(player).toHaveAttribute("src", /tour-files.mp4$/);
+  expect(await page.evaluate(() => scrollY)).toBe(before);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page
+    .locator(".reel")
+    .evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+  const tops = await page.locator(".reel-strip button").evaluateAll((buttons) =>
+    buttons.map((b) => {
+      (b as HTMLButtonElement).click();
+      return document.querySelector(".tour-clips")!.getBoundingClientRect().top;
+    }),
+  );
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1);
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(page.locator('[data-clip="style"]')).toBeInViewport({
+    ratio: 0.99,
+  });
+});
+
 test("clip fragments start muted and selection plays without another click", async ({
   page,
 }) => {
@@ -386,8 +420,7 @@ test("clip fragments start muted and selection plays without another click", asy
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
     .toBeGreaterThan(0);
   await video.evaluate((el: HTMLVideoElement) => {
-    // The static fixture serves a complete file without byte ranges. Let the
-    // decoder reach the real end even when Chromium cannot seek in it.
+    // Exercise the actual end event and automatic advance.
     el.playbackRate = 12;
   });
   await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
@@ -413,6 +446,24 @@ test("data saving keeps the tour manual and appearance follows the selected mode
   const mode = page.locator(".appearance");
   await mode.click();
   await expect(page.locator("html")).toHaveClass(/daylight/);
+  for (const name of ["conversations", "verification"]) {
+    const image = page.locator(`a[data-zoom] img[src*="app-${name}"]`);
+    await image.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        image.evaluate(
+          (img: HTMLImageElement) =>
+            img.complete &&
+            img.naturalWidth > 0 &&
+            img.currentSrc.includes("-light"),
+        ),
+      )
+      .toBe(true);
+    await expect(image.locator("..")).toHaveAttribute(
+      "href",
+      /-light@2x.webp$/,
+    );
+  }
   await mode.click();
   await expect(page.locator("html")).not.toHaveClass(/daylight/);
   await page.emulateMedia({ colorScheme: "light" });
@@ -434,18 +485,39 @@ test("local notes expire, reset and never interpret HTML, and pack choices updat
   await expect(output).toHaveText("Message expired", { timeout: 8000 });
   await box.getByRole("button", { name: "Reset" }).click();
   await expect(output).toHaveText("Waiting for a message");
-  await page.locator('[data-skin="orbit"]').click();
+  await page.clock.install();
+  await box.locator('[value="protected"]').check();
+  await box.locator("form button").click();
+  await expect(output.locator("bdi")).toBeEmpty();
+  await box.getByRole("button", { name: "Simulate verification" }).click();
+  await expect(output.locator("bdi")).toHaveText("Meet at sunrise? ☀️");
+  await page.clock.fastForward(30001);
+  await expect(output.locator("bdi")).toBeEmpty();
+  await box.getByRole("button", { name: "Simulate verification" }).click();
+  await expect(output.locator("bdi")).toHaveText("Meet at sunrise? ☀️");
+  await box.locator('[value="normal"]').check();
+  await box.locator("input").first().fill("Hello June");
+  await box.locator("form button").click();
+  await page.clock.fastForward(30001);
+  await expect(output.locator("bdi")).toHaveText("Hello June");
+  await page.locator("#theme-argentina").click();
   await page.locator('[data-face="owl"]').click();
   await page.locator('[data-stamp="fox"]').click();
   await expect(page.locator(".pack-sample")).toHaveAttribute(
     "data-look",
-    "orbit",
+    "argentina",
   );
   await expect(page.locator(".pack-sample strong use")).toHaveAttribute(
     "href",
     "#owl",
   );
   await expect(page.locator(".stamp use")).toHaveAttribute("href", "#fox");
+  await page.locator(".reset-pack").click();
+  await expect(page.locator(".pack-sample")).toHaveAttribute(
+    "data-look",
+    "messi",
+  );
+  await expect(page.locator(".stamp use")).toHaveAttribute("href", "#sun");
 });
 
 test("theme comparison follows keyboard and pointer without opening zoom", async ({
@@ -527,6 +599,21 @@ test("rapid changes load just the final clip and leaving the tour pauses playbac
     .locator("#faq")
     .evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
   await expect(player).toHaveJSProperty("paused", true);
+  const back = () =>
+    page
+      .locator(".reel")
+      .evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+  await back();
+  await expect(player).toHaveJSProperty("paused", false);
+  await page.locator(".motion-toggle").click();
+  await page
+    .locator("#faq")
+    .evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+  await expect(player).not.toBeInViewport();
+  await back();
+  await expect(player).toBeInViewport();
+  await page.waitForTimeout(350);
+  await expect(player).toHaveJSProperty("paused", true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(player).toHaveCount(0);
   await expect(page.locator(".motion-toggle")).toHaveText("Play");
@@ -554,7 +641,7 @@ test("autoplay keeps a clean poster through selection and a delayed first frame"
     const initial = await page
       .locator('[data-clip="calls"]')
       .evaluate((button) => {
-        button.click();
+        (button as HTMLButtonElement).click();
         const active = document.querySelector(
           '.reel-slide[data-position="0"] a',
         )!;

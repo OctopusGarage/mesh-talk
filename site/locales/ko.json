@@ -13,7 +13,6 @@
   "Language": "언어",
   "Serverless LAN chat": "서버리스 LAN 채팅",
   "Decentralized. Encrypted.": "분산형 암호화 통신.",
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.": "Mesh-Talk은 오픈 소스 분산형 LAN 메신저입니다. 인터넷이나 중앙 서버 없이 채팅하고 통화하고 파일을 공유하세요.",
   "Get Mesh-Talk": "Mesh-Talk 다운로드",
   "Explore the app": "앱 살펴보기",
   "Other platforms and architectures": "다른 플랫폼 및 아키텍처",
@@ -368,7 +367,6 @@
   "Unlock a protected message and watch it disappear.": "보호된 메시지를 열고 사라지는 과정을 확인하세요.",
   "See what happens when a temporary chat expires.": "임시 대화가 만료되면 어떻게 되는지 확인하세요.",
   "Change your theme, avatar and stickers.": "테마, 아바타, 스티커를 바꿔 보세요.",
-  "Try a disappearing message": "사라지는 메시지 체험",
   "Send a note, then open it on the other side. Nothing leaves this page.": "메시지를 보내고 상대편에서 열어 보세요. 이 페이지 안에서만 처리됩니다.",
   "Message": "메시지",
   "View once": "한 번만 보기",
@@ -389,5 +387,16 @@
   "Ready to connect?": "연결할 준비가 되셨나요?",
   "Play": "재생",
   "Pause": "일시 정지",
-  "Exit full screen": "전체 화면 종료"
+  "Exit full screen": "전체 화면 종료",
+  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.": "인터넷이 끊겨도 로컬 네트워크에서 채팅하고 통화하고 파일을 공유하세요. Mesh-Talk는 오픈 소스입니다.",
+  "Try a private chat": "개인 채팅 체험하기",
+  "Normal": "일반",
+  "Protected": "보호됨",
+  "Simulate verification": "인증 시뮬레이션",
+  "Voice": "음성",
+  "Video": "영상",
+  "Group": "그룹",
+  "Direct": "개인",
+  "Reconnect": "재연결",
+  "Expiry": "만료"
 }

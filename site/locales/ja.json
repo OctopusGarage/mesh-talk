@@ -13,7 +13,6 @@
   "Language": "言語",
   "Serverless LAN chat": "サーバーレスLANチャット",
   "Decentralized. Encrypted.": "分散型。暗号化通信。",
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.": "Mesh-Talk はオープンソースの分散型 LAN メッセンジャーです。インターネットや中央サーバーなしでチャット、通話、ファイル共有ができます。",
   "Get Mesh-Talk": "Mesh-Talkをダウンロード",
   "Explore the app": "アプリを見る",
   "Other platforms and architectures": "その他のOS・アーキテクチャ",
@@ -368,7 +367,6 @@
   "Unlock a protected message and watch it disappear.": "保護されたメッセージを解除し、消える様子を確認。",
   "See what happens when a temporary chat expires.": "一時チャットが期限切れになる様子を確認。",
   "Change your theme, avatar and stickers.": "テーマ、アバター、ステッカーを変更。",
-  "Try a disappearing message": "消えるメッセージを試す",
   "Send a note, then open it on the other side. Nothing leaves this page.": "送信して相手側で開きます。ページ外には送信されません。",
   "Message": "メッセージ",
   "View once": "一度だけ表示",
@@ -389,5 +387,16 @@
   "Ready to connect?": "つながる準備はできましたか？",
   "Play": "再生",
   "Pause": "一時停止",
-  "Exit full screen": "全画面を終了"
+  "Exit full screen": "全画面を終了",
+  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.": "インターネットが切れても、LAN 内でチャット、通話、ファイル共有ができます。Mesh-Talk はオープンソースです。",
+  "Try a private chat": "個別チャットを試す",
+  "Normal": "通常",
+  "Protected": "保護あり",
+  "Simulate verification": "認証を体験",
+  "Voice": "音声",
+  "Video": "ビデオ",
+  "Group": "グループ",
+  "Direct": "個別",
+  "Reconnect": "再接続",
+  "Expiry": "期限切れ"
 }

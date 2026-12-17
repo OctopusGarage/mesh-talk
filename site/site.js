@@ -27,9 +27,21 @@
   const systemLight = matchMedia("(prefers-color-scheme: light)");
   const modes = ["Dark", "Light", "System"];
   let mode = 0;
+  const denseSource = (source) => source.replace(/\.webp$/, "@2x.webp");
+  const candidates = (source) =>
+    `${source} 1280w, ${denseSource(source)} 2560w`;
+  const captures = [...document.querySelectorAll('a[data-zoom] img[src*="/app-"]')]
+    .map(image => ({ image, source: image.getAttribute("src") }));
   function paint() {
     const light = mode === 1 || (mode === 2 && systemLight.matches);
     document.documentElement.classList.toggle("daylight", light);
+    for (const { image, source } of captures) {
+      const src = light ? source.replace(".webp", "-light.webp") : source;
+      if (image.getAttribute("src") === src) continue;
+      image.srcset = candidates(src);
+      image.src = src;
+      image.closest("a").href = denseSource(src);
+    }
     appearance.textContent = ["☾", "☀", "◐"][mode];
     const values = { mode: modes[mode], next: modes[(mode + 1) % modes.length] };
     for (const name of ["aria-label", "title"])
@@ -50,13 +62,15 @@
     sandbox.hidden = false;
     const form = sandbox.querySelector("form");
     const draft = form.querySelector("input");
-    const once = form.querySelector("[type=checkbox]");
+    const sent = form.querySelector(".sent");
     const output = sandbox.querySelector("output");
     const [open, reset] = sandbox.querySelectorAll(".recipient button");
-    let note = "", expiry;
+    let note = "", delivery, expiry;
     function clearNote(status) {
       clearTimeout(expiry);
       note = "";
+      sent.hidden = true;
+      sent.querySelector("bdi").textContent = "";
       output.classList.remove("reading");
       open.hidden = true;
       output.querySelector("bdi").textContent = "";
@@ -66,7 +80,7 @@
     function reveal() {
       output.querySelector("span").hidden = true;
       output.querySelector("bdi").textContent = note;
-      note = "";
+      if (delivery !== "protected") note = "";
     }
     form.onsubmit = (event) => {
       event.preventDefault();
@@ -74,12 +88,30 @@
       clearNote("New message");
       note = draft.value.trim();
       draft.value = "";
-      if (once.checked) open.hidden = false;
-      else reveal();
+      delivery = form.elements.delivery.value;
+      sent.hidden = false;
+      sent.querySelector("span").hidden = delivery === "normal";
+      if (delivery === "normal") {
+        sent.querySelector("bdi").textContent = note;
+        reveal();
+      } else {
+        const protectedNote = delivery === "protected";
+        put(sent.querySelector("span"), protectedNote ? "Protected" : "View once");
+        put(open, protectedNote ? "Simulate verification" : "Open message");
+        open.hidden = false;
+      }
     };
     open.onclick = () => {
       reveal();
       open.hidden = true;
+      if (delivery === "protected") {
+        expiry = setTimeout(() => {
+          output.querySelector("bdi").textContent = "";
+          output.querySelector("span").hidden = false;
+          open.hidden = false;
+        }, 30000);
+        return;
+      }
       output.classList.add("reading");
       expiry = setTimeout(() => clearNote("Message expired"), 5000);
     };
@@ -96,12 +128,16 @@
     lab.onclick = (event) => {
       const button = event.target.closest("button");
       if (!button) return;
-      const { skin, face, stamp } = button.dataset;
-      if (skin || face) {
+      const { face, stamp } = button.dataset;
+      if (stamp || face) {
         for (const option of button.parentElement.querySelectorAll("button"))
           option.setAttribute("aria-pressed", String(option === button));
       }
-      if (skin) sample.dataset.look = skin;
+      if (button.matches(".reset-pack")) {
+        lab.querySelector("[data-face=fox]").click();
+        lab.querySelector("[data-stamp=sun]").click();
+        document.querySelector("#theme-messi").click();
+      }
       if (face) sample.querySelector("strong use").setAttribute("href", "#" + face);
       if (stamp) {
         const art = sample.querySelector(".stamp");
@@ -179,9 +215,6 @@
   });
 
   const bitmaps = new Map();
-  const denseSource = (source) => source.replace(/\.webp$/, "@2x.webp");
-  const candidates = (source) =>
-    `${source} 1280w, ${denseSource(source)} 2560w`;
   function loadBitmap(source, responsive = null) {
     const url = new URL(source, location.href).href;
     const key = responsive
@@ -431,6 +464,7 @@
       if (request !== themeRequest) return false;
       previewImage.srcset = responsive.srcset;
       previewImage.src = src;
+      document.querySelector(".pack-sample").dataset.look = name;
       putAttribute(
         previewImage,
         "alt",
@@ -662,7 +696,13 @@
       };
       return button;
     });
-    let playback = 0;
+    let playback = 0, resumePending = false;
+    function suspend() {
+      clearTimeout(pending);
+      if (!video.isConnected || video.paused || video.ended) return;
+      resumePending = autoplay;
+      video.pause();
+    }
     // The transparent hit target stays on the poster link throughout playback.
     // The footer is also an explicit way to restart after autoplay denial.
     function isMoving() {
@@ -680,7 +720,7 @@
       if (slides[index].dataset.failed) return;
       if (isMoving()) {
         clearTimeout(pending);
-        autoplay = false;
+        autoplay = resumePending = false;
         video.pause();
       } else {
         autoplay = !reduced.matches && !saver;
@@ -690,7 +730,8 @@
     }
     toggle.onclick = toggleMotion;
     video.onpause = video.onplaying = updateMotion;
-    function play() {
+    function play(start) {
+      resumePending = false;
       clearTimeout(pending);
       const slide = slides[index];
       if (document.hidden || slide.dataset.failed) return;
@@ -704,6 +745,10 @@
         slide.append(video);
         video.src = link.href;
         showCues(id);
+      }
+      if (start !== undefined) {
+        // Before loadedmetadata this sets the initial playback position.
+        video.currentTime = start;
       }
       const request = ++playback;
       video.play().then(() => {
@@ -719,13 +764,14 @@
     function schedule() {
       clearTimeout(pending);
       const slide = slides[index];
-      const automatic = autoplay && !attempted && !slide.dataset.failed;
+      const automatic = autoplay && (!attempted || resumePending) && !slide.dataset.failed;
       if (!visible || !automatic || document.hidden) return;
       // A rapid swipe through the strip should request only the final clip.
       pending = setTimeout(() => play(), 240);
     }
     function stop() {
       clearTimeout(pending);
+      resumePending = false;
       playback++;
       if (!video.isConnected) return;
       video.pause();
@@ -742,7 +788,7 @@
     }
     video.onended = () => {
       if (video.ended && autoplay && visible && !document.hidden)
-        select(index + 1, true, false);
+        select(index + 1);
       else updateMotion();
     };
     expand.onclick = () => {
@@ -767,11 +813,34 @@
       link.removeAttribute("role");
       link.removeAttribute("aria-pressed");
       toggle.hidden = true;
+      jumps.replaceChildren();
       if (stage.contains(document.activeElement)) dismiss();
       else stop();
     };
+    // Offsets refer to the edited recordings, not the duration of a real action.
+    const scenes = {
+      calls: [["Voice", 0], ["Video", 7.5], ["Group", 15]],
+      files: [["Direct", 0], ["Group", 8.2]],
+      devices: [["Offline", 0], ["Reconnect", 9]],
+      offline: [["Offline", 3.6], ["Reconnect", 9]],
+      privacy: [["Protected", 0], ["Expiry", 14.5]],
+      temporary: [["New message", 0], ["Expiry", 11.84]],
+    };
+    const jumps = reel.querySelector(".scenes");
+    // Reuse the same localized buttons through automatic carousel loops.
+    const sceneButtons = [];
     function caption() {
       const slide = slides[index];
+      jumps.replaceChildren();
+      if (!slide.dataset.failed) {
+        const options = scenes[tabs[index].dataset.clip] ?? [];
+        for (const [i, [label, start]] of options.entries()) {
+          const jump = sceneButtons[i] ??= document.createElement("button");
+          put(jump, label);
+          jump.onclick = () => play(start);
+          jumps.append(jump);
+        }
+      }
       bar.querySelector("small").textContent =
         String(index + 1).padStart(2, "0") + " / " + String(slides.length).padStart(2, "0");
       put(bar.querySelector(".clip-story"), stories[tabs[index].dataset.clip]);
@@ -780,7 +849,7 @@
         button.title = slides[i].querySelector("span").textContent;
       });
     }
-    function select(n, updateAddress = true, center = updateAddress) {
+    function select(n, updateAddress = true) {
       const focusSlide = stage.contains(document.activeElement);
       stop();
       attempted = false;
@@ -788,14 +857,6 @@
       const key = tabs[index].dataset.clip;
       reel.style.setProperty("--accent", styles[key][1]);
       if (updateAddress) bar.dispatchEvent(new Event("mesh-clip-change"));
-      if (center && autoplay && !document.fullscreenElement) {
-        // The arrows and filmstrip sit outside the player. A short viewport
-        // can show the control while clipping most of the selected video.
-        const box = stage.getBoundingClientRect();
-        if (box.bottom > 0 && box.top < innerHeight &&
-            (box.top < 72 || box.bottom > innerHeight))
-          stage.scrollIntoView({ block: "center", behavior: "instant" });
-      }
       if (updateAddress) history.replaceState(history.state, "", "#tour-" + key);
       slides.forEach((slide, i) => {
         let offset = i - index;
@@ -810,30 +871,32 @@
       toggle.hidden = !!slides[index].dataset.failed;
       updateMotion();
       schedule();
+      centerTab();
+      if (focusSlide) slides[index].querySelector("a").focus({ preventScroll: true });
+    }
+    function centerTab() {
       if (strip.scrollWidth > strip.clientWidth) {
         const tab = tabs[index];
         strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
       }
-      if (focusSlide) slides[index].querySelector("a").focus({ preventScroll: true });
     }
+    if ("ResizeObserver" in window) new ResizeObserver(centerTab).observe(strip);
     // WebKit leaves clicked buttons unfocused. Keep subsequent arrow keys in the reel.
     for (const button of [previous, next, ...tabs]) {
       button.addEventListener("click", () => button.focus({ preventScroll: true }));
     }
     previous.onclick = () => select(index - 1);
     next.onclick = () => select(index + 1);
-    document.addEventListener("mesh-language-change", caption);
+    document.addEventListener("mesh-language-change", () => { caption(); centerTab(); });
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        clearTimeout(pending);
-        video.pause();
-      } else schedule();
+      if (document.hidden) suspend();
+      else schedule();
     });
     if ("IntersectionObserver" in window)
       new IntersectionObserver((entries) => {
         const entry = entries.at(-1);
         visible = entry.intersectionRatio >= .45;
-        if (!entry.isIntersecting) video.pause();
+        if (!entry.isIntersecting) suspend();
         schedule();
       }, { threshold: [0, .45] }).observe(stage);
     reel.addEventListener("keydown", (event) => {
@@ -906,7 +969,7 @@
       const i = tabs.findIndex((button) => location.hash === "#tour-" + button.dataset.clip);
       if (i < 0) return;
       select(i, false);
-      stage.scrollIntoView({ block: "center", behavior: "instant" });
+      reel.scrollIntoView({ block: "start", behavior: "instant" });
     }
     window.addEventListener("hashchange", followClip);
     select(0, false);

@@ -172,7 +172,7 @@
           </svg>Mesh-Talk</div>
             <h1>Serverless LAN chat <br /><span>Decentralized. Encrypted.</span></h1>
             <p class="hero__sub">
-              Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.
+              Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.
             </p>
             <div class="hero__cta">
               <div class="package-action">
@@ -307,6 +307,7 @@
           <div class="reel-strip" hidden></div>
           <div class="reel-note">
             <span>Demo data</span>
+            <div class="scenes"></div>
             <div class="reel-tools" hidden>
               <button type="button" class="motion-toggle">Play</button>
               <button type="button" class="expand-clip">Full screen</button>
@@ -314,9 +315,9 @@
           </div>
         </div>
         <p class="product-principles">
-          <b>No central server required</b>
-          <b>End-to-end encrypted</b>
-          <b>Open source</b>
+          <a href="#intro-title"><b>No central server required</b></a>
+          <a href="#security"><b>End-to-end encrypted</b></a>
+          <a href="https://github.com/OctopusGarage/mesh-talk"><b>Open source</b></a>
         </p>
       </section>
       <section class="section features-section" id="features">
@@ -326,7 +327,7 @@
           </div>
           <div class="caps">
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i translate="no">#design · @Maya</i></div>
               <b>DMs and channels</b>
               <p>
                 One-to-one and group conversations with replies, reactions,
@@ -337,7 +338,7 @@
               >
             </div>
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i translate="no">Trail.pdf  ✓</i></div>
               <b>Encrypted files</b>
               <p>
                 Send media and files in encrypted chunks. Interrupted transfers
@@ -349,7 +350,7 @@
               >
             </div>
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i translate="no">Mac ⇄ PC</i></div>
               <b>Linked devices</b>
               <p>
                 Link certified devices to one account. Choose which history,
@@ -361,7 +362,7 @@
               >
             </div>
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i translate="no">Backup.zip + 🔑</i></div>
               <b>Manual backup</b>
               <p>
                 Export an encrypted backup with a separate recovery key for
@@ -372,7 +373,7 @@
               >
             </div>
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i translate="no">••••••   0:05</i></div>
               <b>Privacy choices</b>
               <p>
                 Choose notification, app lock, visibility, and local retention
@@ -383,7 +384,7 @@
               >
             </div>
             <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i></i></div>
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i translate="no">@bot → #design</i></div>
               <b>Bots and AI assistants</b>
               <p>
                 Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
@@ -394,11 +395,6 @@
             </div>
           </div>
           <p>
-            <a href="help/favorites.html#save-one-message-or-a-discussion">Save searchable discussions</a>
-            · <a href="help/history.html#keep-an-unfinished-message">Continue a draft on another device</a>
-            · <a href="help/notifications.html#mute-a-group">Mute a group and keep mentions</a>
-            · <a href="help/calls.html#sketch-together-on-a-whiteboard">Sketch during voice and video calls</a>
-            ·
             <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
           </p>
         </div>
@@ -407,14 +403,19 @@
       <section class="wrap sandbox" id="try-chat" hidden>
         <div class="section__head">
           <small>Local simulation</small>
-          <h2>Try a disappearing message</h2>
+          <h2>Try a private chat</h2>
           <p>Send a note, then open it on the other side. Nothing leaves this page.</p>
         </div>
         <div class="pair">
           <form autocomplete="off">
             <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya</strong>
+            <div class="sent" hidden><bdi translate="no"></bdi><span></span></div>
             <input aria-label="Message" maxlength="100" required value="Meet at sunrise? ☀️" />
-            <label><input type="checkbox" checked /> <span>View once</span></label>
+            <div class="note-options">
+              <label><input name="delivery" type="radio" value="normal" /> <span>Normal</span></label>
+              <label><input name="delivery" type="radio" value="protected" /> <span>Protected</span></label>
+              <label><input name="delivery" type="radio" value="once" checked /> <span>View once</span></label>
+            </div>
             <button class="btn btn--primary">Send</button>
           </form>
           <div class="recipient">
@@ -843,35 +844,38 @@
               another authorized group member, not only from the original
               sender.
             </p>
-            <p><a href="help/channels.html">Understand group recovery</a></p>
           </div>
           <div>
-            <ol class="recovery-flow">
-              <li>
-                <h3>A member keeps a copy</h3>
-                <p>
-                  Participating members retain signed messages. With sharing
-                  enabled, a member can serve the retained history to other
-                  authorized members.
-                </p>
-              </li>
-              <li>
-                <h3>A peer comes back online</h3>
-                <p>
-                  Reachable peers reconcile missing events. The conversation
-                  catches up incrementally while preserving message identity and
-                  order.
-                </p>
-              </li>
-              <li>
-                <h3>Files follow their availability</h3>
-                <p>
-                  Approved transfers can resume from available retained chunks.
-                  A file card can arrive before its contents; another eligible
-                  member may supply retained file data.
-                </p>
-              </li>
-            </ol>
+            <details class="recovery-steps">
+              <summary>Understand group recovery</summary>
+              <ol class="recovery-flow">
+                <li>
+                  <h3>A member keeps a copy</h3>
+                  <p>
+                    Participating members retain signed messages. With sharing
+                    enabled, a member can serve the retained history to other
+                    authorized members.
+                  </p>
+                </li>
+                <li>
+                  <h3>A peer comes back online</h3>
+                  <p>
+                    Reachable peers reconcile missing events. The conversation
+                    catches up incrementally while preserving message identity and
+                    order.
+                  </p>
+                </li>
+                <li>
+                  <h3>Files follow their availability</h3>
+                  <p>
+                    Approved transfers can resume from available retained chunks.
+                    A file card can arrive before its contents; another eligible
+                    member may supply retained file data.
+                  </p>
+                </li>
+              </ol>
+              <a href="help/channels.html">User guide</a>
+            </details>
             <p class="recovery-note">
               Recovery depends on permission, connectivity and retained data.
               Copies are bounded; a completed peer check does not prove every
@@ -1036,6 +1040,27 @@
                   Argentina
                 </button>
               </div>
+              <div class="pack-lab" hidden>
+                <div class="pack-controls">
+                  <small>Demo data</small>
+                  <h3>Make it yours</h3>
+                  <fieldset><legend>Avatars</legend>
+                    <button data-face="fox" aria-pressed="true" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                    <button data-face="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+                  </fieldset>
+                  <fieldset><legend>Stickers</legend>
+                    <button data-stamp="sun" aria-pressed="true" aria-label="Sun"><svg aria-hidden="true"><use href="#sun"/></svg></button>
+                    <button data-stamp="fox" aria-pressed="false" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                    <button data-stamp="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+                  </fieldset>
+                  <button class="reset-pack">Reset</button>
+                </div>
+                <div class="pack-sample" data-look="messi">
+                  <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya Chen</strong>
+                  <span lang="en">Found a new trail!</span>
+                  <svg class="stamp" aria-hidden="true"><use href="#sun"/></svg>
+                </div>
+              </div>
             </figure>
             <figure class="marketplace-avatars">
               <h3>Avatars</h3>
@@ -1077,31 +1102,6 @@
                   alt="An optional sticker pack in Mesh-Talk. Demo data."
               /></a>
             </figure>
-          </div>
-          <div class="pack-lab" hidden>
-            <div class="pack-controls">
-              <small>Demo data</small>
-              <h3>Make it yours</h3>
-              <fieldset><legend>Themes</legend>
-                <button data-skin="alpine" aria-pressed="true">Alpine</button>
-                <button data-skin="orbit" aria-pressed="false">Orbit</button>
-                <button data-skin="linen" aria-pressed="false">Linen</button>
-              </fieldset>
-              <fieldset><legend>Avatars</legend>
-                <button data-face="fox" aria-pressed="true" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
-                <button data-face="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
-              </fieldset>
-              <fieldset><legend>Stickers</legend>
-                <button data-stamp="sun" aria-label="Sun"><svg aria-hidden="true"><use href="#sun"/></svg></button>
-                <button data-stamp="fox" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
-                <button data-stamp="owl" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
-              </fieldset>
-            </div>
-            <div class="pack-sample" data-look="alpine">
-              <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya Chen</strong>
-              <span lang="en">Found a new trail!</span>
-              <svg class="stamp" aria-hidden="true"><use href="#sun"/></svg>
-            </div>
           </div>
           <div class="marketplace-install">
             <h3>Create and install your own packs</h3>

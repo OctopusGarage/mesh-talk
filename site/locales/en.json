@@ -13,7 +13,6 @@
   "Language": "Language",
   "Serverless LAN chat": "Serverless LAN chat",
   "Decentralized. Encrypted.": "Decentralized. Encrypted.",
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.": "Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.",
   "Get Mesh-Talk": "Get Mesh-Talk",
   "Explore the app": "Explore the app",
   "Other platforms and architectures": "Other platforms and architectures",
@@ -368,7 +367,6 @@
   "Unlock a protected message and watch it disappear.": "Unlock a protected message and watch it disappear.",
   "See what happens when a temporary chat expires.": "See what happens when a temporary chat expires.",
   "Change your theme, avatar and stickers.": "Change your theme, avatar and stickers.",
-  "Try a disappearing message": "Try a disappearing message",
   "Send a note, then open it on the other side. Nothing leaves this page.": "Send a note, then open it on the other side. Nothing leaves this page.",
   "Message": "Message",
   "View once": "View once",
@@ -389,5 +387,16 @@
   "Ready to connect?": "Ready to connect?",
   "Play": "Play",
   "Pause": "Pause",
-  "Exit full screen": "Exit full screen"
+  "Exit full screen": "Exit full screen",
+  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.": "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.",
+  "Try a private chat": "Try a private chat",
+  "Normal": "Normal",
+  "Protected": "Protected",
+  "Simulate verification": "Simulate verification",
+  "Voice": "Voice",
+  "Video": "Video",
+  "Group": "Group",
+  "Direct": "Direct",
+  "Reconnect": "Reconnect",
+  "Expiry": "Expiry"
 }
