@@ -351,6 +351,30 @@ function prepareDraft(repo, tag) {
   }
 }
 
+// Called only after validating the published Stable and its reviewed source.
+export function prunePublishedHotfix(repo, tag, approval, { cwd, api = gh } = {}) {
+  const sha = approvedHotfix(tag, approval);
+  const name = `maintenance/${tag}`;
+  const ref = `refs/heads/${name}`;
+  const tip = git(["ls-remote", "--heads", "origin", ref], cwd);
+  if (!tip) return "already absent";
+  if (tip !== `${sha}\t${ref}`) return "retained changed branch";
+
+  const branch = JSON.parse(api(["api", `repos/${repo}/branches/${encodeURIComponent(name)}`]));
+  if (branch.protected !== false || branch.commit?.sha !== sha || branch.name !== name)
+    return "retained protected or changed branch";
+  const openRefs = api([
+    "api", "--paginate", `repos/${repo}/pulls?state=open&per_page=100`,
+    "--jq", ".[] | .head.ref, .base.ref",
+  ]);
+  if (openRefs.split(/\r?\n/).includes(name)) return "retained branch with open PR";
+
+  assert.equal(existingTagSource(tag, { cwd }), sha, "published tag changed");
+  // Reject concurrent updates even after the last GitHub read.
+  git(["push", `--force-with-lease=${ref}:${sha}`, "origin", `:${ref}`], cwd);
+  return "deleted";
+}
+
 function prepareDevelopment(repo, tag) {
   const published = getReleaseByTag(repo, tag);
   assert.ok(
@@ -362,7 +386,11 @@ function prepareDevelopment(repo, tag) {
   assert.ok(latest, "no published Stable release found");
   const sha = tagSource(repo, latest.tag_name);
   if (stableParts(latest.tag_name.slice(1))[3]) {
-    assert.equal(approvedHotfix(latest.tag_name, JSON.parse(git(["show", "HEAD:.github/hotfix.json"]))), sha);
+    const approval = JSON.parse(git(["show", "HEAD:.github/hotfix.json"]));
+    assert.equal(approvedHotfix(latest.tag_name, approval), sha);
+    if (latest.tag_name === tag) {
+      console.log(`maintenance/${tag} ${prunePublishedHotfix(repo, tag, approval)}`);
+    }
   } else git(["merge-base", "--is-ancestor", sha, "HEAD"]);
   const next = nextDevelopmentVersion(readVersion(), latest.tag_name);
   output("changed", next !== null);

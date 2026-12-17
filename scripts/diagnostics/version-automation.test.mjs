@@ -364,6 +364,34 @@ test("remote tag reads distinguish exact lightweight/annotated tags from same-na
   assert.equal(maintenance.existingTagSource("v0.4.6", { cwd: root }), second);
   assert.equal(maintenance.existingTagSource("v0.4.7", { cwd: root }), null);
   assert.throws(() => maintenance.existingTagSource("v00.4.5", { cwd: root }));
+
+  const tag = "v0.4.5.1";
+  const name = `maintenance/${tag}`;
+  const ref = `refs/heads/${name}`;
+  const approval = { tag, sha: first };
+  const prune = (refs = "", protectedBranch = false, race = false) =>
+    maintenance.prunePublishedHotfix("org/repo", tag, approval, {
+      cwd: root,
+      api(args) {
+        if (args.includes("--paginate")) {
+          if (race) git("push", "origin", `${second}:${ref}`);
+          return refs;
+        }
+        return JSON.stringify({ name, protected: protectedBranch, commit: { sha: first } });
+      },
+    });
+  assert.equal(prune(), "already absent");
+  git("push", "origin", `${first}:${ref}`);
+  assert.match(prune("", true), /protected/);
+  assert.match(prune(`other\n${name}\nmain`), /open PR/);
+  assert.throws(() => prune("", false, true), /git push/);
+  assert.match(prune(), /changed branch/);
+  assert.equal(git("ls-remote", "origin", ref), `${second}\t${ref}`);
+  git("push", "origin", `+${first}:${ref}`);
+  assert.equal(prune(), "deleted");
+  assert.equal(prune(), "already absent");
+  assert.equal(maintenance.existingTagSource(tag, { cwd: root }), first);
+
   git("remote", "set-url", "origin", join(directory, "missing.git"));
   assert.throws(
     () => maintenance.existingTagSource("v0.4.7", { cwd: root }),
