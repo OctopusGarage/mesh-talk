@@ -174,7 +174,7 @@ impl ProfilePublisherInput {
                     p.public.user_id(),
                     (
                         ProfilePublicationTarget::observe(p),
-                        p.presence_deadline(now),
+                        p.scheduling_deadline(now),
                     ),
                 )
             })
@@ -210,7 +210,7 @@ fn profile_republish_targets<'a>(
         }
         let uid = p.public.user_id();
         let target = ProfilePublicationTarget::observe(p);
-        let presence_until = p.presence_deadline(now);
+        let presence_until = p.scheduling_deadline(now);
         let changed = published.get(&uid).is_none_or(|previous| {
             previous.revision != revision
                 || previous.scope != scope
@@ -427,7 +427,7 @@ async fn run_profile_publisher(
             if let Some(p) = published.get_mut(&peer.public.user_id())
                 && p.presence_until.is_some_and(|at| at > now)
             {
-                p.presence_until = peer.presence_deadline(now);
+                p.presence_until = peer.scheduling_deadline(now);
             }
         }
         if !dirty && !reconcile {

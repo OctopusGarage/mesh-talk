@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Coalesce participant recovery across short cross-network gaps
+
+Use the [public presence windows](network-design-reference.md#person-presence-contract)
+to decide when participant work needs a new online event. Keep fresh evidence
+for authorization and delivery. A returning direct endpoint can repair recent
+messages independently. Preserve prompt post-office service recovery.
+
 ## Keep the public tour usable without loading every video
 
 Use a single muted player for the visible selection. Keep controls outside

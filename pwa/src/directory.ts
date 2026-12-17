@@ -8,7 +8,7 @@ import {
   phoneAnnouncement,
   verifyRecipient,
 } from "./recipient.js";
-import { mailRequest } from "./office.js";
+import { mailRequest, observeOfficeLeases } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import {
   localPreference,
@@ -283,13 +283,14 @@ export async function renewPhone(
   offices: Office[],
   peer: Target,
   guard: Guard,
+  onPresence: (until: number) => void,
 ) {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const box = await federatedMailbox(device, peer);
-  const results = await Promise.allSettled(
-    offices.map((office) =>
+  await observeOfficeLeases(
+    offices.map(async (office) =>
       navigator.locks.request(
         "phone-lease/" + office.key,
         { ifAvailable: true },
@@ -310,11 +311,7 @@ export async function renewPhone(
         },
       ),
     ),
-  );
-  return Math.max(
-    0,
-    ...results.map((r) =>
-      r.status === "fulfilled" && typeof r.value === "number" ? r.value : 0,
-    ),
+    guard,
+    onPresence,
   );
 }

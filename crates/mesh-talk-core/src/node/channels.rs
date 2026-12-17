@@ -1340,7 +1340,7 @@ impl Node {
             .peer_records()
             .map(|peer| {
                 let routes = peer.scheduling_endpoints();
-                let online = peer.presence_deadline(now).is_some_and(|at| at > now);
+                let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
                 (
                     peer.public.clone(),
                     peer.account_id.clone(),
@@ -1516,7 +1516,7 @@ impl Node {
             .map(|peer| {
                 let endpoints = peer.scheduling_endpoints();
                 let identity = (peer.public.ed25519_pub, peer.public.x25519_pub);
-                let deadline = peer.presence_deadline(now);
+                let deadline = peer.scheduling_deadline(now);
                 // Same rule as FanoutRoutes: refresh remembered leases without
                 // granting ordinary heartbeats retry credit. An expired lease
                 // followed by fresh evidence is a new availability edge even

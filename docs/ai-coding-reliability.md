@@ -930,6 +930,12 @@ small status page cannot sort the whole retained history.
 
 ### Missed wakes and incomplete observations
 
+Separate participant continuity from current route evidence. Exercise short
+lease gaps with and without an intervening observation, a fresh directory
+masking direct loss, and a first lease that expires before work is consumed.
+Use `online_retry_edges_` to verify that coalescing preserves pending work
+without letting stale evidence authorize it.
+
 When discovery precedes a usable route, exercise the delivery worker after
 consuming the directory edge. Require an authenticated receipt on the later
 direct path without another presence transition. Scope storage hints to the

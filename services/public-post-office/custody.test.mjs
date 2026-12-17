@@ -2190,6 +2190,39 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(send.mock.callCount(), 3);
 });
 
+test("foreground leases publish promptly and ignore stale or retired replies", async () => {
+  const { leaseDelay, observeOfficeLeases } = await import("../../pwa/src/office.ts");
+  const slow = Promise.withResolvers();
+  const retired = Promise.withResolvers();
+  const seen = [];
+  let active = true;
+  const now = Date.now();
+  const turn = observeOfficeLeases(
+    [
+      Promise.resolve(now - 1),
+      Promise.reject(Error("unreachable")),
+      Promise.resolve(now + 12000),
+      slow.promise,
+      retired.promise,
+    ],
+    () => {
+      if (!active) throw Error("switched contact");
+    },
+    (until) => seen.push(until),
+  );
+  await Promise.resolve();
+  assert.deepEqual(seen, [now + 12000]);
+  slow.resolve(now + 10000);
+  await Promise.resolve();
+  active = false;
+  retired.resolve(now + 15000);
+  await turn;
+  assert.deepEqual(seen, [now + 12000]);
+  assert.equal(leaseDelay(0), 7000);
+  assert.equal(leaseDelay(5000), 2000);
+  assert.equal(leaseDelay(16000), 1000);
+});
+
 test("foreground nodes reuse sockets, bound subscriptions and retire stale callbacks", async (t) => {
   const { officeListener } = await import("../../pwa/src/office.ts");
   t.mock.timers.enable({ apis: ["setTimeout"] });

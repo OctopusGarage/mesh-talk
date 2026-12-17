@@ -2936,7 +2936,7 @@ impl Node {
             let now = std::time::Instant::now();
             tracker.observe(
                 peers.into_iter().map(|peer| {
-                    let deadline = peer.presence_deadline(now);
+                    let deadline = peer.scheduling_deadline(now);
                     let routes = peer
                         .routes
                         .iter()
@@ -2972,7 +2972,7 @@ impl Node {
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
-                    let online = peer.presence_deadline(now).is_some_and(|at| at > now);
+                    let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
                     let routes = peer.scheduling_endpoints();
                     (
                         peer.public,

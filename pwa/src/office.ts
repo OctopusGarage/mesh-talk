@@ -35,6 +35,32 @@ interface Link extends Route {
   retry?: Set<string>;
 }
 
+// Network time counts toward the foreground interval. Never overlap turns
+// or burst to catch up after a stall.
+export function leaseDelay(elapsedMs: number) {
+  return Math.max(1000, 7000 - elapsedMs);
+}
+
+// Apply verified improvements before a slower office finishes. Keep ownership
+// of the whole turn until all requests settle, including failed requests.
+export async function observeOfficeLeases(
+  requests: Promise<number | boolean | undefined>[],
+  guard: () => void,
+  onPresence: (until: number) => void,
+) {
+  let latest = 0;
+  await Promise.allSettled(
+    requests.map(async (request) => {
+      const until = await request;
+      if (typeof until === "number" && until > latest && until > Date.now()) {
+        guard();
+        latest = until;
+        onPresence(until);
+      }
+    }),
+  );
+}
+
 // A notification has no delivery authority. Only replies() advances a cursor.
 export function officeListener(
   changed: (office: Endpoint, hint: Hint, mailbox?: string) => void,

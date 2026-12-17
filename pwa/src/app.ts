@@ -30,6 +30,7 @@ import {
   checkOffice,
   mailRequest,
   mailProof,
+  leaseDelay,
   officeListener,
   legacyListener,
 } from "./office.js";
@@ -1308,25 +1309,31 @@ function scheduleLease() {
   void maintainLinks(peer, linked, ready).catch(() => {});
   const tick = async () => {
     if (!ready()) return;
+    const started = performance.now();
     const nodes = directoryNodes();
     if (nodes.length) {
-      const until = await renewPhone(nodes, peer, () => {
-        if (!ready()) throw new DOMException("Inactive", "AbortError");
-      }).catch(() => {});
-      if (ready() && until) {
-        observe(peer.account, until);
-        showOnline();
-        if (active() && officeRoute) {
-          $("subtitle").textContent = t("Online", "在线");
-          clearTimeout(presenceTimer);
-          presenceTimer = setTimeout(
-            connection,
-            Math.max(1, until - Date.now()),
-          );
-        }
-      }
+      await renewPhone(
+        nodes,
+        peer,
+        () => {
+          if (!ready()) throw new DOMException("Inactive", "AbortError");
+        },
+        (until) => {
+          observe(peer.account, until);
+          showOnline();
+          if (active() && officeRoute) {
+            $("subtitle").textContent = t("Online", "在线");
+            clearTimeout(presenceTimer);
+            presenceTimer = setTimeout(
+              connection,
+              Math.max(1, until - Date.now()),
+            );
+          }
+        },
+      ).catch(() => {});
     }
-    if (ready() && directoryNodes().length) leaseTimer = setTimeout(tick, 7000);
+    if (ready() && directoryNodes().length)
+      leaseTimer = setTimeout(tick, leaseDelay(performance.now() - started));
   };
   if (directoryNodes().length) leaseTimer = setTimeout(tick, 250);
 }

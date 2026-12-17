@@ -108,6 +108,15 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. The paused-clock `drain_budget_tests` exercise stall and yield.
 
+Reuse the roster's eight-route bound for participant continuity. Check
+`online_retry_edges_` with 31 directory registrations separated by simulated
+20-second gaps. Expect one full online event and zero directory-only repairs.
+No extra timer runs at startup or idle. Foreground phone renewals use one
+turn every seven seconds including network time, with at least one second
+after a stall. Apply improvements as offices reply and reject retired turns.
+Check the foreground lease test in the office custody suite. Physical phone
+suspension and routed loss still require device measurements.
+
 Direct recovery and visible DM demand use the [delivery scheduler](scheduled-work.md).
 Do not scan conversations at startup or add idle polling. Bound cooldown state
 by live roster membership. Check `online_retry_`, `empty_delivery_worker_parks`

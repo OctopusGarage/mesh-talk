@@ -388,6 +388,15 @@ routes remain dial candidates for 300 seconds and routed candidates for 120 seco
 Transport-only authentication cannot renew the public observation deadline.
 Direct DM payload and receipt dials require current direct endpoint evidence or recent authentication for the exact device and endpoint. A directory observation refreshes the mailbox path. Historical addresses remain available to the bounded reconnection probe. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback.
 
+Participant scheduling uses the same per-device continuity window as desktop
+presentation. A short gap preserves retry backoff for profile publication,
+file work, account fan-out and channel work. A fresh direct endpoint after
+loss can still wake bounded DM repair. A directory renewal alone does not
+spend that credit. First delivery work that missed a short lease waits for
+fresh evidence. A new device, changed binding or return after expiry can
+start a new delivery turn. Post-office service recovery uses fresh deadlines.
+Continuity never grants mailbox membership, dial authority or pull permission.
+
 Historical-route authentication probes run once per device, with its addresses
 sharing the existing bounded route race. Their five-second schedule starts at
 the beginning of each round, without overlapping rounds or appending another
@@ -1061,9 +1070,9 @@ only IDs of existing channel states, with no payload or recipient snapshot cache
 Control and local-recovery futures share this parent task but remain independently
 polled: waiting for a remote control exchange cannot gate local metadata or join
 recovery. No worker or connection allowance is added. Independent subscriptions
-include retained policy-maintenance changes. Prior presence deadlines are updated
-even for unchanged observations, so an expired-to-fresh lease at the same
-endpoint retains recovery credit. During an active exchange, input observations
+include retained policy-maintenance changes. Participant scheduling deadlines are updated
+even for unchanged observations, so a return after the continuity window at
+the same endpoint retains recovery credit. During an active exchange, input observations
 coalesce one follow-up without restarting transport.
 
 The inbound listener runs as one separately scheduled, parent-owned child of the

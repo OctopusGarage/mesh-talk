@@ -26,7 +26,7 @@ pub(super) struct FilePullPeer {
     account: Option<String>,
     post_office: bool,
     routes: crate::discovery::roster::SchedulingEndpoints,
-    fresh_until: Option<std::time::Instant>,
+    scheduled_until: Option<std::time::Instant>,
 }
 impl FilePullPeer {
     pub(super) fn observe(
@@ -38,7 +38,7 @@ impl FilePullPeer {
             account: peer.account_id.clone(),
             post_office: peer.post_office,
             routes: peer.scheduling_endpoints(),
-            fresh_until: peer.presence_deadline(now),
+            scheduled_until: peer.scheduling_deadline(now),
         }
     }
     pub(super) fn changes_work(&self, next: &Self, now: std::time::Instant) -> bool {
@@ -46,8 +46,8 @@ impl FilePullPeer {
             || self.account != next.account
             || self.post_office != next.post_office
             || self.routes != next.routes
-            || (self.fresh_until.is_none_or(|at| at <= now)
-                && next.fresh_until.is_some_and(|at| at > now))
+            || (self.scheduled_until.is_none_or(|at| at <= now)
+                && next.scheduled_until.is_some_and(|at| at > now))
     }
 }
 
