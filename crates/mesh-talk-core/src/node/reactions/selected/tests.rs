@@ -576,3 +576,109 @@ async fn selected_reaction_causal_preparation_yields_before_historical_facts_exp
     drop(node);
     drop(directory);
 }
+
+#[test]
+fn reaction_query_writes_stay_local_and_real_appends_wake_receivers() {
+    let (_directory, node, peer, conversation) = selected_fixture();
+    let target = EventId::new([23; 32]);
+    let payload = ReactionPayload {
+        target,
+        emoji: "ok".into(),
+        remove: false,
+    };
+    let append = |seq, remove| {
+        let body = ReactionPayload {
+            remove,
+            ..payload.clone()
+        };
+        node.log
+            .lock()
+            .unwrap()
+            .append_durable(Event::new(
+                &peer,
+                conversation,
+                seq,
+                vec![],
+                seq,
+                seq,
+                EventKind::React,
+                crate::dm::seal(&peer, &node.identity.public().x25519_pub, &body.encode()).unwrap(),
+            ))
+            .unwrap();
+    };
+    append(1, false);
+    let db = node.storage.database();
+    // Initialize schema and kind metadata before observing a new target.
+    complete(&node, conversation, EventId::new([24; 32]));
+    let changes = db.subscribe_source_changes();
+    let epoch = db.source_epoch();
+    let stamp = db.work_hint_stamp().unwrap().unwrap();
+    let commits = db.successful_write_commits();
+    assert_eq!(complete(&node, conversation, target).items[0].count, 1);
+    assert!(db.successful_write_commits() > commits);
+    assert!(
+        !changes.has_changed().unwrap(),
+        "query scratch woke the mailbox"
+    );
+    assert_eq!(db.source_epoch(), epoch);
+    assert_eq!(db.work_hint_stamp().unwrap(), Some(stamp));
+    let commits = db.successful_write_commits();
+    assert_eq!(complete(&node, conversation, target).items[0].count, 1);
+    assert_eq!(commits, db.successful_write_commits());
+    append(2, true);
+    assert!(changes.has_changed().unwrap());
+    assert_ne!(db.source_epoch(), epoch);
+    assert!(complete(&node, conversation, target).items.is_empty());
+}
+
+#[test]
+fn reaction_query_resume_preserves_cached_plans_and_reclaims_retired_targets() {
+    use rusqlite::StatementStatus::RePrepare;
+    let (_directory, node, _, _) = selected_fixture();
+    let owner = node
+        .log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .receiving_owner()
+        .unwrap();
+    let store = store::Store::open(node.storage.clone(), owner).unwrap();
+    let db = node.storage.database();
+    let source = db.subscribe_source_changes();
+    let target = EventId::new([7; 32]);
+    let tag = [1; 32];
+    let state = store.begin(tag, &[target], None).unwrap().0;
+    let cursor = store::Store::cursor(state.id, 7);
+    let prepares = || {
+        db.read(|c| {
+            let mut query = c.prepare_cached("SELECT count(*) FROM reaction_query_targets")?;
+            let _: i64 = query.query_row([], |r| r.get(0))?;
+            Ok(query.reset_status(RePrepare))
+        })
+        .unwrap()
+    };
+    prepares();
+    for _ in 0..8 {
+        let (current, after) = store.begin(tag, &[target], Some(&cursor)).unwrap();
+        assert_eq!((current.id, after), (state.id, 7));
+    }
+    assert_eq!(prepares(), 0);
+    for n in 2..=65 {
+        store.begin([n; 32], &[target], None).unwrap();
+    }
+    // Each begin reclaims at most one table page. Continue a known live query.
+    for _ in 0..3 {
+        store.begin([65; 32], &[target], None).unwrap();
+    }
+    db.read(|c| {
+        for table in ["reaction_query_targets", "reaction_query_state"] {
+            let count: i64 =
+                c.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+            assert_eq!(count, 64);
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(!source.has_changed().unwrap());
+}

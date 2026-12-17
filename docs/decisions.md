@@ -25,6 +25,11 @@ logical order job. Plain view checks cannot establish order validity.
 
 ## Coalesce unchanged mailbox work at its owner
 
+Keep selected reaction progress, summaries and decoded facts inside their
+own [guarded write boundary](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+A local display query cannot announce new mail. Authenticated event changes
+and account transitions still invalidate work through the source owner.
+
 Use [keyed work coalescing](https://pkg.go.dev/k8s.io/client-go/util/workqueue)
 for duplicate wakes. Preserve changes received during an active turn for the
 next pass. Like [Syncthing delta indexes](https://docs.syncthing.net/specs/bep-v1.html#delta-index-exchange),

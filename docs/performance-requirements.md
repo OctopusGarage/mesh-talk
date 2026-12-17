@@ -34,6 +34,13 @@ pending responses allow at most 12 reads in the first second. Inspecting
 one message remains independently actionable. This bounds request rate,
 not the number of turns required to prepare a large history.
 
+Once schema and source indexes are ready, a new selected reaction target may
+write bounded query pages but must publish zero source wakes. Reopening a
+ready page with no cleanup pending must perform zero writes and leave cached
+statements valid. Retain the 64 active queries and one bounded cleanup step
+per request. Verify a real reaction removal invalidates the result and wakes
+receivers with `reaction_query_writes_stay_local_and_real_appends_wake_receivers`.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 four immediate sends, two mailbox retrievals and two inbound admissions without

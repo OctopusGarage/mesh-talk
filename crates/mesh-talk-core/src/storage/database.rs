@@ -721,6 +721,15 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::TransportHint), operation)
     }
+    /// Only derived reaction pages and decoded facts. Reaction events, account
+    /// ownership and schema changes must still publish ordinary source changes.
+    #[track_caller]
+    pub(crate) fn reaction_query_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::ReactionQuery), operation)
+    }
     /// Channel queue scheduling only; source, account and generation tables
     /// remain ordinary conservative work fences. This never grants authority.
     #[track_caller]
@@ -1316,6 +1325,53 @@ mod tests {
         .unwrap();
         db.channel_scheduling_transaction(|_| Ok(())).unwrap();
         assert_ne!(db.work_hint_stamp().unwrap(), prior);
+    }
+
+    #[test]
+    fn reaction_query_guard_rejects_cached_and_indirect_source_writes() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE reaction_query_state(id INTEGER PRIMARY KEY);
+                CREATE TRIGGER leak AFTER INSERT ON reaction_query_state
+                BEGIN UPDATE messages SET body='triggered'; END",
+            )?;
+            c.prepare_cached("UPDATE messages SET body=?1")?
+                .execute([SECRET])?;
+            Ok(())
+        })
+        .unwrap();
+        let changes = db.subscribe_source_changes();
+        for sql in [
+            "INSERT INTO reaction_query_state VALUES(1)",
+            "INSERT INTO participant_sync_progress VALUES(1,'forbidden')",
+        ] {
+            assert!(
+                db.reaction_query_transaction(|c| {
+                    c.execute(sql, [])?;
+                    Ok(())
+                })
+                .is_err()
+            );
+        }
+        assert!(
+            db.reaction_query_transaction(|c| {
+                c.prepare_cached("UPDATE messages SET body=?1")?
+                    .execute(["forbidden"])?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(body(&db), SECRET);
+        assert!(!changes.has_changed().unwrap());
+        db.transaction(|c| {
+            c.execute("UPDATE messages SET body='restored'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(changes.has_changed().unwrap());
+        assert_eq!(body(&db), "restored");
     }
 
     #[test]

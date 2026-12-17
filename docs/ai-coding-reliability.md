@@ -2421,6 +2421,13 @@ selection preparation/retirement, transport checkpoint advancement, actual
 authority invalidation and rollback. Optional transport hints have their own
 closed table set; they cannot acquire selection or business-write authority.
 
+Selected reaction queries follow the same rule with a separate six-table
+allowlist. Check account ownership inside both the read and write guards and
+repeat lookup after moving from a read miss to a write. Exercise the warmed
+cursor, a real removal and trigger rejection with
+`reaction_query_writes_stay_local_and_real_appends_wake_receivers` and
+`reaction_query_guard_rejects_cached_and_indirect_source_writes`.
+
 A directed lookup must select its target before hydrating every cached peer or
 consulting unrelated group authority. Preserve live-roster precedence and the
 existing cached-route order; recheck the selected target's policy and keep dial

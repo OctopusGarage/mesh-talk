@@ -4257,6 +4257,8 @@
             "hot_scalar_revision_statements_reuse_compilation_and_keep_values_fresh",
             "retained_transport_hints_preserve_work_stamp_and_cannot_change_identity",
             "guarded_default_fingerprint_quiet_path_survives_unrelated_source_append",
+            "reaction_query_writes_stay_local_and_real_appends_wake_receivers",
+            "reaction_query_guard_rejects_cached_and_indirect_source_writes",
             "guarded_pull_only_remote_subset_",
             "account_dm_recovers_when_only_the_mailbox_returns",
             "segmented_account_dm_recovers_when_only_the_mailbox_returns",
