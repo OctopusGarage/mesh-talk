@@ -1,5 +1,19 @@
 // All interaction state belongs to this tab. Only queueText persists a send.
-export function chatTools($, t, field, rememberSheet, onSearchClosed) {
+interface Lookup {
+  (id: "chat-search" | "query"): HTMLInputElement;
+  (id: "selection"): HTMLTextAreaElement;
+  (id: "message-actions"): HTMLDialogElement;
+  (id: "older" | "newer" | "reload-contacts"): HTMLButtonElement;
+  (id: string): HTMLElement;
+}
+type ChatKey = string | null | undefined;
+export function chatTools(
+  $: Lookup,
+  t: Translate,
+  field: HTMLTextAreaElement,
+  rememberSheet: (sheet: HTMLDialogElement) => void,
+  onSearchClosed: () => void,
+) {
   const search = $("chat-search"),
     latest = $("latest"),
     scroller = $("history"),
@@ -24,7 +38,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   }
   localize();
   let offset = 0;
-  function match(rows, scroll = false) {
+  function match(rows: Iterable<Element>, scroll = false) {
     const term = query.value.trim().toLocaleLowerCase();
     const hits = [];
     for (const row of rows) {
@@ -48,7 +62,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     $("older").disabled = $("newer").disabled = count < 2;
     return count;
   }
-  function toggle(open) {
+  function toggle(open: boolean) {
     lookup.hidden = !open;
     $("find").setAttribute("aria-expanded", String(open));
     query.value = "";
@@ -67,7 +81,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     offset = 0;
     match(list.children, true);
   };
-  function step(delta) {
+  function step(delta: number) {
     const count = match(list.children);
     if (!count) return;
     offset = (offset + delta + count) % count;
@@ -81,26 +95,30 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
   };
   // Only the active editor owns a quote. Encrypted drafts own inactive chats.
-  let quoted;
-  const quoteFor = (target) =>
+  let quoted: { target: ChatKey; value: string } | undefined;
+  const quoteFor = (target: ChatKey) =>
     quoted?.target === target ? quoted?.value : undefined;
-  function setQuote(target, value) {
+  function setQuote(target: ChatKey, value?: string) {
     quoted = value ? { target, value } : undefined;
     if (target === key) renderQuote();
   }
-  let key, selected;
+  let key: ChatKey, selected: string | undefined;
   const scopes = $("scopes");
-  const buttons = [...scopes.children];
+  const buttons = [...scopes.children].filter(
+    (item) => item instanceof HTMLElement,
+  );
   let scope = "all";
   for (const button of buttons)
     button.onclick = () => {
-      scope = button.dataset.scope;
+      scope = button.dataset.scope ?? "all";
       $("choose").scrollTop = 0;
       filter();
     };
+  const contactRows = () =>
+    [...$("contacts").children].filter((item) => item instanceof HTMLElement);
   function filter() {
     const term = search.value.trim().toLocaleLowerCase();
-    const contacts = [...$("contacts").children];
+    const contacts = contactRows();
     const directory = $("choose").classList.contains("directory");
     scopes.hidden = directory || !!term;
     const active = scopes.hidden ? "all" : scope;
@@ -109,12 +127,12 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
         "aria-pressed",
         String(button.dataset.scope === active),
       );
-    const included = (row) =>
+    const included = (row: Element) =>
       active === "all" ||
       (active === "draft"
         ? row.classList.contains("draft")
         : !!row.querySelector(".unread-count"));
-    const matches = (row) =>
+    const matches = (row: Element) =>
       !term ||
       [...row.querySelectorAll(directory ? "strong" : "strong, small")].some(
         (part) => part.textContent.toLocaleLowerCase().includes(term),
@@ -124,7 +142,10 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
       row.hidden =
         !included(row) ||
         !matches(row) ||
-        (!directory && key && !term && !row.classList.contains("has-preview"));
+        (!directory &&
+          !!key &&
+          !term &&
+          !row.classList.contains("has-preview"));
     $("recent").hidden =
       !key || !included($("recent")) || !matches($("recent"));
     const missing = contacts.every((row) => row.hidden);
@@ -160,9 +181,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     if (event.isComposing) return;
     if (event.key === "Escape") $("clear-search").click();
     if (event.key === "Enter") {
-      const rows = [$("recent"), ...$("contacts").children].filter(
-        (row) => !row.hidden,
-      );
+      const rows = [$("recent"), ...contactRows()].filter((row) => !row.hidden);
       if (rows.length === 1) rows[0].click();
     }
   };
@@ -179,10 +198,10 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   }
   $("discard").onclick = () => {
     removeQuote();
-    field.oninput();
+    field.oninput?.(new Event("input"));
     field.focus();
   };
-  function quoteText(text) {
+  function quoteText(text: string) {
     const chars = Array.from(text.replace(/\s+/gu, " ").trim());
     setQuote(
       key,
@@ -191,14 +210,16 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
 
     if (actions.open) actions.close();
     if (!lookup.hidden) toggle(false);
-    field.oninput();
+    field.oninput?.(new Event("input"));
     field.focus();
   }
-  $("quote-message").onclick = () => quoteText(selected);
+  $("quote-message").onclick = () => {
+    if (selected !== undefined) quoteText(selected);
+  };
 
   // Only commit a single horizontal gesture on the same live bubble.
   // Leave vertical scrolling, system edges and multi-touch to the browser.
-  let swipe;
+  let swipe: { bubble: HTMLButtonElement; x: number; y: number } | undefined;
   function resetSwipe() {
     swipe?.bubble.style.removeProperty("--drag");
     swipe?.bubble.classList.remove("quote-ready");
@@ -208,7 +229,8 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     "touchstart",
     (event) => {
       resetSwipe();
-      const bubble = event.target.closest("button");
+      const bubble =
+        event.target instanceof Element && event.target.closest("button");
       if (!bubble || event.touches.length !== 1 || !key || !lookup.hidden)
         return;
       const { clientX: x, clientY: y } = event.touches[0];
@@ -266,6 +288,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
   $("cancel-action").onclick = () => actions.close();
   $("copy-message").onclick = async () => {
     const text = selected;
+    if (text === undefined) return;
     try {
       await navigator.clipboard.writeText(text);
       if (selected === text)
@@ -286,7 +309,8 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     $("copy-result").textContent = "";
   };
   $("reply-list").onclick = (event) => {
-    const bubble = event.target.closest("button");
+    const bubble =
+      event.target instanceof Element && event.target.closest("button");
     if (!bubble || !key) return;
     selected = bubble.textContent;
     $("selection").value = selected;
@@ -310,7 +334,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
     nearEnd,
     localize,
     update,
-    enter(nextKey) {
+    enter(nextKey: ChatKey) {
       resetSwipe();
       if (!lookup.hidden) toggle(false);
       if (key !== nextKey) scope = "all";
@@ -322,7 +346,7 @@ export function chatTools($, t, field, rememberSheet, onSearchClosed) {
       renderQuote();
     },
     restoreQuote: setQuote,
-    submission(text) {
+    submission(text: string) {
       const original = quoteFor(key),
         owner = key;
       return {

@@ -2,13 +2,71 @@ import { contact, identityReply } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
 import { bytes, utf8, join, hex, unhex, fingerprint, verify } from "./wire.js";
 
-function lengthPrefix(value) {
+import type { Binding, PublicDevice } from "./device.js";
+import type { DeviceKeys, Peer } from "./message.js";
+import type { Bytes } from "./wire.js";
+
+type Gateway = Pick<Binding, "gateway" | "source">;
+interface Announcement extends PublicDevice {
+  user_id: string;
+  name: string;
+  tcp_port: number;
+  post_office: boolean;
+  account_cert: Binding["certificate"];
+  sig: number[];
+  profileProof?: unknown;
+  online?: unknown;
+  avatarRevision?: unknown;
+  avatar?: unknown;
+}
+interface Contact extends Peer {
+  name: string;
+  device: string;
+  avatarRevision?: string;
+  avatar?: string | null;
+}
+interface Directory {
+  records: Announcement[];
+  nonce: Bytes;
+  gateway: Bytes;
+}
+interface SendText {
+  id: string;
+  text: string;
+}
+interface SentCopy extends SendText {
+  clock: number;
+}
+interface HistoryRow extends SentCopy {
+  own: boolean;
+  delivered: boolean;
+}
+interface AccountReply {
+  nonce: string;
+  account: string;
+  online: boolean;
+  delivered: boolean;
+  messages: HistoryRow[];
+  historyVersion?: string | null;
+  unchanged?: boolean;
+  accepted?: string | null;
+  displayName?: string | null;
+  historySync?: boolean;
+  copied?: boolean;
+  offices?: unknown;
+}
+function lengthPrefix(value: Bytes) {
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, value.length);
   return join(length, value);
 }
 
-function announcementBytes(record, ed, x, account) {
+function announcementBytes(
+  record: Pick<Announcement, "name" | "user_id" | "tcp_port">,
+  ed: Bytes,
+  x: Bytes,
+  account: Bytes,
+) {
   const expected = record.user_id;
   const name = utf8(record.name);
   const port = new Uint8Array(2);
@@ -27,12 +85,12 @@ function announcementBytes(record, ed, x, account) {
 
 // Port zero binds the author's identity without advertising a dialable endpoint.
 export async function phoneAnnouncement(
-  device,
-  certificate,
+  device: DeviceKeys,
+  certificate: Binding["certificate"],
   port = 0,
   name = "",
 ) {
-  const publicBytes = async (key) =>
+  const publicBytes = async (key: CryptoKeyPair) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
   const ed = await publicBytes(device.signing);
   const x = await publicBytes(device.exchange);
@@ -51,17 +109,20 @@ export async function phoneAnnouncement(
     x,
     bytes(certificate.account_ed25519_pub, 32),
   );
-  record.sig = [
+  const sig = [
     ...new Uint8Array(
       await crypto.subtle.sign("Ed25519", device.signing.privateKey, signed),
     ),
   ];
-  return record;
+  return { ...record, sig };
 }
 
 // Match the native signed announcement and device certificate before using a
 // recipient exchange key. A display name alone cannot identify an account.
-export async function verifyRecipient(record, expected) {
+export async function verifyRecipient(
+  record: Announcement,
+  expected: string,
+): Promise<Contact> {
   const ed = bytes(record.ed25519_pub, 32);
   const x = bytes(record.x25519_pub, 32);
   const cert = record.account_cert;
@@ -100,14 +161,48 @@ export async function verifyRecipient(record, expected) {
 }
 
 export class GatewayError extends Error {
-  constructor(path, status) {
+  path: string;
+  status: number;
+  constructor(path: string, status: number) {
     super("Gateway HTTP " + status);
     this.path = path;
     this.status = status;
   }
 }
 
-async function post(gateway, path, body, timeout = 15000) {
+interface Challenge {
+  nonce: unknown;
+  signature: string;
+  events?: unknown;
+  conditionalHistory?: unknown;
+}
+function post(
+  gateway: string,
+  path: "/v1/challenge",
+  body: number[],
+  timeout?: number,
+): Promise<Challenge>;
+function post(
+  gateway: string,
+  path: "/v1/account-chat",
+  body: unknown,
+): Promise<unknown>;
+function post(
+  gateway: string,
+  path: "/v1/contacts",
+  body: unknown,
+): Promise<Announcement[]>;
+function post(
+  gateway: string,
+  path: "/v1/recipient",
+  body: unknown,
+): Promise<Announcement>;
+async function post(
+  gateway: string,
+  path: string,
+  body: unknown,
+  timeout = 15000,
+): Promise<unknown> {
   const response = await contact(new URL(path, gateway), {
     method: "POST",
     redirect: "error",
@@ -127,7 +222,7 @@ async function post(gateway, path, body, timeout = 15000) {
   return response.json();
 }
 
-export async function gatewayChallenge(binding, timeout) {
+export async function gatewayChallenge(binding: Gateway, timeout?: number) {
   const gatewayKey = bytes(binding.source.ed25519_pub, 32);
   const client = crypto.getRandomValues(new Uint8Array(32));
   const challenge = await post(
@@ -154,7 +249,7 @@ export async function gatewayChallenge(binding, timeout) {
   };
 }
 
-async function authorized(domain, payload, timeout) {
+async function authorized(domain: string, payload: Bytes, timeout?: number) {
   const binding = await savedBinding();
   if (!binding) throw new Error("Link this phone first");
   const { nonce, gatewayKey } = await gatewayChallenge(binding, timeout);
@@ -172,12 +267,15 @@ async function authorized(domain, payload, timeout) {
   };
 }
 
-export async function findRecipient(target) {
+export async function findRecipient(target: string) {
   const record = await lookup(target);
   return verifyRecipient(record, target);
 }
 
-export async function listContacts(previous = [], online = new Set()) {
+export async function listContacts(
+  previous: Contact[] = [],
+  online = new Set<string>(),
+) {
   const known = new Map(previous.map((p) => [p.account, p]));
   const avatars = Object.fromEntries(
     previous
@@ -250,7 +348,7 @@ export async function listContacts(previous = [], online = new Set()) {
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function desktopProof(binding) {
+export async function desktopProof(binding: Gateway) {
   const { nonce, gatewayKey, events } = await gatewayChallenge(binding, 3000);
   if (!events) return;
   const device = await loadDevice();
@@ -266,7 +364,7 @@ export async function desktopProof(binding) {
   };
 }
 
-async function publicDevice(device) {
+async function publicDevice(device: DeviceKeys) {
   return {
     ed25519_pub: [
       ...new Uint8Array(
@@ -281,7 +379,10 @@ async function publicDevice(device) {
   };
 }
 
-async function lookup(target, avatars) {
+type Avatars = Record<string, string | undefined>;
+function lookup(target: string): Promise<Announcement>;
+function lookup(target?: undefined, avatars?: Avatars): Promise<Directory>;
+async function lookup(target?: string, avatars?: Avatars) {
   const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
     listing
@@ -290,37 +391,32 @@ async function lookup(target, avatars) {
     listing ? new Uint8Array() : unhex(target, 16),
     listing ? 3000 : undefined,
   );
-  const records = await post(
-    binding.gateway,
-    listing ? "/v1/contacts" : "/v1/recipient",
-    {
-      device: await publicDevice(device),
-      nonce,
-      avatars,
-      target,
-      signature,
-    },
-  );
-  return listing
-    ? {
-        records,
-        nonce: Uint8Array.from(nonce),
-        gateway: bytes(binding.source.ed25519_pub, 32),
-      }
-    : records;
+  const request = {
+    device: await publicDevice(device),
+    nonce,
+    avatars,
+    target,
+    signature,
+  };
+  if (!listing) return post(binding.gateway, "/v1/recipient", request);
+  return {
+    records: await post(binding.gateway, "/v1/contacts", request),
+    nonce: Uint8Array.from(nonce),
+    gateway: bytes(binding.source.ed25519_pub, 32),
+  };
 }
 
 import { sealCommand, openCommand } from "./receipt.js";
 const accountDomain = utf8("mesh-talk-phone-account-v1");
 export async function accountChat(
-  peer,
-  send,
-  copies,
-  expectedBinding,
-  version,
-  previous,
-  guard,
-) {
+  peer: Pick<Contact, "device" | "account">,
+  send?: SendText,
+  copies?: SentCopy[],
+  expectedBinding?: Binding,
+  version?: string,
+  previous?: HistoryRow[],
+  guard?: () => void,
+): Promise<AccountReply> {
   // Profile and history reads also cross the asynchronous signing boundary.
   // Sending and copying use their own durable submission policy.
   function beforeRequest() {
@@ -368,7 +464,7 @@ export async function accountChat(
     device.signing.privateKey,
     join(accountDomain, gatewayKey, nonce, sealed),
   );
-  const raw = async (pair) => [
+  const raw = async (pair: CryptoKeyPair) => [
     ...new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey)),
   ];
   const body = {
@@ -392,7 +488,9 @@ export async function accountChat(
     );
     if (hex(bytes.slice(0, accountDomain.length)) !== hex(accountDomain))
       throw Error();
-    const result = JSON.parse(
+    const result: Omit<AccountReply, "messages"> & {
+      messages: (number | HistoryRow)[];
+    } = JSON.parse(
       new TextDecoder().decode(bytes.subarray(accountDomain.length)),
     );
     if (
@@ -413,9 +511,12 @@ export async function accountChat(
           result.messages.length !== 0))
     )
       throw Error();
-    if (send) unhex(result.accepted, 32);
+    if (send) {
+      if (typeof result.accepted !== "string") throw Error();
+      unhex(result.accepted, 32);
+    }
     const used = new Set();
-    result.messages = result.messages.map((m) => {
+    const messages = result.messages.map((m) => {
       if (typeof m === "number") {
         if (
           !knownHistory ||
@@ -440,7 +541,7 @@ export async function accountChat(
         throw Error();
       return m;
     });
-    return result;
+    return { ...result, messages };
   } catch {
     throw Error("Invalid desktop response");
   }

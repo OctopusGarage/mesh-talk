@@ -1,20 +1,36 @@
 import { openDatabase } from "./device.js";
 import { hex, unhex, utf8 } from "./wire.js";
+import type { Bytes } from "./wire.js";
+
+interface LockConfig {
+  id: string;
+  salt: Bytes;
+  iv: Bytes;
+  credential: ArrayBuffer;
+  check: ArrayBuffer;
+}
+type Challenge = Omit<LockConfig, "check"> & { check?: ArrayBuffer };
+type StorageKey = CryptoKey | { locked: string };
+interface ProtectedField {
+  iv: Bytes;
+  encrypted: ArrayBuffer;
+}
+
 const lockName = "mesh-talk/privacy";
 const marker = "app-lock-v1";
 const random = () => crypto.getRandomValues(new Uint8Array(32));
-const read = (req) =>
-  new Promise((resolve, reject) => {
+const read = <T>(req: IDBRequest<T>) =>
+  new Promise<T>((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
-let unlocked;
-export function unlockKey(record) {
-  if (!record?.locked) return record;
+let unlocked: { id: string; key: CryptoKey } | null = null;
+export function unlockKey(record: StorageKey) {
+  if (!("locked" in record)) return record;
   if (unlocked?.id !== record.locked) throw Error("Locked");
   return unlocked.key;
 }
-async function derive(config) {
+async function derive(config: Challenge) {
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: random(),
@@ -24,13 +40,21 @@ async function derive(config) {
       extensions: { prf: { eval: { first: config.salt } } },
     },
   });
+  if (!(assertion instanceof PublicKeyCredential)) throw Error("PRF");
   const material = assertion.getClientExtensionResults().prf?.results?.first;
   if (!material) throw Error("PRF");
-  const key = await crypto.subtle.importKey("raw", material, "AES-GCM", false, [
-    "encrypt",
-    "decrypt",
-  ]);
-  new Uint8Array(material).fill(0);
+  const secret = ArrayBuffer.isView(material)
+    ? new Uint8Array(material.buffer, material.byteOffset, material.byteLength)
+    : new Uint8Array(material);
+  let key: CryptoKey;
+  try {
+    key = await crypto.subtle.importKey("raw", secret, "AES-GCM", false, [
+      "encrypt",
+      "decrypt",
+    ]);
+  } finally {
+    secret.fill(0);
+  }
   if (config.check) {
     const plaintext = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: config.iv },
@@ -44,13 +68,13 @@ async function derive(config) {
 }
 // Run only on a maintenance launch before any chat writer starts, with
 // exclusive access. One transaction publishes the whole rotation or nothing.
-async function rotate(db, config) {
+async function rotate(db: IDBDatabase, config: LockConfig | null | undefined) {
   const store = "identity",
     name = "message-storage-key";
-  const prior = await read(db.transaction(store).objectStore(store).get(name));
-  let old = prior,
-    next,
-    record;
+  const prior: StorageKey | undefined = await read(
+    db.transaction(store).objectStore(store).get(name),
+  );
+  let old: CryptoKey | undefined, next: CryptoKey, record: StorageKey;
   if (config) {
     old = await derive(config);
     next = await crypto.subtle.generateKey(
@@ -61,6 +85,8 @@ async function rotate(db, config) {
     config = null;
     record = next;
   } else {
+    if (prior && "locked" in prior) throw Error("Locked");
+    old = prior;
     const credential = await navigator.credentials.create({
       publicKey: {
         rp: { name: "Mesh Talk" },
@@ -79,25 +105,29 @@ async function rotate(db, config) {
         timeout: 60000,
       },
     });
-    if (!credential.getClientExtensionResults().prf?.enabled)
+    if (
+      !(credential instanceof PublicKeyCredential) ||
+      !credential.getClientExtensionResults().prf?.enabled
+    )
       throw Error("PRF");
-    config = {
+    const challenge = {
       id: hex(random()),
       salt: random(),
       credential: credential.rawId,
       iv: random().slice(0, 12),
     };
-    next = await derive(config);
-    config.check = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: config.iv },
+    next = await derive(challenge);
+    const check = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: challenge.iv },
       next,
-      unhex(config.id, 32),
+      unhex(challenge.id, 32),
     );
+    config = { ...challenge, check };
     await derive(config);
     record = { locked: config.id };
   }
   const names = [...db.objectStoreNames];
-  const changes = [];
+  const changes: { table: string; id: IDBValidKey; value: unknown }[] = [];
   let total = 0;
   for (const table of names) {
     const keys = await read(
@@ -108,11 +138,13 @@ async function rotate(db, config) {
       const value = await read(
         db.transaction(table).objectStore(table).get(id),
       );
-      const field = table === "outbox" ? value.draft : value;
+      const field: ProtectedField | undefined =
+        table === "outbox" ? value.draft : value;
       if (!field?.encrypted) continue;
       total += field.encrypted.byteLength;
       if (total > 32 * 1024 * 1024) throw Error("Capacity");
-      const additionalData = utf8(id);
+      if (!old) throw Error("Missing storage key");
+      const additionalData = utf8(String(id));
       const bytes = await crypto.subtle.decrypt(
         { name: "AES-GCM", iv: field.iv, additionalData },
         old,
@@ -128,9 +160,9 @@ async function rotate(db, config) {
       changes.push({ table, id, value });
     }
   }
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(names, "readwrite");
-    tx.oncomplete = resolve;
+    tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     try {
       for (const { table, id, value } of changes) {
@@ -147,21 +179,29 @@ async function rotate(db, config) {
     }
   });
 }
-export async function privacy(t) {
+export async function privacy(t: Translate) {
   const button = document.getElementById("app-lock");
   const dialog = document.getElementById("privacy-gate");
   const prompt = document.getElementById("privacy-action");
   const hint = document.getElementById("privacy-status");
   const cancel = document.getElementById("privacy-cancel");
+  if (
+    !(dialog instanceof HTMLDialogElement) ||
+    !(prompt instanceof HTMLButtonElement) ||
+    !hint ||
+    !button ||
+    !cancel
+  )
+    throw Error("Missing privacy controls");
   dialog.oncancel = (e) => e.preventDefault();
   const maintenance = sessionStorage.getItem(marker) === "change";
   sessionStorage.removeItem(marker);
-  const ask = async (action, fn) => {
+  const ask = async (action: string, fn: () => Promise<void>) => {
     dialog.showModal();
     prompt.textContent = action;
     cancel.hidden = !maintenance;
     cancel.onclick = () => location.reload();
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       prompt.onclick = async () => {
         prompt.disabled = true;
         try {
@@ -169,7 +209,7 @@ export async function privacy(t) {
           resolve();
         } catch (e) {
           hint.textContent =
-            e?.message === "PRF"
+            e instanceof Error && e.message === "PRF"
               ? t(
                   "This passkey cannot protect local data.",
                   "此通行密钥不支持本地数据保护。",
@@ -185,7 +225,7 @@ export async function privacy(t) {
     });
     dialog.close();
   };
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     navigator.locks
       .request(
         lockName,
@@ -201,7 +241,7 @@ export async function privacy(t) {
             return;
           }
           const db = await openDatabase();
-          let config;
+          let config: LockConfig | undefined;
           try {
             config = await read(
               db.transaction("identity").objectStore("identity").get(marker),
@@ -209,7 +249,9 @@ export async function privacy(t) {
             const action = config
               ? t("Turn off app lock", "关闭应用锁")
               : t("Turn on app lock", "启用应用锁");
-            button.querySelector("span").textContent = action;
+            const label = button.querySelector("span");
+            if (!label) throw Error("Missing privacy label");
+            label.textContent = action;
             if (maintenance) {
               hint.textContent = config
                 ? t(
@@ -235,8 +277,13 @@ export async function privacy(t) {
             await ask(t("Unlock Mesh Talk", "解锁 Mesh Talk"), async () => {
               unlocked = { id: config.id, key: await derive(config) };
             });
-            let timer, hidden;
+            let timer: number | undefined, hidden: number | undefined;
             const timeout = document.getElementById("lock-delay");
+            if (
+              !(timeout instanceof HTMLSelectElement) ||
+              !timeout.parentElement
+            )
+              throw Error("Missing lock delay");
             timeout.parentElement.hidden = false;
             timeout.value = localStorage.getItem(marker) || "60";
             timeout.onchange = () =>
@@ -266,7 +313,7 @@ export async function privacy(t) {
             if (document.hidden) visibility();
           }
           resolve();
-          await new Promise(() => {});
+          await new Promise<void>(() => {});
         },
       )
       .catch(reject);

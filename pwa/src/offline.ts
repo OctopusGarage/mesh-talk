@@ -1,7 +1,22 @@
-function ask(worker, action) {
+interface Lookup {
+  (
+    id: "repair" | "apply-update" | "check-update" | "upgrade",
+  ): HTMLButtonElement;
+  (id: "details"): HTMLDialogElement;
+  (id: string): HTMLElement;
+}
+interface CanReload {
+  (): boolean;
+  (prepare: true): boolean | Promise<boolean>;
+}
+
+function ask(
+  worker: ServiceWorker,
+  action: "activate-alone" | "build" | "repair-shell" | "check-shell",
+) {
   return new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
-    const done = (ok) => {
+    const done = (ok: unknown) => {
       clearTimeout(timer);
       port1.close();
       resolve(ok);
@@ -15,7 +30,12 @@ function ask(worker, action) {
   });
 }
 
-export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
+export async function prepareOfflineLaunch(
+  $: Lookup,
+  t: Translate,
+  deviceReady: boolean,
+  canReload: CanReload,
+) {
   const status = $("offline-status"),
     repair = $("repair"),
     update = $("update-status");
@@ -41,10 +61,10 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
       checkUpdate = $("check-update");
     const banner = $("update-banner"),
       note = $("update-note");
-    let dismissed,
-      offered,
+    let dismissed: ServiceWorker | null | undefined,
+      offered: ServiceWorker | null,
       deadline = 0,
-      periodic;
+      periodic: number | undefined;
     $("later").onclick = () => {
       dismissed = offered;
       banner.hidden = true;
@@ -65,7 +85,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
     function watch() {
       const worker = registration.installing || registration.waiting;
       if (!worker) return;
-      function report() {
+      const report = () => {
         if (worker.state === "redundant") {
           if (!registration.active) fail();
           else
@@ -74,7 +94,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
               "更新失败，仍可使用当前版本。",
             );
         } else if (worker.state === "installed" && registration.active) ready();
-      }
+      };
       worker.addEventListener("statechange", report);
       report();
     }
@@ -98,7 +118,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
         checkUpdate.disabled = false;
       }
     };
-    function resume(event) {
+    function resume(event?: Event) {
       clearTimeout(periodic);
       if (document.hidden || !navigator.onLine) return;
       if (registration.waiting) {
@@ -124,7 +144,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
       const worker = registration.waiting;
       if (!worker) return checkUpdate.click();
       apply.disabled = $("upgrade").disabled = true;
-      let timer;
+      let timer: number | undefined;
       function finish() {
         clearTimeout(timer);
         navigator.serviceWorker.removeEventListener(
@@ -213,6 +233,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
       registration.active ? check(true) : location.reload();
     $("details").addEventListener("check-offline", () => check());
     await navigator.serviceWorker.ready;
+    if (!registration.active) return fail();
     const build = await ask(registration.active, "build");
     if (typeof build === "string")
       $("settings-build").textContent = $("app-build").textContent =

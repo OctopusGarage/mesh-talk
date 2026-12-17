@@ -176,13 +176,16 @@ The site builder compiles the [browser entries](../pwa/src/) and the
 [service worker](../pwa/worker/sw.ts) under separate strict TypeScript
 projects. The worker has WebWorker globals only. The typed entries cover startup, installation, camera, QR decoding,
 repair, the offline worker, device keys, enrollment, LAN certificate setup,
-connection status, route choice, mailbox listeners and mobile alerts.
+connection status, route choice, mailbox listeners, mobile alerts, the
+double ratchet, signed direct messages, receipts, paired-device commands,
+contact verification, offline updates, local app lock and chat interactions.
+The native interoperability fixture loads the same TypeScript sources in Node.
+The site compiler rewrites relative TypeScript imports to installed JS URLs.
 Keep their installed URLs and the v4 device store layout stable.
 Hash the emitted bytes before substituting the revision and shell manifest.
 Keep the repair page and its script outside the cache so they can recover
 a corrupted install. Use Node 22+ with the locked tools/help dependencies.
-Keep classic entry points free of module imports. The remaining browser sources
-still live under site/pwa. Declarations next to the typed consumers expose
+Keep classic entry points free of module imports. The application entry and durable outbox still live under site/pwa. Declarations next to the typed consumers expose
 only the JS operations they use. Remove each temporary declaration as its
 implementation moves. New typed scripts must have unique flat output names.
 Build the site into `tmp/site` before running

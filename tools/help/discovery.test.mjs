@@ -379,6 +379,7 @@ test("the PWA development label follows the build and changes its offline revisi
   for (const file of [
     "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
     "office.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+    "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
   ]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);

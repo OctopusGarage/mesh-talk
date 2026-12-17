@@ -27,7 +27,7 @@
     {
       "id": "MT-PWA-002",
       "name": "Find an existing conversation",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
@@ -55,7 +55,7 @@
     {
       "id": "MT-PWA-003",
       "name": "Find an earlier message",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
@@ -77,7 +77,7 @@
     {
       "id": "MT-PWA-004",
       "name": "Message actions and privacy",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/app.js"
@@ -97,7 +97,7 @@
     {
       "id": "MT-PWA-005",
       "name": "Quote and retry",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/outbox.js"
@@ -120,7 +120,7 @@
       "name": "Reading and composing",
       "subject_file": "site/pwa/app.js",
       "context_files": [
-        "site/pwa/chat-tools.js",
+        "pwa/src/chat-tools.ts",
         "site/pwa/chat.css",
         "site/pwa/index.html"
       ],
@@ -163,7 +163,7 @@
         "pwa/src/routes.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
-        "site/pwa/chat-tools.js",
+        "pwa/src/chat-tools.ts",
         "pwa/src/shell.ts"
       ],
       "min_score": 0.85,
@@ -185,7 +185,7 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/device.ts",
-        "site/pwa/wire.js"
+        "pwa/src/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Opening a restricted browser or one with missing crypto support. Review the supplied client source only. Describe runtime checks separately.",
@@ -245,10 +245,10 @@
         "site/pwa/index.html",
         "pwa/src/connection.ts",
         "pwa/src/enroll.ts",
-        "site/pwa/recipient.js",
+        "pwa/src/recipient.ts",
         "pwa/src/device.ts",
         "pwa/src/root-setup.ts",
-        "site/pwa/wire.js"
+        "pwa/src/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Inspect a computer link with a target and a certificate hint. Review the supplied client source only. Describe runtime checks separately.",
@@ -305,8 +305,8 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/chat-tools.js",
-        "site/pwa/recipient.js",
+        "pwa/src/chat-tools.ts",
+        "pwa/src/recipient.ts",
         "pwa/src/connection.ts",
         "pwa/src/device.ts"
       ],
@@ -342,7 +342,7 @@
     {
       "id": "MT-PWA-017",
       "name": "Draft isolation and composition",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
@@ -369,10 +369,10 @@
         "site/pwa/index.html",
         "site/pwa/outbox.js",
         "pwa/src/connection.ts",
-        "site/pwa/recipient.js",
+        "pwa/src/recipient.ts",
         "pwa/src/office.ts",
-        "site/pwa/message.js",
-        "site/pwa/receipt.js"
+        "pwa/src/message.ts",
+        "pwa/src/receipt.ts"
       ],
       "min_score": 0.85,
       "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
@@ -397,8 +397,8 @@
         "pwa/src/office.ts",
         "pwa/src/connection.ts",
         "site/pwa/outbox.js",
-        "site/pwa/envelope.js",
-        "site/pwa/wire.js",
+        "pwa/src/envelope.js",
+        "pwa/src/wire.js",
         "site/pwa/mailbox.js"
       ],
       "min_score": 0.85,
@@ -422,8 +422,8 @@
         "site/pwa/index.html",
         "pwa/src/connection.ts",
         "pwa/src/office.ts",
-        "site/pwa/wire.js",
-        "site/pwa/envelope.js",
+        "pwa/src/wire.js",
+        "pwa/src/envelope.js",
         "pwa/src/device.ts"
       ],
       "min_score": 0.85,
@@ -446,7 +446,7 @@
         "site/pwa/index.html",
         "pwa/src/routes.ts",
         "pwa/src/connection.ts",
-        "site/pwa/recipient.js",
+        "pwa/src/recipient.ts",
         "site/pwa/outbox.js",
         "pwa/src/device.ts",
         "pwa/src/office.ts"
@@ -507,7 +507,7 @@
       "name": "Back, focus and compact layouts",
       "subject_file": "site/pwa/app.js",
       "context_files": [
-        "site/pwa/chat-tools.js",
+        "pwa/src/chat-tools.ts",
         "site/pwa/index.html",
         "site/pwa/chat.css",
         "pwa/src/scanner.ts"
@@ -535,7 +535,7 @@
         "site/pwa/chat.css",
         "site/pwa/index.html",
         "site/pwa/app.js",
-        "site/pwa/chat-tools.js"
+        "pwa/src/chat-tools.ts"
       ],
       "min_score": 0.85,
       "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
@@ -575,7 +575,7 @@
     {
       "id": "MT-PWA-027",
       "name": "Offline repair",
-      "subject_file": "site/pwa/offline.js",
+      "subject_file": "pwa/src/offline.ts",
       "context_files": [
         "pwa/src/shell.ts",
         "site/pwa/shell.css",
@@ -605,7 +605,7 @@
     {
       "id": "MT-PWA-028",
       "name": "Filter the inbox without losing context",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
@@ -629,7 +629,7 @@
       "name": "Compact chat navigation and sheets",
       "subject_file": "site/pwa/index.html",
       "context_files": [
-        "site/pwa/chat-tools.js",
+        "pwa/src/chat-tools.ts",
         "site/pwa/chat.css",
         "site/pwa/shell.css",
         "pwa/src/routes.ts",
@@ -672,11 +672,11 @@
     {
       "id": "MT-PWA-031",
       "name": "App lock and settings",
-      "subject_file": "site/pwa/privacy.js",
+      "subject_file": "pwa/src/privacy.ts",
       "context_files": [
         "pwa/worker/sw.ts",
         "site/pwa/outbox.js",
-        "site/pwa/offline.js",
+        "pwa/src/offline.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
         "site/pwa/shell.css"
@@ -695,7 +695,7 @@
     {
       "id": "MT-PWA-032",
       "name": "Gesture safety",
-      "subject_file": "site/pwa/chat-tools.js",
+      "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/outbox.js",

@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["services/public-post-office/", "packages/web-protocol/", "site/pwa/http.js", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "site/pwa/wire.js", "pwa/src/connection.ts", "site/pwa/envelope.js", "site/pwa/mailbox.js", "pwa/src/office.ts", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-office-wasm.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs"],
+      "paths": ["services/public-post-office/", "packages/web-protocol/", "site/pwa/http.js", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "pwa/src/wire.js", "pwa/src/connection.ts", "pwa/src/envelope.js", "site/pwa/mailbox.js", "pwa/src/office.ts", "pwa/src/receipt.ts", "pwa/src/message.ts", "pwa/src/ratchet.ts", "pwa/src/envelope.d.ts", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-office-wasm.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs"],
       "node": ["services/public-post-office/custody.test.mjs", "tools/help/discovery.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {

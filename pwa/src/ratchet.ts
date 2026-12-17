@@ -3,13 +3,27 @@ import { createExchangePair } from "./wire.js";
 // Static and current ratchet private keys stay in non-extractable CryptoKeys.
 import { hex, join, utf8 } from "./wire.js";
 
+import type { Bytes } from "./wire.js";
+
+export interface Ratchet {
+  root: Bytes;
+  local: CryptoKeyPair;
+  remote: string | null;
+  outgoing: Bytes | null;
+  incoming: Bytes | null;
+  sent: number;
+  received: number;
+  previous: number;
+  skipped: Map<string, Bytes>;
+}
+
 const empty = new Uint8Array(0);
 const maxGap = 1000;
 const maxSkipped = 2000;
 const maxCounter = 0xffffffff;
 const headerSize = 40;
 
-async function derive(input, salt, info, size) {
+async function derive(input: Bytes, salt: Bytes, info: string, size: number) {
   const material = await crypto.subtle.importKey("raw", input, "HKDF", false, [
     "deriveBits",
   ]);
@@ -21,7 +35,7 @@ async function derive(input, salt, info, size) {
     ),
   );
 }
-async function dh(privateKey, peer) {
+async function dh(privateKey: CryptoKey, peer: Bytes) {
   const publicKey = await crypto.subtle.importKey(
     "raw",
     peer,
@@ -37,7 +51,7 @@ async function dh(privateKey, peer) {
     ),
   );
 }
-async function rootStep(root, privateKey, peer) {
+async function rootStep(root: Bytes, privateKey: CryptoKey, peer: Bytes) {
   const shared = await dh(privateKey, peer);
   try {
     const value = await derive(shared, root, "MeshTalk-Ratchet-RK", 64);
@@ -46,11 +60,16 @@ async function rootStep(root, privateKey, peer) {
     shared.fill(0);
   }
 }
-async function chainStep(chain) {
+async function chainStep(chain: Bytes) {
   const value = await derive(empty, chain, "MeshTalk-Ratchet-CK", 64);
   return [value.subarray(0, 32), value.subarray(32)];
 }
-async function crypt(operation, messageKey, data, header) {
+async function crypt(
+  operation: "encrypt" | "decrypt",
+  messageKey: Bytes,
+  data: Bytes,
+  header: Bytes,
+) {
   const material = await derive(empty, messageKey, "MeshTalk-Ratchet-MSG", 44);
   try {
     const key = await crypto.subtle.importKey(
@@ -77,7 +96,11 @@ async function crypt(operation, messageKey, data, header) {
   }
 }
 
-export async function startRatchet(exchange, peer, sending) {
+export async function startRatchet(
+  exchange: CryptoKeyPair,
+  peer: Bytes,
+  sending: boolean,
+) {
   const staticShared = await dh(exchange.privateKey, peer);
   let root;
   try {
@@ -85,7 +108,7 @@ export async function startRatchet(exchange, peer, sending) {
   } finally {
     staticShared.fill(0);
   }
-  const state = {
+  const state: Ratchet = {
     root,
     local: exchange,
     remote: null,
@@ -108,7 +131,7 @@ export async function startRatchet(exchange, peer, sending) {
   return state;
 }
 
-export async function sealRatchet(state, plaintext) {
+export async function sealRatchet(state: Ratchet, plaintext: Bytes) {
   if (!state.outgoing || state.sent >= maxCounter)
     throw Error("Sending chain unavailable");
   const header = new Uint8Array(headerSize);
@@ -127,21 +150,23 @@ export async function sealRatchet(state, plaintext) {
   };
 }
 
-async function skip(state, until) {
+async function skip(state: Ratchet, until: number) {
   if (!state.incoming) return;
   if (until - state.received > maxGap)
     throw Error("Message gap exceeds ratchet limit");
   while (state.received < until) {
     const [next, mk] = await chainStep(state.incoming);
     state.skipped.set(state.remote + ":" + state.received, mk);
-    if (state.skipped.size > maxSkipped)
-      state.skipped.delete(state.skipped.keys().next().value);
+    if (state.skipped.size > maxSkipped) {
+      const oldest = state.skipped.keys().next();
+      if (!oldest.done) state.skipped.delete(oldest.value);
+    }
     state.received++;
     state.incoming = next;
   }
 }
 
-export async function openRatchet(current, wire) {
+export async function openRatchet(current: Ratchet, wire: Bytes) {
   if (wire.length < headerSize + 18 || wire[0] !== 0 || wire[1] !== headerSize)
     throw Error("Invalid message frame");
   const header = wire.subarray(2, 2 + headerSize);
@@ -159,13 +184,9 @@ export async function openRatchet(current, wire) {
   // Work on a detached checkpoint. A bad tag never advances the committed state.
   const state = { ...current, skipped: new Map(current.skipped) };
   const id = remoteId + ":" + number;
-  if (state.skipped.has(id)) {
-    const plaintext = await crypt(
-      "decrypt",
-      state.skipped.get(id),
-      ciphertext,
-      header,
-    );
+  const skipped = state.skipped.get(id);
+  if (skipped) {
+    const plaintext = await crypt("decrypt", skipped, ciphertext, header);
     state.skipped.delete(id);
     return { state, plaintext };
   }

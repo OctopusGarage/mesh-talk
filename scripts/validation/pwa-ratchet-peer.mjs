@@ -1,6 +1,6 @@
 // Runtime half of the native/web wire compatibility test.
 import assert from "node:assert/strict";
-import { verifyEnvelope } from "../../site/pwa/envelope.js";
+import { verifyEnvelope } from "../../pwa/src/envelope.js";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import {
@@ -13,14 +13,14 @@ import {
   prepareText,
   readReply,
   signedMessage,
-} from "../../site/pwa/message.js";
-import { startRatchet, openRatchet } from "../../site/pwa/ratchet.js";
+} from "../../pwa/src/message.ts";
+import { startRatchet, openRatchet } from "../../pwa/src/ratchet.ts";
 import {
   createExchangePair,
   restoreExchangePair,
   hex,
   unhex,
-} from "../../site/pwa/wire.js";
+} from "../../pwa/src/wire.js";
 
 const config = JSON.parse(process.argv[2]);
 const signing = await crypto.subtle.generateKey("Ed25519", false, [

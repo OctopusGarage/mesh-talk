@@ -1,21 +1,42 @@
 // Native MTDE1 direct messages use bincode fixint framing.
 import { utf8, join, unhex, hex, fingerprint } from "./wire.js";
-import { openRatchet, sealRatchet, startRatchet } from "./ratchet.js";
+import { openRatchet, sealRatchet, startRatchet } from "./ratchet.ts";
+import type { Ratchet } from "./ratchet.ts";
+import type { Bytes } from "./wire.js";
+import type { PublicDevice } from "./device.js";
+
+export interface DeviceKeys {
+  signing: CryptoKeyPair;
+  exchange: CryptoKeyPair;
+}
+export interface Peer {
+  account: string;
+  public: PublicDevice;
+}
+export interface Chain {
+  seq: number;
+  lamport: number;
+  parent?: string;
+}
+interface Retry {
+  logicalId: string;
+  clock: number;
+}
 
 import { u64, signEvent, verifyEvent } from "./envelope.js";
 export { u64 };
-export const vec = (bytes) => join(u64(bytes.length), bytes);
-const digest = async (...parts) =>
+export const vec = (bytes: Bytes) => join(u64(bytes.length), bytes);
+const digest = async (...parts: Bytes[]) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", join(...parts)));
 
 export async function prepareText(
-  device,
-  peer,
-  session,
-  senderAccount,
-  text,
-  chain,
-  retry,
+  device: DeviceKeys,
+  peer: Peer,
+  session: Ratchet,
+  senderAccount: string,
+  text: string,
+  chain: Chain | null | undefined,
+  retry?: Retry | null,
 ) {
   if (
     !/^[a-f0-9]{32}$/.test(senderAccount) ||
@@ -55,12 +76,12 @@ export async function prepareText(
 }
 
 export async function signedMessage(
-  device,
-  author,
-  conv,
-  ciphertext,
-  chain,
-  clock,
+  device: DeviceKeys,
+  author: Bytes,
+  conv: Bytes,
+  ciphertext: Bytes,
+  chain: Chain | null | undefined,
+  clock: number,
 ) {
   const seq = chain?.seq ?? 1,
     lamport = chain?.lamport ?? 1;
@@ -92,9 +113,9 @@ export async function signedMessage(
   };
 }
 
-export function reader(data) {
+export function reader(data: Bytes) {
   let offset = 0;
-  const take = (length) => {
+  const take = (length: number) => {
     if (
       !Number.isSafeInteger(length) ||
       length < 0 ||
@@ -123,10 +144,10 @@ export function reader(data) {
     },
   };
 }
-const decodeText = (bytes) =>
+const decodeText = (bytes: Bytes) =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
-function replyText(bytes) {
+function replyText(bytes: Bytes) {
   // Only known ordinary bodies have a text projection. In particular, never
   // unwrap a protected or expiring message as an ordinary text fallback.
   const unsupported = "Unsupported message type";
@@ -156,7 +177,14 @@ function replyText(bytes) {
   }
 }
 
-export async function readReply(wire, device, peer, account, state, sequence) {
+export async function readReply(
+  wire: Bytes,
+  device: DeviceKeys,
+  peer: Peer,
+  account: string,
+  state: Ratchet,
+  sequence: number,
+) {
   const { id, seq, lamport, clock, ciphertext, conversation, kind } =
     await parsePeerEvent(wire, peer);
   if (seq !== sequence || !(await isReplyConversation(wire, device, peer)))
@@ -174,6 +202,7 @@ export async function readReply(wire, device, peer, account, state, sequence) {
     // message. Only try bootstrap for a signed initial chain, never after
     // successful reception. An invalid tag on both paths commits nothing.
     if (
+      !(error instanceof Error) ||
       error.name !== "OperationError" ||
       state.incoming ||
       state.received ||
@@ -226,7 +255,11 @@ export async function readReply(wire, device, peer, account, state, sequence) {
   };
 }
 
-export async function isReplyConversation(wire, device, peer) {
+export async function isReplyConversation(
+  wire: Bytes,
+  device: DeviceKeys,
+  peer: Peer,
+) {
   const own = new Uint8Array(
     await crypto.subtle.exportKey("raw", device.signing.publicKey),
   );
@@ -238,13 +271,13 @@ export async function isReplyConversation(wire, device, peer) {
   );
 }
 
-export async function parseSignedMessage(wire, peer) {
+export async function parseSignedMessage(wire: Bytes, peer: Peer) {
   const event = await parsePeerEvent(wire, peer);
   if (event.kind !== 0) throw Error("Expected a signed message");
   return event;
 }
 
-async function parsePeerEvent(wire, peer) {
+async function parsePeerEvent(wire: Bytes, peer: Peer) {
   const r = reader(wire),
     id = r.take(32),
     conversation = r.take(32),
