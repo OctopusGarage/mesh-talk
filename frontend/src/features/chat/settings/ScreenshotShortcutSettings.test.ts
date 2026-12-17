@@ -184,6 +184,11 @@ it("reconciles bindings after an abandoned native pause completes late", async (
 it("records and clears a composer-only shortcut, rejecting capture conflicts", async () => {
   await render();
   await click("#setting-draft-translation");
+  await record("KeyY", { ctrlKey: true, shiftKey: false });
+  expect(update).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "reserved",
+  );
   await record("KeyX");
   expect(update).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(

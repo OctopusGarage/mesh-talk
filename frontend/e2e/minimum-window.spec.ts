@@ -1682,6 +1682,15 @@ for (const preview of [false, true]) {
       );
       const long = "x".repeat(3999);
       await input.fill(long + "你好");
+      await translate();
+      await expect(
+        page.getByRole("alert").filter({ hasText: "4,000" }),
+      ).toBeVisible();
+      await expect(input).toHaveValue(long + "你好");
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        "draft_once:单次:en",
+      );
       await input.press("End");
       await input.press("Shift+ArrowLeft");
       await input.press("Shift+ArrowLeft");
@@ -1741,12 +1750,26 @@ for (const preview of [false, true]) {
       await input.press("Escape");
       await release();
       await expect(input).toHaveValue("慢取消");
-      await input.fill("失败");
+      await input.fill("失败 第二段");
+      await input.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(0, 2),
+      );
       await translate();
       await expect(
         page.getByTestId("composer").getByRole("button", { name: "Retry" }),
       ).toBeVisible();
-      await expect(input).toHaveValue("失败");
+      await input.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(3, 6),
+      );
+      await expect(
+        page.getByTestId("composer").getByRole("button", { name: "Retry" }),
+      ).toHaveCount(0);
+      await expect(input).toHaveValue("失败 第二段");
+      await input.press("ArrowLeft");
+      await input.press("Shift+ArrowRight");
+      await expect(
+        page.getByTestId("composer").getByRole("button", { name: "Retry" }),
+      ).toHaveCount(0);
       await input.fill("你好");
       await page.getByTestId("conversation-more").click();
       await page.getByTestId("translation-menu").click();

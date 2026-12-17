@@ -34,7 +34,12 @@ import {
 type Range = { start: number; end: number };
 type Snapshot = { scope: string; text: string };
 type Intent = Snapshot &
-  Range & { revision: number; follow: boolean; serial: number };
+  Range & {
+    selection: Range;
+    revision: number;
+    follow: boolean;
+    serial: number;
+  };
 type Undo = Snapshot & Range & { original: string; revision: number };
 
 // Preserve surrounding whitespace and never silently alter a pasted link, a
@@ -143,6 +148,31 @@ export function useDraftEditor({
     dismiss({ scope, text: next });
     setIntent(undefined);
   }
+  function selectionMoved(el: HTMLTextAreaElement) {
+    return (
+      active &&
+      el.value === text &&
+      (el.selectionStart !== active.selection.start ||
+        el.selectionEnd !== active.selection.end)
+    );
+  }
+  const checkSelection = useEffectEvent(() => {
+    const el = editor.current;
+    if (el && selectionMoved(el)) {
+      cancel();
+      return false;
+    }
+    return true;
+  });
+  useLayoutEffect(() => {
+    const el = editor.current;
+    if (!active || !el) return;
+    const changed = () => {
+      checkSelection();
+    };
+    el.addEventListener("selectionchange", changed);
+    return () => el.removeEventListener("selectionchange", changed);
+  }, [active, editor]);
   const reconcile = useEffectEvent(() => {
     const el = editor.current;
     if (el && caret.current) {
@@ -165,7 +195,13 @@ export function useDraftEditor({
       setIntent(undefined);
       return;
     }
-    if (active && ready && el === document.activeElement && document.hasFocus())
+    if (
+      active &&
+      ready &&
+      el === document.activeElement &&
+      document.hasFocus() &&
+      checkSelection()
+    )
       replace(active, value);
   });
   useLayoutEffect(() => {
@@ -186,7 +222,7 @@ export function useDraftEditor({
     const start = selected ? el.selectionStart : 0,
       end = selected ? el.selectionEnd : text.length;
     if (!eligibleText(text.slice(start, end))) {
-      reject(selected);
+      reject(selected || !!text.trim());
       return;
     }
     // Never send a fragment of an address, mention or surrogate pair.
@@ -216,6 +252,7 @@ export function useDraftEditor({
       start,
       end,
       revision: revision.current,
+      selection: { start: el.selectionStart, end: el.selectionEnd },
       follow: full && !active && !!tx.pending,
       serial: ++serial.current,
     });
@@ -348,8 +385,9 @@ export function useDraftEditor({
       if (waiting) cancel();
     },
     selectionChanged(el: HTMLTextAreaElement) {
-      if (mode === "off" && !invalid && !selection) return;
       const { selectionStart: start, selectionEnd: end } = el;
+      if (selectionMoved(el)) cancel();
+      if (mode === "off" && !invalid && !selection) return;
       if (invalid) reject(false);
       if (start === end) {
         if (selection) select(undefined);

@@ -3172,7 +3172,9 @@ with work in flight and prove that changing the account retires pending writes.
 Hold the refresh response while checking the returning view,
 then count work at dispatch. Eventual visibility can hide a blank interval
 or duplicate request. Keep composer undo scoped to the conversation and draft
-revision, independent of temporary visibility and service availability. Native
+revision, independent of temporary visibility and service availability. Bind
+pending replacements and retries to the original selection as well. Verify that
+moving the selection after a failure retires Retry without sending text. Native
 language installation must never restart an online draft request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
 
 Test connectivity recovery with the observer absent during the transition

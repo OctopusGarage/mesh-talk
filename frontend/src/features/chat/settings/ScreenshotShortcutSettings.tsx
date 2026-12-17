@@ -6,7 +6,7 @@ import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/store/settings";
 import {
   DEFAULT_SCREENSHOT_SHORTCUTS,
-  bindingProblem,
+  draftBindingProblem,
   conflictsWithCapture,
   draftShortcut,
   DEFAULT_DRAFT_SHORTCUT,
@@ -79,7 +79,7 @@ export function ScreenshotShortcutSettings({
   const saveDraft = (key: string) => {
     const problem =
       key &&
-      (bindingProblem(key) ||
+      (draftBindingProblem(key) ||
         (conflictsWithCapture(key, value) && "duplicate"));
     if (problem) {
       setProblem(problem);

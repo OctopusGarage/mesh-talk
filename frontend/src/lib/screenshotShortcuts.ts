@@ -89,13 +89,21 @@ export function conflictsWithCapture(
   );
 }
 
+export function draftBindingProblem(key: string) {
+  return key === "Control+KeyY" || key === "CommandOrControl+KeyY"
+    ? "reserved"
+    : bindingProblem(key);
+}
+
 export function draftShortcut(
   saved: string | null | undefined,
   capture: ScreenshotShortcuts,
 ) {
   const key = saved ?? DEFAULT_DRAFT_SHORTCUT;
   // Preserve pre-existing capture assignments on upgrade.
-  return key && !conflictsWithCapture(key, capture) ? key : null;
+  return key && !draftBindingProblem(key) && !conflictsWithCapture(key, capture)
+    ? key
+    : null;
 }
 
 export function screenshotShortcutProblem(

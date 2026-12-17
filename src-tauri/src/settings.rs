@@ -406,9 +406,21 @@ impl AccountSettings {
             chat_text_size: self.chat_text_size,
             personal_chat_collapsed: self.personal_chat_collapsed,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
-            draft_translation_shortcut: self.draft_translation_shortcut.clone(),
+            // Older versions accepted Redo. Disable that assignment on load
+            // instead of rejecting the account or an unrelated settings edit.
+            draft_translation_shortcut: self.draft_translation_shortcut.clone().map(|key| {
+                if draft_uses_redo(&key) {
+                    String::new()
+                } else {
+                    key
+                }
+            }),
         }
     }
+}
+
+fn draft_uses_redo(key: &str) -> bool {
+    matches!(key, "Control+KeyY" | "CommandOrControl+KeyY")
 }
 
 impl AppSettings {
@@ -479,6 +491,9 @@ impl AppSettings {
             .as_deref()
             .filter(|s| !s.is_empty())
         {
+            if draft_uses_redo(key) {
+                return Err(CommandError::InvalidInput("reserved draft shortcut".into()));
+            }
             self.screenshot_shortcuts.validate_local_binding(key)?;
         }
         let valid_tone = matches!(
@@ -1905,12 +1920,18 @@ mod tests {
         let mut value = AppSettings::default();
         for key in [
             "CommandOrControl+KeyZ",
+            "CommandOrControl+KeyY",
+            "Control+KeyY",
             "CommandOrControl+Shift+KeyX",
             "Tab",
         ] {
             value.draft_translation_shortcut = Some(key.into());
             assert!(normalize_settings(value.clone()).is_err());
         }
+        value.draft_translation_shortcut = Some("Control+KeyY".into());
+        let upgraded = AccountSettings::from(&value).with_global(&GlobalSettings::default());
+        assert_eq!(upgraded.draft_translation_shortcut.as_deref(), Some(""));
+        assert!(upgraded.validate_local().is_ok());
         value.draft_translation_shortcut = Some("CommandOrControl+Shift+KeyL".into());
         assert!(normalize_settings(value.clone()).is_ok());
         assert!(!shared::values(&value).contains_key("settings.draft_translation_shortcut"));
