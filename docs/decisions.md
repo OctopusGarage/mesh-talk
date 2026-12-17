@@ -1898,7 +1898,9 @@ in the existing signed basename so list rendering never needs to open audio.
 ## Keep foreground wakeups separate from message delivery
 
 Reuse mailbox proofs, cursor reads and the existing bridge writer. A public
-WebSocket or LAN long poll only wakes the active chat. Keep legacy HTTPS
+WebSocket or LAN long poll signals work. Account bridges separate presence
+renewals from mail and reconcile both directions on reconnect. Only verified
+mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
 reconciliation available. Select alternatives from the conversation's
 consented routes, never the global picker or a suggestion alone. Pin before
 an ambiguous submission and preserve that owner on retry. See

@@ -79,11 +79,13 @@ export async function bridge(path, watch) {
   // Bound sustained work below the 60 challenge/minute limit. A short burst
   // can drain immediately. Queue only operation admission, never network I/O.
   const admissions = [];
-  remote.admit = async () => {
+  remote.admit = async (optional = false) => {
     for (;;) {
       const now = performance.now();
       while (admissions.length && admissions[0] <= now - 60000)
         admissions.shift();
+      if (optional && admissions.length >= 40)
+        throw Error("Presence budget exhausted");
       if (admissions.length < 54) {
         admissions.push(now);
         return;
@@ -98,7 +100,20 @@ export async function bridge(path, watch) {
   }
   return transfer(config, device, statePath, watch);
 }
-async function transfer(config, device, statePath, watch) {
+const IN = 1,
+  OUT = 2,
+  LEASE = 4,
+  ALL = IN | OUT | LEASE;
+export function bridgeWork(kind) {
+  return kind === "mail"
+    ? IN
+    : kind === "local"
+      ? OUT
+      : kind === "presence"
+        ? LEASE
+        : ALL;
+}
+export async function transfer(config, device, statePath, watch) {
   const { account, mailbox, local, remote } = config;
   const sources = [account, mailbox, local.key, remote.key];
   const gated = Object.hasOwn(config, "startOnPhone");
@@ -134,6 +149,9 @@ async function transfer(config, device, statePath, watch) {
   )
     throw Error("Invalid bridge exclusions");
   const excluded = new Set(state.excluded);
+  // A signed target receipt identifies the exact echo in the reverse stream.
+  // Eviction and restart only cost an idempotent deposit.
+  const echoes = { inbound: new Map(), outbound: new Map() };
   async function commit(next) {
     const temp = statePath + "." + randomUUID();
     try {
@@ -145,9 +163,13 @@ async function transfer(config, device, statePath, watch) {
       throw error;
     }
   }
+  const leaseOffice =
+    config.discover && remote.admit
+      ? { ...remote, admit: () => remote.admit(true) }
+      : remote;
   async function forwardPresence() {
     const { packet } = await mailRequest(
-      remote,
+      leaseOffice,
       device,
       account,
       mailbox,
@@ -174,7 +196,7 @@ async function transfer(config, device, statePath, watch) {
         await commit({ ...state, approved: true });
       }
       await mailRequest(
-        remote,
+        leaseOffice,
         device,
         account,
         mailbox,
@@ -189,7 +211,7 @@ async function transfer(config, device, statePath, watch) {
   // a current lease from the configured phone. Never export old LAN mail.
   const activated = Promise.withResolvers();
   if (!gated || state.active === true) activated.resolve();
-  async function round() {
+  async function round(work = ALL) {
     const starting =
       (gated || config.discover === true) && state.active !== true;
     if (starting && gated && state.approved !== true) {
@@ -206,6 +228,8 @@ async function transfer(config, device, statePath, watch) {
       ["outbound", local, remote],
       ["inbound", remote, local],
     ]) {
+      if (!starting && !(work & (direction === "outbound" ? OUT : IN)))
+        continue;
       let cursor = state[direction];
       let page;
       for (let n = 0; n < 32; n++) {
@@ -260,14 +284,33 @@ async function transfer(config, device, statePath, watch) {
           }
           continue;
         }
-        if (direction !== "outbound" || !excluded.has(item.id))
-          await mailRequest(target, device, account, mailbox, "deposit", wire);
+        const seen = echoes[direction];
+        if (
+          seen.get(item.cursor) !== item.id &&
+          (direction !== "outbound" || !excluded.has(item.id))
+        ) {
+          const receipt = await mailRequest(
+            target,
+            device,
+            account,
+            mailbox,
+            "deposit",
+            wire,
+          );
+          const reverse = direction === "outbound" ? "inbound" : "outbound";
+          if (receipt.cursor > state[reverse]) {
+            const ids = echoes[reverse];
+            ids.set(receipt.cursor, item.id);
+            if (ids.size > 32) ids.delete(ids.keys().next().value);
+          }
+        }
+        seen.delete(item.cursor);
         const next = { ...state, [direction]: item.cursor };
         await commit(next);
         if (n === 31) full = true;
       }
     }
-    if (config.presence === true && !starting) {
+    if (config.presence === true && !starting && work & LEASE) {
       try {
         await forwardPresence();
       } catch {
@@ -278,7 +321,8 @@ async function transfer(config, device, statePath, watch) {
     }
     return full;
   }
-  if (config.discover === true) return { round, cursor: () => state.outbound };
+  if (config.discover === true)
+    return { round, forwardPresence, cursor: () => state.outbound };
   if (!watch) return round();
   // One writer services both sources. Keep one pending bit, even under a
   // burst, and never hold up a remote wake behind a quiet local request.
@@ -364,7 +408,7 @@ async function discover(config, device, path, watch) {
   const skip = new Set(config.exclude ?? []);
   if (![...skip].every(valid)) throw Error("Invalid exclusions");
   const routes = new Map(),
-    pending = new Set(),
+    pending = new Map(),
     polling = new Set(),
     sent = new Set();
   const sleepers = new Set();
@@ -375,9 +419,13 @@ async function discover(config, device, path, watch) {
     for (const done of sleepers) done();
     sleepers.clear();
   }
-  function changed(id) {
+  function changed(id, kind) {
     if (!id) inventory = true;
-    else if (valid(id) && !skip.has(id) && pending.size < 256) pending.add(id);
+    else if (valid(id) && !skip.has(id)) {
+      if (pending.size >= 256 && !pending.has(id)) return retryInventory();
+      const work = bridgeWork(kind);
+      pending.set(id, (pending.get(id) ?? 0) | work);
+    }
     wake?.();
   }
   async function refresh() {
@@ -447,12 +495,34 @@ async function discover(config, device, path, watch) {
         changed();
       }, 30000);
   }
-  async function run(id) {
+  // Presence never commits a cursor in account mode. Keep one request chain
+  // independent of the mail writer, coalescing renewals by active route.
+  const leases = new Set();
+  let refreshing = false;
+  async function renew(id) {
+    leases.add(id);
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      for (const key of leases) {
+        leases.delete(key);
+        try {
+          await routes.get(key)?.forwardPresence();
+        } catch {
+          // Expired or rate limited leases are superseded by the next renewal.
+        }
+      }
+    } finally {
+      refreshing = false;
+    }
+  }
+  async function run(id, work) {
     if (!routes.has(id)) {
       if (routes.size >= 256) {
         retryInventory();
         return;
       }
+      work = ALL;
       routes.set(
         id,
         await transfer(
@@ -463,7 +533,9 @@ async function discover(config, device, path, watch) {
         ),
       );
     }
-    if (await routes.get(id).round()) changed(id);
+    const mail = watch ? work & (IN | OUT) : work;
+    if (mail && (await routes.get(id).round(mail))) changed(id);
+    if (watch && work & LEASE) void renew(id);
   }
   async function writer() {
     do {
@@ -476,12 +548,13 @@ async function discover(config, device, path, watch) {
           retryInventory();
         }
       }
-      const [id] = pending;
+      const [id] = pending.keys();
       if (id) {
+        const work = pending.get(id);
         pending.delete(id);
         busy = id;
         try {
-          await run(id);
+          await run(id, work);
         } catch (error) {
           if (!watch || error.status === 403) throw error;
           retryInventory();
@@ -520,7 +593,7 @@ async function discover(config, device, path, watch) {
           "watch",
           cursor,
         );
-        if (items.length && route.cursor() === cursor) changed(id);
+        if (items.length && route.cursor() === cursor) changed(id, "local");
       } catch {
         await delay(5000);
       } finally {
@@ -532,9 +605,16 @@ async function discover(config, device, path, watch) {
     let wait = 1000;
     for (;;) {
       try {
-        await listen(remote, device, account, control, changed, () => {
-          wait = 1000;
-        });
+        await listen(
+          { ...remote, directional: true },
+          device,
+          account,
+          control,
+          changed,
+          () => {
+            wait = 1000;
+          },
+        );
       } catch (error) {
         if (error.status === 403) throw error;
       }
@@ -553,6 +633,7 @@ export async function listen(office, device, account, mailbox, changed, ready) {
     "presence-bridge",
     '{"subscribe":true}',
   );
+  if (office.directional) proof.directional = true;
   const url = new URL("/v1/wake", office.url);
   url.protocol = "wss:";
   const socket = new WebSocket(url, [
@@ -603,9 +684,9 @@ export function watchSocket(socket, changed, ready) {
       else if (event.data === "changed") changed();
       else if (
         typeof event.data === "string" &&
-        /^changed\/4d544633[a-f0-9]{56}$/.test(event.data)
+        /^(changed|presence|mail)\/4d544633[a-f0-9]{56}$/.test(event.data)
       )
-        changed(event.data.slice(8));
+        changed(event.data.slice(-64), event.data.split("/")[0]);
       else if (event.data !== "pong") return;
       idle();
     };

@@ -5,7 +5,12 @@ import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
 import { once } from "node:events";
 import test from "node:test";
-import { bridge as runBridge, watchSocket } from "./office-cli.mjs";
+import {
+  bridge as runBridge,
+  transfer,
+  bridgeWork,
+  watchSocket,
+} from "./office-cli.mjs";
 import { Miniflare } from "miniflare";
 import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
 
@@ -206,8 +211,10 @@ test("custody survives process replacement, retries and account revocation", asy
       );
     const originalFetch = globalThis.fetch;
     let localUrl;
+    const calls = [];
     globalThis.fetch = async (url, init) => {
       const u = new URL(url);
+      calls.push(u.hostname + u.pathname);
       if (u.hostname === "office.test")
         return runtime.dispatchFetch(u.href, init);
       if (u.hostname === "native.test" && localUrl)
@@ -224,6 +231,7 @@ test("custody survives process replacement, retries and account revocation", asy
         "presence-bridge",
         '{"subscribe":true}',
       );
+      proof.directional = true;
       const subscription = await runtime.dispatchFetch(
         "https://office.test/v1/wake",
         {
@@ -245,13 +253,28 @@ test("custody survives process replacement, retries and account revocation", asy
       const discovered = message();
       const old = mailbox;
       mailbox = secondBox;
+      const phoneLease = async () => {
+        const packet = await announce(
+          owner,
+          Math.floor(Date.now() / 1000) + 14,
+          undefined,
+          certificate,
+        );
+        assert.equal((await call("presence", owner, packet)).status, 200);
+      };
+      await phoneLease();
+      assert.equal((await discovered)[0].data, "changed/" + secondBox);
+      const renewal = message();
+      await phoneLease();
+      assert.equal((await renewal)[0].data, "presence/" + secondBox);
+      const incoming = message();
       const wire = await makeEnvelope();
       const envelope = await signed("deposit", owner, {
         certificate,
         event: wire,
       });
       assert.equal((await call("deposit", owner, envelope)).status, 201);
-      assert.equal((await discovered)[0].data, "changed/" + secondBox);
+      assert.equal((await incoming)[0].data, "mail/" + secondBox);
       assert.deepEqual((await query()).mailboxes, [secondBox]);
       const revoked = message();
       mailbox = old;
@@ -369,6 +392,43 @@ test("custody survives process replacement, retries and account revocation", asy
                 page.items.map((x) => x.event),
                 [wire],
               );
+              const route = await transfer(
+                {
+                  account: owner,
+                  mailbox: secondBox,
+                  local,
+                  remote,
+                  discover: true,
+                  presence: true,
+                },
+                { signing: transport },
+                pathJoin(dir, "offset." + secondBox),
+                false,
+              );
+              // Drain the pre-restart envelope before measuring a live echo.
+              await route.round(bridgeWork("local"));
+              mailbox = secondBox;
+              const fresh = await signed("deposit", owner, {
+                certificate,
+                event: await makeEnvelope(),
+              });
+              assert.equal((await call("deposit", owner, fresh)).status, 201);
+              mailbox = old;
+              calls.length = 0;
+              await route.round(bridgeWork("mail"));
+              assert.deepEqual(
+                calls.filter((x) => /read|deposit|presence/.test(x)),
+                ["office.test/v1/read", "native.test/v1/deposit"],
+              );
+              calls.length = 0;
+              await route.round(bridgeWork("local"));
+              assert.deepEqual(
+                calls.filter((x) => /read|deposit|presence/.test(x)),
+                ["native.test/v1/read", "native.test/v1/read"],
+              );
+              calls.length = 0;
+              await route.round(bridgeWork("presence"));
+              assert.ok(!calls.some((x) => /read|deposit/.test(x)));
               const answer = await makeEnvelope();
               await mailRequest(
                 local,
@@ -589,7 +649,7 @@ test("custody survives process replacement, retries and account revocation", asy
       });
     }
     const now = Math.floor(Date.now() / 1000);
-    async function announce(account, expires, signatureOverride) {
+    async function announce(account, expires, signatureOverride, certificate) {
       const lease = JSON.stringify({
         account,
         device: pub,
@@ -608,6 +668,7 @@ test("custody survives process replacement, retries and account revocation", asy
           ),
         );
       return signed("presence", account, {
+        certificate,
         packet: JSON.stringify({ lease, signature }),
       });
     }
@@ -920,6 +981,31 @@ test("custody survives process replacement, retries and account revocation", asy
     await runtime.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("bridge wake hints preserve legacy reconciliation and coalesce both directions", async () => {
+  const socket = {};
+  const received = [];
+  const id = "4d544633" + "12".repeat(28);
+  const done = watchSocket(
+    socket,
+    (box, kind) => received.push([box, bridgeWork(kind)]),
+    () => {},
+  );
+  socket.onopen();
+  for (const hint of ["mail", "presence", "local", "changed"]) {
+    socket.onmessage({ data: hint + "/" + id });
+  }
+  socket.onmessage({ data: "mail/" + id + "0" });
+  socket.onclose({ code: 1006 });
+  await done;
+  const all = bridgeWork("local") | bridgeWork("mail") | bridgeWork("presence");
+  assert.deepEqual(received, [
+    [undefined, all],
+    [id, bridgeWork("mail")],
+    [id, bridgeWork("presence")],
+    [id, all],
+  ]);
 });
 
 test("idle bridge detects silent proxy loss and never treats pong as mail", async (t) => {

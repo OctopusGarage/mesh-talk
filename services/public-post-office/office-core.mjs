@@ -284,7 +284,10 @@ export function accountClass(Base) {
             .toArray().length
         )
           return response({}, 403);
-        if (this.bridge(b) && b.mailbox === control) tags.push("inventory");
+        if (this.bridge(b) && b.mailbox === control) {
+          tags.push("inventory");
+          if (b.directional === true) tags.push("directional");
+        }
         for (const socket of this.ctx.getWebSockets(tag))
           socket.close(1000, "Replaced");
       }
@@ -311,10 +314,13 @@ export function accountClass(Base) {
           .toArray().length > 0
       );
     }
-    invalidateRoutes(mailbox) {
+    invalidateRoutes(mailbox, kind = "changed") {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
-          socket.send(mailbox ? "changed/" + mailbox : "changed");
+          const hint = this.ctx.getTags(socket).includes("directional")
+            ? kind
+            : "changed";
+          socket.send(mailbox ? hint + "/" + mailbox : "changed");
         } catch {
           /* reconnect replays the inventory */
         }
@@ -858,7 +864,10 @@ export function accountClass(Base) {
               )
               .toArray().length))
       )
-        this.invalidateRoutes(b.mailbox);
+        this.invalidateRoutes(
+          b.mailbox,
+          discovered ? "changed" : action === "presence" ? "presence" : "mail",
+        );
       if (action === "mobile" && answer[0] === 202) {
         let data;
         try {

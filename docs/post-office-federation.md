@@ -646,7 +646,13 @@ The watcher recovers the inventory after reconnect and uses a single WSS
 subscription for changes. No contact name or message key is needed. Up to
 256 routes are tracked for seven days after activity, with two rotating LAN
 long polls and one writer sharing 54 remote admissions per minute. Additional
-busy chats share capacity. First use skips retained LAN envelopes before
+busy chats share capacity. A directional watcher reads only the signaled
+source. New routes, reconnects and legacy hints reconcile both directions.
+One independent presence worker coalesces renewals by route and yields at
+40 remote admissions in the sliding minute. It cannot advance mail cursors.
+Each direction remembers up to 32 signed custody cursor and event ID pairs
+per route in memory to skip exact echoes after envelope verification.
+Eviction or restart falls back to idempotent deposit. First use skips retained LAN envelopes before
 importing public mail. Keep the private per-mailbox cursor files across
 restarts. Recent files also restore active watches after a migration.
 Stop old jobs before transferring validated cursors. During a staged migration
