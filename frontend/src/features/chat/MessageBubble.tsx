@@ -1,3 +1,4 @@
+import { profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
 import { languageName } from "./translationQueue";
 import {
@@ -1680,8 +1681,12 @@ export function MessageBubble({
                             onSelect={() => translation.request(true)}
                           >
                             {translation.online &&
-                              (translation.relay
-                                ? t("translation.relay") + " · "
+                              (translation.relaySlot && translation.source
+                                ? profileLabel(
+                                    translation.source,
+                                    translation.relaySlot,
+                                    t("translation.relay"),
+                                  ) + " · "
                                 : "Google · ")}
                             {translated?.status === 2
                               ? t("translation.download")

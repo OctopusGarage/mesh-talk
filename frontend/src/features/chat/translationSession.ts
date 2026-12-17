@@ -1,6 +1,23 @@
 import { createContext, useContext } from "react";
 
-export type Service = "system" | "google" | "relay";
+export const relaySlots = [
+  "relay",
+  "relay2",
+  "relay3",
+  "relay4",
+  "relay5",
+  "relay6",
+  "relay7",
+  "relay8",
+  "relay9",
+  "relay10",
+] as const;
+export type RelaySlot = (typeof relaySlots)[number];
+export type Service = "system" | "google" | RelaySlot;
+export const MAX_EXTRA = 2;
+export function isRelay(service?: Service): service is RelaySlot {
+  return !!service && service !== "google" && service !== "system";
+}
 export type Policy = {
   provider?: Service;
   compare?: Partial<Record<Service, number>>;
@@ -10,29 +27,75 @@ export type Policy = {
   preview: boolean;
 };
 
-export type RelayInfo = { endpoint: string; model: string; revision: string };
-export const services: Service[] = ["system", "google", "relay"];
-export function alternatives(state: {
-  provider?: Service;
-  native_available?: boolean;
+export type RelayInfo = {
+  name?: string;
+  endpoint: string;
+  model: string;
+  revision: string;
+};
+export type Profiles = {
   relay?: RelayInfo | null;
-}) {
+  relays?: Partial<Record<RelaySlot, RelayInfo>>;
+};
+export function profile(source: Profiles | undefined, slot?: Service) {
+  return slot === "relay"
+    ? source?.relay
+    : isRelay(slot)
+      ? source?.relays?.[slot]
+      : undefined;
+}
+export function profileLabel(
+  source: Profiles,
+  slot: RelaySlot,
+  fallback: string,
+) {
+  const name = profile(source, slot)?.name;
+  if (name)
+    return relaySlots.some(
+      (other) => other !== slot && profile(source, other)?.name === name,
+    )
+      ? name + " · " + (relaySlots.indexOf(slot) + 1)
+      : name;
+  return slot === "relay"
+    ? fallback
+    : fallback + " " + (relaySlots.indexOf(slot) + 1);
+}
+export function revisions(source?: Profiles) {
+  return Object.fromEntries(
+    relaySlots.flatMap((slot) => {
+      const config = profile(source, slot);
+      return config ? [[slot, config.revision]] : [];
+    }),
+  );
+}
+export const services: Service[] = ["system", "google", ...relaySlots];
+export function alternatives(
+  state: Profiles & {
+    provider?: Service;
+    native_available?: boolean;
+  },
+) {
   return services.filter(
     (s) =>
       s !== (state.provider ?? "system") &&
       (s !== "system" || state.native_available !== false) &&
-      (s !== "relay" || state.relay),
+      (!isRelay(s) || profile(state, s)),
   );
 }
 export type RelayChange =
-  | { action: "save"; endpoint: string; model: string; key: string }
+  | {
+      action: "save";
+      name?: string;
+      endpoint: string;
+      model: string;
+      key: string;
+    }
   | { action: "remove" };
 export type Display = Pick<
   Policy,
   "provider" | "target" | "direction" | "compare"
-> & {
-  relay?: RelayInfo | null;
-};
+> &
+  Profiles;
 export const refreshDefaults = new Set<(relayChanged?: boolean) => void>();
 
 export type Identity = { owner: string; account: string; generation: number };

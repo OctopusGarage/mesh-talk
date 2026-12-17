@@ -1,9 +1,15 @@
 import { ComparisonSettings, ServiceName } from "./TranslationComparison";
 import { isTauri } from "@/lib/platform";
 import { SettingsDialog } from "./SettingsDialog";
-import { RelaySettings } from "./RelaySettings";
+import { RelayProfiles } from "./RelaySettings";
 import {
   services,
+  relaySlots,
+  profile,
+  profileLabel,
+  isRelay,
+  type RelaySlot,
+  type Profiles,
   useTranslationSession,
   type Policy,
 } from "./translationSession";
@@ -103,7 +109,7 @@ function restoreControl(control: HTMLElement | null) {
   control.focus({ preventScroll: true });
   control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
-const OpenRelayEditor = createContext(false);
+const OpenRelayEditor = createContext<RelaySlot | undefined>(undefined);
 function Options({
   onSetup,
   state,
@@ -142,10 +148,15 @@ function Options({
       targetControl.current?.focus();
   }, [languages]);
   const { scope, target, update } = state;
-  const relay = state.provider === "relay";
+  const relay = isRelay(state.provider);
+  const config = profile(state, state.provider);
+  const relayLabel = isRelay(state.provider)
+    ? profileLabel(state, state.provider, t("translation.relay"))
+    : "";
+  const configured = relaySlots.filter((slot) => profile(state, slot));
   const online = relay || state.provider === "google";
   const native = state.native_available !== false;
-  const available = relay ? !!state.relay : online || native;
+  const available = relay ? !!config : online || native;
   useEffect(() => {
     set({});
     setReloading(false);
@@ -320,15 +331,15 @@ function Options({
   const attempted = state.attempted;
   function describeChange() {
     if (!attempted) return t("translation.reset");
+    if (isRelay(attempted.provider))
+      return profileLabel(state, attempted.provider, t("translation.relay"));
     if (attempted.provider)
       return t(
-        attempted.provider === "relay"
-          ? "translation.relay"
-          : attempted.provider === "google"
-            ? "translation.google"
-            : native
-              ? "translation.apple"
-              : "translation.off",
+        attempted.provider === "google"
+          ? "translation.google"
+          : native
+            ? "translation.apple"
+            : "translation.off",
       );
     if (attempted.compare) {
       const compare = attempted.compare;
@@ -389,15 +400,17 @@ function Options({
       <label className={row}>
         {t("translation.provider")}
         <Choice
-          display={t(
+          display={
             relay
-              ? "translation.relay"
-              : online
-                ? "translation.google"
-                : native
-                  ? "translation.apple"
-                  : "translation.off",
-          )}
+              ? relayLabel
+              : t(
+                  online
+                    ? "translation.google"
+                    : native
+                      ? "translation.apple"
+                      : "translation.off",
+                )
+          }
           ref={provider}
           aria-describedby={visibilityId}
           data-testid="translation-provider"
@@ -415,7 +428,16 @@ function Options({
             {t(native ? "translation.apple" : "translation.off")}
           </option>
           <option value="google">{t("translation.google")}</option>
-          <option value="relay">{t("translation.relay")}</option>
+          {configured.map((slot) => (
+            <option key={slot} value={slot}>
+              {profileLabel(state, slot, t("translation.relay"))}
+            </option>
+          ))}
+          {(!configured.length || (relay && !config)) && (
+            <option value={relay ? state.provider : "relay"}>
+              {relayLabel || t("translation.relay")}
+            </option>
+          )}
         </Choice>
       </label>
       <p
@@ -424,16 +446,16 @@ function Options({
       >
         {available && t("translation.local") + " "}
         {relay
-          ? state.relay
+          ? config
             ? t("translation.relayNotice", {
-                host: new URL(state.relay.endpoint).host,
+                host: new URL(config.endpoint).host,
               })
             : null
           : online
             ? t("translation.onlineNotice")
             : null}
       </p>
-      {relay && !state.relay && !defaults && onSetup && (
+      {relay && !config && !defaults && onSetup && (
         <Button
           type="button"
           size="sm"
@@ -445,10 +467,12 @@ function Options({
         </Button>
       )}
       {defaults && state.configureRelay && (
-        <RelaySettings
-          key={state.relay?.revision ?? "new"}
-          config={state.relay}
-          selected={openRelayEditor || (relay && !state.relay)}
+        <RelayProfiles
+          source={state}
+          selected={
+            openRelayEditor ??
+            (isRelay(state.provider) && !config ? state.provider : undefined)
+          }
           configure={state.configureRelay}
         />
       )}
@@ -620,7 +644,7 @@ function Options({
               id={defaultsId}
               policy={state.device_defaults}
               native={native}
-              host={state.relay && new URL(state.relay.endpoint).host}
+              profiles={state}
               current={state.provider}
             />
           )}
@@ -635,15 +659,15 @@ function Options({
                 language: languageName(target, i18n.language),
               })}{" "}
               · {t("translation." + state.direction)} ·{" "}
-              {t(
-                relay
-                  ? "translation.relay"
-                  : online
-                    ? "translation.google"
-                    : native
-                      ? "translation.apple"
-                      : "translation.off",
-              )}{" "}
+              {relay
+                ? relayLabel
+                : t(
+                    online
+                      ? "translation.google"
+                      : native
+                        ? "translation.apple"
+                        : "translation.off",
+                  )}{" "}
               · {t("translation.auto")}{" "}
               {t(state.enabled ? "translation.on" : "translation.off")} ·{" "}
               {t("translation.preview")}{" "}
@@ -695,21 +719,23 @@ function DefaultSummary({
   id,
   policy,
   native,
-  host,
+  profiles,
   current,
 }: {
   id: string;
   policy: Policy;
   native: boolean;
-  host?: string | null;
+  profiles: Profiles;
   current: Policy["provider"];
 }) {
   const { t, i18n } = useTranslation();
-  const relay = policy.provider === "relay";
+  const relay = isRelay(policy.provider);
+  const config = profile(profiles, policy.provider);
+  const host = config && new URL(config.endpoint).host;
   const google = policy.provider === "google";
   const active = policy.enabled || policy.preview;
-  const service = relay
-    ? t("translation.relay")
+  const service = isRelay(policy.provider)
+    ? profileLabel(profiles, policy.provider, t("translation.relay"))
     : google
       ? "Google"
       : native
@@ -901,6 +927,7 @@ export function ConversationMore({
   }
   const [open, setOpen] = useState(false);
   const [setup, showSetup] = useState(false);
+  const [editorSlot, setEditorSlot] = useState<RelaySlot>("relay");
   const returnFromSetup = useRef<(() => void) | undefined>(undefined);
   // Consume the request once. Reloading host policy may temporarily clear
   // the context while the settings dialog is still saving.
@@ -908,10 +935,12 @@ export function ConversationMore({
     if (!state?.editingRelay) return;
     returnFromSetup.current = state.relayReturn.current;
     state.relayReturn.current = undefined;
+    setEditorSlot(state.editorSlot ?? "relay");
     state.editRelay(false);
     showSetup(true);
   }, [state]);
   function onSetup() {
+    setEditorSlot(isRelay(state?.provider) ? state.provider : "relay");
     setOpen(false);
     if (state?.picking) state.pickTarget(false);
     showSetup(true);
@@ -980,7 +1009,7 @@ export function ConversationMore({
         )}
       </Popover>
       {setup && (
-        <OpenRelayEditor.Provider value={true}>
+        <OpenRelayEditor.Provider value={editorSlot}>
           <SettingsDialog
             open
             onOpenChange={showSetup}

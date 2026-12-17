@@ -1,4 +1,4 @@
-//! One user-supplied Chat Completions endpoint per device profile.
+//! Independently authorized Chat Completions profiles.
 use super::{
     AppState, CommandError, DeviceProfile, Effective, NodeState, Preferences, Provider, WRITER,
     config_store, online, update,
@@ -15,6 +15,8 @@ use zeroize::Zeroizing;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Config {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
     endpoint: String,
     model: String,
     pub(super) revision: String,
@@ -24,6 +26,8 @@ pub(super) struct Config {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub(crate) enum Change {
     Save {
+        #[serde(default)]
+        name: String,
         endpoint: String,
         #[serde(default)]
         model: String,
@@ -138,29 +142,38 @@ fn client(url: &Url) -> Result<&'static Client, &'static str> {
     Ok(pool.get_or_init(|| client))
 }
 
-// The desktop admits one online translation at a time. A manual success resumes automation.
-static PAUSED: Mutex<Option<String>> = Mutex::new(None);
+// Each slot has an independent queue and backoff. Only its own revision can resume it.
+static PAUSED: [Mutex<Option<String>>; Provider::RELAYS.len()] =
+    [const { Mutex::new(None) }; Provider::RELAYS.len()];
 
 impl Config {
     pub(super) fn valid(&self) -> bool {
-        endpoint(&self.endpoint).is_some_and(|url| url.as_str() == self.endpoint)
+        self.name.chars().count() <= 32
+            && !self.name.chars().any(char::is_control)
+            && endpoint(&self.endpoint).is_some_and(|url| url.as_str() == self.endpoint)
             && self.revision.len() == 32
             && self.revision.bytes().all(|b| b.is_ascii_hexdigit())
             && self.model.len() <= 200
             && !self.model.chars().any(char::is_control)
     }
-    pub(super) fn paused(&self, purpose: online::Purpose) -> bool {
+    pub(super) fn paused(&self, slot: Provider, purpose: online::Purpose) -> bool {
         !matches!(
             purpose,
             online::Purpose::Manual | online::Purpose::DraftRetry | online::Purpose::Compare { .. }
-        ) && PAUSED
+        ) && PAUSED[slot.relay_index().unwrap()]
             .lock()
             .is_ok_and(|rev| rev.as_ref() == Some(&self.revision))
     }
 
-    pub(super) async fn message(&self, key: &str, text: &str, target: &str) -> (i32, String) {
+    pub(super) async fn message(
+        &self,
+        slot: Provider,
+        key: &str,
+        text: &str,
+        target: &str,
+    ) -> (i32, String) {
         let result = self.translate(key, text, target).await;
-        if let Ok(mut rev) = PAUSED.lock() {
+        if let Ok(mut rev) = PAUSED[slot.relay_index().unwrap()].lock() {
             match &result {
                 Err("denied" | "limited") => *rev = Some(self.revision.clone()),
                 Ok(_) if rev.as_ref() == Some(&self.revision) => *rev = None,
@@ -277,11 +290,17 @@ impl Config {
     }
 }
 
-fn replace(prefs: &mut Preferences, config: Option<Config>) {
-    prefs.relay = config;
+fn replace(prefs: &mut Preferences, slot: Provider, config: Option<Config>) {
+    if slot == Provider::Relay {
+        prefs.relay = config;
+    } else if let Some(config) = config {
+        prefs.relays.insert(slot, config);
+    } else {
+        prefs.relays.remove(&slot);
+    }
     for policy in std::iter::once(&mut prefs.defaults).chain(prefs.overrides.values_mut()) {
-        policy.compare.remove(&Provider::Relay);
-        if policy.provider == Provider::Relay {
+        policy.compare.remove(&slot);
+        if policy.provider == slot {
             policy.compare.clear();
             policy.enabled = false;
             policy.preview = false;
@@ -296,15 +315,23 @@ pub(crate) async fn configure_translation_relay(
     owner: String,
     account: String,
     revision: Option<String>,
+    slot: Option<Provider>,
     change: Change,
 ) -> Result<Effective, &'static str> {
     let profile = DeviceProfile::capture(&auth, &node, &owner, account).map_err(|_| "session")?;
+    let slot = slot.unwrap_or(Provider::Relay);
+    slot.relay_index().ok_or("invalid")?;
     let next = match change {
         Change::Save {
+            name,
             endpoint: raw,
             model,
             key,
         } => {
+            let name = name.trim().to_owned();
+            if name.chars().count() > 32 || name.chars().any(char::is_control) {
+                return Err("name");
+            }
             let key = Zeroizing::new(key);
             let model = model.trim();
             if model.len() > 200 || model.chars().any(char::is_control) {
@@ -314,6 +341,7 @@ pub(crate) async fn configure_translation_relay(
                 return Err("invalid");
             }
             let mut config = Config {
+                name,
                 endpoint: endpoint(&raw).ok_or("endpoint")?.to_string(),
                 model: model.to_owned(),
                 revision: hex::encode(rand::random::<[u8; 16]>()),
@@ -341,11 +369,11 @@ pub(crate) async fn configure_translation_relay(
             let mut prefs: Preferences =
                 config_store::read_account_bounded(&path, super::MAX_SETTINGS_BYTES)
                     .map_err(|_| "storage")?;
-            let old = prefs.relay.take();
+            let old = prefs.config(slot).cloned();
             if old.as_ref().map(|c| &c.revision) != revision.as_ref() {
                 return Err("session");
             }
-            replace(&mut prefs, next.map(|(config, _)| config));
+            replace(&mut prefs, slot, next.map(|(config, _)| config));
             let value =
                 update(&mut prefs, "defaults".into(), None, false).map_err(|_| "storage")?;
             let prepared =
@@ -383,6 +411,84 @@ mod tests {
         net::TcpListener,
     };
 
+    #[test]
+    fn profiles_preserve_legacy_keys_and_only_revoke_the_edited_recipient() {
+        let legacy = serde_json::json!({"relay":{"endpoint":"https://example.org/v1/chat/completions","model":"old","revision":"a".repeat(32)}});
+        let mut prefs: Preferences = serde_json::from_value(legacy).unwrap();
+        for (i, slot) in Provider::RELAYS.into_iter().enumerate().skip(1) {
+            replace(
+                &mut prefs,
+                slot,
+                Some(Config {
+                    name: format!("Profile {i}"),
+                    model: format!("model-{i}"),
+                    revision: format!("{i:032x}"),
+                    endpoint: "https://example.org/v1/chat/completions".into(),
+                }),
+            );
+        }
+        let mut prefs: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(
+            prefs.config(Provider::Relay).unwrap().revision,
+            "a".repeat(32)
+        );
+        assert_eq!(prefs.config(Provider::Relay10).unwrap().model, "model-9");
+        let peer = "b".repeat(32);
+        let mut policy = Policy {
+            provider: Provider::Relay,
+            enabled: true,
+            preview: true,
+            ..Default::default()
+        };
+        prefs.overrides.insert(peer.clone(), policy.clone());
+        policy.compare.insert(Provider::Relay2, 1);
+        policy.compare.insert(Provider::Relay10, 1);
+        let revisions = Provider::RELAYS
+            .into_iter()
+            .map(|s| (s, prefs.config(s).unwrap().revision.clone()))
+            .collect();
+        assert!(prefs.validate_revisions(&policy, &revisions).is_ok());
+        update(&mut prefs, peer.clone(), Some(policy.clone()), false).unwrap();
+        let mut too_many = policy.clone();
+        too_many.compare.insert(Provider::Google, 1);
+        assert!(update(&mut prefs, peer.clone(), Some(too_many), false).is_err());
+        replace(&mut prefs, Provider::Relay2, None);
+        assert!(prefs.validate_revisions(&policy, &revisions).is_err());
+        let kept = &prefs.overrides[&peer];
+        assert!(
+            kept.enabled
+                && kept.preview
+                && kept.compare.len() == 1
+                && kept.compare.contains_key(&Provider::Relay10)
+        );
+        assert!(online::authorized(
+            kept,
+            Provider::Relay10,
+            "en",
+            online::Purpose::Parallel {
+                primary: Provider::Relay,
+                outgoing: false
+            }
+        ));
+        assert!(!online::authorized(
+            kept,
+            Provider::Relay2,
+            "en",
+            online::Purpose::Parallel {
+                primary: Provider::Relay,
+                outgoing: false
+            }
+        ));
+        assert!(!online::authorized(
+            kept,
+            Provider::Relay10,
+            "en",
+            online::Purpose::Draft
+        ));
+        replace(&mut prefs, Provider::Relay, None);
+        assert!(!prefs.overrides[&peer].enabled && prefs.overrides[&peer].compare.is_empty());
+    }
     #[test]
     fn routes_and_consent() {
         assert_eq!(
@@ -440,7 +546,7 @@ mod tests {
             .unwrap()
             .compare
             .insert(Provider::Relay, 1);
-        replace(&mut prefs, None);
+        replace(&mut prefs, Provider::Relay, None);
         assert!(prefs.overrides["other"].compare.is_empty());
         assert!(!prefs.defaults.enabled && !prefs.defaults.preview);
         assert!(!online::authorized(
@@ -475,6 +581,7 @@ mod tests {
         };
         let port = port.parse::<u16>().unwrap();
         let mut config = Config {
+            name: String::new(),
             endpoint: endpoint(&format!("http://127.0.0.1:{port}"))
                 .unwrap()
                 .to_string(),
@@ -500,6 +607,7 @@ mod tests {
     async fn optional_model_is_resolved_only_during_setup() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut config = Config {
+            name: String::new(),
             endpoint: format!(
                 "http://{}/v1/chat/completions",
                 listener.local_addr().unwrap()
@@ -581,6 +689,7 @@ mod tests {
     async fn chat_completions_wire_and_recovery() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let config = Config {
+            name: String::new(),
             endpoint: format!("http://{}/proxy/v1", listener.local_addr().unwrap()),
             model: "demo".into(),
             revision: "test".into(),
@@ -631,21 +740,38 @@ mod tests {
             }
         });
         assert_eq!(
-            config.message("demo-key", "Hello", "unsupported").await.0,
+            config
+                .message(Provider::Relay, "demo-key", "Hello", "unsupported")
+                .await
+                .0,
             4
         );
         for _ in 0..3 {
-            assert_eq!(config.message("demo-key", "Hello", "zh-Hans").await.0, 3);
-            assert!(config.paused(online::Purpose::Draft));
-            assert!(!config.paused(online::Purpose::Manual));
-            assert!(!config.paused(online::Purpose::DraftRetry));
+            assert_eq!(
+                config
+                    .message(Provider::Relay, "demo-key", "Hello", "zh-Hans")
+                    .await
+                    .0,
+                3
+            );
+            assert!(config.paused(Provider::Relay, online::Purpose::Draft));
+            assert!(!config.paused(Provider::Relay, online::Purpose::Manual));
+            assert!(!config.paused(Provider::Relay, online::Purpose::DraftRetry));
         }
-        assert_eq!(config.message("demo-key", "Hello", "zh-Hans").await.0, 5);
         assert_eq!(
-            config.message("demo-key", "Hello", "zh-Hans").await,
+            config
+                .message(Provider::Relay, "demo-key", "Hello", "zh-Hans")
+                .await
+                .0,
+            5
+        );
+        assert_eq!(
+            config
+                .message(Provider::Relay, "demo-key", "Hello", "zh-Hans")
+                .await,
             (0, "你好".into())
         );
-        assert!(!config.paused(online::Purpose::Incoming));
+        assert!(!config.paused(Provider::Relay, online::Purpose::Incoming));
         server.join().unwrap();
         assert!(
             parse(

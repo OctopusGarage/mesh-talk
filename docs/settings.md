@@ -615,20 +615,21 @@ defaults on this device. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
 messages or sent messages. The More menu shows the active target.
 **Use device defaults** removes the conversation override. The summary below
-the button shows which service and settings will apply. If Custom Relay is
-not configured, **Set up Custom Relay** opens its editor without changing
+the button shows which service and settings will apply. If AI Translation is
+not configured, **Set up AI Translation** opens its editor without changing
 the service used by other chats.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
 
 Apple translation runs on device on macOS 15 and later. On Windows, Linux
-and older Macs the service starts off. Select **Google Translate** or **Custom Relay** on any
+and older Macs the service starts off. Select **Google Translate** or **AI Translation** on any
 desktop to translate online. Switching services turns off automatic translation
 and draft previews. Turn each back on separately if desired. Check the target
 after switching. Unsupported Apple targets switch to English on Google.
 
 To compare one message, right-click it and choose **Compare translations**.
-Select additional services and confirm. Select **Hide sources** before confirming
+Select up to two additional sources and confirm. The three-source limit includes
+the primary service. Apple, Google and each AI profile count separately. Select **Hide sources** before confirming
 to start blind, then reveal the sources to inspect any failures. This does not change your chat settings.
 For ongoing comparison, turn on **Auto-translate messages** in that chat and
 expand **Compare translations**. Each checked service receives visible
@@ -636,7 +637,7 @@ messages in the selected direction, including earlier messages as you scroll.
 This applies to previously selected services too. No background history scan runs. Drafts use only the primary service.
 Online services receive the original text and may charge separately. Uncheck a
 service to stop new requests. Turning off automatic translation clears the list.
-Changing the relay removes it from comparisons until selected again.
+Changing an AI profile removes it from comparisons until selected again.
 
 Results appear under the original as each service responds. Identical translations
 share a row. Copy or retry individual results. Open **…** in the comparison and choose **Hide sources** to shuffle
@@ -646,7 +647,7 @@ result across navigation, until reveal, dismissal or cache eviction. A one-time
 comparison ends when its message view unmounts. **Preferred service** opens the chat's
 service picker under More. Confirming a different service turns off automatic
 translation and draft previews.
-Hover over **Custom Relay** to see the host and model or routing alias.
+Hover over a profile name to see the host and model or routing alias.
 
 Google receives the text of each manual request, visible messages matching
 the enabled directions, and unsent drafts only if preview is enabled. Choosing
@@ -657,9 +658,13 @@ limit requests. Mesh Talk makes one HTTPS POST per translation with a 15-second
 timeout and a 256 KiB response limit. Failed requests leave the original intact.
 No account, contact or group identifiers are included in the form.
 
-In **Settings → Appearance & language → Chat translation**, expand **Custom Relay**.
+In **Settings → Appearance & language → Chat translation**, expand **AI Translation**.
 Enter an OpenAI-compatible API URL and API key. The model ID is optional.
-You can find the section by searching settings for **Custom Relay**.
+Use **Add profile** to save up to ten configurations. Give each a short name
+to distinguish them in the service picker and comparison results. Different
+models can use the same API URL. Saving a profile does not select it for comparison.
+The original profile stays in the first slot. Search for **AI Translation** or
+the former name **Custom Relay** to find this section.
 A bare host uses
 `/v1/chat/completions`. A base path such as `/proxy/v1` gets
 `/chat/completions` appended. A complete endpoint also works. Use HTTPS
@@ -673,11 +678,11 @@ a 30-second network deadline. Each response is limited to 256 KiB.
 No model lookup runs at startup, while idle or during ordinary translation.
 The relay may charge for tests and subsequent translations. Enter the key
 again for each save. The OS credential store holds the key. The device profile
-stores the URL, model and a random revision. Saving or removing the relay
+stores the name, URL, model and a random revision per profile. Saving or removing a primary profile
 disables automatic translation and draft previews for all chats using it.
 Previous revisions cannot supply cached translations or start queued requests.
 
-Select Custom Relay for the chats you want or as the device default.
+Select a saved profile for the chats you want or as the device default.
 Each request sends one text and a translation instruction to the configured
 host with the Bearer key and the model when specified. The same direction and draft controls
 as Google apply. There is no conversation history or automatic fallback.

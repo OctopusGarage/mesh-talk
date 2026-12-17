@@ -31,7 +31,34 @@ pub(crate) enum Provider {
     System,
     Google,
     Relay,
+    Relay2,
+    Relay3,
+    Relay4,
+    Relay5,
+    Relay6,
+    Relay7,
+    Relay8,
+    Relay9,
+    Relay10,
 }
+impl Provider {
+    const RELAYS: [Self; 10] = [
+        Self::Relay,
+        Self::Relay2,
+        Self::Relay3,
+        Self::Relay4,
+        Self::Relay5,
+        Self::Relay6,
+        Self::Relay7,
+        Self::Relay8,
+        Self::Relay9,
+        Self::Relay10,
+    ];
+    fn relay_index(self) -> Option<usize> {
+        Self::RELAYS.iter().position(|slot| *slot == self)
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
@@ -62,6 +89,8 @@ impl Default for Policy {
 struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     relay: Option<relay::Config>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    relays: BTreeMap<Provider, relay::Config>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     peers: BTreeSet<String>,
     defaults: Policy,
@@ -70,12 +99,38 @@ struct Preferences {
 #[derive(serde::Serialize)]
 pub(crate) struct Effective {
     relay: Option<relay::Config>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    relays: BTreeMap<Provider, relay::Config>,
     #[serde(flatten)]
     policy: Policy,
     inherited: bool,
     native_available: bool,
     device_defaults: Policy,
 }
+impl Preferences {
+    fn config(&self, slot: Provider) -> Option<&relay::Config> {
+        if slot == Provider::Relay {
+            self.relay.as_ref()
+        } else {
+            self.relays.get(&slot)
+        }
+    }
+    fn validate_revisions(
+        &self,
+        policy: &Policy,
+        revisions: &BTreeMap<Provider, String>,
+    ) -> Result<(), CommandError> {
+        for slot in Provider::RELAYS {
+            if (policy.provider == slot || policy.compare.contains_key(&slot))
+                && self.config(slot).map(|c| &c.revision) != revisions.get(&slot)
+            {
+                return Err(CommandError::Authorization("Relay changed".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
 fn valid_target(code: &str) -> bool {
     (2..=32).contains(&code.len())
         && code
@@ -103,9 +158,14 @@ fn update(
         || !settings
             .overrides
             .iter()
-            .all(|(id, p)| valid_peer(id) && valid_target(&p.target))
+            .all(|(id, p)| valid_peer(id) && valid_target(&p.target) && p.compare.len() <= 2)
+        || !settings.defaults.compare.is_empty()
         || !valid_target(&settings.defaults.target)
         || settings.relay.as_ref().is_some_and(|c| !c.valid())
+        || settings
+            .relays
+            .iter()
+            .any(|(slot, c)| slot.relay_index().is_none() || *slot == Provider::Relay || !c.valid())
         || policy.as_ref().is_some_and(|p| !valid_target(&p.target))
         || (reset && policy.is_some())
     {
@@ -121,8 +181,12 @@ fn update(
         if !next.enabled || peer == "defaults" {
             next.compare.clear();
         }
-        if next.compare.contains_key(&next.provider)
-            || (next.compare.contains_key(&Provider::Relay) && settings.relay.is_none())
+        if next.compare.len() > 2
+            || next.compare.contains_key(&next.provider)
+            || next
+                .compare
+                .keys()
+                .any(|s| s.relay_index().is_some() && settings.config(*s).is_none())
             || (next.compare.contains_key(&Provider::System) && !native::available())
         {
             return Err(invalid());
@@ -137,8 +201,8 @@ fn update(
                     .as_millis() as u64
             });
         }
-        if next.provider == Provider::Relay
-            && settings.relay.is_none()
+        if next.provider.relay_index().is_some()
+            && settings.config(next.provider).is_none()
             && (next.enabled || next.preview)
         {
             return Err(invalid());
@@ -177,6 +241,7 @@ fn update(
     let local = settings.overrides.get(&peer);
     Ok(Effective {
         relay: settings.relay.clone(),
+        relays: settings.relays.clone(),
         policy: local.unwrap_or(&settings.defaults).clone(),
         native_available: native::available(),
         device_defaults: settings.defaults.clone(),
@@ -194,7 +259,7 @@ pub(crate) async fn conversation_translation(
     peer: String,
     policy: Option<Policy>,
     reset: Option<bool>,
-    relay_revision: Option<String>,
+    relay_revisions: Option<BTreeMap<Provider, String>>,
 ) -> Result<Option<Effective>, CommandError> {
     let profile = DeviceProfile::capture(&auth, &node, &owner, account)?;
     tokio::task::spawn_blocking(move || {
@@ -203,12 +268,11 @@ pub(crate) async fn conversation_translation(
             .lock()
             .map_err(|_| CommandError::Internal("Translation settings unavailable".into()))?;
         let mut peers: Preferences = config_store::read_account_bounded(&path, MAX_SETTINGS_BYTES)?;
-        if (policy.as_ref().is_some_and(|p| {
-            p.provider == Provider::Relay || p.compare.contains_key(&Provider::Relay)
-        }) || reset == Some(true) && peers.defaults.provider == Provider::Relay)
-            && peers.relay.as_ref().map(|r| &r.revision) != relay_revision.as_ref()
+        if let Some(next) = policy
+            .as_ref()
+            .or_else(|| (reset == Some(true)).then_some(&peers.defaults))
         {
-            return Err(CommandError::Authorization("Relay changed".into()));
+            peers.validate_revisions(next, &relay_revisions.unwrap_or_default())?;
         }
         let write = policy.is_some() || reset == Some(true);
         let value = update(&mut peers, peer, policy, reset.unwrap_or(false))?;
@@ -232,6 +296,7 @@ pub(crate) struct OnlineRequest {
     peer: String,
     purpose: online::Purpose,
     relay_revision: Option<String>,
+    relay_slot: Option<Provider>,
 }
 
 #[tauri::command]
@@ -267,12 +332,16 @@ pub(crate) async fn translate_message(
             ));
         }
         static GOOGLE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        static RELAY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let slot = if request.relay_revision.is_some() {
-            &RELAY
-        } else {
-            &GOOGLE
+        static RELAYS: [tokio::sync::Semaphore; Provider::RELAYS.len()] =
+            [const { tokio::sync::Semaphore::const_new(1) }; Provider::RELAYS.len()];
+        let provider = match (request.relay_slot, &request.relay_revision) {
+            (None, None) => Provider::Google,
+            (slot, Some(_)) if slot.unwrap_or(Provider::Relay).relay_index().is_some() => {
+                slot.unwrap_or(Provider::Relay)
+            }
+            _ => return Err(CommandError::Validation("Invalid relay".into())),
         };
+        let slot = provider.relay_index().map_or(&GOOGLE, |i| &RELAYS[i]);
         let Ok(_permit) = slot.try_acquire() else {
             return Ok((3, String::new()));
         };
@@ -287,11 +356,6 @@ pub(crate) async fn translate_message(
                     MAX_SETTINGS_BYTES,
                 )?;
                 let effective = update(&mut settings, request.peer.clone(), None, false)?;
-                let provider = if request.relay_revision.is_some() {
-                    Provider::Relay
-                } else {
-                    Provider::Google
-                };
                 if !online::authorized(&effective.policy, provider, &target, request.purpose) {
                     return Err(CommandError::Authorization(
                         "Online translation disabled".into(),
@@ -299,16 +363,17 @@ pub(crate) async fn translate_message(
                 }
                 match &request.relay_revision {
                     None => Ok(None),
-                    Some(rev) => effective
-                        .relay
+                    Some(rev) => settings
+                        .config(provider)
                         .filter(|r| &r.revision == rev)
+                        .cloned()
                         .map(Some)
                         .ok_or_else(|| CommandError::Authorization("Relay changed".into())),
                 }
             };
             let credentials = if let Some(config) = check()? {
                 profile.with_current(|| Ok(()))?;
-                if config.paused(request.purpose) {
+                if config.paused(provider, request.purpose) {
                     return Err(CommandError::Authorization("Retry relay manually".into()));
                 }
                 let key = config.read_key(&profile)?;
@@ -325,7 +390,7 @@ pub(crate) async fn translate_message(
         .map_err(|_| CommandError::Internal("Translation worker stopped".into()))??;
         profile.with_current(|| Ok(()))?;
         let result = match credentials {
-            Some((config, key)) => config.message(&key, &text, &target).await,
+            Some((config, key)) => config.message(provider, &key, &text, &target).await,
             None => google::translate(&text, &target).await,
         };
         return profile.with_current(|| Ok(result));
@@ -519,11 +584,16 @@ mod tests {
                 target: "a".repeat(32),
                 ..Default::default()
             };
-            policy.compare.insert(Provider::Google, u64::MAX);
-            policy.compare.insert(Provider::Relay, u64::MAX);
+            policy.provider = Provider::Relay8;
+            policy.compare.insert(Provider::Relay9, u64::MAX);
+            policy.compare.insert(Provider::Relay10, u64::MAX);
             prefs.overrides.insert(format!("group:{id:064x}"), policy);
         }
-        assert!(serde_json::to_vec_pretty(&prefs).unwrap().len() < MAX_SETTINGS_BYTES as usize);
+        // Reserve room for ten URLs, labels, model IDs and revisions.
+        assert!(
+            serde_json::to_vec_pretty(&prefs).unwrap().len() + 10 * 2048
+                < MAX_SETTINGS_BYTES as usize
+        );
     }
     #[test]
     fn preferences_reopen_and_isolate_peers() {

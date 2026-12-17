@@ -18,7 +18,16 @@ import {
   TranslationContext,
   useMessageTranslation,
 } from "./useConversationTranslation";
-import { alternatives, type Service, type Display } from "./translationSession";
+import {
+  profile,
+  profileLabel,
+  isRelay,
+  revisions,
+  MAX_EXTRA,
+  alternatives,
+  type Service,
+  type Display,
+} from "./translationSession";
 import { languageName } from "./translationQueue";
 
 type State = NonNullable<React.ContextType<typeof TranslationContext>>;
@@ -31,17 +40,22 @@ export function ServiceName({
   source: Display;
 }) {
   const { t } = useTranslation();
-  const detail = service === "relay" ? relayDetail(source) : undefined;
-  return <span title={detail}>{serviceName(service, t)}</span>;
+  const detail = relayDetail(source, service);
+  return <span title={detail}>{serviceName(service, t, source)}</span>;
 }
-function relayDetail(source: Display) {
-  return source.relay
-    ? [new URL(source.relay.endpoint).host, source.relay.model]
-        .filter(Boolean)
-        .join(" · ")
+function relayDetail(source: Display, service?: Service) {
+  const config = profile(source, service);
+  return config
+    ? [new URL(config.endpoint).host, config.model].filter(Boolean).join(" · ")
     : undefined;
 }
-function serviceName(service: Service, t: (key: string) => string) {
+function serviceName(
+  service: Service,
+  t: (key: string) => string,
+  source: Display,
+) {
+  if (isRelay(service))
+    return profileLabel(source, service, t("translation.relay"));
   return t(
     service === "system"
       ? "translation.apple"
@@ -60,28 +74,38 @@ function Choices({
   selected: Service[];
   toggle: (s: Service) => void;
 }) {
+  const { t } = useTranslation();
+  const options = alternatives(state);
+  const full = selected.length >= MAX_EXTRA;
   return (
     <>
-      {alternatives(state).map((s) => (
+      {options.length > MAX_EXTRA && (
+        <p className="text-xs text-muted-foreground">
+          {t("translation.compareLimit")} · {selected.length + 1}/
+          {MAX_EXTRA + 1}
+        </p>
+      )}
+      {options.map((s) => (
         <label
           key={s}
-          className="flex min-h-9 cursor-pointer items-center gap-2 text-sm [overflow-wrap:anywhere]"
+          className="flex min-h-9 cursor-pointer items-center gap-2 text-sm [overflow-wrap:anywhere] has-[:disabled]:cursor-default has-[:disabled]:opacity-55"
         >
           <input
             className="size-4 shrink-0 accent-signal focus-visible:outline-2 focus-visible:outline-signal"
             type="checkbox"
-            aria-description={s === "relay" ? relayDetail(state) : undefined}
+            aria-description={relayDetail(state, s)}
+            disabled={full && !selected.includes(s)}
             checked={selected.includes(s)}
             onChange={() => toggle(s)}
           />
           <span>
             <ServiceName service={s} source={state} />
-            {s === "relay" && (
+            {isRelay(s) && (
               <span
                 aria-hidden="true"
                 className="hidden text-xs text-muted-foreground [label:has(:focus-visible)_&]:block"
               >
-                {relayDetail(state)}
+                {relayDetail(state, s)}
               </span>
             )}
           </span>
@@ -168,7 +192,17 @@ export function CompareDialog({
               disabled
               className="size-4 shrink-0"
             />
-            <ServiceName service={state.provider ?? "system"} source={state} />
+            <span>
+              <ServiceName
+                service={state.provider ?? "system"}
+                source={state}
+              />
+              {isRelay(state.provider) && (
+                <span className="block text-xs text-muted-foreground">
+                  {relayDetail(state, state.provider)}
+                </span>
+              )}
+            </span>
           </label>
           <Choices
             state={state}
@@ -247,7 +281,7 @@ export function ComparisonResults(
         tx.scope,
         id,
         primary,
-        source.relay?.revision,
+        revisions(source),
         tx.target,
         text,
         extra,
@@ -327,7 +361,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
           ? String.fromCharCode(
               65 + (!props.grouped ? blind.indexOf(names[0]) : i),
             )
-          : names.map((s) => serviceName(s, t)).join(", ");
+          : names.map((s) => serviceName(s, t, source)).join(", ");
         return (
           <span key={names[0]} className="group/translation-row block">
             <span
@@ -337,7 +371,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 {blind
                   ? label
                   : names.map((s, index) => (
-                      <span key={s} title={serviceName(s, t)}>
+                      <span key={s} title={serviceName(s, t, source)}>
                         {index > 0 && (
                           <span
                             aria-hidden="true"

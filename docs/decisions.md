@@ -1981,10 +1981,14 @@ Never silently fall back to another service. Switching services clears automatic
 translation and draft previews. Check the effective device policy before
 dispatching online text, including the peer, target and purpose. Keep online
 requests in the desktop host and exclude them from messaging and sync.
-Support one Custom Relay per device profile using Chat Completions and a
+Offer up to ten named AI Translation profiles per device profile. Keep the original
+relay identifier and credential in the first slot. Show profile names in chat
+so different models at one endpoint remain distinguishable. Limit each comparison
+to the primary and two other sources, including Apple and Google in the count.
+Each AI profile uses OpenAI-compatible Chat Completions and a
 Bearer key. Keep the key in the OS credential store. Bind credentials, queued
 requests and cache eligibility to the configuration revision. Replacing the
-relay revokes automatic and draft permissions across affected chats.
+profile revokes its automatic and draft permissions across affected chats.
 Comparison is opt-in for one message or one conversation. All selected
 services follow the primary service's visibility and direction rules, including
 when scrolling through earlier messages. Stored service selection times remain

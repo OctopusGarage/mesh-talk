@@ -122,6 +122,7 @@ export const SETTINGS_SUBITEMS: Record<string, string[]> = {
   "setting-privacy-level": ["settings.sections.privacyPreset"],
   "setting-chat-translation": [
     "translation.relay",
+    "translation.relaySearch",
     "translation.google",
     "translation.apple",
   ],

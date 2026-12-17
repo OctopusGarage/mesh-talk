@@ -17,7 +17,12 @@ import {
   refreshDefaults,
   useTranslationSession,
   type Display,
-  type RelayInfo,
+  type Profiles,
+  type RelaySlot,
+  isRelay,
+  profile,
+  revisions,
+  MAX_EXTRA,
   type RelayChange,
   type Policy,
   type Service,
@@ -30,16 +35,16 @@ type Scope = {
   peer: string;
   generation: number;
 };
-type Effective = Policy & {
-  inherited: boolean;
-  native_available?: boolean;
-  device_defaults?: Policy;
-  relay?: RelayInfo | null;
-};
+type Effective = Policy &
+  Profiles & {
+    inherited: boolean;
+    native_available?: boolean;
+    device_defaults?: Policy;
+  };
 const queues = {
   system: new TranslationQueue(),
   google: new TranslationQueue(),
-  relay: new TranslationQueue(),
+  profiles: new Map<RelaySlot, TranslationQueue>(),
 };
 type ComparisonPurpose =
   | { compare: { primary: Service; provider: Service } }
@@ -62,8 +67,8 @@ export function useConversationTranslation(scope: Scope | null) {
       displays.delete(key);
       if (
         !value.enabled ||
-        (value.provider === "relay"
-          ? !value.relay
+        (isRelay(value.provider)
+          ? !profile(value, value.provider)
           : value.provider !== "google" && value.native_available === false)
       )
         return;
@@ -75,6 +80,7 @@ export function useConversationTranslation(scope: Scope | null) {
         direction,
         compare: value.compare,
         relay: value.relay,
+        relays: value.relays,
       });
     },
     [displays, key],
@@ -89,6 +95,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const pickerReturn = useRef<(() => void) | undefined>(undefined);
   const relayReturn = useRef<(() => void) | undefined>(undefined);
   const [relayEditor, editRelay] = useState("");
+  const [editorSlot, setEditorSlot] = useState<RelaySlot>("relay");
   const [picker, setPicker] = useState("");
   const [preferred, setPreferred] = useState<Service[]>();
   const [loadError, setLoadError] = useState("");
@@ -123,7 +130,7 @@ export function useConversationTranslation(scope: Scope | null) {
     const load = (relayChanged = false) => {
       if (relayChanged) {
         displays?.delete(key);
-        set((current) => (current?.relay ? null : current));
+        set((current) => (current?.relay || current?.relays ? null : current));
       }
       // A refreshed policy may use a different service. Never replay a failed
       // consent decision, even through a previously rendered retry callback.
@@ -168,7 +175,7 @@ export function useConversationTranslation(scope: Scope | null) {
     try {
       const value = await invoke<Effective | null>("conversation_translation", {
         ...args,
-        relayRevision: setting.relay?.revision,
+        relayRevisions: revisions(setting),
         ...(patch
           ? {
               policy: {
@@ -214,7 +221,10 @@ export function useConversationTranslation(scope: Scope | null) {
       if (current === lifetime.current) save(false);
     }
   };
-  const configureRelay = async (change: RelayChange) => {
+  const configureRelay = async (
+    change: RelayChange,
+    slot: RelaySlot = "relay",
+  ) => {
     if (!key || saving || setting?.scope !== key || scope?.peer !== "defaults")
       throw new Error();
     const current = ++lifetime.current;
@@ -224,7 +234,8 @@ export function useConversationTranslation(scope: Scope | null) {
       const value = await invoke<Effective>("configure_translation_relay", {
         owner: scope.owner,
         account: scope.account,
-        revision: setting.relay?.revision,
+        slot,
+        revision: profile(setting, slot)?.revision,
         change,
       });
       refreshDefaults.forEach((load) => load(true));
@@ -257,8 +268,13 @@ export function useConversationTranslation(scope: Scope | null) {
         prepared,
         picking: picker === key,
         editingRelay: relayEditor === key,
+        editorSlot,
         relayReturn,
-        editRelay: (open: boolean, focus?: () => void) => {
+        editRelay: (open: boolean, focus?: () => void, slot?: RelaySlot) => {
+          if (open)
+            setEditorSlot(
+              slot ?? (isRelay(active?.provider) ? active.provider : "relay"),
+            );
           if (open) relayReturn.current = focus;
           editRelay(open ? key : "");
         },
@@ -310,14 +326,15 @@ export function nativeRequest(
     | "outgoing",
   reuse?: { cache: TranslationCache; key: string; row?: string },
   relayRevision?: string,
+  slot: RelaySlot = "relay",
 ) {
   let live = true;
   const epoch = reuse?.cache.epoch;
-  const queue = !purpose
-    ? queues.system
-    : relayRevision
-      ? queues.relay
-      : queues.google;
+  let queue = purpose ? queues.google : queues.system;
+  if (purpose && relayRevision) {
+    queue = queues.profiles.get(slot) ?? new TranslationQueue();
+    queues.profiles.set(slot, queue);
+  }
   const remove = queue.add(async () => {
     if (reuse && reuse.cache.epoch !== epoch) return;
     // A remount can queue behind its own still-running request. Check again
@@ -337,7 +354,10 @@ export function nativeRequest(
               online: {
                 peer: args.peer,
                 purpose,
-                ...(relayRevision && { relay_revision: relayRevision }),
+                ...(relayRevision && {
+                  relay_revision: relayRevision,
+                  ...(slot !== "relay" && { relay_slot: slot }),
+                }),
               },
             }
           : {}),
@@ -399,9 +419,9 @@ export function useMessageTranslation(
         (source.direction === "both" ||
           source.direction === (mine ? "outgoing" : "incoming")));
   const provider = comparison?.service ?? source?.provider ?? "system";
-  const relay = provider === "relay";
-  const relayRevision = relay ? source?.relay?.revision : undefined;
-  const service = relay ? "relay:" + relayRevision : provider;
+  const relay = isRelay(provider);
+  const relayRevision = profile(source, provider)?.revision;
+  const service = relay ? provider + ":" + relayRevision : provider;
   const online = relay || service === "google";
   const row = !draft && scope && id ? JSON.stringify([scope, id]) : "";
   // One observer per message, shared by every comparison service. Overscan
@@ -584,6 +604,7 @@ export function useMessageTranslation(
           : undefined,
         cache ? { cache, key, row: identity } : undefined,
         relayRevision,
+        relay ? provider : undefined,
       );
     };
     if (!draft) return run();
@@ -615,6 +636,7 @@ export function useMessageTranslation(
     provider,
     once,
     relayRevision,
+    relay,
     installation,
     prepared,
     draft,
@@ -627,7 +649,9 @@ export function useMessageTranslation(
     entry: cached ?? restored,
     wanted: !!lookup && !!wanted,
     automatic: !!enabled,
-    setupRelay: () => context?.editRelay(true),
+    setupRelay: () =>
+      context?.editRelay(true, undefined, relay ? provider : undefined),
+    relaySlot: relay ? provider : undefined,
     pending:
       draft &&
       !!key &&
@@ -690,7 +714,7 @@ export function useComparison(
     JSON.stringify([
       tx.scope,
       primary,
-      source?.relay?.revision,
+      revisions(source),
       target,
       id,
       text,
@@ -731,14 +755,14 @@ export function useComparison(
   const extra =
     once ??
     (tx.wanted && tx.automatic
-      ? services.filter(
-          (s) => s !== primary && source?.compare?.[s] !== undefined,
-        )
+      ? services
+          .filter((s) => s !== primary && source?.compare?.[s] !== undefined)
+          .slice(0, MAX_EXTRA)
       : []);
   const active = !!source && !!extra.length && !!tx.wanted;
   const entry = active && !once ? tx.entry : undefined;
   const signature = entry
-    ? JSON.stringify([source?.compare, source?.relay?.revision, extra])
+    ? JSON.stringify([source?.compare, revisions(source), extra])
     : "";
   const saved = entry && blindViews.get(entry);
   const view = saved?.signature === signature ? saved : undefined;
@@ -778,6 +802,13 @@ export function useComparison(
                   : undefined,
               ),
             confirm: (selected: Service[], blindOrder?: Service[]) => {
+              if (
+                !selected.length ||
+                selected.length > MAX_EXTRA ||
+                new Set(selected).size !== selected.length ||
+                !selected.every((s) => alternatives(state).includes(s))
+              )
+                return;
               if (entry) blindViews.delete(entry);
               set({ key: current.key, services: [...selected], blindOrder });
               if (!tx.wanted) tx.request(true);

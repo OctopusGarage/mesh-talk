@@ -500,7 +500,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         await provider.selectOption("relay");
         await expect(reset).toHaveAccessibleDescription(/including drafts/);
         const setup = panel.getByRole("button", {
-          name: "Set up Custom Relay",
+          name: "Set up AI Translation",
         });
         await setup.focus();
         await setup.press("Enter");
@@ -660,7 +660,125 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
   });
 }
 
-test("Custom Relay tests a fresh key before saving and accepts a local URL without a model", async ({
+test("AI Translation saves ten profiles but dispatches only three selected sources", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    const config = (n: number) => ({
+      name: "Model " + n,
+      endpoint: "http://127.0.0.1:3425",
+      model: "m" + n,
+      revision: "r" + n,
+    });
+    const relays = Object.fromEntries(
+      Array.from({ length: 8 }, (_, i) => ["relay" + (i + 2), config(i + 2)]),
+    );
+    const policy = {
+      provider: "relay",
+      enabled: false,
+      preview: false,
+      target: "ja",
+      direction: "both",
+      compare: {},
+    };
+    const calls: string[] = [];
+    api.invoke = async (cmd, args) => {
+      const input = args as {
+        slot: string;
+        change: ReturnType<typeof config> & { key: string };
+        mode: number;
+        online?: { relay_slot?: string; relay_revision: string };
+      };
+      if (cmd === "configure_translation_relay") {
+        if (
+          input.slot !== "relay10" ||
+          input.change.name !== "Model 10" ||
+          input.change.key !== "test-key" ||
+          input.change.model !== "m10"
+        )
+          throw Error("Wrong profile");
+        relays.relay10 = config(10);
+      } else if (cmd === "translate_message") {
+        if (input.mode === 1) return [0, '{"ja":true}'];
+        const slot = input.online?.relay_slot ?? "relay";
+        calls.push(slot + "/" + input.online?.relay_revision);
+        document.body.dataset.requests = calls.sort().join(",");
+        return [0, "result-" + slot];
+      } else if (cmd !== "conversation_translation") return invoke(cmd, args);
+      return {
+        ...policy,
+        relay: config(1),
+        relays,
+        native_available: true,
+        device_defaults: policy,
+        inherited: false,
+      };
+    };
+  });
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.fill("AI Translation");
+  await search.press("Enter");
+  const panel = page.getByTestId("settings-page-appearance");
+  const add = panel.getByRole("button", { name: /Add profile/ });
+  await add.click();
+  const name = panel
+    .getByLabel("Profile name (optional)")
+    .filter({ visible: true })
+    .last();
+  await expect(name).toBeFocused();
+  await name.fill("Model 10");
+  await panel.getByLabel("API URL").last().fill("http://127.0.0.1:3425");
+  await panel.getByLabel("Model (optional)").last().fill("m10");
+  await panel.getByLabel("API Key", { exact: true }).last().fill("test-key");
+  await panel.getByRole("button", { name: "Test & save" }).last().click();
+  await expect(panel.getByText(/10\/10/)).toBeVisible();
+  await expect(add).toHaveCount(0);
+  await expect(
+    panel.getByTestId("translation-provider").locator("option"),
+  ).toHaveCount(12);
+  await page.keyboard.press("Escape");
+  await openBobDm(page);
+  await page.getByText("hey, welcome to the mesh").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  const dialog = page.getByRole("dialog");
+  const choice = (n: number) =>
+    dialog.getByRole("checkbox", { name: "Model " + n, exact: true });
+  await expect(
+    dialog.getByRole("checkbox", { name: /^Model 1 127\.0\.0\.1/ }),
+  ).toBeChecked();
+  await choice(2).check();
+  await choice(10).check();
+  await expect(choice(3)).toBeDisabled();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Google Translate" }),
+  ).toBeDisabled();
+  await choice(2).uncheck();
+  await expect(choice(3)).toBeEnabled();
+  await choice(2).check();
+  await expect(page.locator("body")).not.toHaveAttribute("data-requests", /.+/);
+  await dialog.getByRole("button", { name: "Compare translations" }).click();
+  const results = page.getByTestId("translation-comparison");
+  for (const slot of ["relay", "relay2", "relay10"])
+    await expect(
+      results.getByText("result-" + slot, { exact: true }),
+    ).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-requests",
+    "relay/r1,relay10/r10,relay2/r2",
+  );
+});
+
+test("AI Translation tests a fresh key before saving and accepts a local URL without a model", async ({
   page,
 }) => {
   await enterChat(page);
@@ -735,7 +853,7 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
     panel.getByText("Re-enter the API key.", { exact: true }),
   ).toBeVisible();
   await expect(secret).toHaveValue("");
-  const toggle = panel.getByRole("button", { name: /Custom Relay/ });
+  const toggle = panel.getByRole("button", { name: /AI Translation/ });
   await toggle.click();
   await expect(url).toBeHidden();
   await toggle.click();
@@ -791,7 +909,7 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
   await expect(secret).toBeHidden();
   await panel
-    .getByRole("button", { name: /Custom Relay.*Relay default/ })
+    .getByRole("button", { name: /AI Translation.*Default model/ })
     .click();
   await expect(secret).toHaveValue("");
   await url.fill("http://other.example/v1");
@@ -919,7 +1037,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   ).toHaveCSS("animation-name", "none");
   await expect(dialog.getByRole("checkbox", { name: /Apple/ })).toBeChecked();
   const relayChoice = dialog.getByRole("checkbox", {
-    name: "Custom Relay",
+    name: "AI Translation",
     exact: true,
   });
   await dialog.getByRole("checkbox", { name: "Google Translate" }).press("Tab");
@@ -930,7 +1048,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await expect(dialog.getByText("127.0.0.1:3425 · auto/auto")).toBeVisible();
   await dialog.getByRole("checkbox", { name: "Google Translate" }).check();
   await dialog
-    .getByRole("checkbox", { name: "Custom Relay", exact: true })
+    .getByRole("checkbox", { name: "AI Translation", exact: true })
     .check();
   await expect(page.locator("body")).not.toHaveAttribute("data-requests", /.+/);
   await dialog.getByRole("button", { name: "Compare translations" }).click();
@@ -983,10 +1101,10 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await results.getByRole("button", { name: "Reveal sources" }).click();
   await expect(results).toContainText("Google");
   await expect(results).toContainText("Apple ✓");
-  await expect(results).toContainText("Custom Relay ✓");
+  await expect(results).toContainText("AI Translation ✓");
   await expect(results).not.toContainText(/3425|auto\/auto/);
   await expect(
-    results.getByText("Custom Relay", { exact: true }),
+    results.getByText("AI Translation", { exact: true }),
   ).toHaveAttribute("title", "127.0.0.1:3425 · auto/auto");
   await message.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
@@ -999,7 +1117,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await dialog.getByRole("checkbox", { name: "Google Translate" }).uncheck();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(results).toContainText("Custom Relay ✓");
+  await expect(results).toContainText("AI Translation ✓");
   await expect(results).toContainText("こんにちは");
   await expect(page.locator("body")).toHaveAttribute(
     "data-requests",
@@ -1182,7 +1300,7 @@ test("blind comparison conceals sources from the first result and sends a reject
     await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);
   await dialog
-    .getByRole("checkbox", { name: "Custom Relay", exact: true })
+    .getByRole("checkbox", { name: "AI Translation", exact: true })
     .check();
   await dialog.getByRole("checkbox", { name: "Hide sources" }).check();
   await dialog.getByRole("button", { name: "Compare translations" }).click();
@@ -1201,7 +1319,7 @@ test("blind comparison conceals sources from the first result and sends a reject
   );
   await results.getByRole("button", { name: "Reveal sources to fix" }).click();
   await expect(results).toContainText("The relay rejected this model");
-  await results.getByRole("button", { name: /Set up Custom Relay/ }).click();
+  await results.getByRole("button", { name: /Set up AI Translation/ }).click();
   await expect(
     page.getByTestId("settings-dialog").getByLabel("API URL"),
   ).toBeVisible();

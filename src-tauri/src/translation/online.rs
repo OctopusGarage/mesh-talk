@@ -68,7 +68,7 @@ pub(super) fn authorized(
         _ if policy.provider != provider => false,
         Purpose::Manual => true,
         Purpose::Draft => policy.preview,
-        Purpose::DraftRetry => provider == Provider::Relay && policy.preview,
+        Purpose::DraftRetry => provider.relay_index().is_some() && policy.preview,
         Purpose::Incoming => policy.enabled && !matches!(policy.direction, Direction::Outgoing),
         Purpose::Outgoing => policy.enabled && !matches!(policy.direction, Direction::Incoming),
     }

@@ -28,11 +28,11 @@
         "frontend-chat-translation"
       ],
       "capability": {
-        "summary": "Offer on-device Apple translation and opt-in Google Translate or one OpenAI-compatible relay on desktop.",
+        "summary": "Offer on-device Apple translation and opt-in Google Translate or up to ten OpenAI-compatible AI translation profiles on desktop.",
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Omit blank relay models on the wire. Resolve advertised automatic aliases only on explicit setup. Online services require explicit selection. Replacing the relay resets relay automation and separates cached results. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan offscreen history. Keep drafts on the primary service. Applying a preview requires an explicit action and never sends it.",
+            "name": "Omit blank relay models on the wire. Resolve advertised automatic aliases only on explicit setup. Online services require explicit selection. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan offscreen history. Keep drafts on the primary service. Applying a preview requires an explicit action and never sends it.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]
