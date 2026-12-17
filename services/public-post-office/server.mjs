@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
-import office, { accountClass } from "./office-core.mjs";
+import { accountClass, office } from "./office-core.mjs";
 import { checks } from "./node-office-verifier.mjs";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { acquireWriterLease } from "./node-writer-lease.mjs";
@@ -104,7 +104,7 @@ export const server = createServer(async (req, res) => {
       method: req.method,
       ...(req.method === "POST" ? { body: req, duplex: "half" } : {}),
     });
-    const response = await office.fetch(request, env);
+    const response = await office.fetch(request, env, checks);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   } catch {
@@ -126,6 +126,7 @@ server.on("upgrade", async (req, socket, head) => {
     const answer = await office.fetch(
       new Request("http://localhost" + req.url, { headers: req.headers }),
       env,
+      checks,
     );
     if (!answer.accept) return socket.destroy();
     ws.handleUpgrade(req, socket, head, answer.accept);

@@ -1,6 +1,7 @@
 import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { accountClass } from "./office-core.mjs";
+import { checks } from "./node-office-verifier.mjs";
 import {
   exportOfficeSnapshot,
   importOfficeSnapshot,
@@ -75,7 +76,7 @@ async function run([
     const storage = openOfficeStorage(path);
     try {
       // Initialize the same versioned schema as the serving process.
-      const Account = accountClass(class {});
+      const Account = accountClass(class {}, checks);
       new Account({ storage }, env);
       if (operation === "export") {
         const value = await exportOfficeSnapshot(

@@ -1208,8 +1208,8 @@ acceptance gates.
 ### Office envelope verifier
 
 The Worker and Node host use the same Rust rules as the native public office
-for request signing input, device certificates, envelopes and custody
-admission. Install the Rust `wasm32-unknown-unknown` target and the
+for request and receipt signing input, device certificates, envelopes and
+custody admission. Install the Rust `wasm32-unknown-unknown` target and the
 `wasm-bindgen-cli` version resolved for `wasm-bindgen` in `Cargo.lock`.
 Use `npm run setup:wasm --prefix packages/web-protocol` from the repository
 root to install both. The setup reads the exact version from Cargo.

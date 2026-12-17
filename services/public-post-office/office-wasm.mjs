@@ -6,6 +6,7 @@ export function officeVerifier(binding, module) {
   binding.initSync({ module });
   if (
     typeof binding.office_request_text !== "function" ||
+    typeof binding.custody_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_custody_allows !== "function" ||
@@ -15,6 +16,15 @@ export function officeVerifier(binding, module) {
     throw Error("Incomplete office verifier");
   return {
     officeRequestText: binding.office_request_text,
+    custodyText(account, mailbox, id, cursor, expires) {
+      return binding.custody_text(
+        account,
+        mailbox,
+        id,
+        String(cursor),
+        String(expires),
+      );
+    },
     mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
     mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,

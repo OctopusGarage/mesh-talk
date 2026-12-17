@@ -13,7 +13,6 @@ import {
   join,
   text,
   verify,
-  custodyText,
 } from "../../packages/web-protocol/envelope.js";
 
 const retention = 7 * 86400000;
@@ -65,7 +64,7 @@ const actions = [
   "read",
 ];
 // Transport a single-use proof in the upgrade header, never in the URL.
-// Legacy subscriptions are receive-only. Duplex requests still need fresh proofs.
+// Each operation on the upgraded socket still requires a fresh proof.
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
   if (
@@ -85,8 +84,8 @@ function subscription(request) {
     return;
   }
 }
-export default {
-  async fetch(request, env) {
+export const office = {
+  async fetch(request, env, checks) {
     if (env.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
     const phone = new URL(request.url).pathname === "/v1/events";
     if (phone || new URL(request.url).pathname === "/v1/wake") {
@@ -157,7 +156,7 @@ export default {
       return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
     const [status, value] = await box.handle(action, body);
-    await signReply(env, action, body, status, value);
+    await signReply(checks, env, action, body, status, value);
     return Response.json(value, {
       status,
       headers: { ...cors, "Cache-Control": "no-store" },
@@ -165,7 +164,7 @@ export default {
   },
 };
 
-async function signReply(env, action, body, status, value) {
+async function signReply(checks, env, action, body, status, value) {
   if (action === "presence-bridge" && status === 200 && value.denied?.length) {
     const key = await signingKey(env);
     value.denied = await Promise.all(
@@ -182,7 +181,7 @@ async function signReply(env, action, body, status, value) {
   if (action === "deposit" && (status === 200 || status === 201)) {
     value.signature = await nodeSignature(
       await signingKey(env),
-      custodyText(
+      checks.custodyText(
         body.account,
         body.mailbox,
         value.id,
@@ -388,7 +387,7 @@ export function accountClass(Base, checks) {
         )
           return socket.close(1008, "Invalid scope");
         const [status, value] = await this.handle(action, body);
-        await signReply(this.config, action, body, status, value);
+        await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
       } catch {
