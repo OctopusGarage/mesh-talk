@@ -1,27 +1,102 @@
-import { contact, identityReply } from "./http.js";
+import { ConnectionProblem, contact, identityReply } from "./http.js";
 // Every operation is explicitly directed to the selected post office.
 import { hex, unhex, utf8, verify } from "./wire.js";
+
+// One foreground socket per selected office. Only an idle, exact-scope
+// session may take a request. A lost reply never triggers an implicit resend.
+const sessions = new Map();
+export function attachOfficeSession(office, proof, socket, signal, fail) {
+  const boxes = [
+    proof.mailbox,
+    ...(proof.also ?? []).map((item) => item.mailbox),
+  ];
+  let pending,
+    sequence = 0;
+  const send = (route, action, body) => {
+    if (
+      pending ||
+      signal.aborted ||
+      socket.readyState !== 1 ||
+      route.signal ||
+      route.url !== office.url ||
+      body.account !== proof.account ||
+      body.device !== proof.device ||
+      !boxes.includes(body.mailbox)
+    )
+      return;
+    const id = ++sequence;
+    const frame = JSON.stringify({ id, action, body });
+    if (utf8(frame).length > 128 * 1024) return;
+    return new Promise((resolve, reject) => {
+      pending = { id, resolve, reject, timer: setTimeout(fail, 15000) };
+      try {
+        socket.send(frame);
+      } catch {
+        fail();
+      }
+    });
+  };
+  sessions.set(office.key, send);
+  signal.addEventListener(
+    "abort",
+    () => {
+      if (sessions.get(office.key) === send) sessions.delete(office.key);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pending.reject(new ConnectionProblem(new URL(office.url).origin));
+        pending = undefined;
+      }
+    },
+    { once: true },
+  );
+  return (data) => {
+    try {
+      const { id, status, value } = JSON.parse(data);
+      if (
+        !pending ||
+        pending.id !== id ||
+        !Number.isInteger(status) ||
+        status < 200 ||
+        status > 599 ||
+        !value ||
+        typeof value !== "object"
+      )
+        return fail();
+      const reply = Response.json(value, { status });
+      clearTimeout(pending.timer);
+      pending.resolve(reply);
+      pending = undefined;
+    } catch {
+      fail();
+    }
+  };
+}
 
 async function request(office, action, body) {
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
   office.beforeRequest?.();
-  const response = await contact(new URL("/v1/" + action, url), {
-    method: "POST",
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    signal: office.signal
-      ? AbortSignal.any([office.signal, AbortSignal.timeout(25000)])
-      : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
-    referrerPolicy: "no-referrer",
-    headers: {
-      "Content-Type": "application/json",
-      ...(action === "watch" ? { Connection: "close" } : {}),
-    },
-    body: JSON.stringify(body),
-  });
+  const exchange =
+    action === "read" || action === "deposit"
+      ? sessions.get(office.key)?.(office, action, body)
+      : undefined;
+  const response = await (exchange ??
+    contact(new URL("/v1/" + action, url), {
+      method: "POST",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: office.signal
+        ? AbortSignal.any([office.signal, AbortSignal.timeout(25000)])
+        : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
+      referrerPolicy: "no-referrer",
+      headers: {
+        "Content-Type": "application/json",
+        ...(action === "watch" ? { Connection: "close" } : {}),
+      },
+      body: JSON.stringify(body),
+    }));
   if (action === "identity") return identityReply(response);
   if (!response.ok)
     throw Object.assign(
@@ -77,6 +152,7 @@ export async function mailProof(
     directory,
     readPage: supported,
     events,
+    duplex,
     multi,
     watch,
   } = await request(office, "challenge", context);
@@ -126,6 +202,7 @@ export async function mailProof(
   );
   return {
     ...context,
+    ...(action === "events" && duplex === 2 ? { duplex: 2 } : {}),
     nonce,
     signature,
     ...(presence

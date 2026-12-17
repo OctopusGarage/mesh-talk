@@ -13,12 +13,23 @@ import {
 } from "./office-cli.mjs";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { bytes, digest, hex, join, text } from "../../packages/web-protocol/envelope.js";
+import {
+  bytes,
+  digest,
+  hex,
+  join,
+  text,
+} from "../../packages/web-protocol/envelope.js";
 
 test("office entry points build without the PWA source tree", async () => {
   const { metafile } = await build({
     absWorkingDir: import.meta.dirname,
-    entryPoints: ["worker.mjs", "server.mjs", "office-cli.mjs", "live-check.mjs"],
+    entryPoints: [
+      "worker.mjs",
+      "server.mjs",
+      "office-cli.mjs",
+      "live-check.mjs",
+    ],
     bundle: true,
     packages: "external",
     platform: "node",
@@ -214,7 +225,8 @@ test("custody survives process replacement, retries and account revocation", asy
       mailbox: undefined,
     };
     assert.equal((await call("grant", owner, policy, true)).status, 200);
-    const { mailRequest, mailProof } = await import("../../packages/web-protocol/office-request.js");
+    const { mailRequest, mailProof } =
+      await import("../../packages/web-protocol/office-request.js");
     const remote = { url: "https://office.test", key: owner },
       control = "4d544633" + "00".repeat(28);
     const query = () =>
@@ -689,7 +701,7 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ lease, signature }),
       });
     }
-    async function subscribe(events = false, also) {
+    async function subscribe(events = false, also, protocol = "mt-wake-v1") {
       const proof = {
         account: owner,
         device: pub,
@@ -707,7 +719,8 @@ test("custody survives process replacement, retries and account revocation", asy
               ...(events ? { Origin: origin } : {}),
               Upgrade: "websocket",
               "Sec-WebSocket-Protocol":
-                "mt-wake-v1, " +
+                protocol +
+                ", " +
                 Buffer.from(JSON.stringify(proof)).toString("base64url"),
             },
           },
@@ -818,6 +831,120 @@ test("custody survives process replacement, retries and account revocation", asy
       201,
     );
     assert.equal((await notification)[0].data, "changed");
+    ({ device, pub } = phone);
+    {
+      const duplex = await (await subscribe(true, undefined, "mt-mail-v2"))();
+      assert.equal(duplex.status, 101);
+      assert.equal(duplex.headers.get("Sec-WebSocket-Protocol"), "mt-mail-v2");
+      const live = duplex.webSocket;
+      const receive = () =>
+        once(live, "message", { signal: AbortSignal.timeout(5000) });
+      const opened = receive();
+      live.accept();
+      assert.equal((await opened)[0].data, "heartbeat-v1");
+      const request = async (id, action, proof) => {
+        const reply = receive();
+        live.send(
+          JSON.stringify({
+            id,
+            action,
+            body: { account: owner, device: pub, mailbox, ...proof },
+          }),
+        );
+        const result = JSON.parse((await reply)[0].data);
+        assert.equal(result.id, id);
+        return result;
+      };
+      const pageProof = await signed("read", owner, { after: 0 });
+      const page = await request(1, "read", pageProof);
+      assert.equal(page.status, 200);
+      assert.ok(page.value.items.length);
+      assert.equal((await request(2, "read", pageProof)).status, 403);
+      const duplicate = await request(
+        3,
+        "deposit",
+        await signed("deposit", owner, { event }),
+      );
+      assert.equal(duplicate.status, 200);
+      assert.equal(duplicate.value.id, event.slice(0, 64));
+      assert.ok(
+        await crypto.subtle.verify(
+          "Ed25519",
+          nodeKeys.publicKey,
+          bytes(duplicate.value.signature, 64),
+          text(
+            [
+              "mesh-talk-public-office-custody-v1",
+              owner,
+              mailbox,
+              duplicate.value.id,
+              duplicate.value.cursor,
+              duplicate.value.expires,
+            ].join("\n"),
+          ),
+        ),
+      );
+      // Drive the same client request path as the foreground PWA. HTTPS
+      // remains available for discovery and nonces only during this exchange.
+      const { attachOfficeSession } =
+        await import("../../packages/web-protocol/office-request.js");
+      const controller = new AbortController();
+      const onReply = attachOfficeSession(
+        remote,
+        { account: owner, device: pub, mailbox },
+        live,
+        controller.signal,
+        () => controller.abort(),
+      );
+      const deliver = ({ data }) => onReply(data);
+      live.addEventListener("message", deliver);
+      globalThis.fetch = async (url, init) => {
+        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
+        return runtime.dispatchFetch(url.href, init);
+      };
+      try {
+        const reader = { signing: device };
+        const rows = await mailRequest(
+          remote,
+          reader,
+          owner,
+          mailbox,
+          "read",
+          0,
+          true,
+        );
+        assert.ok(rows.items.length);
+        const receipt = await mailRequest(
+          remote,
+          reader,
+          owner,
+          mailbox,
+          "deposit",
+          bytes(event, event.length / 2),
+        );
+        assert.equal(receipt.id, duplicate.value.id);
+        live.removeEventListener("message", deliver);
+        const discarded = receive();
+        const pending = mailRequest(remote, reader, owner, mailbox, "read", 0);
+        await discarded;
+        controller.abort();
+        await assert.rejects(pending, /Cannot verify HTTPS/);
+      } finally {
+        controller.abort();
+        globalThis.fetch = originalFetch;
+      }
+      const denied = once(live, "close", { signal: AbortSignal.timeout(5000) });
+      live.send(
+        JSON.stringify({
+          id: 4,
+          action: "read",
+          body: { account: owner, device: pub, mailbox: extra.mailbox },
+        }),
+      );
+      assert.equal((await denied)[0].code, 1008);
+      live.close();
+    }
+    ({ device, pub } = sender);
     const revokePhone = once(receiver, "close", {
       signal: AbortSignal.timeout(20000),
     });

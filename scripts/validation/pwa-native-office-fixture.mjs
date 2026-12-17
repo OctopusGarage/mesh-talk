@@ -340,20 +340,35 @@ export async function verifyNativeOffice({
     // upload. A successful final render alone would hide a slow receipt.
     await page.evaluate((office) => {
       const original = window.fetch;
-      window.replyProbe = { original, batch: false, visible: false };
-      window.fetch = (...args) => {
+      const send = WebSocket.prototype.send;
+      window.replyProbe = { original, send, batch: false, visible: false };
+      function observe(action, body) {
+        if (action === "read" && body.batch) window.replyProbe.batch = true;
         if (
-          String(args[0]) === office + "/v1/read" &&
-          JSON.parse(args[1].body).batch
-        )
-          window.replyProbe.batch = true;
-        if (
-          String(args[0]) === office + "/v1/deposit" &&
+          action === "deposit" &&
           document
             .querySelector("#reply-list")
             .textContent.includes("Reply through native post office")
         )
           window.replyProbe.visible = true;
+      }
+      WebSocket.prototype.send = function (message) {
+        if (
+          this.url === office.replace(/^https:/, "wss:") + "/v1/events" &&
+          this.protocol === "mt-mail-v2" &&
+          typeof message === "string" &&
+          message.startsWith("{")
+        ) {
+          const { action, body } = JSON.parse(message);
+          observe(action, body);
+        }
+        return send.call(this, message);
+      };
+      window.fetch = (...args) => {
+        for (const action of ["read", "deposit"]) {
+          if (String(args[0]) === office + "/v1/" + action)
+            observe(action, JSON.parse(args[1].body));
+        }
         return original(...args);
       };
     }, office);
@@ -371,6 +386,7 @@ export async function verifyNativeOffice({
     const observed = await page.evaluate(() => {
       const { original, batch, visible } = window.replyProbe;
       window.fetch = original;
+      WebSocket.prototype.send = window.replyProbe.send;
       delete window.replyProbe;
       return { batch, visible };
     });
@@ -438,6 +454,9 @@ export async function verifyNativeOffice({
         req.postDataJSON().mailbox === grant.mailbox
       )
         envelopes.push([new URL(req.url()).origin, req.postDataJSON().event]);
+    };
+    endpoint.trackDeposit = (body) => {
+      if (body.mailbox === grant.mailbox) envelopes.push([office, body.event]);
     };
     page.on("request", track);
     loseDeposit = true;
@@ -513,6 +532,7 @@ export async function verifyNativeOffice({
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
+    delete endpoint.trackDeposit;
     page.off("request", track);
     assert.deepEqual(
       envelopes.map(([url]) => url),

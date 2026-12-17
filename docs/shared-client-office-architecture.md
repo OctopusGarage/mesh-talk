@@ -30,7 +30,9 @@ mesh-talk-node binary supports both site and VPS deployments. The JS Worker
 and Node server share office-core.mjs. The two families overlap on signed
 mailbox custody. The JS service lacks native live call signaling and TURN
 issuance. The standalone watch CLI currently owns HTTP account bridging.
-The existing public wake socket carries hints only. Retain the LAN fallback,
+The v1 public wake socket carries hints only. The
+[duplex browser path](post-office-federation.md#foreground-phone-notifications)
+covers signed mailbox reads and deposits on the Worker and Node host. Retain the LAN fallback,
 legacy HTTPS and native federation while introducing new peers.
 
 The first extraction moves envelope checks, wire helpers, endpoint mailbox

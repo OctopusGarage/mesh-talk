@@ -118,7 +118,8 @@ export async function prepareOffice(tls, listen) {
     await import("../../services/public-post-office/node_modules/ws/wrapper.mjs");
   const ws = new WebSocketServer({
     noServer: true,
-    handleProtocols: () => "mt-wake-v1",
+    handleProtocols: (protocols) =>
+      protocols.has("mt-mail-v2") ? "mt-mail-v2" : "mt-wake-v1",
   });
   server.on("upgrade", async (req, socket, head) => {
     try {
@@ -129,7 +130,18 @@ export async function prepareOffice(tls, listen) {
       if (!response.webSocket) return socket.destroy();
       ws.handleUpgrade(req, socket, head, (client) => {
         const remote = response.webSocket;
-        client.on("message", (data) => remote.send(data.toString()));
+        client.on("message", (data) => {
+          const message = data.toString();
+          if (message.startsWith("{")) {
+            const frame = JSON.parse(message);
+            if (frame.action === "deposit") {
+              endpoint.trackDeposit?.(frame.body);
+              endpoint.deposits++;
+              endpoint.depositIds.push(frame.body.event.slice(0, 64));
+            }
+          }
+          remote.send(message);
+        });
         client.on("close", () => remote.close());
         client.on("error", () => client.terminate());
         remote.addEventListener("close", () => client.close());

@@ -99,10 +99,12 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
           sockets.set(socket, tags);
           socket.on("close", () => sockets.delete(socket));
           socket.on("error", () => socket.terminate());
-          socket.on("message", (data) =>
-            data.toString() === "ping"
+          socket.on("message", (data, binary) =>
+            !binary && data.toString() === "ping"
               ? socket.send("pong")
-              : socket.close(1008),
+              : account
+                  .webSocketMessage(socket, binary ? data : data.toString())
+                  .catch(() => socket.terminate()),
           );
           socket.send("heartbeat-v1");
         },
@@ -134,9 +136,10 @@ const server = createServer(async (req, res) => {
 });
 const ws = new WebSocketServer({
   noServer: true,
-  maxPayload: 128,
+  maxPayload: 128 * 1024,
   perMessageDeflate: false,
-  handleProtocols: () => "mt-wake-v1",
+  handleProtocols: (protocols) =>
+    protocols.has("mt-mail-v2") ? "mt-mail-v2" : "mt-wake-v1",
 });
 server.on("upgrade", async (req, socket, head) => {
   socket.on("error", () => socket.destroy());

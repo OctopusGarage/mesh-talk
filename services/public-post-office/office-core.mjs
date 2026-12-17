@@ -69,10 +69,13 @@ const actions = [
   "read",
 ];
 // Transport a single-use proof in the upgrade header, never in the URL.
-// The socket carries invalidations only. Every read still needs a fresh proof.
+// Legacy subscriptions are receive-only. Duplex requests still need fresh proofs.
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
-  if (header.length > 4096 || !/^mt-wake-v1, *[a-zA-Z0-9_-]+$/.test(header))
+  if (
+    header.length > 4096 ||
+    !/^mt-(?:wake-v1|mail-v2), *[a-zA-Z0-9_-]+$/.test(header)
+  )
     return;
   try {
     const proof = JSON.parse(
@@ -80,6 +83,11 @@ function subscription(request) {
         header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
       ),
     );
+    if (
+      header.startsWith("mt-mail-v2,") &&
+      new URL(request.url).pathname !== "/v1/events"
+    )
+      return;
     if (validId(proof?.account) && proof.packet === '{"subscribe":true}')
       return proof;
   } catch {
@@ -169,25 +177,29 @@ export default {
         })),
       );
     }
-    if (action === "deposit" && (status === 200 || status === 201)) {
-      value.signature = await nodeSignature(
-        env,
-        [
-          "mesh-talk-public-office-custody-v1",
-          body.account,
-          body.mailbox,
-          value.id,
-          value.cursor,
-          value.expires,
-        ].join("\n"),
-      );
-    }
+    await signCustody(env, action, body, status, value);
     return Response.json(value, {
       status,
       headers: { ...cors, "Cache-Control": "no-store" },
     });
   },
 };
+
+async function signCustody(env, action, body, status, value) {
+  if (action === "deposit" && (status === 200 || status === 201)) {
+    value.signature = await nodeSignature(
+      env,
+      [
+        "mesh-talk-public-office-custody-v1",
+        body.account,
+        body.mailbox,
+        value.id,
+        value.cursor,
+        value.expires,
+      ].join("\n"),
+    );
+  }
+}
 
 async function certified(b) {
   return (
@@ -226,6 +238,7 @@ export function accountClass(Base) {
       this.config = env;
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
+      this.busy = new WeakSet();
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS account_bridges(device TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS routes(mailbox TEXT PRIMARY KEY,expires INTEGER);CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
@@ -291,6 +304,10 @@ export function accountClass(Base) {
         for (const socket of this.ctx.getWebSockets(tag))
           socket.close(1000, "Replaced");
       }
+      const duplex =
+        phone &&
+        request.headers.get("Sec-WebSocket-Protocol").startsWith("mt-mail-v2,");
+      if (duplex) tags.push("account/" + b.account);
       if (this.ctx.upgrade) return this.ctx.upgrade(tags);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, tags);
@@ -298,11 +315,48 @@ export function accountClass(Base) {
       return new Response(null, {
         status: 101,
         webSocket: client,
-        headers: { "Sec-WebSocket-Protocol": "mt-wake-v1" },
+        headers: {
+          "Sec-WebSocket-Protocol": duplex ? "mt-mail-v2" : "mt-wake-v1",
+        },
       });
     }
-    webSocketMessage(socket) {
-      socket.close(1008, "Receive only");
+    async webSocketMessage(socket, message) {
+      // Durable Object tags survive hibernation. Never trust a frame to select
+      // an account, a different subscription, or an administrative operation.
+      const tags = this.ctx.getTags(socket);
+      if (
+        !tags.includes("phone") ||
+        typeof message !== "string" ||
+        message.length > limit ||
+        this.busy.has(socket)
+      )
+        return socket.close(1008, "Invalid frame");
+      this.busy.add(socket);
+      try {
+        const { id, action, body } = JSON.parse(message);
+        if (
+          !Number.isSafeInteger(id) ||
+          id < 1 ||
+          !["read", "deposit"].includes(action) ||
+          !validId(body?.account) ||
+          !validId(body.device) ||
+          !validId(body.mailbox) ||
+          !tags.includes("account/" + body.account) ||
+          !tags.includes("device/" + body.device) ||
+          !tags.includes("mail/" + body.mailbox) ||
+          !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(body.account) ||
+          text(message).length > limit
+        )
+          return socket.close(1008, "Invalid scope");
+        const [status, value] = await this.handle(action, body);
+        await signCustody(this.config, action, body, status, value);
+        if (socket.readyState === 1)
+          socket.send(JSON.stringify({ id, status, value }));
+      } catch {
+        socket.close(1008, "Invalid request");
+      } finally {
+        this.busy.delete(socket);
+      }
     }
     webSocketClose(socket) {
       socket.close(1000);
@@ -526,6 +580,7 @@ export function accountClass(Base) {
             directory: 1,
             readPage: 1,
             events: 1,
+            duplex: 2,
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },

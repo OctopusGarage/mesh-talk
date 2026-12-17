@@ -1,4 +1,4 @@
-import { mailRequest } from "./office-request.js";
+import { attachOfficeSession, mailRequest } from "./office-request.js";
 export { checkOffice, mailProof, mailRequest } from "./office-request.js";
 
 // A notification has no delivery authority. Only replies() advances a cursor.
@@ -50,17 +50,20 @@ export function officeListener(changed, status) {
       const url = new URL("/v1/events", link.url);
       if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
+      const duplex = link.office && proof.duplex === 2;
       const socket = (link.socket = new WebSocket(url, [
-        "mt-wake-v1",
+        duplex ? "mt-mail-v2" : "mt-wake-v1",
         btoa(JSON.stringify(proof))
           .replaceAll("+", "-")
           .replaceAll("/", "_")
           .replace(/=+$/, ""),
       ]));
       socket.onclose = socket.onerror = fail;
-      let ping;
+      let ping, reply;
       socket.onmessage = ({ data }) => {
         if (!current()) return;
+        if (reply && typeof data === "string" && data.startsWith("{"))
+          return reply(data);
         if (
           link.ready &&
           (data === "changed" ||
@@ -76,6 +79,16 @@ export function officeListener(changed, status) {
           return changed(link.office, data, mailbox);
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
+        if (!link.ready && duplex) {
+          if (socket.protocol !== "mt-mail-v2") return fail();
+          reply = attachOfficeSession(
+            link.office,
+            proof,
+            socket,
+            controller.signal,
+            fail,
+          );
+        }
         const elapsed = performance.now() - (ping ?? started);
         link.ready = true;
         link.failures = 0;

@@ -503,7 +503,7 @@ before adding a route. The probe does not advance the chat cursor.
    even when a public bridge carries its signed presence.
 3. For an independently deployed public office, use
    `services/public-post-office/` in a repository checkout. The Worker bundles
-   the same `site/pwa/envelope.js` used by the phone and forwarding CLI. Use Node 24.22 or another supported version
+   the same `packages/web-protocol/envelope.js` used by the phone and forwarding CLI. Use Node 24.22 or another supported version
    listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
    and `npm run build`. The Worker uses a SQLite-backed Durable Object per
    admitted account. The static PWA and the Worker have
@@ -764,6 +764,25 @@ A greeting triggers catch-up. The only mail hints are `changed`, `changed/1`
 and `changed/2`, referring to the subscription order. Neither socket state
 nor a hint proves delivery. Maintain an independent cursor per office and
 checkpoint a pending receipt with its originating office before upload.
+
+The public Worker and Node host also advertise `duplex: 2` on the HTTPS
+challenge. A foreground phone can select `mt-mail-v2` on the same endpoint.
+The desktop, bridge and older listeners keep receive-only `mt-wake-v1`.
+Allow both subprotocols at the reverse proxy. Identity checks and fresh nonces
+still use HTTPS. A socket can carry a JSON request with a positive integer
+`id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
+Correlate the reply by ID and pass its status and value through the same page
+and signed custody checks. Hints and heartbeats can interleave with replies.
+
+Allow one request in flight per socket and at most 128 KiB per request.
+The server binds the account, device and subscribed mailboxes to socket tags
+and rechecks grants and nonce consumption on every operation. Reject other
+operations, concurrent requests, binary frames and cross-scope traffic.
+An idle matching session is optional. Use HTTPS for a busy or absent socket,
+a different scope or a caller with a separate cancellation signal. On timeout
+(15 seconds), loss or reset, reject the pending request and discard late
+replies. Never repeat a possibly committed deposit at the transport layer.
+The outbox retains the selected office and original event for reconciliation.
 
 Ping after 30 seconds and close after ten more seconds without a pong.
 Reconnect with jittered exponential backoff capped near one minute.
