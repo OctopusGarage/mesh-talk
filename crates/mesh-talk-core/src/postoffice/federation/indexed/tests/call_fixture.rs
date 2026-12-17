@@ -271,13 +271,14 @@ pub(super) async fn with_sites(
     turn: Option<[TurnSite; 2]>,
     run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
 ) {
-    with_site_services(network_mode, turn, false, run).await;
+    with_site_services(network_mode, turn, false, false, run).await;
 }
 
-async fn with_site_services(
+pub(super) async fn with_site_services(
     network_mode: bool,
     turn: Option<[TurnSite; 2]>,
     conference: bool,
+    transit: bool,
     run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
 ) {
     let west = Arc::new(DeviceIdentity::generate());
@@ -309,8 +310,24 @@ async fn with_site_services(
     };
     let west_device = DeviceIdentity::generate();
     let east_device = DeviceIdentity::generate();
-    let mut west_endpoint = make(wstore, &west, &east);
-    let mut east_endpoint = make(estore, &east, &west);
+    let middle = Arc::new(DeviceIdentity::generate());
+    let mut west_endpoint = make(wstore, &west, if transit { &middle } else { &east });
+    let mut east_endpoint = make(estore, &east, if transit { &middle } else { &west });
+    let hub = if transit {
+        let (root, store) = office(DeviceIdentity::generate());
+        prepare(&store);
+        let mut endpoint = make(store, &middle, &west);
+        if !network_mode {
+            endpoint.trust = Some(IndexedRelayTrust::Pinned(Arc::new(HashSet::from([
+                west.user_id(),
+                east.user_id(),
+            ]))));
+        }
+        let (addr, task) = listen(endpoint.clone(), middle.clone(), false, false).await;
+        Some((root, endpoint, addr, task))
+    } else {
+        None
+    };
     if conference {
         for (endpoint, root, device) in [
             (&mut west_endpoint, &west_root, &west_device),
@@ -387,10 +404,20 @@ async fn with_site_services(
         callee.refresh_bridge_directory().await;
         // This fixture runs no daemon digest worker. A concurrent attachment
         // can dirty either inventory, including during the first exchange.
-        for (source, identity, addr, target, peer) in [
-            (&west_endpoint, &west, eaddr, &east_endpoint, &east),
-            (&east_endpoint, &east, waddr, &west_endpoint, &west),
-        ] {
+        let links = if let Some((_, hub, addr, _)) = &hub {
+            vec![
+                (hub, &middle, waddr, &west_endpoint, &west),
+                (hub, &middle, eaddr, &east_endpoint, &east),
+                (&west_endpoint, &west, *addr, hub, &middle),
+                (&east_endpoint, &east, *addr, hub, &middle),
+            ]
+        } else {
+            vec![
+                (&west_endpoint, &west, eaddr, &east_endpoint, &east),
+                (&east_endpoint, &east, waddr, &west_endpoint, &west),
+            ]
+        };
+        for (source, identity, addr, target, peer) in links {
             sync_fixture_inventory(linked, async || {
                 if linked {
                     prepare(&source.office);
@@ -436,6 +463,10 @@ async fn with_site_services(
         }
     } else {
         work.await;
+    }
+    if let Some((_, _, _, task)) = hub {
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
     wserver.abort();
     eserver.abort();
@@ -564,7 +595,7 @@ mod live_offices;
 #[tokio::test]
 async fn conference_offices_discover_enrolled_local_sites_and_cascade_to_a_directory_only_member() {
     use crate::node::{ConferenceHost, ConferenceMode, ConferenceScope};
-    with_site_services(false, None, true, async |[west, east], [w, e]| {
+    with_site_services(false, None, true, false, async |[west, east], [w, e]| {
         let group = west.install_voice_group_for_test(&east, true);
         assert_eq!(west.conference_offices(group, None).await, vec![w.clone()]);
         assert_eq!(east.conference_offices(group, None).await, vec![e.clone()]);

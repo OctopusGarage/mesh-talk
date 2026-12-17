@@ -350,6 +350,10 @@
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {
+            "name": "Native call transit requires two distinct direct neighbors, an authenticated reverse route and a live destination lease. Only one intermediate office may forward the unchanged deadline.",
+            "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
+          },
+          {
             "name": "A call may use the exact live endpoint of its authenticated introducing office after the office changes preferred address.",
             "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
           },

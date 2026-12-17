@@ -939,13 +939,19 @@ both clients. In the disposable `network-acceptance` host, use `relay on`,
 `bridge on` and `relay-calls on` on both sides. Check `call-routes` for the
 target device after registration. Its two flags indicate a direct route and a
 current office signaling route respectively. Verify ringing and media separately. An upgraded office holds device-addressed signaling briefly in memory.
-A trusted adjacent office must have a current direct registration for the
-recipient. For bidirectional calls, each office needs a recently successful
-outbound federation route to the other. An inbound-only edge is insufficient. A pending
+The recipient must hold a live receive lease at the final office. Connect
+the two site offices directly or through one trusted native transit office.
+Every forwarding edge needs a recently successful outbound federation exchange.
+For bidirectional calls configure each edge in both directions. At transit,
+both device announcements must still be current and attributed directly to
+distinct neighbors. The incoming neighbor must match the sender's route.
+A terminal frame cannot be forwarded again. An inbound-only edge is insufficient.
+A Worker mailbox connection alone does not establish a native signaling route. A pending
 hint rides the existing five-second directory refresh. Each healthy receiving
 leg can therefore add up to one refresh period before network and scheduling
 delay. The office accepts up to 64 queued frames of 48 KiB with a limit of
-eight per source or destination and a 20-second lifetime. Keep
+eight per source or destination and a 20-second lifetime measured from ingress.
+Transit preserves the absolute deadline and never queues the frame. Keep
 clocks synchronized. Endpoints allow two seconds of clock skew and wait four
 seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Group meetings can also use these live routes
 for announcements, joins, roster updates and device-to-device negotiation.

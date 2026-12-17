@@ -111,7 +111,9 @@ authorization. No inbound home port or arbitrary network tunnel is required.
 For a path A → LAN E → public P → LAN F → B, require scoped reverse reachability,
 authenticated destination registration, loop detection, a finite hop budget
 and an end-to-end deadline. Test stale leases and loss in each direction.
-The current one-adjacent-office live route does not cover this topology.
+Native federation supports one intermediate office using the
+[bounded signaling route](post-office-federation.md#one-to-one-call-deployment).
+The Worker mailbox socket does not carry these Noise frames.
 Favor verified direct routes where appropriate. Rank allowed alternatives
 per operation using health, network cost and recent success. Preserve private
 LAN restrictions. Keep actual WebRTC ICE selection independent of signaling.

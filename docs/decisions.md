@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Bound native live signaling to one transit office
+
+Use authenticated federation presence to select an adjacent destination or
+one intermediate office. Require distinct direct source and destination
+neighbors at transit. Preserve the ingress deadline and turn the request
+into a terminal frame before forwarding it. Reuse the existing route cache,
+concurrency limits and receive leases without new timers or mailbox writes.
+See [call deployment](post-office-federation.md#one-to-one-call-deployment).
+
 ## Coalesce participant recovery across short cross-network gaps
 
 Use the [public presence windows](network-design-reference.md#person-presence-contract)

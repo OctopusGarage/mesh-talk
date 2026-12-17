@@ -592,7 +592,7 @@ impl BridgeDirectory {
             {
                 continue;
             }
-            if hops == Some(0)
+            if matches!(hops, Some(0 | 1))
                 && let Some(source) = &self.importing_from
             {
                 self.calls.note_origin(
@@ -600,6 +600,7 @@ impl BridgeDirectory {
                     source,
                     proof.expires_at_secs,
                     unix_now,
+                    hops == Some(1),
                 );
             }
             let distance = hops
