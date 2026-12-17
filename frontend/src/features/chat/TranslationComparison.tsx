@@ -205,6 +205,8 @@ type Props = {
   once: boolean;
   blindOrder?: Service[];
   grouped?: boolean;
+  restoredVote?: Service[];
+  saveVote: (names: Service[]) => void;
   shuffle: (order?: Service[]) => void;
   correctTarget: () => void;
 };
@@ -247,7 +249,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
   const first = useExtra(props, extra[0]);
   const second = useExtra(props, extra[1]);
   const { blindOrder: blind, shuffle } = props;
-  const [vote, pick] = useState<string>();
+  const [vote, pick] = useState<Service[] | undefined>(props.restoredVote);
   const rows = [tx, first, second];
   const list = [primary, ...extra];
   const ready = rows
@@ -310,7 +312,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 : names.map((s) => (
                     <span key={s} className="min-w-0">
                       <ServiceName service={s} source={source} />
-                      {vote && result?.text === vote ? " ✓" : ""}
+                      {vote?.includes(s) ? " ✓" : ""}
                     </span>
                   ))}
               {state && result?.text && (
@@ -354,6 +356,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 <button
                   type="button"
                   className={action}
+                  data-language-recovery={result.status === 2 ? "" : undefined}
                   aria-label={recovery + " · " + label}
                   onClick={(event) => {
                     event.currentTarget
@@ -373,11 +376,14 @@ function Results(props: Props & { copy: (text: string) => void }) {
               <button
                 type="button"
                 aria-label={t("translation.prefer") + " · " + label}
-                aria-pressed={vote === result.text}
+                aria-pressed={!!vote?.includes(names[0])}
                 className={action}
-                onClick={() => pick(result.text)}
+                onClick={() => {
+                  pick(names);
+                  props.saveVote(names);
+                }}
               >
-                {vote === result.text ? "✓ " : ""}
+                {vote?.includes(names[0]) ? "✓ " : ""}
                 {t("translation.prefer")}
               </button>
             )}
@@ -390,6 +396,11 @@ function Results(props: Props & { copy: (text: string) => void }) {
             <button
               type="button"
               className={action}
+              data-language-recovery={
+                blind && groups.some((g) => g.row.result?.status === 2)
+                  ? ""
+                  : undefined
+              }
               onClick={() => {
                 if (blind) {
                   shuffle(undefined);

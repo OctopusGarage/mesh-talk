@@ -1339,6 +1339,24 @@ it("runs comparisons independently, reuses each result and limits new services t
     await mount(true);
     expect(host.textContent).toContain("relay result");
     expect(host.textContent).toContain("google result");
+    const button = (text: string) =>
+      Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent === text,
+      )!;
+    act(() => button("translation.blind").click());
+    act(() => button("translation.prefer").click());
+    const selected = host
+      .querySelector("[aria-pressed=true]")
+      ?.getAttribute("aria-label");
+    expect(selected).toContain("translation.prefer");
+    await mount(false);
+    await mount(true);
+    expect(host.textContent).not.toContain("translation.google");
+    expect(
+      host.querySelector("[aria-pressed=true]")?.getAttribute("aria-label"),
+    ).toBe(selected);
+    act(() => button("translation.reveal").click());
+    expect(host.textContent).toContain("translation.google");
     expect(requests).toHaveLength(4);
   } finally {
     release([0, "done"]);

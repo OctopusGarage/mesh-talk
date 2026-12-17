@@ -508,11 +508,22 @@ function Options({
             )
           )}
           {state.missing && (
-            <p role="status" className="text-xs text-muted-foreground">
-              {t("translation.pairHelp", {
-                action: t("translation.download"),
-              })}
-            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-auto w-full whitespace-normal py-2"
+              onClick={() => {
+                const button = document.querySelector<HTMLElement>(
+                  "main [data-language-recovery]",
+                );
+                button?.scrollIntoView({ block: "nearest" });
+                button?.focus({ preventScroll: true });
+              }}
+            >
+              <Download />
+              {t("translation.pairHelp", { action: t("translation.download") })}
+            </Button>
           )}
           <label className={row}>
             {t("translation.direction")}
@@ -1016,8 +1027,13 @@ export function DraftTranslation({
             type="button"
             className="text-signal underline"
             ref={recovery}
+            data-language-recovery={result.status === 2 ? "" : undefined}
             onClick={(event) => {
               restore.current = event.currentTarget === document.activeElement;
+              if (restore.current && focusEditor) {
+                focusEditor();
+                restore.current = false;
+              }
               request(true);
             }}
           >

@@ -1543,6 +1543,9 @@ export function MessageBubble({
                                   ? "translation.download"
                                   : "translation.retry",
                               )}
+                              data-language-recovery={
+                                translated.status === 2 ? "" : undefined
+                              }
                               onClick={retryTranslation}
                             >
                               {translated.status === 2 ? (
@@ -1601,6 +1604,9 @@ export function MessageBubble({
                             <button
                               type="button"
                               className="text-xs underline"
+                              data-language-recovery={
+                                translated.status === 2 ? "" : undefined
+                              }
                               onClick={retryTranslation}
                             >
                               {t(

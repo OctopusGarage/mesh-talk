@@ -641,7 +641,9 @@ Changing the relay removes it from comparisons until selected again.
 Results appear under the original as each service responds. Identical translations
 share a row. Copy or retry individual results. Choose **Hide sources** to shuffle
 the results, pick a favorite and **Reveal sources** to see who produced it.
-This vote stays in the message view. **Preferred service** opens the chat's
+For ongoing comparisons the anonymous order and vote follow the cached primary
+result across navigation, until reveal, dismissal or cache eviction. A one-time
+comparison ends when its message view unmounts. **Preferred service** opens the chat's
 service picker under More. Confirming a different service turns off automatic
 translation and draft previews.
 A relay label shows the configured host and model or routing alias, which may

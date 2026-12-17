@@ -280,10 +280,7 @@ export function useConversationTranslation(scope: Scope | null) {
         ...(scope?.peer === "defaults" && { configureRelay }),
         visible,
         recent,
-        missing:
-          active?.provider !== "google" &&
-          active?.provider !== "relay" &&
-          missing.size > 0,
+        missing: missing.size > 0,
         markMissing,
       }
     : null;
@@ -589,6 +586,7 @@ export function useMessageTranslation(
     ref,
     source,
     scope,
+    entry: cached ?? restored,
     wanted: !!lookup && !!wanted,
     automatic: !!enabled,
     setupRelay: () => context?.editRelay(true),
@@ -633,6 +631,12 @@ export function useMessageTranslation(
   };
 }
 
+// Presentation lives only as long as the exact unlocked result. No source
+// text, manual grant or draft can be restored from this table.
+const blindViews = new WeakMap<
+  object,
+  { signature: string; order: Service[]; vote?: Service[] }
+>();
 export function useComparison(
   tx: ReturnType<typeof useMessageTranslation>,
   id: string,
@@ -697,6 +701,14 @@ export function useComparison(
         })
       : []);
   const active = !!source && !!extra.length && !!tx.wanted;
+  const entry = active && !once ? tx.entry : undefined;
+  const signature = entry
+    ? JSON.stringify([source?.compare, source?.relay?.revision, extra])
+    : "";
+  const saved = entry && blindViews.get(entry);
+  const view = saved?.signature === signature ? saved : undefined;
+  const blindOrder = current?.blindOrder ?? view?.order;
+  const grouped = current?.grouped ?? !!view;
   return {
     available,
     active,
@@ -704,11 +716,14 @@ export function useComparison(
       set({
         key: identity(),
         services: once,
-        grouped: current?.grouped,
-        blindOrder: current?.blindOrder,
+        grouped,
+        blindOrder,
         editing: true,
       }),
-    close: () => set(undefined),
+    close: () => {
+      if (entry) blindViews.delete(entry);
+      set(undefined);
+    },
     dialog:
       current?.editing && state
         ? {
@@ -740,15 +755,25 @@ export function useComparison(
             primary,
             source,
             once: !!once,
-            blindOrder: current?.blindOrder,
-            grouped: current?.grouped,
-            shuffle: (blindOrder?: Service[]) =>
+            blindOrder,
+            grouped,
+            restoredVote: view?.vote,
+            saveVote: (names: Service[]) => {
+              if (view) view.vote = names;
+            },
+            shuffle: (blindOrder?: Service[]) => {
+              if (entry) {
+                if (blindOrder)
+                  blindViews.set(entry, { signature, order: blindOrder });
+                else blindViews.delete(entry);
+              }
               set({
                 key: identity(),
                 services: once,
                 blindOrder,
                 grouped: true,
-              }),
+              });
+            },
             correctTarget: () => {
               if (once && current) set({ ...current, correcting: tx.target });
               tx.changeTarget();
