@@ -1,6 +1,23 @@
+interface InstallPrompt extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
+
+declare global {
+  interface WindowEventMap {
+    beforeinstallprompt: InstallPrompt;
+  }
+}
+
+type Lookup = {
+  (id: "public-address"): HTMLInputElement;
+  (id: "public-link"): HTMLDetailsElement;
+  (id: string): HTMLElement;
+};
+
 // Only share the public directory. Never forward search parameters, a private
 // invitation fragment, contact data, or the current navigation state.
-export function installControls($, t) {
+export function installControls($: Lookup, t: Translate) {
   const home = new URL("./", location.href).href;
   const prompt = $("install"),
     tip = $("install-tip"),
@@ -16,7 +33,7 @@ export function installControls($, t) {
     ["https://octopusgarage.github.io/mesh-talk/pwa/", "./install.svg"],
   ]).get(home);
   if (code) {
-    const image = $("install-qr").querySelector("img");
+    const image = $("install-qr").querySelector("img")!;
     image.onload = () => {
       $("install-qr").hidden = false;
     };
@@ -31,13 +48,13 @@ export function installControls($, t) {
         (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
       ? "ios"
       : "desktop";
-  const steps = tip.querySelectorAll("[data-platform]");
+  const steps = tip.querySelectorAll<HTMLElement>("[data-platform]");
   for (const step of steps) step.hidden = step.dataset.platform !== platform;
   $("all-platforms").onclick = () => {
     for (const step of steps) step.hidden = false;
     $("all-platforms").hidden = true;
   };
-  let pending,
+  let pending: InstallPrompt | undefined,
     installed = false;
   function render() {
     const standalone = document.documentElement.hasAttribute("data-standalone");
@@ -106,7 +123,8 @@ export function installControls($, t) {
     try {
       await navigator.share({ title: document.title, url: home });
     } catch (error) {
-      if (error.name !== "AbortError") fallback();
+      if (!(error instanceof DOMException && error.name === "AbortError"))
+        fallback();
     }
   };
 }

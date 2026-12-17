@@ -1,10 +1,12 @@
 // Run before the first paint, independently of device key loading.
 (() => {
   const root = document.documentElement;
-  const viewport = document.querySelector('meta[name="viewport"]');
+  const viewport = document.querySelector<HTMLMetaElement>(
+    'meta[name="viewport"]',
+  )!;
   const browserViewport = viewport.content;
   const mode = matchMedia("(display-mode: standalone)");
-  let guards;
+  let guards: AbortController | undefined;
   function updateMode() {
     const installed = !!navigator.standalone || mode.matches;
     if (root.hasAttribute("data-standalone") === installed) return;
@@ -16,7 +18,7 @@
     if (!installed) return;
     guards = new AbortController();
     const opts = { capture: true, passive: false, signal: guards.signal };
-    const stop = (event) => {
+    const stop = (event: Event) => {
       if (event.cancelable) event.preventDefault();
     };
     for (const type of ["gesturestart", "gesturechange", "gestureend"])

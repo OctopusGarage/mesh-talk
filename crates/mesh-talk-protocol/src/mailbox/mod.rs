@@ -11,6 +11,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
+pub mod browser;
 pub mod peer;
 mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
@@ -606,6 +607,20 @@ mod tests {
         let received = RelayMailbox::federated(&bob, &alice.public()).unwrap();
         let other_pair = RelayMailbox::federated(&alice, &carol.public()).unwrap();
         let outer = sent.wrap(&event).unwrap();
+
+        let wire = bincode::serialize(&outer).unwrap();
+        assert!(browser::verify_envelope(&wire, sent.id().as_bytes()));
+        assert!(!browser::verify_envelope(&wire, other_pair.id().as_bytes()));
+        assert!(!browser::verify_envelope(
+            &wire[..wire.len() - 1],
+            sent.id().as_bytes()
+        ));
+        let mut corrupt = wire.clone();
+        corrupt[0] ^= 1;
+        assert!(!browser::verify_envelope(&corrupt, sent.id().as_bytes()));
+        corrupt = wire;
+        corrupt.push(0);
+        assert!(!browser::verify_envelope(&corrupt, sent.id().as_bytes()));
 
         assert_eq!(sent.id(), received.id());
         assert_eq!(received.open(&outer).unwrap(), event);

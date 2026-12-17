@@ -17,6 +17,7 @@
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",
+        "pwa/",
         "src-tauri/src/chat_commands/account/phone_certificate.rs",
         "src-tauri/src/runtime_bootstrap/phone_tls.rs",
         "crates/mesh-talk-core/src/node/browser_access.rs",
@@ -29,6 +30,7 @@
         "docs/evals/mobile-pwa-ai-eval-suite.json",
         "scripts/e2e-pwa-enrollment.mjs",
         "scripts/validation/pwa-mobile.mjs",
+        "scripts/validation/pwa-wasm.mjs",
         "scripts/validation/pwa-capture.mjs",
         "scripts/validation/pwa-shell.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",
@@ -43,6 +45,7 @@
           "filters": ["invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
         }
       ],
+      "node": ["tools/help/discovery.test.mjs"],
       "consumers": [],
       "capability": {
         "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
@@ -55,6 +58,7 @@
         ]
       },
       "escalation": [
+        "Run the opt-in browser WASM parity check in docs/shared-client-office-architecture.md with a fresh release binding.",
         "Keep the desktop conversation open during phone submission. Require one history refresh, one native delivery and no duplicate after a lost HTTP response.",
         "Grant the paired computer a separate mailbox. Drop its first custody reply, reload and require byte-identical retry. With direct phone backfill locked, verify both office texts in the native account history before permitting repair. Check one row per logical ID afterwards.",
         "Upgrade a v2 phone store, evict delivered texts from the recent window, reload and check encrypted pending copies. After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",

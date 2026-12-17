@@ -376,7 +376,7 @@ test("the PWA development label follows the build and changes its offline revisi
   await buildPublicSite({ out });
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
-  for (const file of ["scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
+  for (const file of ["shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);
   }
@@ -385,6 +385,11 @@ test("the PWA development label follows the build and changes its offline revisi
     assert.equal(await asset(file), source);
     assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));
   }
+  for (const classic of ["shell.js", "scan-worker.js"]) {
+    assert.doesNotMatch(await asset(classic), /^\s*(export|import)\b/m);
+  }
+  assert.match(await asset("scanner.js"), /export function scanCode/);
+  assert.match(await asset("install.js"), /export function installControls/);
   for (const recovery of ["recover.html", "recover.js"]) {
     assert.ok((await asset(recovery)).length);
     assert.ok(!Object.hasOwn(precache, recovery));

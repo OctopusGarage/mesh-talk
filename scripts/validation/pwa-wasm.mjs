@@ -1,0 +1,85 @@
+// Run against a --pwa-wasm site without opening a listening socket.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { chromium } from "../../frontend/node_modules/playwright/index.mjs";
+
+const root = join(process.argv[2], "pwa");
+const worker = await readFile(join(root, "sw.js"), "utf8");
+const shell = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.href === "https://fixture.invalid/")
+      return route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html>",
+      });
+    const name = url.pathname.slice(1);
+    if (
+      url.host !== "fixture.invalid" ||
+      !Object.hasOwn(shell, name) ||
+      name.includes("/")
+    )
+      return route.abort();
+    const body = await readFile(join(root, name));
+    assert.equal(createHash("sha256").update(body).digest("hex"), shell[name]);
+    await route.fulfill({
+      contentType: name.endsWith(".wasm")
+        ? "application/wasm"
+        : "text/javascript",
+      body,
+    });
+  });
+  await page.goto("https://fixture.invalid/");
+  await page.evaluate(async () => {
+    const js = await import("./web-envelope.js");
+    const wasm = await import("./envelope.js");
+    const keys = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const author = new Uint8Array(
+      await crypto.subtle.exportKey("raw", keys.publicKey),
+    );
+    const mailbox = new Uint8Array(32);
+    mailbox.set(js.text("MTF3"));
+    for (const bucket of js.buckets) {
+      const body = new Uint8Array(bucket + 28);
+      const fields = js.join(
+        mailbox,
+        author,
+        new Uint8Array(36),
+        js.u64(body.length),
+        body,
+      );
+      const wire = await js.signEvent(fields, keys.privateKey);
+      async function check(data, expected, id = js.hex(mailbox)) {
+        for (const verifier of [js, wasm]) {
+          if ((await verifier.verifyEnvelope(data, id)) !== expected)
+            throw Error("Unexpected envelope result at bucket " + bucket);
+        }
+      }
+      await check(wire, true);
+      await check(wire, false, js.hex(mailbox).slice(0, -1) + "1");
+      await check(wire.slice(1), false);
+      await check(js.join(wire, new Uint8Array(1)), false);
+      for (const offset of [0, 96, 104, 132, 140, wire.length - 1]) {
+        const copy = wire.slice();
+        copy[offset] ^= 1;
+        await check(copy, false);
+      }
+    }
+    if (
+      !performance
+        .getEntriesByType("resource")
+        .some((e) => e.name.endsWith(".wasm"))
+    )
+      throw Error("No WASM request");
+  });
+} finally {
+  await browser.close();
+}

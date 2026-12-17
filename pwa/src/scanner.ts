@@ -1,22 +1,24 @@
 // Only capture during an explicit scan. One frame may be in flight at a time.
-export function scanCode(dialog, t) {
-  return new Promise((resolve, reject) => {
-    const video = dialog.querySelector("video");
+export function scanCode(dialog: HTMLDialogElement, t: Translate) {
+  return new Promise<string | null>((resolve, reject) => {
+    const video = dialog.querySelector("video")!;
     let stopped = false,
-      timer,
-      deadline,
-      worker;
-    function stop(code, failure) {
+      timer: number | undefined,
+      deadline: number | undefined,
+      worker: Worker | undefined;
+    function stop(code: string | null = null, failure?: string) {
       if (stopped) return;
       stopped = true;
       clearTimeout(timer);
       clearTimeout(deadline);
       worker?.terminate();
-      video.srcObject?.getTracks().forEach((track) => track.stop());
+      (video.srcObject as MediaStream | null)
+        ?.getTracks()
+        .forEach((track) => track.stop());
       video.srcObject = null;
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", hide);
-      dialog.querySelector("button").onclick = dialog.oncancel = null;
+      dialog.querySelector("button")!.onclick = dialog.oncancel = null;
       dialog.close();
       if (failure) reject(Error(failure));
       else resolve(code);
@@ -31,7 +33,7 @@ export function scanCode(dialog, t) {
         ),
       );
     dialog.oncancel = hide;
-    dialog.querySelector("button").onclick = hide;
+    dialog.querySelector("button")!.onclick = hide;
     dialog.showModal();
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", hide);
@@ -50,9 +52,10 @@ export function scanCode(dialog, t) {
       const canvas = document.createElement("canvas");
       const size = Math.min(720, video.videoWidth, video.videoHeight);
       canvas.width = canvas.height = size;
-      const ctx = canvas.getContext("2d", { willReadFrequently: true });
-      worker = new Worker(new URL("./scan-worker.js", import.meta.url));
-      worker.onerror = failed;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+      const decoder = new Worker(new URL("./scan-worker.js", import.meta.url));
+      worker = decoder;
+      decoder.onerror = failed;
       function read() {
         if (stopped) return;
         try {
@@ -71,14 +74,14 @@ export function scanCode(dialog, t) {
             size,
           );
           const image = ctx.getImageData(0, 0, size, size);
-          worker.postMessage({ data: image.data, width: size, height: size }, [
+          decoder.postMessage({ data: image.data, width: size, height: size }, [
             image.data.buffer,
           ]);
         } catch {
           failed();
         }
       }
-      worker.onmessage = ({ data }) => {
+      decoder.onmessage = ({ data }: MessageEvent<string | null>) => {
         if (stopped) return;
         if (data) stop(data);
         else timer = setTimeout(read, 180);

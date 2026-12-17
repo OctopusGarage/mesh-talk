@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { cp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { publishBlog } from "./blog.mjs";
@@ -20,6 +22,7 @@ import {
 export async function buildPublicSite({
   root = repositoryRoot,
   pwaDev = false,
+  pwaWasm = false,
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
 } = {}) {
@@ -55,6 +58,20 @@ export async function buildPublicSite({
       ),
   });
   const pwa = join(destination, "pwa");
+  // Keep classic scripts (shell and decoder worker) and ESM at their
+  // installed URLs. Derive the precache from this build, never stale output.
+  const compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc", {
+    paths: [import.meta.dirname, join(root, "frontend")],
+  });
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    compiler, "--project", join(root, "pwa"), "--outDir", pwa,
+    "--listEmittedFiles", "--pretty", "false",
+  ]).catch((error) => {
+    throw Error(error.stdout || error.message, { cause: error });
+  });
+  const emitted = stdout.split(/\r?\n/).filter(line => line.startsWith("TSFILE: "))
+    .map(line => line.slice(8));
+  if (!emitted.length) throw Error("No TypeScript shell files emitted");
   // Replace source re-exports before hashing. The deployed shell can be
   // hosted at any subpath and must never fetch files outside its scope.
   for (const name of ["envelope", "wire", "mailbox", "http", "office-request"]) {
@@ -107,6 +124,22 @@ export async function buildPublicSite({
   const integrity = {};
   const files = await readdir(join(source, "pwa"));
   files.push("jsqr.js", "jsqr-license.txt");
+  for (const path of emitted) {
+    const name = basename(path);
+    if (resolve(path) !== join(pwa, name) || !name.endsWith(".js") || files.includes(name))
+      throw Error("Unexpected PWA output " + path);
+    files.push(name);
+  }
+  if (pwaWasm) {
+    const bindings = join(root, "tmp/pwa-wasm");
+    for (const file of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+      await cp(join(bindings, file), join(pwa, file));
+      files.push(file);
+    }
+    await cp(join(pwa, "envelope.js"), join(pwa, "web-envelope.js"));
+    files.push("web-envelope.js");
+    await cp(join(root, "packages/web-protocol/wasm-envelope.js"), join(pwa, "envelope.js"));
+  }
   for (const name of files.sort()) {
     const bytes = await readFile(join(pwa, name));
     hash.update(name).update(bytes);
@@ -216,11 +249,12 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev] [--pwa-wasm]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
     pwaDev: args.includes("--pwa-dev"),
+    pwaWasm: args.includes("--pwa-wasm"),
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
   });
 }

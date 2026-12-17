@@ -166,6 +166,37 @@ Keep four independent decisions for iPhone and iPad.
   Signing in alone cannot reconstruct chat history. Never clone a live ratchet
   or grant remote desktop access from a passkey assertion.
 
+### Building the browser pilot
+
+The site builder type-checks [pwa/src](../pwa/src/) with strict TypeScript and
+emits the startup, installation, camera and QR worker scripts before computing
+the offline revision. Use Node 22+ with the locked tools/help dependencies.
+Keep classic entry points free of module imports. The remaining browser sources
+still live under site/pwa. New typed scripts must have unique flat output names.
+
+The optional verifier exports the application protocol crate as a cdylib.
+This limits the first binding to the existing envelope shape, hash and signature
+rules. The normal site build still uses Web Crypto during the migration.
+Install the wasm32-unknown-unknown target for the compiler running Cargo and
+the wasm-bindgen CLI matching Cargo.lock. With the default Cargo target
+directory and the frontend Playwright Chromium installation, run from the root
+
+```sh
+cargo rustc --locked -p mesh-talk-protocol --lib --target wasm32-unknown-unknown --release --crate-type cdylib
+wasm-bindgen --target web --out-dir tmp/pwa-wasm target/wasm32-unknown-unknown/release/mesh_talk_protocol.wasm
+node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site
+node scripts/validation/pwa-wasm.mjs tmp/wasm-site
+```
+
+The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
+covered by the generated shell hashes. It checks all six padding sizes, wrong
+destinations, truncation, trailing bytes and modified headers or signatures.
+The pilot adds about 130 KiB of WASM (54 KiB gzip) and 5 KiB of glue before
+compression on a release build. Installation caches these assets. Initialization
+waits for the first verification. Measure cold start, memory, recovery and
+real installed upgrades on mobile before enabling it by default. Rebuild
+without the flag into a clean directory to return to the JS implementation.
+
 ## Migration checkpoints
 
 Each row is independently releasable only after its evidence holds. Keep old

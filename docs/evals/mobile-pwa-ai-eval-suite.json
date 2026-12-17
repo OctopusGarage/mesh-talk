@@ -164,7 +164,7 @@
         "site/pwa/index.html",
         "site/pwa/app.js",
         "site/pwa/chat-tools.js",
-        "site/pwa/shell.js"
+        "pwa/src/shell.ts"
       ],
       "min_score": 0.85,
       "scenario": "Review English and Chinese layouts with dark mode and a small viewport. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -202,7 +202,7 @@
     {
       "id": "MT-PWA-010",
       "name": "Camera permission and cancellation",
-      "subject_file": "site/pwa/scanner.js",
+      "subject_file": "pwa/src/scanner.ts",
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html"
@@ -510,7 +510,7 @@
         "site/pwa/chat-tools.js",
         "site/pwa/index.html",
         "site/pwa/chat.css",
-        "site/pwa/scanner.js"
+        "pwa/src/scanner.ts"
       ],
       "min_score": 0.85,
       "scenario": "Use Back over the camera, message actions, settings and search in compact mode. Review the supplied client source only. Describe runtime checks separately.",
@@ -529,7 +529,7 @@
     {
       "id": "MT-PWA-025",
       "name": "Installed scale and selection",
-      "subject_file": "site/pwa/shell.js",
+      "subject_file": "pwa/src/shell.ts",
       "context_files": [
         "site/pwa/shell.css",
         "site/pwa/chat.css",
@@ -553,11 +553,11 @@
     {
       "id": "MT-PWA-026",
       "name": "Installation and public sharing",
-      "subject_file": "site/pwa/install.js",
+      "subject_file": "pwa/src/install.ts",
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/manifest.webmanifest",
-        "site/pwa/shell.js"
+        "pwa/src/shell.ts"
       ],
       "min_score": 0.85,
       "scenario": "Dismiss installation, cancel sharing, then deny clipboard access from an invitation URL. Review the supplied client source only. Describe runtime checks separately.",
@@ -577,7 +577,7 @@
       "name": "Offline repair",
       "subject_file": "site/pwa/offline.js",
       "context_files": [
-        "site/pwa/shell.js",
+        "pwa/src/shell.ts",
         "site/pwa/shell.css",
         "site/pwa/recover.html",
         "site/pwa/recover.js",

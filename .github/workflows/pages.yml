@@ -8,6 +8,8 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "pwa/**"
+      - "packages/web-protocol/**"
       - "docs/help/**"
       - "docs/*.md"
       - "specifications/*.md"
