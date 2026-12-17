@@ -1,5 +1,18 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import { servePublicSite } from "./helpers/public-site";
+
+// During a switch the player is intentionally detached. A missing single-element
+// assertion can trigger a full-page ARIA snapshot that crashes headless Firefox.
+// Sample only the reel and require exactly one player with the requested source.
+async function expectClip(player: Locator, clip: string) {
+  await expect
+    .poll(() =>
+      player.evaluateAll((nodes) =>
+        nodes.map((node) => node.getAttribute("src")),
+      ),
+    )
+    .toEqual([expect.stringMatching(new RegExp(`tour-${clip}\\.mp4$`))]);
+}
 
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 test.beforeAll(async () => {
@@ -371,6 +384,7 @@ test("scene links seek within one player and switching never moves the page", as
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(hosted.url + "#tour-calls");
   const player = page.locator(".reel video");
+  await expectClip(player, "calls");
   await expect(player).toHaveJSProperty("paused", false);
   await page.locator(".scenes button").last().click();
   await expect
@@ -392,7 +406,9 @@ test("scene links seek within one player and switching never moves the page", as
   await page.evaluate(() => scrollBy({ top: 210, behavior: "instant" }));
   const before = await page.evaluate(() => scrollY);
   await page.locator('[data-clip="files"]').click();
-  await expect(player).toHaveAttribute("src", /tour-files.mp4$/);
+  await expectClip(player, "files");
+  await expect(player).toHaveJSProperty("paused", false);
+  await expect(player).toHaveCSS("opacity", "1");
   expect(await page.evaluate(() => scrollY)).toBe(before);
   await page.setViewportSize({ width: 390, height: 844 });
   await page
@@ -416,17 +432,17 @@ test("clip fragments start muted and selection plays without another click", asy
 }) => {
   await page.goto(hosted.url + "#tour-devices");
   const video = page.locator(".reel video");
-  await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
+  await expectClip(video, "devices");
   await expect(video).toHaveJSProperty("muted", true);
   await expect(video).toHaveJSProperty("paused", false);
   await page.locator('[data-clip="calls"]').click();
-  await expect(video).toHaveAttribute("src", /tour-calls.mp4$/);
+  await expectClip(video, "calls");
   await expect(video).toHaveJSProperty("paused", false);
   await expect(page).toHaveURL(/#tour-calls$/);
   await page.locator(".reel-bar button").last().click();
-  await expect(video).toHaveAttribute("src", /tour-capture.mp4$/);
+  await expectClip(video, "capture");
   await page.keyboard.press("ArrowRight");
-  await expect(video).toHaveAttribute("src", /tour-files.mp4$/);
+  await expectClip(video, "files");
   await expect(video).toHaveJSProperty("paused", false);
   await expect
     .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
@@ -435,7 +451,7 @@ test("clip fragments start muted and selection plays without another click", asy
     // Exercise the actual end event and automatic advance.
     el.playbackRate = 12;
   });
-  await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
+  await expectClip(video, "devices");
   await page.locator(".motion-toggle").click();
   await expect(video).toHaveJSProperty("paused", true);
   await page.locator(".duet .dawn a").click();
@@ -610,6 +626,7 @@ test("rapid changes load just the final clip and leaving the tour pauses playbac
         .click();
   });
   const player = page.locator(".reel video");
+  await expectClip(player, "style");
   await expect(player).toHaveJSProperty("paused", false);
   await expect.poll(() => [...clips]).toEqual(["tour-style.mp4"]);
   await page
@@ -649,6 +666,7 @@ test("autoplay keeps a clean poster through selection and a delayed first frame"
   });
   await page.goto(hosted.url + "#tour-files");
   const video = page.locator(".reel video");
+  await expectClip(video, "files");
   await expect(video).toHaveCSS("opacity", "1");
   const poster = page.locator('.reel-slide[data-position="0"] a');
   const badge = () =>
@@ -665,7 +683,7 @@ test("autoplay keeps a clean poster through selection and a delayed first frame"
         return getComputedStyle(active, "::after").content;
       });
     expect(initial).toBe("none");
-    await expect(video).toHaveAttribute("src", /tour-calls.mp4$/);
+    await expectClip(video, "calls");
     await expect(video).toHaveCSS("opacity", "0");
     await expect(poster.locator("img")).toBeVisible();
     expect(await badge()).toBe("none");
@@ -701,6 +719,7 @@ test("blocked autoplay keeps the poster clean and allows a manual retry", async 
   });
   await page.goto(hosted.url + "#tour-messages");
   const video = page.locator(".reel video");
+  await expectClip(video, "messages");
   await expect(video).toHaveJSProperty("controls", false);
   await expect(video).toHaveCSS("opacity", "0");
   await expect(video).toHaveAttribute("poster", /tour-messages.webp$/);

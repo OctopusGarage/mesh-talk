@@ -3163,6 +3163,12 @@ can exhaust its budget before any decode or geometry observation. The
 preparation before releasing media and checks an absent row through a snapshot-only
 observer; retain its exact geometry and cache assertions. Keep independent
 negative controls outside the journey's active retention window.
+For temporarily detached elements, avoid single-element assertions that collect
+a full-page accessibility snapshot on each missing match. The
+[tour regression](../frontend/e2e/site-motion.spec.ts) samples all matching
+players in the reel, requires exactly one with the expected source, then checks
+playback and visibility after rapid seeks and a switch.
+
 For staged media, matching final frame sizes can hide a discarded loading
 surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
 holds the read and decode separately. Check continuity across both boundaries,
