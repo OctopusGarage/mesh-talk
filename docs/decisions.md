@@ -17,6 +17,15 @@ explanations in English to match the recorded interface. The interactive
 delivery example runs locally with illustrative data and never contacts a
 real account. See [landing page clips](screenshots/README.md#landing-page-clips).
 
+## Retire outbound bridge work before cursor handoff
+
+The bridge host owns one cancellation scope for inventory, mailbox
+transfers, subscriptions and retries. Wait for active work to settle before
+handing off cursor files. Unconfirmed progress stays at the last persisted
+cursor so the replacement can retry the original envelope. Apply the same
+ownership when embedding the bridge in the native office.
+See the [bridge handoff contract](post-office-federation.md#automatic-account-bridge).
+
 ## Share office signing inputs across runtimes
 
 Keep the v1 request and custody field order in the portable mailbox protocol.

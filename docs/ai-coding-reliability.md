@@ -466,6 +466,14 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+For bridge cursor handoff, stop the subscription, local polls and retry
+chains together. Wait for the admitted storage and network work to retire
+before reporting that the replacement may start. Guard cursor publication
+when a custody reply can outlive its session. The
+[public office custody suite](../services/public-post-office/custody.test.mjs)
+holds an acknowledged deposit through shutdown and checks the original
+event ID and cursor after restart.
+
 Separate successful completion from cancellation when intermediate events
 can be coalesced. Apply the final value on success. On cancellation, release
 only resources still owned by that operation without replaying stale state.

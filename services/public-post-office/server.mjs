@@ -7,6 +7,7 @@ import { WebSocketServer } from "ws";
 import office, { accountClass } from "./office-core.mjs";
 import { officeVerifier } from "./office-wasm.mjs";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
+import { acquireWriterLease } from "./node-writer-lease.mjs";
 
 process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
@@ -32,15 +33,11 @@ if (verifier === "wasm") {
   );
 }
 mkdirSync(dir, { recursive: true, mode: 0o700 });
-// Reserve this directory for the lifetime of the process, before opening
-// any mailbox or starting its alarm. The transaction contains no user data.
-const writerLease = new DatabaseSync(join(dir, ".office-writer.sqlite"));
-try {
-  writerLease.exec("BEGIN IMMEDIATE");
-} catch {
-  writerLease.close();
-  throw Error("Could not acquire the post-office directory writer lock");
-}
+// Reserve this directory before opening any mailbox or starting its alarm.
+const writerLease = acquireWriterLease(
+  join(dir, ".office-writer.sqlite"),
+  "post-office directory",
+);
 process.once("exit", () => writerLease.close());
 
 const Account = accountClass(

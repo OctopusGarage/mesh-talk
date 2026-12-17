@@ -19,6 +19,7 @@ import {
 } from "../../packages/web-protocol/office-request.js";
 import { hex, unhex } from "../../packages/web-protocol/wire.js";
 import { verifyEnvelope } from "../../packages/web-protocol/envelope.js";
+import { acquireWriterLease } from "./node-writer-lease.mjs";
 
 const args = process.argv.slice(2);
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));
@@ -77,9 +78,49 @@ export async function bridgeSettings(path) {
     throw Error("Expected one federated mailbox and two distinct offices");
   return { config, device, statePath: localPath(config.cursorFile) };
 }
-export async function bridge(path, watch) {
+function bridgeLifetime(parent) {
+  const retired = new AbortController();
+  const signal = parent
+    ? AbortSignal.any([retired.signal, parent])
+    : retired.signal;
+  return {
+    signal,
+    async join(workers) {
+      const tasks = workers.map(async (run) => {
+        try {
+          await run();
+        } catch (error) {
+          if (!signal.aborted) throw error;
+        }
+      });
+      try {
+        await Promise.all(tasks);
+      } finally {
+        retired.abort();
+        await Promise.allSettled(tasks);
+      }
+    },
+  };
+}
+
+function waitForWake(signal, register) {
+  return new Promise((resolve) => {
+    function wake() {
+      signal.removeEventListener("abort", wake);
+      resolve();
+    }
+    if (signal.aborted) return wake();
+    signal.addEventListener("abort", wake, { once: true });
+    register(wake);
+  });
+}
+
+export async function bridge(path, watch, signal) {
+  if (signal?.aborted) return;
   const { config, device, statePath } = await bridgeSettings(path);
+  if (signal?.aborted) return;
   const { mailbox, remote } = config;
+  const runtime = bridgeLifetime(signal);
   // Bound sustained work below the 60 challenge/minute limit. A short burst
   // can drain immediately. Queue only operation admission, never network I/O.
   const admissions = [];
@@ -94,15 +135,21 @@ export async function bridge(path, watch) {
         admissions.push(now);
         return;
       }
-      await delay(admissions[0] + 60001 - now);
+      await delay(admissions[0] + 60001 - now, undefined, {
+        signal: runtime.signal,
+      });
     }
   };
-  if (config.discover === true) {
-    if (mailbox !== undefined || config.startOnPhone)
-      throw Error("Account discovery cannot override a pinned mailbox");
-    return discover(config, device, statePath, watch);
+  if (config.discover === true && (mailbox !== undefined || config.startOnPhone))
+    throw Error("Account discovery cannot override a pinned mailbox");
+  const lease = acquireWriterLease(statePath + ".writer.sqlite", "bridge cursor");
+  try {
+    if (config.discover === true)
+      return await discover(config, device, statePath, watch, runtime);
+    return await transfer(config, device, statePath, watch, runtime);
+  } finally {
+    lease.close();
   }
-  return transfer(config, device, statePath, watch);
 }
 const IN = 1,
   OUT = 2,
@@ -117,8 +164,17 @@ export function bridgeWork(kind) {
         ? LEASE
         : ALL;
 }
-export async function transfer(config, device, statePath, watch) {
-  const { account, mailbox, local, remote } = config;
+export async function transfer(
+  config,
+  device,
+  statePath,
+  watch,
+  runtime = bridgeLifetime(),
+) {
+  const { signal } = runtime;
+  const { account, mailbox } = config;
+  const local = { ...config.local, lifetimeSignal: signal };
+  const remote = { ...config.remote, lifetimeSignal: signal };
   const sources = [account, mailbox, local.key, remote.key];
   const gated = Object.hasOwn(config, "startOnPhone");
   if (gated) {
@@ -157,9 +213,11 @@ export async function transfer(config, device, statePath, watch) {
   // Eviction and restart only cost an idempotent deposit.
   const echoes = { inbound: new Map(), outbound: new Map() };
   async function commit(next) {
+    signal.throwIfAborted();
     const temp = statePath + "." + randomUUID();
     try {
       await write(temp, next);
+      signal.throwIfAborted();
       await rename(temp, statePath);
       state = next;
     } catch (error) {
@@ -213,9 +271,10 @@ export async function transfer(config, device, statePath, watch) {
   }
   // A fresh private bridge may only start after the LAN office verifies
   // a current lease from the configured phone. Never export old LAN mail.
-  const activated = Promise.withResolvers();
-  if (!gated || state.active === true) activated.resolve();
+  let activate;
+  let active = !gated || state.active === true;
   async function round(work = ALL) {
+    signal.throwIfAborted();
     const starting =
       (gated || config.discover === true) && state.active !== true;
     if (starting && gated && state.approved !== true) {
@@ -256,7 +315,8 @@ export async function transfer(config, device, statePath, watch) {
               outbound: cursor,
               excluded: [...excluded],
             });
-            activated.resolve();
+            active = true;
+            activate?.();
           }
           break;
         }
@@ -338,7 +398,7 @@ export async function transfer(config, device, statePath, watch) {
   }
   async function reconnect(run) {
     let backoff = 1000;
-    for (;;) {
+    while (!signal.aborted) {
       try {
         await run(() => {
           backoff = 1000;
@@ -348,13 +408,15 @@ export async function transfer(config, device, statePath, watch) {
         if (error.status === 400 || error.status === 404)
           throw Error("Office lacks watch support");
       }
-      await delay(backoff);
+      await delay(backoff, undefined, { signal });
       backoff = Math.min(60000, backoff * 2);
     }
   }
   let advance;
   async function localChanges(ready) {
-    for (;;) {
+    if (!active) await waitForWake(signal, (resolve) => (activate = resolve));
+    activate = undefined;
+    while (!signal.aborted) {
       const cursor = state.outbound;
       const { items } = await mailRequest(
         local,
@@ -367,21 +429,19 @@ export async function transfer(config, device, statePath, watch) {
       ready();
       if (items.length && state.outbound === cursor) {
         changed();
-        await new Promise((resolve) => {
-          advance = resolve;
-        });
+        await waitForWake(signal, (resolve) => (advance = resolve));
+        advance = undefined;
       }
     }
   }
   async function pump(ready) {
     let next = 0;
-    for (;;) {
-      if (!pending)
-        await new Promise((resolve) => {
-          wake = resolve;
-        });
+    while (!signal.aborted) {
+      if (!pending) await waitForWake(signal, (resolve) => (wake = resolve));
       wake = undefined;
-      if (next > Date.now()) await delay(next - Date.now());
+      if (signal.aborted) break;
+      if (next > Date.now())
+        await delay(next - Date.now(), undefined, { signal });
       pending = false;
       next = Date.now() + 150;
       if (await round()) changed();
@@ -390,12 +450,13 @@ export async function transfer(config, device, statePath, watch) {
       advance = undefined;
     }
   }
-  await Promise.all([
-    activated.promise.then(() => reconnect(localChanges)),
-    reconnect((ready) =>
-      listen(remote, device, account, mailbox, changed, ready),
-    ),
-    reconnect(async (ready) => {
+  await runtime.join([
+    () => reconnect(localChanges),
+    () =>
+      reconnect((ready) =>
+        listen(remote, device, account, mailbox, changed, ready),
+      ),
+    () => reconnect(async (ready) => {
       changed();
       await pump(ready);
     }),
@@ -404,9 +465,12 @@ export async function transfer(config, device, statePath, watch) {
 
 // A single inventory socket per account wakes a serialized writer. Bound
 // local long polls independently of the number of conversations.
-async function discover(config, device, path, watch) {
-  const { account, local, remote } = config,
-    control = "4d544633" + "00".repeat(28);
+async function discover(config, device, path, watch, runtime) {
+  const { signal } = runtime;
+  const { account } = config;
+  const local = { ...config.local, lifetimeSignal: signal };
+  const remote = { ...config.remote, lifetimeSignal: signal };
+  const control = "4d544633" + "00".repeat(28);
   const valid = (id) =>
     typeof id === "string" && /^4d544633[a-f0-9]{56}$/.test(id);
   const skip = new Set(config.exclude ?? []);
@@ -424,6 +488,7 @@ async function discover(config, device, path, watch) {
     sleepers.clear();
   }
   function changed(id, kind) {
+    if (signal.aborted) return;
     if (!id) inventory = true;
     else if (valid(id) && !skip.has(id)) {
       if (pending.size >= 256 && !pending.has(id)) return retryInventory();
@@ -462,7 +527,7 @@ async function discover(config, device, path, watch) {
           const r = await fetch(url, {
             method: "POST",
             redirect: "error",
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(notice),
           });
@@ -481,6 +546,7 @@ async function discover(config, device, path, watch) {
     // before it may use a saved cursor. Never scan unrelated file contents.
     const prefix = basename(path) + ".";
     for await (const entry of await opendir(dirname(path))) {
+      signal.throwIfAborted();
       if (active.size >= 256) break;
       if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
       const id = entry.name.slice(prefix.length);
@@ -493,7 +559,7 @@ async function discover(config, device, path, watch) {
   }
   let retry;
   function retryInventory() {
-    if (!retry)
+    if (!signal.aborted && !retry)
       retry = setTimeout(() => {
         retry = undefined;
         changed();
@@ -502,13 +568,16 @@ async function discover(config, device, path, watch) {
   // Presence never commits a cursor in account mode. Keep one request chain
   // independent of the mail writer, coalescing renewals by active route.
   const leases = new Set();
-  let refreshing = false;
-  async function renew(id) {
+  let renewing;
+  function renew(id) {
+    if (signal.aborted) return;
     leases.add(id);
-    if (refreshing) return;
-    refreshing = true;
+    renewing ??= drainPresence();
+  }
+  async function drainPresence() {
     try {
       for (const key of leases) {
+        if (signal.aborted) break;
         leases.delete(key);
         try {
           await routes.get(key)?.forwardPresence();
@@ -517,7 +586,7 @@ async function discover(config, device, path, watch) {
         }
       }
     } finally {
-      refreshing = false;
+      renewing = undefined;
     }
   }
   async function run(id, work) {
@@ -534,15 +603,17 @@ async function discover(config, device, path, watch) {
           device,
           path + "." + id,
           false,
+          runtime,
         ),
       );
     }
     const mail = watch ? work & (IN | OUT) : work;
     if (mail && (await routes.get(id).round(mail))) changed(id);
-    if (watch && work & LEASE) void renew(id);
+    if (watch && work & LEASE) renew(id);
   }
   async function writer() {
     do {
+      signal.throwIfAborted();
       if (inventory) {
         inventory = false;
         try {
@@ -567,20 +638,17 @@ async function discover(config, device, path, watch) {
           resumePolls();
         }
       } else if (watch && !inventory)
-        await new Promise((resolve) => {
-          wake = resolve;
-        });
+        await waitForWake(signal, (resolve) => (wake = resolve));
       wake = undefined;
-    } while (watch || pending.size);
+    } while (!signal.aborted && (watch || pending.size));
   }
-  if (!watch) return writer();
   async function poll() {
-    for (;;) {
+    while (!signal.aborted) {
       const id = [...routes.keys()].find(
         (k) => busy !== k && !polling.has(k) && !pending.has(k),
       );
       if (!id) {
-        await new Promise((resolve) => sleepers.add(resolve));
+        await waitForWake(signal, (resolve) => sleepers.add(resolve));
         continue;
       }
       const route = routes.get(id);
@@ -599,7 +667,7 @@ async function discover(config, device, path, watch) {
         );
         if (items.length && route.cursor() === cursor) changed(id, "local");
       } catch {
-        await delay(5000);
+        await delay(5000, undefined, { signal });
       } finally {
         polling.delete(id);
       }
@@ -607,7 +675,7 @@ async function discover(config, device, path, watch) {
   }
   async function subscribe() {
     let wait = 1000;
-    for (;;) {
+    while (!signal.aborted) {
       try {
         await listen(
           { ...remote, directional: true },
@@ -622,11 +690,17 @@ async function discover(config, device, path, watch) {
       } catch (error) {
         if (error.status === 403) throw error;
       }
-      await delay(wait);
+      await delay(wait, undefined, { signal });
       wait = Math.min(wait * 2, 60000);
     }
   }
-  await Promise.all([subscribe(), writer(), poll(), poll()]);
+  try {
+    if (watch) await runtime.join([subscribe, writer, poll, poll]);
+    else await writer();
+  } finally {
+    clearTimeout(retry);
+    await renewing;
+  }
 }
 export async function listen(office, device, account, mailbox, changed, ready) {
   const proof = await mailProof(
@@ -637,6 +711,7 @@ export async function listen(office, device, account, mailbox, changed, ready) {
     "presence-bridge",
     '{"subscribe":true}',
   );
+  office.lifetimeSignal?.throwIfAborted();
   if (office.directional) proof.directional = true;
   const url = new URL("/v1/wake", office.url);
   url.protocol = "wss:";
@@ -649,12 +724,18 @@ export async function listen(office, device, account, mailbox, changed, ready) {
     duplex ? "mt-mail-v2" : "mt-wake-v1",
     Buffer.from(JSON.stringify(proof)).toString("base64url"),
   ]);
-  return watchSocket(socket, changed, ready, duplex && { office, proof });
+  return watchSocket(
+    socket,
+    changed,
+    ready,
+    duplex && { office, proof },
+    office.lifetimeSignal,
+  );
 }
 
 // A local proxy can keep TCP open long after its upstream path disappeared.
 // Older offices are receive-only. Only probe after explicit negotiation.
-export function watchSocket(socket, changed, ready, session) {
+export function watchSocket(socket, changed, ready, session, signal) {
   const controller = new AbortController();
   let reply;
   return new Promise((resolve, reject) => {
@@ -666,10 +747,17 @@ export function watchSocket(socket, changed, ready, session) {
       settled = true;
       controller.abort();
       clearTimeout(timer);
+      signal?.removeEventListener("abort", stop);
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
       if (error) reject(error);
       else resolve();
     }
+    function stop() {
+      finish();
+      socket.close();
+    }
+    if (signal?.aborted) return stop();
+    signal?.addEventListener("abort", stop, { once: true });
     function expire() {
       finish(Error("Bridge notification timeout"));
       socket.close();
@@ -687,6 +775,7 @@ export function watchSocket(socket, changed, ready, session) {
         }, 25000);
     }
     socket.onopen = () => {
+      if (settled) return;
       if (session && socket.protocol === "mt-mail-v2")
         reply = attachOfficeSession(
           session.office,
@@ -700,6 +789,7 @@ export function watchSocket(socket, changed, ready, session) {
       changed();
     };
     socket.onmessage = (event) => {
+      if (settled) return;
       if (event.data === "heartbeat-v1") enabled = true;
       else if (event.data === "changed") changed();
       else if (
@@ -716,8 +806,10 @@ export function watchSocket(socket, changed, ready, session) {
       else if (event.data !== "pong") return;
       idle();
     };
-    socket.onerror = () =>
+    socket.onerror = () => {
       finish(Error("Bridge notification connection failed"));
+      socket.close();
+    };
     socket.onclose = (event) => {
       if (event.code === 1008 || event.code === 1000)
         finish(
@@ -736,5 +828,18 @@ if (
       "Usage: node office-cli.mjs keygen KEY_FILE | bridge CONFIG_FILE | watch CONFIG_FILE",
     );
   if (args[0] === "keygen") await generateKey(args[1]);
-  else await bridge(resolve(args[1]), args[0] === "watch");
+  else {
+    const stop = new AbortController();
+    const retire = () => stop.abort();
+    process.on("SIGINT", retire);
+    process.on("SIGTERM", retire);
+    try {
+      await bridge(resolve(args[1]), args[0] === "watch", stop.signal);
+    } catch (error) {
+      if (!stop.signal.aborted) throw error;
+    } finally {
+      process.off("SIGINT", retire);
+      process.off("SIGTERM", retire);
+    }
+  }
 }

@@ -663,8 +663,15 @@ per route in memory to skip exact echoes after envelope verification.
 Eviction or restart falls back to idempotent deposit. First use skips retained LAN envelopes before
 importing public mail. Keep the private per-mailbox cursor files across
 restarts. Recent files also restore active watches after a migration.
-Stop old jobs before transferring validated cursors. During a staged migration
-`exclude` can list mailbox IDs still owned by separate jobs. Never run two
+Stop the old watch with SIGINT or SIGTERM and wait for it to exit before
+transferring validated cursors. The watch retires its sockets, retries and
+pending requests, then joins active work before returning. Updated launchers
+hold `<cursorFile>.writer.sqlite` until the active work settles. Leave the
+control file beside the cursor on a local filesystem. A receipt that
+returns after retirement cannot advance the cursor. The replacement uses the
+saved cursor and repeats the same envelope ID where custody was ambiguous.
+During a staged migration `exclude` can list mailbox IDs still owned by
+separate jobs. Never run two
 writers for one route. The restricted alternative below remains supported.
 
 For device revocation, configure each receiving native office with

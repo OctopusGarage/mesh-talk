@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
@@ -496,9 +496,9 @@ test("custody survives process replacement, retries and account revocation", asy
       await import("../../packages/web-protocol/office-request.js");
     const remote = { url: "https://office.test", key: owner },
       control = "4d544633" + "00".repeat(28);
-    const query = () =>
+    const query = (office = remote) =>
       mailRequest(
-        remote,
+        office,
         { signing: transport },
         owner,
         control,
@@ -609,8 +609,9 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(upgrade.status, 101);
       const inventory = upgrade.webSocket;
       const controller = new AbortController();
+      const sessionOffice = { ...remote, lifetimeSignal: controller.signal };
       const receive = attachOfficeSession(
-        remote,
+        sessionOffice,
         ticket,
         inventory,
         controller.signal,
@@ -624,7 +625,7 @@ test("custody survives process replacement, retries and account revocation", asy
       const before = calls.length;
       let listing;
       try {
-        listing = await query();
+        listing = await query(sessionOffice);
         assert.deepEqual(listing, snapshot);
         assert.ok(
           !calls.slice(before).includes("office.test/v1/presence-bridge"),
@@ -922,6 +923,96 @@ test("custody survives process replacement, retries and account revocation", asy
                 after.items.filter((x) => x.event === reply).length,
                 1,
               );
+              const cursorFile = pathJoin(dir, "offset." + secondBox);
+              const cursorBeforeStop = JSON.parse(await readFile(cursorFile));
+              mailbox = secondBox;
+              const lateEvent = await makeEnvelope();
+              mailbox = old;
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                secondBox,
+                "deposit",
+                Buffer.from(lateEvent, "hex"),
+              );
+              const admitted = Promise.withResolvers();
+              const release = Promise.withResolvers();
+              const watchStarted = Promise.withResolvers();
+              const stop = new AbortController();
+              const fetchOffice = globalThis.fetch;
+              const originalWebSocket = globalThis.WebSocket;
+              let watchStopped = false;
+              globalThis.WebSocket = class {
+                constructor() {
+                  watchStarted.resolve();
+                }
+                close() {
+                  watchStopped = true;
+                }
+              };
+              globalThis.fetch = async (url, init) => {
+                const parsed = new URL(url);
+                const receipt = await fetchOffice(url, init);
+                if (
+                  parsed.hostname === "office.test" &&
+                  parsed.pathname === "/v1/deposit" &&
+                  JSON.parse(init.body).event === lateEvent
+                ) {
+                  assert.equal(receipt.status, 201);
+                  admitted.resolve();
+                  await release.promise;
+                }
+                return receipt;
+              };
+              let retired = false;
+              const watching = runBridge(
+                pathJoin(dir, "ac.json"),
+                true,
+                stop.signal,
+              ).finally(() => {
+                retired = true;
+              });
+              // Hold the confirmed destination write after custody but before
+              // returning the receipt to the cursor owner.
+              try {
+                await Promise.race([
+                  Promise.all([admitted.promise, watchStarted.promise]),
+                  watching.then(() => assert.fail("Bridge retired before custody")),
+                  once(AbortSignal.timeout(12000), "abort")
+                    .then(() => assert.fail("Bridge did not reach held custody")),
+                ]);
+                stop.abort();
+                await new Promise((resolve) => setImmediate(resolve));
+                assert.equal(watchStopped, true);
+                assert.equal(retired, false);
+                await assert.rejects(
+                  runBridge(pathJoin(dir, "ac.json"), false),
+                  /bridge cursor writer lock/,
+                );
+              } finally {
+                stop.abort();
+                release.resolve();
+                try {
+                  await watching;
+                } finally {
+                  globalThis.fetch = fetchOffice;
+                  globalThis.WebSocket = originalWebSocket;
+                }
+              }
+              assert.deepEqual(JSON.parse(await readFile(cursorFile)), cursorBeforeStop);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              assert.ok(JSON.parse(await readFile(cursorFile)).outbound > cursorBeforeStop.outbound);
+              const recovered = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                secondBox,
+                "read",
+                0,
+                true,
+              );
+              assert.equal(recovered.items.filter((x) => x.event === lateEvent).length, 1);
               await call("revoke", owner, {}, true);
               await runBridge(pathJoin(dir, "ac.json"), false);
             }
@@ -1734,6 +1825,27 @@ test("idle bridge detects silent proxy loss and never treats pong as mail", asyn
   await assert.rejects(second, { status: 403 });
   t.mock.timers.tick(60000);
   assert.equal(frames.length, 3);
+});
+
+test("bridge shutdown retires the socket and rejects late wake hints", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frames = [];
+  const socket = {
+    send: (value) => frames.push(value),
+    close: () => frames.push("closed"),
+  };
+  const stop = new AbortController();
+  let wakes = 0;
+  const done = watchSocket(socket, () => wakes++, () => {}, undefined, stop.signal);
+  socket.onopen();
+  socket.onmessage({ data: "heartbeat-v1" });
+  const lateMessage = socket.onmessage;
+  stop.abort();
+  await done;
+  lateMessage({ data: "changed" });
+  t.mock.timers.tick(60000);
+  assert.equal(wakes, 1);
+  assert.deepEqual(frames, ["closed"]);
 });
 
 test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {

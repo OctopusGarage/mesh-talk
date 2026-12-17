@@ -68,7 +68,10 @@ success can escape. A retry after a lost reply returns the same custody outcome
 without another notification. Never hold a transaction across remote I/O.
 Use a durable pending job for external side effects. Keep one active writer
 per mailbox cursor when replacing the CLI. Give stale completions no authority
-after a session, account, permission or writer generation changes.
+after a session, account, permission or writer generation changes. The
+existing bridge host now accepts a stop signal and joins its active work
+before returning. Transfer the cursor only after that stop completes. Apply
+the same handoff contract when embedding the bridge in the native runtime.
 
 ## Deployment choices
 

@@ -19,6 +19,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       signal.aborted ||
       socket.readyState !== 1 ||
       route.signal ||
+      route.lifetimeSignal !== office.lifetimeSignal ||
       route.url !== office.url ||
       body.account !== proof.account ||
       body.device !== proof.device ||
@@ -77,6 +78,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
 }
 
 async function request(office, action, body) {
+  office.lifetimeSignal?.throwIfAborted();
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
@@ -91,9 +93,11 @@ async function request(office, action, body) {
       cache: "no-store",
       credentials: "omit",
       redirect: "error",
-      signal: office.signal
-        ? AbortSignal.any([office.signal, AbortSignal.timeout(25000)])
-        : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
+      signal: AbortSignal.any([
+        ...(office.signal ? [office.signal] : []),
+        ...(office.lifetimeSignal ? [office.lifetimeSignal] : []),
+        AbortSignal.timeout(office.signal || action === "watch" ? 25000 : 15000),
+      ]),
       referrerPolicy: "no-referrer",
       headers: {
         "Content-Type": "application/json",
