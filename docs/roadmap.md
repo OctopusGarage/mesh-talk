@@ -144,19 +144,19 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Shared clients and post offices
 
-Follow the [shared architecture and migration checkpoints](shared-client-office-architecture.md).
+Follow the [shared architecture and implementation checkpoints](shared-client-office-architecture.md).
 Remove office dependencies on PWA internals, migrate the browser to TypeScript
 and portable Rust, then converge LAN and public office decisions across native
 and Worker deployments. Add duplex WSS, outbound bridging, live signaling,
-push and cross-device credential recovery in compatible stages. Adjust the
-sequence as interoperability, recovery and performance evidence develops.
+push and cross-device credential recovery in stages. Use fresh installations
+and the current protocol across all release targets.
 
 ## Mobile PWA and paired communication nodes
 
 **Status:** Development preview on Cloudflare. The paired desktop sends
-ordinary account messages. The mixed-version CLI fixture accepts an unmodified
-0.4.8 recipient through `PWA_TEST_RECIPIENT`. Physical mobile and desktop UI
-acceptance remains separate. The first milestone
+ordinary account messages. The interoperability fixture uses the current
+native binary for both peers. Physical mobile and desktop UI acceptance
+remains separate. The first milestone
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
 and [public office setup](post-office-federation.md). The development PWA and
@@ -242,11 +242,11 @@ Repeat with two linked devices, suspended and revoked phones, stale replicas,
 out-of-order updates and interrupted bridges. Check unknown versus offline,
 no duplicates, bounded idle traffic and unchanged notification consent.
 
-### Compatibility with ordinary desktop recipients
+### Delivery to desktop recipients
 
 The phone chooses an account from its paired account's contacts. Live device
 announcements can help the native node choose a route. Losing an announcement
-must not remove a conversation or make a recipient upgrade a prerequisite.
+must not remove a conversation.
 Keep browser authentication and HTTP at the chosen entry node.
 
 For the same-account desktop, reuse native account DM enqueue, delivery,
@@ -257,10 +257,10 @@ Both LAN and public offices retain opaque mail. An office must support custody
 without the sender's desktop. Test delivery through an existing native mailbox
 with that desktop still off, separately from delayed forwarding on its return.
 
-Require an unmodified 0.4.8 recipient for the compatibility check. Verify
-one phone message in the ordinary account conversation, a reply from the
-standard composer, retry without duplicates, and no recipient-side pairing,
-phone protocol or configuration changes. Distinguish custody from delivery.
+Verify one phone message in the ordinary account conversation, a reply from
+the standard composer and retry without duplicates. The recipient uses the
+current desktop binary and has no phone pairing grant. Distinguish custody
+from delivery.
 
 ### Public service and custody
 

@@ -156,7 +156,7 @@ export async function prepareOffice(tls, listen) {
   const ws = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) =>
-      protocols.has("mt-mail-v2") ? "mt-mail-v2" : "mt-wake-v1",
+      protocols.has("mt-mail-v2") ? "mt-mail-v2" : false,
   });
   server.on("upgrade", async (req, socket, head) => {
     try {

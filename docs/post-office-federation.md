@@ -405,7 +405,7 @@ returns HTTP 507 without a receipt. The same status is carried inside a duplex
 mailbox reply. A retry of a still-retained event keeps its original receipt
 even when the office has no room for another envelope. The indexed native
 store and public account stores enforce their own
-[custody limits](shared-client-office-architecture.md#custody-and-migration-boundaries).
+[custody limits](shared-client-office-architecture.md#public-custody-boundaries).
 
 ### Serve a local office over HTTPS
 
@@ -780,23 +780,18 @@ and `changed/2`, referring to the subscription order. Neither socket state
 nor a hint proves delivery. Maintain an independent cursor per office and
 checkpoint a pending receipt with its originating office before upload.
 
-The native office, public Worker and Node host also advertise `duplex: 2` on the HTTPS
-challenge. A foreground phone can select `mt-mail-v2` on the same endpoint.
-Worker and Node separately advertise `bridgeDuplex: 2` for the single-mailbox
-watch CLI on `/v1/wake`. It signs a bridge subscription without a browser
-Origin. Reuse this connection only for its exact remote mailbox. Account
-bridges can separately negotiate `inventoryDuplex: 2` on the control mailbox.
-That socket accepts only `presence-bridge` with the exact signed
-`{"discover":true}` packet. Each lookup consumes a new nonce. HTTPS and
-WSS return the same signed revocation notices. Inventory hints never grant
-read or deposit access. Account-mode transfers, local watches and presence
-exchange continue over HTTPS. The desktop and older listeners retain
-receive-only `mt-wake-v1`.
-Allow both subprotocols at the reverse proxy. Identity checks and fresh nonces
-still use HTTPS. Each nonce is valid for the issuing account, device and
-mailbox for at most 30 seconds. Reacquire outstanding challenges after an
-office upgrade or rollback. An old unscoped nonce cannot authorize a request
-on a new host. A mailbox socket can carry a JSON request with a positive integer
+Office endpoints use `mt-mail-v2`. The bridge subscribes to `/v1/wake`
+without a browser Origin and reuses the connection only for its exact
+remote mailbox. An account bridge on the control mailbox can issue only
+`presence-bridge` with the exact signed `{"discover":true}` packet.
+Each lookup consumes a new nonce. HTTPS and WSS return the same signed
+revocation notices. Inventory hints grant no read or deposit access.
+Account-mode transfers, local watches and presence exchange use HTTPS.
+The desktop gateway still uses receive-only `mt-wake-v1` for its UI
+invalidation notifications. The reverse proxy forwards the subprotocol for
+the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
+nonce is valid for the issuing account, device and mailbox for at most 30 seconds.
+A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
@@ -845,7 +840,7 @@ failures with one to sixty seconds of backoff. Run the host independently
 of the paired desktop for offline access. Do not run a second writer on
 its cursor file.
 
-For a one-time transfer or older offices, run
+For a one-time transfer, run
 `node office-cli.mjs bridge /path/to/bridge.json`. Each round transfers up to
 32 envelopes in each direction, verifies the target custody receipt, and saves
 progress after each confirmed transfer. Lost responses retry the deterministic
@@ -1218,7 +1213,7 @@ acceptance gates.
 ### Office envelope verifier
 
 Both public hosts default to the JS verifier. For the Rust verifier,
-[build and validate the shared binding](shared-client-office-architecture.md#building-the-browser-pilot)
+[build and validate the shared binding](shared-client-office-architecture.md#building-and-testing-the-browser)
 from the same checkout as the host. Regenerate it after protocol changes.
 Keep the generated glue and WASM together under `packages/web-protocol/generated/`.
 Treat that directory as executable application code, read-only to the service.

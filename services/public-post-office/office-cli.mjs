@@ -717,24 +717,21 @@ export async function listen(office, device, account, mailbox, changed, ready) {
   url.protocol = "wss:";
   // An inventory session carries only signed discovery requests. Individual
   // mailbox transfers keep their own scope and use HTTPS in account mode.
-  const duplex = office.directional
-    ? proof.inventoryDuplex === 2
-    : proof.duplex === 2;
   const socket = new WebSocket(url, [
-    duplex ? "mt-mail-v2" : "mt-wake-v1",
+    "mt-mail-v2",
     Buffer.from(JSON.stringify(proof)).toString("base64url"),
   ]);
   return watchSocket(
     socket,
     changed,
     ready,
-    duplex && { office, proof },
+    { office, proof },
     office.lifetimeSignal,
   );
 }
 
 // A local proxy can keep TCP open long after its upstream path disappeared.
-// Older offices are receive-only. Only probe after explicit negotiation.
+// Start heartbeat probes when the office confirms the session.
 export function watchSocket(socket, changed, ready, session, signal) {
   const controller = new AbortController();
   let reply;
@@ -776,7 +773,7 @@ export function watchSocket(socket, changed, ready, session, signal) {
     }
     socket.onopen = () => {
       if (settled) return;
-      if (session && socket.protocol === "mt-mail-v2")
+      if (session)
         reply = attachOfficeSession(
           session.office,
           session.proof,

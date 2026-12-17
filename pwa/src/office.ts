@@ -91,9 +91,8 @@ export function officeListener(
       const url = new URL("/v1/events", link.url);
       if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
-      const duplex = link.office && subscription?.duplex === 2;
       const socket = (link.socket = new WebSocket(url, [
-        duplex ? "mt-mail-v2" : "mt-wake-v1",
+        link.office ? "mt-mail-v2" : "mt-wake-v1",
         btoa(JSON.stringify(proof))
           .replaceAll("+", "-")
           .replaceAll("/", "_")
@@ -121,7 +120,7 @@ export function officeListener(
           return changed(link.office, data, mailbox);
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
-        if (!link.ready && duplex && link.office && subscription) {
+        if (!link.ready && link.office && subscription) {
           if (socket.protocol !== "mt-mail-v2") return fail();
           reply = attachOfficeSession(
             link.office,

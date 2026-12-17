@@ -22,7 +22,6 @@ export interface Subscription {
   nonce: string;
   signature: string;
   packet: string;
-  duplex?: 2;
   also?: Subscription[];
 }
 

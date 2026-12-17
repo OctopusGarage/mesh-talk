@@ -130,7 +130,7 @@ const ws = new WebSocketServer({
   maxPayload: 128 * 1024,
   perMessageDeflate: false,
   handleProtocols: (protocols) =>
-    protocols.has("mt-mail-v2") ? "mt-mail-v2" : "mt-wake-v1",
+    protocols.has("mt-mail-v2") ? "mt-mail-v2" : false,
 });
 server.on("upgrade", async (req, socket, head) => {
   socket.on("error", () => socket.destroy());

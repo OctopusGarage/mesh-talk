@@ -76,7 +76,7 @@ function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
   if (
     header.length > 4096 ||
-    !/^mt-(?:wake-v1|mail-v2), *[a-zA-Z0-9_-]+$/.test(header)
+    !/^mt-mail-v2, *[a-zA-Z0-9_-]+$/.test(header)
   )
     return;
   try {
@@ -291,11 +291,8 @@ export function accountClass(
     }
     async fetch(request) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
-      const b = subscription(request);
       const phone = new URL(request.url).pathname === "/v1/events";
-      const duplex = request.headers
-        .get("Sec-WebSocket-Protocol")
-        ?.startsWith("mt-mail-v2,");
+      const b = subscription(request);
       if (
         !b ||
         (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
@@ -341,7 +338,7 @@ export function accountClass(
             .toArray().length
         )
           return response({}, 403);
-        if (duplex && b.mailbox === control && !this.bridge(b))
+        if (b.mailbox === control && !this.bridge(b))
           return response({}, 403);
         if (this.bridge(b) && b.mailbox === control) {
           tags.push("inventory");
@@ -350,7 +347,7 @@ export function accountClass(
         for (const socket of this.ctx.getWebSockets(tag))
           socket.close(1000, "Replaced");
       }
-      if (duplex) tags.push("account/" + b.account);
+      tags.push("account/" + b.account);
       if (this.ctx.upgrade) return this.ctx.upgrade(tags);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, tags);
@@ -359,7 +356,7 @@ export function accountClass(
         status: 101,
         webSocket: client,
         headers: {
-          "Sec-WebSocket-Protocol": duplex ? "mt-mail-v2" : "mt-wake-v1",
+          "Sec-WebSocket-Protocol": "mt-mail-v2",
         },
       });
     }
@@ -633,12 +630,6 @@ export function accountClass(
             directory: 1,
             readPage: 1,
             events: 1,
-            duplex: 2,
-            ...(b.mailbox === control
-              ? this.bridge(b)
-                ? { inventoryDuplex: 2 }
-                : {}
-              : { bridgeDuplex: 2 }),
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },

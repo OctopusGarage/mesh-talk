@@ -136,7 +136,7 @@ export async function verifyNativeOffice({
     });
     assert.equal(denied.status, 403);
     let phoneWatch = false,
-      legacyOffice = false;
+      localSocketUnavailable = false;
     let rejectPresence = true,
       loseDeposit = false;
     const localServer = tlsServer(tls, async (req, res) => {
@@ -171,21 +171,6 @@ export async function verifyNativeOffice({
           res.destroy();
           return;
         }
-        if (
-          legacyOffice &&
-          req.method === "POST" &&
-          req.url === "/v1/challenge" &&
-          reply.ok
-        ) {
-          const challenge = await reply.json();
-          delete challenge.duplex;
-          res.writeHead(200, {
-            ...Object.fromEntries(reply.headers),
-            "content-length": Buffer.byteLength(JSON.stringify(challenge)),
-          });
-          res.end(JSON.stringify(challenge));
-          return;
-        }
         res.writeHead(reply.status, Object.fromEntries(reply.headers));
         res.end(Buffer.from(await reply.arrayBuffer()));
       } catch {
@@ -194,11 +179,16 @@ export async function verifyNativeOffice({
       }
     });
     let sockets = 0;
+    const localSockets = new Set();
     if (!process.env.PWA_TEST_WATCH)
       forwardUpgrade(
         localServer,
-        () => http,
-        () => sockets++,
+        () => (localSocketUnavailable ? undefined : http),
+        (socket) => {
+          sockets++;
+          localSockets.add(socket);
+          socket.once("close", () => localSockets.delete(socket));
+        },
       );
     const local = await listen(localServer);
     await writeFile(
@@ -442,9 +432,9 @@ export async function verifyNativeOffice({
         "Passed receipt-triggered recovery of a lost computer upload.",
       );
     }
-    // Exercise the mixed-version route. This fault injector drops an HTTPS
-    // response after commit, so advertise a v1 LAN office for this selection.
-    legacyOffice = true;
+    // Exercise HTTPS during a WebSocket outage using the current office.
+    localSocketUnavailable = true;
+    for (const socket of localSockets) socket.destroy();
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
     await page.locator("#manual-office summary").click();
@@ -552,7 +542,7 @@ export async function verifyNativeOffice({
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
-    legacyOffice = false;
+    localSocketUnavailable = false;
     delete endpoint.trackDeposit;
     page.off("request", track);
     assert.deepEqual(

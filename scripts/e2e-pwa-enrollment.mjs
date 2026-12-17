@@ -105,7 +105,7 @@ function forwardUpgrade(server, port, connected) {
       headers: req.headers,
     });
     upstream.on("upgrade", (reply, remote, buffer) => {
-      connected();
+      connected(socket);
       socket.on("error", () => remote.destroy());
       remote.on("error", () => socket.destroy());
       socket.on("close", () => remote.destroy());
@@ -750,11 +750,7 @@ try {
   const port = socket.address().port;
   await new Promise((done) => socket.close(done));
   peer = spawn(
-    resolve(
-      process.env.PWA_TEST_RECIPIENT ||
-        process.env.MESH_TALK_NODE ||
-        "target/debug/mesh-talk-node",
-    ),
+    resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
     [
       "--name",
       "Recipient",

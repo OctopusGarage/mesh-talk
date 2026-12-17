@@ -891,8 +891,6 @@ test("custody survives process replacement, retries and account revocation", asy
         "presence-bridge",
         '{"subscribe":true}',
       );
-      assert.equal(proof.duplex, undefined, "Inventory never authorizes mail");
-      assert.equal(proof.inventoryDuplex, 2);
       proof.directional = true;
       const subscription = await runtime.dispatchFetch(
         "https://office.test/v1/wake",
@@ -900,7 +898,7 @@ test("custody survives process replacement, retries and account revocation", asy
           headers: {
             Upgrade: "websocket",
             "Sec-WebSocket-Protocol":
-              "mt-wake-v1, " +
+              "mt-mail-v2, " +
               Buffer.from(JSON.stringify(proof)).toString("base64url"),
           },
         },
@@ -947,8 +945,8 @@ test("custody survives process replacement, retries and account revocation", asy
       );
       assert.equal((await revoked)[0].data, "changed");
       wake.close();
-      // Reconnect using negotiated v2 after a v1 watcher. The same signed
-      // inventory must include verifiable denial notices on both transports.
+      // A reconnected inventory socket must agree with HTTPS and return
+      // verifiable denial notices.
       const snapshot = await query();
       const ticket = await mailProof(
         remote,
@@ -1149,7 +1147,6 @@ test("custody survives process replacement, retries and account revocation", asy
               const prove = (action, value) =>
                 mailProof(local, phone, owner, secondBox, action, value);
               const ticket = await prove("events", '{"subscribe":true}');
-              assert.equal(ticket.duplex, 2);
               const client = new WebSocket(
                 localUrl.replace("http:", "ws:") + "/v1/events",
                 [
@@ -1572,7 +1569,11 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ lease, signature }),
       });
     }
-    async function subscribe(events = false, also, protocol = "mt-wake-v1") {
+    async function subscribe(
+      events = false,
+      also,
+      protocol = "mt-mail-v2",
+    ) {
       const proof = {
         account: owner,
         device: pub,
@@ -1631,6 +1632,10 @@ test("custody survives process replacement, retries and account revocation", asy
     assert.equal(
       (await (await subscribe(true, [{ ...extra, device: listener }]))())
         .status,
+      403,
+    );
+    assert.equal(
+      (await (await subscribe(true, [extra], "mt-wake-v1"))()).status,
       403,
     );
     const combined = await (await subscribe(true, [extra]))();
@@ -1819,6 +1824,10 @@ test("custody survives process replacement, retries and account revocation", asy
     const revokePhone = once(receiver, "close", {
       signal: AbortSignal.timeout(20000),
     });
+    assert.equal(
+      (await (await subscribe(false, undefined, "mt-wake-v1"))()).status,
+      403,
+    );
     const connect = await subscribe(false, undefined, "mt-mail-v2");
     const upgraded = await connect();
     assert.equal(upgraded.status, 101);
@@ -2127,7 +2136,7 @@ test("Node office discards a saturated socket without queuing another frame", ()
   assert.deepEqual(sent, ["邮", "changed"]);
 });
 
-test("bridge wake hints preserve legacy reconciliation and coalesce both directions", async () => {
+test("bridge wake hints reconcile and coalesce both directions", async () => {
   const socket = {};
   const received = [];
   const id = "4d544633" + "12".repeat(28);
@@ -2317,8 +2326,9 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   const sockets = [],
     changes = [];
   class Socket {
-    constructor(url) {
+    constructor(url, [protocol]) {
       this.url = url;
+      this.protocol = protocol;
       sockets.push(this);
     }
     close() {
@@ -2344,6 +2354,7 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   pool.sync(routes);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sockets.length, 6);
+  assert.ok(sockets.every((socket) => socket.protocol === "mt-mail-v2"));
   for (const socket of sockets) socket.receive("heartbeat-v1");
   assert.equal(changes.length, 12);
   pool.sync(routes.map((route) => ({ ...route, mailbox: "b" })));

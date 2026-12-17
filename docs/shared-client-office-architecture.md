@@ -1,11 +1,12 @@
 # Shared client and post-office architecture
 
-This is the migration plan for [the roadmap](roadmap.md#shared-clients-and-post-offices).
-It describes a target. For running installations use the [network baseline](network-topologies.md),
-[office guide](post-office-federation.md) and [remote control requirements](remote-control-requirements.md).
-Revisit the order and crate boundaries when measurements or compatibility tests
-change the tradeoffs. Record decisions in the [decision log](decisions.md).
-Keep this plan focused on open work and link completed behavior to its owner.
+This is the implementation plan for [the roadmap](roadmap.md#shared-clients-and-post-offices).
+Use the current protocol and storage schema for fresh installations. Release
+acceptance exercises the current desktop, PWA, native office and Worker together.
+Recovery covers failures of the current system, including process restart,
+interrupted delivery and lost devices. Historical peers, installation upgrades
+and conversion of prototype stores are outside the implementation scope. Record
+changes to the target in the [decision log](decisions.md).
 
 ## Four roles and their processes
 
@@ -25,27 +26,12 @@ as optional integrations or modes. Do not make them prerequisites.
 
 ## Starting point and dependency direction
 
-Desktop and native offices share the Rust node in mesh-talk-core. Its
-mesh-talk-node binary supports both site and VPS deployments. The JS Worker
-and Node server share office-core.mjs. The two families overlap on signed
-mailbox custody. The JS service lacks native live call signaling and TURN
-issuance. The standalone watch CLI owns account bridging. A single-mailbox watch
-can reuse its public connection for signed reads and deposits. Dynamic
-inventory can query the control mailbox over WSS and reconcile signed
-revocations. Its per-mailbox transfers still use HTTPS. Older offices
-support hints and HTTPS reconciliation.
-The v1 public wake socket carries hints only. The
-[duplex browser path](post-office-federation.md#foreground-phone-notifications)
-covers signed mailbox reads and deposits on native offices, Worker and Node. Retain the LAN fallback,
-legacy HTTPS and native federation while introducing new peers.
-
-The first extraction moves envelope checks, wire helpers, endpoint mailbox
-operations, HTTPS errors and signed office requests into
-[web-protocol](../packages/web-protocol/). The service imports only the parts
-it uses. Browser listeners and UI remain in the PWA. The site build projects
-the modules under the existing PWA scope before hashing the offline shell.
-This is a migration seam for the existing JS bytes. Do not grow a second
-implementation of new protocol policy here.
+Desktop and native offices share the Rust node in mesh-talk-core. The current
+Worker and Node prototype share office-core.mjs. The Node host and standalone
+watcher are development tools until the Worker adapter and native connector
+cover the current contract. Use the shared Rust decisions in the native and
+Worker release hosts. Browser code and host adapters import protocol helpers
+below the application entry points.
 
 Dependencies below point from caller to owner. Treat these as modules first.
 Create a crate only when a second consumer, target restriction or measurable
@@ -67,11 +53,8 @@ recheck current grants, deduplicate, apply quota and commit custody before
 success can escape. A retry after a lost reply returns the same custody outcome
 without another notification. Never hold a transaction across remote I/O.
 Use a durable pending job for external side effects. Keep one active writer
-per mailbox cursor when replacing the CLI. Give stale completions no authority
-after a session, account, permission or writer generation changes. The
-existing bridge host now accepts a stop signal and joins its active work
-before returning. Transfer the cursor only after that stop completes. Apply
-the same handoff contract when embedding the bridge in the native runtime.
+per mailbox cursor. Give stale completions no authority
+after a session, account, permission or writer generation changes. The embedded connector owns its cursor, cancellation and joined shutdown.
 
 ## Deployment choices
 
@@ -88,14 +71,12 @@ Reconstruct authorized sessions on wake and recheck revocation. Measure object
 size, hot accounts, invocation cost and idle behavior. Consider
 [Containers](https://developers.cloudflare.com/containers/) for the native
 image only after validating persistence, exposed protocols, startup and
-long-lived connections. Keep Node and Worker deployment paths available
-until the replacement imports existing grants, keys, receipts and cursors
-and survives a rollback. Never mount two writers on the same database.
+long-lived connections. Validate the release hosts from empty stores. Never
+mount two writers on the same database.
 
 ## Realtime connections
 
-Proposed v2 endpoints and frame names are provisional. Negotiate a distinct
-WSS subprotocol alongside receive-only v1. Never send duplex frames to v1.
+Use the current authenticated duplex WSS protocol for office connections.
 A foreground browser connects to a consenting App gateway or office. A native
 App can reach a public office directly. Each LAN office initiates outbound
 WSS to selected public offices. Public peers may federate under mutual
@@ -116,7 +97,7 @@ authorization. No inbound home port or arbitrary network tunnel is required.
    evidence and read state distinct. Advance a durable cursor only after
    verification and local commit. Reconcile from it on reconnect. Retry an
    ambiguous write with the original ID and selected owner. HTTPS remains
-   available for catch-up, large transfers and older peers.
+   available for catch-up and large transfers when a live socket is unavailable.
 5. Drop expired signaling. Never replay control input or queue visits as mail.
    Give revocation and stop traffic priority. Bound frame bytes, outstanding
    requests, queued bytes, subscriptions, retries and concurrent peers before
@@ -140,15 +121,11 @@ not carry desktop video by default. Host consent remains authoritative.
 
 ## TypeScript, WASM and device continuity
 
-Introduce strict TypeScript incrementally, with a separate build target that
-still publishes the existing install URL and service worker scope. Preserve
-manifest ID, database names, record versions, recovery page and offline cache
-integrity. Keep framework changes independent. Compare the old browser binding
-in commit 26d7c68a5 before reusing code. Start with envelope verification and
-fixed byte vectors. Batch calls across WASM and measure initial download,
-cold initialization and memory before moving more cryptography or ratchets.
-Keep browser I/O, WebAuthn, WebRTC, IndexedDB and lifecycle in TypeScript.
-Verify a failed upgrade can reopen prior records without re-pairing.
+Use strict TypeScript for browser I/O, WebAuthn, WebRTC, IndexedDB and
+lifecycle, with shared WASM bindings for portable decisions. Hash emitted
+assets for the offline shell. Batch WASM calls and measure initial download,
+cold initialization and memory on fresh installs. Verify offline reload
+and repair using data written by the current build.
 
 Foreground WSS carries live work. A suspended PWA relies on explicitly enabled
 [Web Push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
@@ -170,155 +147,47 @@ Keep four independent decisions for iPhone and iPad.
   approval authoritative until an independently reviewed, opt-in encrypted
   recovery design supports enrollment without another online device. No
   office holds the plaintext account secret. Test lost credentials, revocation,
-  replay, unavailable providers and migration between offices.
+  replay and unavailable providers.
 - Historical decryption requires authorized sync or separately protected backup.
   Signing in alone cannot reconstruct chat history. Never clone a live ratchet
   or grant remote desktop access from a passkey assertion.
 
-### Building the browser pilot
+### Building and testing the browser
 
-The site builder compiles the [browser entries](../pwa/src/) and the
-[service worker](../pwa/worker/sw.ts) under separate strict TypeScript
-projects. The worker has WebWorker globals only. The typed entries cover startup, installation, camera, QR decoding,
-repair, the offline worker, device keys, enrollment, LAN certificate setup,
-connection status, route choice, mailbox listeners, mobile alerts, the
-double ratchet, signed direct messages, receipts, paired-device commands,
-contact verification, directory synchronization, foreground presence leases,
-offline updates, local app lock and chat interactions.
-The native interoperability fixture loads the same TypeScript sources in Node.
-The site compiler rewrites relative TypeScript imports to installed JS URLs.
-Keep their installed URLs and the v4 device store layout stable.
-Hash the emitted bytes before substituting the revision and shell manifest.
-Keep the repair page and its script outside the cache so they can recover
-a corrupted install. Use Node 22+ with the locked tools/help dependencies.
-Keep classic entry points free of module imports.
-The [application entry](../pwa/src/app.ts) composes the typed modules.
-The generated module still loads at `./app.js`. The browser and office
-continue to consume the same JavaScript protocol adapters byte for byte.
-Only the TypeScript sources own application behavior. Keep the compatibility
-re-exports separate from the generated site.
-[Message storage](../pwa/src/message-storage.ts) owns encrypted records,
-draft revision checks and standalone preference writes. The [typed outbox](../pwa/src/outbox.ts) retains
-the single IndexedDB commit for queued ciphertext and ratchet advancement.
-Declarations next to the typed consumers expose
-only the JS operations they use. Remove each temporary declaration as its
-implementation moves. New typed scripts must have unique flat output names.
-Build the site into `tmp/site` before running
-`PWA_TEST_AUTHENTICATOR=1 npm test --prefix services/public-post-office`.
-The virtual authenticator checks local lock rotation and the separate
-office passkey registration and assertion flows.
+The site builder compiles the [browser entries](../pwa/src/) and
+[service worker](../pwa/worker/sw.ts) as separate strict TypeScript projects.
+Keep asset integrity and repair checks for the current shell. The Web Crypto
+signing key stays with the browser. Rust bindings receive the verification and
+request inputs. Use the current-build conformance fixtures to check valid and
+invalid envelopes, one-time proofs, custody, and offline repair.
 
-The optional verifier exports the application protocol crate as a cdylib.
-It checks the envelope shape, hash and signature and verifies device certificates
-with the same account implementation as the native HTTP office. A certificate
-alone grants no access. The host still enforces the account allowlist, device
-revocations, mailbox grants and proof of possession.
-Request signatures and receipts use the same v1 field order across the
-native HTTP adapter and the optional browser WASM build. The optional
-Node and Worker verifier uses Rust to reconstruct each request. The shared
-JavaScript implementation signs office receipts on both hosts and provides
-the default client and office fallback at build time. The browser signing
-key remains in Web Crypto. The bindings take only the public signing inputs.
-Include the exact action, nonce and payload, including the page prefix.
-Use decimal cursor and expiry values without a trailing newline.
-The host still consumes each challenge once.
-Install the wasm32-unknown-unknown target for the compiler running Cargo and
-the wasm-bindgen CLI matching Cargo.lock. With the frontend Playwright Chromium installation and
-locked office dependencies installed, run from the repository root. Set
-`CARGO` and `WASM_BINDGEN` to explicit executable paths if needed.
+Build the shared binding with `npm run build:wasm --prefix packages/web-protocol`.
+For the browser conformance run, use
+`node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site` followed by
+`node scripts/validation/pwa-wasm.mjs tmp/wasm-site`. The current Worker
+bundle is built with
+`MESH_TALK_OFFICE_VERIFIER=wasm npm run build --prefix services/public-post-office`
+and exercised with
+`PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office`.
+Packing thresholds and installed-device resource checks still apply.
 
-```sh
-npm run build:wasm --prefix packages/web-protocol
-node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site
-node scripts/validation/pwa-wasm.mjs tmp/wasm-site
-PWA_TEST_OFFICE_WASM=1 npm test --prefix services/public-post-office
-MESH_TALK_OFFICE_VERIFIER=wasm npm run build --prefix services/public-post-office
-PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office
-cargo build --locked -p mesh-talk-core --features fast-test-kdf --bin mesh-talk-node
-PWA_TEST_CLIENT_WASM=1 PWA_TEST_OFFICE_WASM=bundle PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 MESH_TALK_NODE="$PWD/target/debug/mesh-talk-node" node scripts/e2e-pwa-enrollment.mjs
-```
+## Implementation checkpoints
 
-The [local Worker comparison](../scripts/validation/pwa-office-wasm.mjs)
-loads the same generated binding as a precompiled Miniflare module. It runs
-both certificate checks during device admission, compares request signing
-inputs before verification and runs both outer-envelope
-checks after the request signature check, before any custody transaction.
-The fixture also compares the pure Rust and JavaScript quota decision using
-the same retained count, retained ciphertext bytes and proposed ciphertext
-bytes. The host checks duplicates and performs admission and the write in
-the same transaction. A disagreement fails the request before the write
-or any notification is scheduled.
-
-The bundle test loads the actual Worker output, compares its hashed WASM
-asset byte for byte with the release binding and runs the custody suite.
-It also starts successive Node processes against one disposable SQLite
-directory with JS, WASM and then JS. Require identical signed receipts,
-one stored copy per event, a new Rust-verified deposit readable after rollback
-and rejection of invalid signatures across the switch.
-Then move the stopped store to a new directory, rotate admin credentials,
-compare every page field and the original receipt, reject consumed and
-pre-upgrade unscoped challenges, and verify that revocation survives program
-rollback. See the [stopped-host procedure](post-office-federation.md#move-a-stopped-self-hosted-office).
-The [Node and Worker handoff](post-office-federation.md#move-a-public-account-between-node-and-a-worker)
-has its own round-trip fixture. The Worker WASM module adds approximately
-57 kB gzip before glue. Measure real request cost
-and hot account memory before changing the default.
-See [host selection](post-office-federation.md#office-envelope-verifier).
-
-The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
-covered by the generated shell hashes. It checks valid and mismatched device
-certificates, fixed key lengths, all six padding sizes, wrong
-destinations, truncation, trailing bytes and modified headers or signatures.
-The pilot adds about 135 kB of WASM (56 kB gzip) and 11 kB of glue before
-compression on a release build. Installation caches these assets. Initialization
-waits for the first verification or request signing input. Measure cold start,
-memory, recovery and real installed upgrades on mobile before enabling it by
-default. Rebuild into a clean directory without the flag to use JavaScript.
-
-## Migration checkpoints
-
-Each row is independently releasable only after its evidence holds. Keep old
-readers and a reversible switch until the next stage passes. Reorder work
-when the dependencies allow it. Record changed invariants with the
-[implementation owner](module-boundaries.md) and its validation selectors.
-
-| Stage | Deliverable | Exit evidence and fallback |
+| Stage | Deliverable | Acceptance |
 | --- | --- | --- |
-| 0–1 | Inventory shared bytes and remove production office imports of PWA source | Bundle graph test, custody and bridge tests, shell digest and independent peer fixtures. Preserve old browser module URLs. |
-| 2 | Strict TypeScript entry and portable client WASM pilot | Native and browser golden vectors, prior install upgrade, offline reload and package budget. Retain the previous shell. |
-| 3 | Extract office rules one transaction at a time | Differential tests on native, Node and Worker for invalid grants, duplicates, restart and quota. Shadow pure decisions only. |
-| 4 | Negotiate duplex WSS | Mixed v1/v2, rejected authentication, lost reply, slow reader, reconnect and stopped sessions. Fall back only to an authorized route. |
-| 5 | Native public profile and Worker adapter with common release artifacts | Restore a snapshot on a disposable host, rotate credentials, compare counts and receipts, switch one writer and rehearse rollback. |
-| 6 | Embedded outbound bridge and live routes | Two isolated LANs, public transit, direct bypass, TURN-only, blocked TURN, partition and revoked peer. Retire the watcher only after cursor handoff. |
-| 7 | Push, passkey and optional recovery parity | Installed iPhone and iPad, two independent devices, revoked key, lost phone, changed provider and no online desktop. Keep paired enrollment available. |
-| 8 | Remove superseded implementations | Confirm oldest supported peer, migration window, deployment rollback, resource limits and support documentation before deleting paths. |
+| 0–1 | Shared protocol and dependency boundaries | Check browser and office bundles and exercise current peers. |
+| 2 | Strict TypeScript and the client WASM binding | Verify current wire vectors, a fresh installation, offline reload, repair and package budget. |
+| 3 | Shared office decisions | Run the same current authorization, deduplication, quota, restart and failure cases on native and Worker hosts. |
+| 4 | Authenticated duplex WSS | Exercise bidirectional operations, rejected proofs, lost replies, slow readers, reconnection and shutdown. Exercise HTTPS with the socket unavailable. |
+| 5 | Native public profile and Worker adapter | Provision each current host from empty storage. Verify account isolation, expiry, durable custody and restart using the common release contract. |
+| 6 | Embedded outbound connector and live routes | Exercise two isolated LANs, public transit, direct bypass, TURN-only, blocked TURN, partition and revoked peers. |
+| 7 | Push, passkeys and device recovery | Test fresh installations on iPhone and iPad, independent devices, revocation, lost credentials and operation without an online desktop. |
+| 8 | Remove superseded prototype paths | Remove unused protocol handlers, build switches and forwarding entry points as the target paths pass. Confirm current release artifacts and support documentation. |
 
-### Custody and migration boundaries
+### Public custody boundaries
 
-Node and Worker use per-account limits of 256 retained envelopes and 4 MiB of
-ciphertext, with a seven-day expiry per envelope. The indexed native relay
-charges retained events and estimated storage across its repository. Its
-ordinary relay defaults are 100,000 events, 512 MiB and a 30-day mailbox
-lifetime. Keep these deployment policies explicit when comparing admission.
-Run the same contract cases at each host's boundary: reject an over-budget new
-deposit without issuing a receipt, retry retained custody using the original
-event ID, and verify authorized reads before and after expiry. Include an
-unrelated account so the native public profile can prove account isolation
-before accepting public traffic.
-
-The [public custody suite](../services/public-post-office/custody.test.mjs)
-fills the Node and Worker limits with signed deposits. It checks exact
-duplicate receipts, rejected growth and separate account budgets on both
-hosts. On Node it reopens the stopped store with one envelope past expiry
-and checks that an authorized read skips it before a formerly rejected
-deposit can claim the released capacity. Native capacity semantics are
-checked in the [indexed policy tests](../crates/mesh-talk-core/src/postoffice/storage/role_tests/policy_tests.rs)
-and the [office adapter tests](../crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs).
-
-The [public account migration procedure](post-office-federation.md#move-a-public-account-between-node-and-a-worker)
-preserves active grants, revocations, retained envelope IDs, cursor high water,
-original expiry and the pinned office identity. The public custody suite
-rehearses Node → Worker → Node on disposable storage with exact receipt checks,
-admin rotation, atomic import failure and rollback from the latest writer.
-The native indexed store and a live cross-provider cutover remain separate
-stage 5 acceptance evidence.
+Public custody is account-scoped. Verify that an unrelated account cannot
+read the same mailbox or consume its quota. A successful deposit returns a
+signed receipt after commit. An over-budget deposit returns no receipt.
+Repeating an admitted event returns the original receipt until it expires.
+The current schema keeps the cursor high water after expiry and restart.

@@ -301,10 +301,7 @@ async fn events(
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> Result<axum::response::Response, Error> {
     use mesh_talk_core::browser_gateway::{protocol_proof, serve_session};
-    let duplex = headers
-        .get(header::SEC_WEBSOCKET_PROTOCOL)
-        .is_some_and(|value| value.as_bytes().starts_with(b"mt-mail-v2,"));
-    let protocol = if duplex { "mt-mail-v2" } else { "mt-wake-v1" };
+    let protocol = "mt-mail-v2";
     let mut proof: Value = protocol_proof(&headers, &origin, protocol)?;
     let primary = request_scope(&proof)?;
     let more = proof
@@ -355,11 +352,10 @@ async fn events(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let limit = if duplex { 128 * 1024 } else { 128 };
     Ok(ws
         .protocols([protocol])
-        .max_frame_size(limit)
-        .max_message_size(limit)
+        .max_frame_size(128 * 1024)
+        .max_message_size(128 * 1024)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
             let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -381,10 +377,7 @@ async fn events(
                     last = now;
                 }
             };
-            let exchange = |message| async {
-                if !duplex {return None;}
-                mail_frame(&session, &primary, &permitted, message).await
-            };
+            let exchange = |message| mail_frame(&session, &primary, &permitted, message);
             tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_session(socket,lifetime,rx,exchange)=>{}}
         }))
 }
@@ -536,7 +529,7 @@ async fn handler(
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"duplex":2,"multi":1,"directory":1,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {

@@ -23,7 +23,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       route.url !== office.url ||
       body.account !== proof.account ||
       body.device !== proof.device ||
-      (proof.inventoryDuplex === 2
+      (proof.mailbox === "4d544633" + "00".repeat(28)
         ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
         : action !== "read" && action !== "deposit") ||
       !boxes.includes(body.mailbox)
@@ -162,9 +162,6 @@ export async function mailProof(
     directory,
     readPage: supported,
     events,
-    duplex,
-    bridgeDuplex,
-    inventoryDuplex,
     multi,
     watch,
   } = await request(office, "challenge", context);
@@ -213,18 +210,6 @@ export async function mailProof(
   );
   return {
     ...context,
-    ...(action === "presence-bridge" &&
-    inventoryDuplex === 2 &&
-    mailbox === "4d544633" + "00".repeat(28) &&
-    value === '{"subscribe":true}'
-      ? { inventoryDuplex: 2 }
-      : {}),
-    ...((action === "events" && duplex === 2) ||
-    (action === "presence-bridge" &&
-      bridgeDuplex === 2 &&
-      value === '{"subscribe":true}')
-      ? { duplex: 2 }
-      : {}),
     nonce,
     signature,
     ...(presence
