@@ -1945,7 +1945,9 @@ test("custody survives process replacement, retries and account revocation", asy
     const worker = runtime;
     try {
       let byteQuota;
-      await withNodeOffice(nodeDir, "js", async (node) => {
+      const verifier =
+        process.env.PWA_TEST_OFFICE_WASM === "bundle" ? "wasm" : "js";
+      await withNodeOffice(nodeDir, verifier, async (node) => {
         runtime = node;
         await checkQuota(rowAccount, 540, 256);
         byteQuota = await checkQuota(byteAccount, largeSize, largeCount);

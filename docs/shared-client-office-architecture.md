@@ -243,8 +243,11 @@ loads the same generated binding as a precompiled Miniflare module. It runs
 both certificate checks during device admission, compares request signing
 inputs before verification and runs both outer-envelope
 checks after the request signature check, before any custody transaction.
-A disagreement fails the request. It never runs a second
-write or schedules duplicate notifications.
+The fixture also compares the pure Rust and JavaScript quota decision using
+the same retained count, retained ciphertext bytes and proposed ciphertext
+bytes. The host checks duplicates and performs admission and the write in
+the same transaction. A disagreement fails the request before the write
+or any notification is scheduled.
 
 The bundle test loads the actual Worker output, compares its hashed WASM
 asset byte for byte with the release binding and runs the custody suite.

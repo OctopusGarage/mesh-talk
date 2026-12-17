@@ -1,7 +1,11 @@
 //! Portable mailbox signing inputs and device certificate checks. No storage or host keys.
 use crate::{
     legacy_event::Event,
-    mailbox::{RelayMailbox, envelope_shape},
+    mailbox::{
+        RelayMailbox,
+        capacity::{Admission, CapacityLimits},
+        envelope_shape,
+    },
 };
 use bincode::Options;
 
@@ -46,6 +50,19 @@ pub fn custody_text(account: &str, mailbox: &str, id: &str, cursor: &str, expire
         expires,
     ]
     .join("\n")
+}
+
+/// Decide admission of new public custody from the account's retained usage.
+/// The host owns expiry, duplicate receipt lookup and the write transaction.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool {
+    CapacityLimits::new(256, 0, 4 * 1024 * 1024, 0)
+        .expect("fixed public custody limits fit u64")
+        .admit(rows.into(), bytes.into(), incoming_bytes.into())
+        .is_ok_and(|decision| decision == Admission::Accept)
 }
 
 /// Validate the untrusted outer event only. Admission still requires a grant.
@@ -95,7 +112,7 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 
 #[cfg(test)]
 mod tests {
-    use super::{custody_text, office_request_text, verify_certificate};
+    use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
 
     #[test]
@@ -108,6 +125,16 @@ mod tests {
             custody_text("A", "M", "E", "9007199254740991", "1900000000123"),
             "mesh-talk-public-office-custody-v1\nA\nM\nE\n9007199254740991\n1900000000123"
         );
+    }
+
+    #[test]
+    fn public_custody_admits_exact_limits_without_slack() {
+        let limit = 4 * 1024 * 1024;
+        assert!(public_custody_allows(255, limit - 1, 1));
+        assert!(!public_custody_allows(256, limit - 1, 1));
+        assert!(!public_custody_allows(255, limit, 1));
+        assert!(!public_custody_allows(0, 0, limit + 1));
+        assert!(!public_custody_allows(0, u32::MAX, 1));
     }
 
     #[test]

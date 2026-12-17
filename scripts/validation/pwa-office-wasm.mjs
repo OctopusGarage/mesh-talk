@@ -7,7 +7,10 @@ import {
   verifyEnvelope,
   verifyCertificate,
 } from "../../packages/web-protocol/envelope.js";
-import { accountClass } from "../../services/public-post-office/office-core.mjs";
+import {
+  accountClass,
+  publicCustodyAllows,
+} from "../../services/public-post-office/office-core.mjs";
 export { default } from "../../services/public-post-office/office-core.mjs";
 
 async function compareEnvelope(wire, mailbox) {
@@ -26,6 +29,12 @@ async function compareCertificate(account, device, signature) {
 }
 
 export class AccountMail extends accountClass(DurableObject, {
+  publicCustodyAllows(...usage) {
+    const expected = publicCustodyAllows(...usage);
+    if (checks.publicCustodyAllows(...usage) !== expected)
+      throw Error("Office custody admission disagreement");
+    return expected;
+  },
   officeRequestText(...fields) {
     const expected = officeRequestText(...fields);
     if (checks.officeRequestText(...fields) !== expected)
