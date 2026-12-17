@@ -220,7 +220,7 @@ function pruneAlerts(sql) {
   }
 }
 
-export function accountClass(Base) {
+export function accountClass(Base, checkEnvelope = verifyEnvelope) {
   return class extends Base {
     constructor(ctx, env) {
       super(ctx, env);
@@ -576,7 +576,7 @@ export function accountClass(Base) {
             readPage: 1,
             events: 1,
             duplex: 2,
-            bridgeDuplex: 2,
+            ...(b.mailbox === control ? {} : { bridgeDuplex: 2 }),
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },
@@ -663,7 +663,7 @@ export function accountClass(Base) {
         ))
       )
         return [403, {}];
-      if (wire && !(await verifyEnvelope(wire, b.mailbox))) return [400, {}];
+      if (wire && !(await checkEnvelope(wire, b.mailbox))) return [400, {}];
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
       if (wire)

@@ -194,7 +194,16 @@ cargo rustc --locked -p mesh-talk-protocol --lib --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-dir tmp/pwa-wasm target/wasm32-unknown-unknown/release/mesh_talk_protocol.wasm
 node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site
 node scripts/validation/pwa-wasm.mjs tmp/wasm-site
+PWA_TEST_OFFICE_WASM=1 npm test --prefix services/public-post-office
 ```
+
+The [local Worker comparison](../scripts/validation/pwa-office-wasm.mjs)
+loads the same generated binding as a precompiled Miniflare module. It runs
+both outer-envelope checks after the device signature check and before any
+custody transaction. A disagreement fails the request. It never runs a second
+write or schedules duplicate notifications. Keep production Worker and Node
+on the existing verifier until the host packaging, resource budgets and
+rollback have been exercised. Regenerate the binding after protocol changes.
 
 The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
 covered by the generated shell hashes. It checks all six padding sizes, wrong

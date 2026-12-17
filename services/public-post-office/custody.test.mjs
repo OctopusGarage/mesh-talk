@@ -260,6 +260,7 @@ test("custody survives process replacement, retries and account revocation", asy
         "presence-bridge",
         '{"subscribe":true}',
       );
+      assert.equal(proof.duplex, undefined, "Inventory is hint-only");
       proof.directional = true;
       const subscription = await runtime.dispatchFetch(
         "https://office.test/v1/wake",

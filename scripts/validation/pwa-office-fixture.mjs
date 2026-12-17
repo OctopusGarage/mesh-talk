@@ -26,15 +26,31 @@ const { Miniflare } = require("miniflare");
 export async function officeModules() {
   const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
   const path = join(modulesRoot, "services/public-post-office/worker.mjs");
+  const compare = process.env.PWA_TEST_OFFICE_WASM === "1";
   const { outputFiles } = await require("esbuild").build({
-    entryPoints: [path],
+    entryPoints: [
+      compare
+        ? join(modulesRoot, "scripts/validation/pwa-office-wasm.mjs")
+        : path,
+    ],
     bundle: true,
     write: false,
     platform: "browser",
     format: "esm",
-    external: ["cloudflare:workers", "node:crypto"],
+    external: ["cloudflare:workers", "node:crypto", "*.wasm"],
   });
   const modules = [{ type: "ESModule", path, contents: outputFiles[0].text }];
+  if (compare)
+    modules.push({
+      type: "CompiledWasm",
+      path: join(
+        modulesRoot,
+        "services/public-post-office/mesh_talk_protocol_bg.wasm",
+      ),
+      contents: await readFile(
+        join(modulesRoot, "tmp/pwa-wasm/mesh_talk_protocol_bg.wasm"),
+      ),
+    });
   return { modules, modulesRoot };
 }
 
