@@ -4,6 +4,7 @@ import { SettingsDialog } from "./SettingsDialog";
 import { RelayProfiles } from "./RelaySettings";
 import {
   draftMode,
+  translationAvailable,
   services,
   relaySlots,
   profile,
@@ -163,7 +164,7 @@ function Options({
   const configured = relaySlots.filter((slot) => profile(state, slot));
   const online = relay || state.provider === "google";
   const native = state.native_available !== false;
-  const available = relay ? !!config : online || native;
+  const available = translationAvailable(state);
   useEffect(() => {
     set({});
     setReloading(false);
@@ -921,22 +922,21 @@ function TranslationMenuItem({
         </span>
       </Button>
     ) : null;
+  const available = translationAvailable(state);
+  const mode = available ? draftMode(state) : "off";
+  const reading = available && state.enabled;
   const menuLanguage =
-    (!state.enabled && draftMode(state) !== "off" && state.draft_target) ||
-    state.target;
+    (!reading && mode !== "off" && state.draft_target) || state.target;
   const name = languageName(menuLanguage, i18n.language);
   const label = t("translation.translate", { language: name });
-  const active =
-    !state.retryLoad && (state.enabled || draftMode(state) !== "off");
+  const active = !state.retryLoad && (reading || mode !== "off");
   const description = state.retryLoad
     ? t("translation.failed")
     : [
         t("translation.auto") +
           " · " +
-          t(state.enabled ? "translation.on" : "translation.off"),
-        t("translation.inputMode") +
-          " · " +
-          t("translation." + draftMode(state)),
+          t(reading ? "translation.on" : "translation.off"),
+        t("translation.inputMode") + " · " + t("translation." + mode),
         state.draft_target && state.draft_target !== state.target
           ? [
               t("translation.target"),
@@ -982,12 +982,10 @@ function TranslationMenuItem({
               aria-hidden="true"
             >
               {state.missing && <Download className="size-3" />}
-              {state.enabled && (
+              {reading && (
                 <MessageSquare data-translation-auto="" className="size-3.5" />
               )}
-              {draftMode(state) !== "off" && (
-                <PencilLine className="size-3.5" />
-              )}
+              {mode !== "off" && <PencilLine className="size-3.5" />}
               {active && (
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {menuLanguage.toUpperCase()}

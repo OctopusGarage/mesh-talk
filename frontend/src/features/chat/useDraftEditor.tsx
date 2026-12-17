@@ -26,6 +26,7 @@ import {
 import { eligibleText, languageName } from "./translationQueue";
 import {
   draftMode,
+  translationAvailable,
   isRelay,
   profile,
   profileLabel,
@@ -75,12 +76,7 @@ export function useDraftEditor({
   const target = context?.draft_target || context?.target;
   const mode = context ? draftMode(context) : "off";
   const allowed =
-    enabled &&
-    context &&
-    !context.retryLoad &&
-    (isRelay(provider)
-      ? !!config
-      : provider === "google" || context.native_available !== false);
+    enabled && context && !context.retryLoad && translationAvailable(context);
   const scope = allowed
     ? JSON.stringify([context.scope, provider, config?.revision, target, mode])
     : "";
@@ -134,7 +130,12 @@ export function useDraftEditor({
       translated +
       original.slice(original.trimEnd().length);
     const next = text.slice(0, range.start) + insert + text.slice(range.end);
-    if (next === text || !intact(text, next)) return;
+    if (next === text) return;
+    if (!intact(text, next)) {
+      cancel();
+      reject(true);
+      return;
+    }
     const pos = range.start + insert.length;
     caret.current = { start: pos, end: pos };
     change(next);

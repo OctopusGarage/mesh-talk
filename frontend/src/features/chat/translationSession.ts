@@ -54,6 +54,14 @@ export function profile(source: Profiles | undefined, slot?: Service) {
       ? source?.relays?.[slot]
       : undefined;
 }
+export function translationAvailable(
+  source: Profiles & { provider?: Service; native_available?: boolean },
+) {
+  const provider = source.provider ?? "system";
+  return isRelay(provider)
+    ? !!profile(source, provider)
+    : provider === "google" || source.native_available !== false;
+}
 export function profileLabel(
   source: Profiles,
   slot: RelaySlot,

@@ -653,7 +653,15 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           (el) => el.scrollWidth - el.clientWidth,
         ),
       ).toBeLessThanOrEqual(1);
+      if (platform !== "Macintosh") {
+        await mode.selectOption("manual");
+        await expect(translationEntry).toHaveAttribute(
+          "aria-description",
+          /translation · Manual/,
+        );
+      }
       await provider.selectOption("system");
+      await expect(translationEntry).not.toContainText("JA");
       await expect(translationEntry).toHaveAttribute(
         "aria-description",
         /messages · Off.*translation · Off/,
@@ -1795,6 +1803,21 @@ for (const preview of [false, true]) {
       await expect(page.locator("[data-draft-target]")).toHaveCount(0);
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
+      await input.fill("@Alice.你好");
+      await input.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(6, 9),
+      );
+      await translate();
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        /draft_once:\.你好:fr$/,
+      );
+      await expect(
+        page.getByRole("alert").filter({ hasText: "Keep links" }),
+      ).toBeVisible();
+      await expect(input).toHaveValue("@Alice.你好");
+      await expect(button).toHaveCount(0);
+      await input.press("Escape");
       await input.fill("关闭后");
       await expect(button).toHaveCount(0);
       await expectNoHorizontalOverflow(page, "draft action");
