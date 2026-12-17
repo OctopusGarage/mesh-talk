@@ -1493,6 +1493,7 @@ for (const preview of [false, true]) {
                 }),
               );
             if (input.text === "失败") return [3, ""];
+            if (input.text === "你好 @Alice") return [0, "Hello @Alice"];
             return [0, input.target === "fr" ? "Bonjour" : "Hello"];
           }
           return invoke(cmd, args);
@@ -1512,6 +1513,7 @@ for (const preview of [false, true]) {
         page.evaluate(() =>
           window.dispatchEvent(new Event("finish-translation")),
         );
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await expect(button).toHaveCount(0);
       await input.fill("你好");
       await expect(button).toHaveAccessibleName(/English.*Google/);
@@ -1527,6 +1529,14 @@ for (const preview of [false, true]) {
         await expect(input).toBeFocused();
         await input.press(primary + "+z");
         await expect(input).toHaveValue("你好");
+        await input.fill("取消预览");
+        await input.press("Escape");
+        await expect(input).toHaveValue("取消预览");
+        await page.waitForTimeout(550);
+        await expect(requests).toHaveAttribute(
+          "data-draft-requests",
+          "draft:你好:en",
+        );
         await input.fill("慢预览");
         await expect(requests).toHaveAttribute(
           "data-draft-requests",
@@ -1534,6 +1544,9 @@ for (const preview of [false, true]) {
         );
         await translate();
         await expect(page.getByTestId("composer-send")).toBeDisabled();
+        await expect(
+          page.getByTestId("composer").getByText("Translating…"),
+        ).toBeVisible();
         await release();
         await expect(input).toHaveValue("Hello");
         await input.fill("再见");
@@ -1547,6 +1560,17 @@ for (const preview of [false, true]) {
           "data-draft-requests",
           "draft:你好:en|draft:慢预览:en|draft:再见:en",
         );
+        await input.fill("你好 @Alice");
+        await expect(apply).toBeVisible();
+        await input.evaluate((el: HTMLTextAreaElement) =>
+          el.setSelectionRange(5, 7),
+        );
+        await translate();
+        await expect(apply).toHaveCount(0);
+        await expect(page.getByText(/Keep links and @mentions/)).toBeVisible();
+        await input.press("Tab");
+        await expect(input).not.toBeFocused();
+        await expect(input).toHaveValue("你好 @Alice");
         return;
       }
       await input.press("Tab");
@@ -1639,6 +1663,9 @@ for (const preview of [false, true]) {
       await input.fill("你好");
       await page.getByTestId("conversation-more").click();
       await page.getByTestId("translation-menu").click();
+      await expect(
+        page.getByRole("button", { name: "Use device defaults" }),
+      ).toHaveAccessibleDescription(/Japanese.*Draft language.*English/);
       await page.locator("[data-draft-target]").selectOption("fr");
       await expect(page.locator("[data-draft-target]")).toHaveValue("fr");
       await expect(page.locator("[data-translation-target]")).toHaveValue("ja");

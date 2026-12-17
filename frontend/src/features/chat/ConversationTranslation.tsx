@@ -812,7 +812,7 @@ function DefaultSummary({
         {t("translation." + policy.direction)}
         {service && !active && " · " + t("translation.off")}
       </p>
-      {active && (
+      {(active || policy.draft_target) && (
         <p>
           {t("translation.auto")}{" "}
           {t(policy.enabled ? "translation.on" : "translation.off")} ·{" "}

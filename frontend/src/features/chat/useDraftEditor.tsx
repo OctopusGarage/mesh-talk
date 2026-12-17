@@ -113,6 +113,7 @@ export function useDraftEditor({
   const waiting = !!active && !result;
   const focus = () => editor.current?.focus({ preventScroll: true });
   const cancel = () => {
+    reject(false);
     setIntent(undefined);
     dismiss({ scope, text });
   };
@@ -245,7 +246,11 @@ export function useDraftEditor({
       return true;
     }
     if (!scope) return false;
-    if (plain && e.key === "Escape" && (active || result || tx.pending)) {
+    if (
+      plain &&
+      e.key === "Escape" &&
+      (active || result || invalid || tx.wanted)
+    ) {
       event.preventDefault();
       event.stopPropagation();
       cancel();
@@ -255,7 +260,16 @@ export function useDraftEditor({
       event.preventDefault();
       return true;
     }
-    if (plain && e.key === "Tab" && ready && !active) {
+    if (
+      plain &&
+      e.key === "Tab" &&
+      ready &&
+      !active &&
+      !invalid &&
+      !suppressed &&
+      !tx.downloading &&
+      !tx.pending
+    ) {
       event.preventDefault();
       replace({ start: 0, end: text.length }, value);
       return true;
@@ -332,19 +346,22 @@ export function useDraftEditor({
         select({ start, end });
     },
     composition: compose,
-    feedback:
-      scope && invalid ? (
-        <p role="alert" className="px-3 py-2 text-xs">
-          {t("translation.selectText")}
-        </p>
-      ) : scope && !suppressed && !composing && !waiting ? (
-        <DraftTranslation
-          text={input}
-          tx={tx}
-          focusEditor={focus}
-          apply={() => replace(active ?? { start: 0, end: text.length }, value)}
-          unsafe={result?.status === 0 && !safe}
-        />
-      ) : null,
+    feedback: waiting ? (
+      <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+        {t("translation.translating")}
+      </p>
+    ) : scope && invalid ? (
+      <p role="alert" className="px-3 py-2 text-xs">
+        {t("translation.selectText")}
+      </p>
+    ) : scope && !suppressed && !composing ? (
+      <DraftTranslation
+        text={input}
+        tx={tx}
+        focusEditor={focus}
+        apply={() => replace(active ?? { start: 0, end: text.length }, value)}
+        unsafe={result?.status === 0 && !safe}
+      />
+    ) : null,
   };
 }
