@@ -4118,6 +4118,10 @@
         "guide": "docs/module-boundaries.md",
         "invariants": [
           {
+            "name": "A target scan checks at most eight physical aliases per turn and stops at the first source page, including filtered rows and tombstones. Only the original cursor revision may commit progress.",
+            "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
+          },
+          {
             "name": "Selected requests bind account generation, targets and authenticated source revisions; pending responses contain no partial rows and always carry a continuation.",
             "reference": "docs/module-boundaries.md"
           },

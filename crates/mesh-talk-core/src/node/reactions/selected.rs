@@ -190,52 +190,6 @@ impl Node {
         aliases.dedup();
         Ok(aliases)
     }
-    fn selected_reaction_target(
-        &self,
-        scope: &Scope,
-        targets: &[EventId],
-        state: &store::State,
-    ) -> Result<Option<(EventId, EventId, DocumentPosition)>, LogError> {
-        let Some(logical) = targets.get(state.target) else {
-            return Ok(None);
-        };
-        let aliases = self.reaction_target_aliases(scope, *logical)?;
-        let position: DocumentPosition = state
-            .document_cursor
-            .as_ref()
-            .map(|bytes| serde_json::from_slice(bytes).map_err(|_| LogError::StaleCursor))
-            .transpose()?
-            .unwrap_or_default();
-        Ok(aliases
-            .get(position.alias)
-            .map(|physical| (*logical, *physical, position)))
-    }
-    fn advance_reaction_target(
-        &self,
-        store: &store::Store,
-        state: &store::State,
-        next: Option<i64>,
-        position: DocumentPosition,
-        facts: Vec<store::Fact>,
-        conversation: ConversationId,
-        own: &[String; 2],
-    ) -> Result<(), LogError> {
-        let position = DocumentPosition {
-            alias: position.alias + usize::from(next.is_none()),
-            after: None,
-        };
-        let bytes =
-            serde_json::to_vec(&position).map_err(|e| LogError::Serialization(e.to_string()))?;
-        store.advance(
-            state,
-            state.phase,
-            next.unwrap_or(-1),
-            state.target,
-            Some(&bytes),
-            &self.visible_reaction_facts(conversation, facts)?,
-            own,
-        )
-    }
     fn advance_selected_reaction_discovery(
         &self,
         work: &mut ReactionQueryWork,
@@ -286,71 +240,150 @@ impl Node {
         Ok(())
     }
 
-    fn advance_selected_reaction_documents(
+    /// A turn may skip eight empty indexed lookups. Any source cursor,
+    /// including a page of suppressed rows or tombstones, spends the entire
+    /// row and byte allowance. Persist exactly one compare-and-swap at the end.
+    fn advance_reaction_targets(
         &self,
         store: &store::Store,
         scope: &Scope,
+        snapshot: &Snapshot,
         state: &store::State,
         targets: &[EventId],
         own: &[String; 2],
     ) -> Result<(), NodeError> {
-        if let Some(peer) = &scope.peer
-            && let Some(target) = targets.get(state.target)
-        {
-            let mut aliases = self
-                .file_message_identities
-                .lock()
-                .expect("identities mutex")
-                .aliases(scope.conversation, *target)?;
-            aliases.push(*target);
-            aliases.sort_unstable();
-            aliases.dedup();
-            let position: DocumentPosition = state
-                .document_cursor
-                .as_ref()
-                .map(|bytes| serde_json::from_slice(bytes).map_err(|_| LogError::StaleCursor))
-                .transpose()?
-                .unwrap_or_default();
-            if let Some(alias) = aliases.get(position.alias) {
-                let (rows, next) =
-                    self.selected_reaction_documents(peer, *alias, position.after.as_ref())?;
-                let facts = rows
-                    .into_iter()
-                    .map(|(principal, wall, payload)| store::Fact {
-                        target: *target,
-                        emoji: payload.emoji,
-                        principal,
-                        wall,
-                        removed: payload.remove,
-                    })
-                    .collect::<Vec<_>>();
-                let position = if next.is_some() {
-                    DocumentPosition {
-                        alias: position.alias,
-                        after: next,
+        const PROBES: usize = 8;
+        let mut target = state.target;
+        let mut after = state.after;
+        let mut position: DocumentPosition = state
+            .document_cursor
+            .as_ref()
+            .map(|bytes| serde_json::from_slice(bytes).map_err(|_| LogError::StaleCursor))
+            .transpose()?
+            .unwrap_or_default();
+        if (state.phase == 1 && scope.channel) || (state.phase == 4 && scope.peer.is_none()) {
+            target = targets.len();
+        }
+        for _ in 0..PROBES {
+            let Some(&logical) = targets.get(target) else {
+                break;
+            };
+            let aliases = self.reaction_target_aliases(scope, logical)?;
+            // Older cursors can point one past the final physical alias.
+            if let Some(&physical) = aliases.get(position.alias) {
+                let (facts, next, document) = match state.phase {
+                    1 => {
+                        let principal = if scope.peer.is_some() {
+                            &own[1]
+                        } else {
+                            &own[0]
+                        };
+                        let (facts, next) = store.own_page(
+                            after,
+                            scope.conversation,
+                            physical,
+                            logical,
+                            principal,
+                        )?;
+                        (facts, next, None)
                     }
-                } else {
-                    DocumentPosition {
-                        alias: position.alias + 1,
-                        after: None,
+                    3 => {
+                        let (rows, next) = store.raw_page(
+                            after,
+                            scope.conversation,
+                            scope.peer.as_deref(),
+                            physical,
+                            logical,
+                            snapshot.decode,
+                            snapshot.through,
+                        )?;
+                        let mut facts = Vec::new();
+                        for row in rows {
+                            if scope.channel
+                                && !self.channel_content_visible(scope.conversation, row.id)?
+                            {
+                                continue;
+                            }
+                            let principal = if scope.peer.is_some() {
+                                row.principal.ok_or_else(|| {
+                                    LogError::CorruptFile(
+                                        "account reaction has no authenticated route".into(),
+                                    )
+                                })?
+                            } else if scope.channel {
+                                snapshot.evidence.principal(
+                                    &row.source,
+                                    store.bound_account(row.id, &row.source)?.or(row.principal),
+                                )
+                            } else {
+                                row.source.user_id()
+                            };
+                            facts.push(store::Fact {
+                                target: row.payload.target,
+                                emoji: row.payload.emoji,
+                                principal,
+                                wall: row.wall,
+                                removed: row.payload.remove,
+                            });
+                        }
+                        (facts, next, None)
                     }
+                    4 => {
+                        let peer = scope.peer.as_deref().ok_or(LogError::StaleCursor)?;
+                        let (rows, next) = self.selected_reaction_documents(
+                            peer,
+                            physical,
+                            position.after.as_ref(),
+                        )?;
+                        let facts = rows
+                            .into_iter()
+                            .map(|(principal, wall, payload)| store::Fact {
+                                target: logical,
+                                emoji: payload.emoji,
+                                principal,
+                                wall,
+                                removed: payload.remove,
+                            })
+                            .collect();
+                        (facts, None, next)
+                    }
+                    _ => return Err(LogError::StaleCursor.into()),
                 };
-                let bytes = serde_json::to_vec(&position)
-                    .map_err(|e| LogError::Serialization(e.to_string()))?;
-                store.advance(
-                    state,
-                    4,
-                    -1,
-                    state.target,
-                    Some(&bytes),
-                    &self.visible_reaction_facts(scope.conversation, facts)?,
-                    own,
-                )?;
-            } else {
-                store.advance(state, 4, -1, state.target + 1, None, &[], own)?;
+                if next.is_some() || document.is_some() || !facts.is_empty() {
+                    if next.is_none() && document.is_none() {
+                        position.alias += 1;
+                    }
+                    position.after = document;
+                    let bytes = serde_json::to_vec(&position)
+                        .map_err(|e| LogError::Serialization(e.to_string()))?;
+                    store.advance(
+                        state,
+                        state.phase,
+                        next.unwrap_or(-1),
+                        target,
+                        Some(&bytes),
+                        &self.visible_reaction_facts(scope.conversation, facts)?,
+                        own,
+                    )?;
+                    return Ok(());
+                }
+                position.alias += 1;
             }
+            after = -1;
+            position.after = None;
+            if position.alias >= aliases.len() {
+                target += 1;
+                position.alias = 0;
+            }
+        }
+        if target >= targets.len() {
+            store.advance(state, state.phase + 1, -1, 0, None, &[], own)?;
         } else {
-            store.advance(state, 5, -1, 0, None, &[], own)?;
+            let cursor = (position.alias != 0)
+                .then(|| serde_json::to_vec(&position))
+                .transpose()
+                .map_err(|e| LogError::Serialization(e.to_string()))?;
+            store.advance(state, state.phase, -1, target, cursor.as_deref(), &[], own)?;
         }
         Ok(())
     }
@@ -466,31 +499,8 @@ impl Node {
             0 => self.advance_selected_reaction_discovery(
                 &mut work, &store, &scope, &snapshot, &state, &own,
             )?,
-            1 => {
-                if scope.channel || state.target >= targets.len() {
-                    store.advance(&state, 2, -1, 0, None, &[], &own)?;
-                } else if let Some((logical, physical, position)) =
-                    self.selected_reaction_target(&scope, &targets, &state)?
-                {
-                    let principal = if scope.peer.is_some() {
-                        &own[1]
-                    } else {
-                        &own[0]
-                    };
-                    let (facts, next) =
-                        store.own_page(&state, scope.conversation, physical, logical, principal)?;
-                    self.advance_reaction_target(
-                        &store,
-                        &state,
-                        next,
-                        position,
-                        facts,
-                        scope.conversation,
-                        &own,
-                    )?;
-                } else {
-                    store.advance(&state, 1, -1, state.target + 1, None, &[], &own)?;
-                }
+            1 | 3 | 4 => {
+                self.advance_reaction_targets(&store, &scope, &snapshot, &state, &targets, &own)?
             }
             2 => {
                 if scope.peer.is_some() {
@@ -546,66 +556,6 @@ impl Node {
                         &own,
                     )?;
                 }
-            }
-            3 => {
-                if state.target >= targets.len() {
-                    store.advance(&state, 4, -1, 0, None, &[], &own)?;
-                } else if let Some((logical, physical, position)) =
-                    self.selected_reaction_target(&scope, &targets, &state)?
-                {
-                    let (rows, next) = store.raw_page(
-                        &state,
-                        scope.conversation,
-                        scope.peer.as_deref(),
-                        physical,
-                        logical,
-                        snapshot.decode,
-                        snapshot.through,
-                    )?;
-                    let mut facts = Vec::new();
-                    for row in rows {
-                        if scope.channel
-                            && !self.channel_content_visible(scope.conversation, row.id)?
-                        {
-                            continue;
-                        }
-                        let principal = if scope.peer.is_some() {
-                            row.principal.ok_or_else(|| {
-                                LogError::CorruptFile(
-                                    "account reaction has no authenticated route".into(),
-                                )
-                            })?
-                        } else if scope.channel {
-                            snapshot.evidence.principal(
-                                &row.source,
-                                store.bound_account(row.id, &row.source)?.or(row.principal),
-                            )
-                        } else {
-                            row.source.user_id()
-                        };
-                        facts.push(store::Fact {
-                            target: row.payload.target,
-                            emoji: row.payload.emoji,
-                            principal,
-                            wall: row.wall,
-                            removed: row.payload.remove,
-                        });
-                    }
-                    self.advance_reaction_target(
-                        &store,
-                        &state,
-                        next,
-                        position,
-                        facts,
-                        scope.conversation,
-                        &own,
-                    )?;
-                } else {
-                    store.advance(&state, 3, -1, state.target + 1, None, &[], &own)?;
-                }
-            }
-            4 => {
-                self.advance_selected_reaction_documents(&store, &scope, &state, &targets, &own)?
             }
             _ => return Err(LogError::StaleCursor.into()),
         }

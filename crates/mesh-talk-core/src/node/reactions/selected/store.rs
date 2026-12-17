@@ -384,7 +384,7 @@ pub(super) struct RawSelected {
 impl Store {
     pub fn own_page(
         &self,
-        state: &State,
+        after: i64,
         conversation: ConversationId,
         physical: EventId,
         logical: EventId,
@@ -392,7 +392,7 @@ impl Store {
     ) -> Result<(Vec<Fact>, Option<i64>), LogError> {
         self.checked(|c|{
         let mut statement=c.prepare("SELECT ordinal,body_bytes,1 FROM authored_reaction_keys INDEXED BY authored_reaction_target WHERE account=?1 AND conversation=?2 AND target=?3 AND ordinal>?4 ORDER BY ordinal LIMIT 64")?;
-        let mut rows=statement.query(params![self.owner.account().as_slice(),conversation.as_bytes().as_slice(),physical.as_bytes().as_slice(),state.after])?;
+        let mut rows=statement.query(params![self.owner.account().as_slice(),conversation.as_bytes().as_slice(),physical.as_bytes().as_slice(),after])?;
         let (selected,next)=admit_strings(&mut rows,8*1024*1024)?;drop(rows);drop(statement);
         let mut out=Vec::new();for ordinal in selected{
             let (emoji,wall,removed):(String,Vec<u8>,bool)=c.query_row("SELECT emoji,clock,removed FROM authored_reaction_keys WHERE ordinal=?1",[ordinal],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -429,7 +429,7 @@ impl Store {
     }
     pub fn raw_page(
         &self,
-        state: &State,
+        after: i64,
         conversation: ConversationId,
         peer: Option<&str>,
         physical: EventId,
@@ -442,7 +442,7 @@ impl Store {
         let route=if peer.is_some(){"((d.route_sender=?6 AND d.route_recipient=?5) OR (d.route_sender=?5 AND d.route_recipient=?6))"}else{"d.route_sender IS NULL AND ?5 IS NULL AND ?6 IS NOT NULL"};
         let sql=format!("SELECT d.ordinal,d.emoji_bytes,coalesce((s.lifecycle=0 AND {route}),0) FROM reaction_decoded d INDEXED BY reaction_decoded_scan JOIN event_conversations s ON s.domain=d.domain AND s.conversation=d.conversation WHERE d.account=?1 AND d.scope=?2 AND d.stamp=?3 AND d.ordinal>?4 AND d.ordinal<=?7 AND d.target=?8 ORDER BY d.ordinal LIMIT 64");
         let mut statement=c.prepare(&sql)?;
-        let mut rows=statement.query(params![self.owner.account().as_slice(),scope_key.as_slice(),stamp.as_slice(),state.after,peer,self.owner.namespace(),through,physical.as_bytes().as_slice()])?;
+        let mut rows=statement.query(params![self.owner.account().as_slice(),scope_key.as_slice(),stamp.as_slice(),after,peer,self.owner.namespace(),through,physical.as_bytes().as_slice()])?;
         let (selected,next)=admit_strings(&mut rows,8*1024*1024)?;drop(rows);drop(statement);
         let mut out=Vec::new();for ordinal in selected{
             type DecodedReactionRow = (Vec<u8>,String,Vec<u8>,Option<String>,Vec<u8>,bool,Option<String>);

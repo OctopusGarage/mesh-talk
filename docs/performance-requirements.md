@@ -41,6 +41,15 @@ statements valid. Retain the 64 active queries and one bounded cleanup step
 per request. Verify a real reaction removal invalidates the result and wakes
 receivers with `reaction_query_writes_stay_local_and_real_appends_wake_receivers`.
 
+Bound empty probes as well as hydrated rows. A reaction target scan may visit
+eight physical aliases in one turn. Stop at the first source page, even when
+filtering removes every row, and save one revision-checked cursor. On the
+64-target empty fixture, allow at most 22 device DM calls and 30 account DM
+calls including preparation and output. Exercise the last target and both
+sides of a batch boundary with
+`empty_reaction_targets_share_bounded_turns_and_preserve_account_documents`.
+The empty channel fixture retains its ten-call ceiling.
+
 Exercise a restored profile with slow peers, busy file transfers, channel
 recovery and mailbox history. Saturate common capacity before sending. Require
 four immediate sends, two mailbox retrievals and two inbound admissions without

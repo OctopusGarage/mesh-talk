@@ -682,3 +682,57 @@ fn reaction_query_resume_preserves_cached_plans_and_reclaims_retired_targets() {
     .unwrap();
     assert!(!source.has_changed().unwrap());
 }
+
+#[test]
+fn empty_reaction_targets_share_bounded_turns_and_preserve_account_documents() {
+    let (_dir, node, _, conversation) = selected_fixture();
+    let peer = Account::generate().public().account_id();
+    let targets: Vec<_> = (0..64).map(|n| EventId::new([n; 32])).collect();
+    let read = |account: bool| {
+        let mut next = None;
+        for turns in 1..=512 {
+            let page = if account {
+                node.account_reaction_summaries(&peer, &targets, next.as_deref())
+            } else {
+                node.reaction_summaries(conversation, &targets, next.as_deref())
+            }
+            .unwrap();
+            if !page.pending {
+                return (turns, page.items);
+            }
+            assert!(page.items.is_empty());
+            next = Some(page.next.expect("continuation"));
+        }
+        panic!("reaction preparation did not settle");
+    };
+    let (direct, items) = read(false);
+    assert!(items.is_empty());
+    let (account, items) = read(true);
+    assert!(items.is_empty());
+    assert!(
+        direct <= 22 && account <= 30,
+        "direct={direct}, account={account}"
+    );
+    for index in [7, 8, 63] {
+        node.publish_own_account_reaction(
+            &peer,
+            1,
+            &ReactionPayload {
+                target: targets[index],
+                emoji: "ok".into(),
+                remove: false,
+            },
+        )
+        .unwrap();
+    }
+    let (turns, items) = read(true);
+    assert!(turns <= 34, "account turns with documents={turns}");
+    assert_eq!(items.len(), 3);
+    for index in [7, 8, 63] {
+        assert!(
+            items
+                .iter()
+                .any(|row| row.target == targets[index].to_hex() && row.count == 1 && row.from_me)
+        );
+    }
+}
