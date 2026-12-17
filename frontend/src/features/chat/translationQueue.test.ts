@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { TranslationQueue, eligibleText } from "./translationQueue";
+import {
+  TranslationCache,
+  TranslationQueue,
+  eligibleText,
+} from "./translationQueue";
 it("filters non-text, oversized and invalid input but keeps short and mixed messages", () => {
   for (const value of [
     "",
@@ -59,4 +63,21 @@ it("runs explicit actions ahead of the newest visible rows", async () => {
   release();
   await done;
   expect(events).toEqual(["manual", "newer", "older"]);
+});
+
+it("bounds session translations by entry count and combined key and output size", () => {
+  const cache = new TranslationCache();
+  for (const status of [2, 3, 4]) cache.remember("failed", status, "");
+  expect(cache.get("failed")).toBeUndefined();
+  for (let i = 0; i <= 512; i++) cache.remember(String(i), 0, "ok");
+  expect(cache.get("0")).toBeUndefined();
+  expect(cache.get("1")?.text).toBe("ok");
+  cache.remember("too big", 0, "x".repeat(1_048_576));
+  expect(cache.get("1")).toBeDefined();
+  cache.remember("a", 0, "x".repeat(1_048_575));
+  expect(cache.get("512")).toBeUndefined();
+  expect(cache.get("a")).toBeDefined();
+  cache.remember("same", 1, "");
+  expect(cache.get("a")).toBeUndefined();
+  expect(cache.get("same")?.status).toBe(1);
 });

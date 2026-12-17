@@ -11,7 +11,8 @@ import {
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/lib/platform", () => ({ isTauri: () => true }));
-vi.mock("@/store/appLock", () => ({ useAppLock: () => false }));
+const lock = vi.hoisted(() => ({ locked: false }));
+vi.mock("@/store/appLock", () => ({ useAppLock: () => lock.locked }));
 
 function Row() {
   const { ref, result } = useMessageTranslation("same-id", "明天见");
@@ -114,7 +115,7 @@ it("debounces drafts, drops stale translations after a target change and cancels
     return createElement(
       "span",
       null,
-      useMessageTranslation("draft", text, true, true).result?.text,
+      useMessageTranslation("draft", text, true, "draft").result?.text,
     );
   }
   const render = (text: string, target = "en", preview = true) =>
@@ -811,3 +812,119 @@ it.each([{ target: "ja" }, { direction: "incoming" as const }])(
     }
   },
 );
+
+it("reuses only exact unlocked session results across row and peer switches, including an in-flight Google request", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  let finish!: (result: [number, string]) => void;
+  const first = new Promise<[number, string]>((resolve) => {
+    finish = resolve;
+  });
+  let requests = 0;
+  let provider = "google";
+  let target = "en";
+  let generation = 1;
+  let text = "明天见";
+  let expiring = false;
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd) => {
+      if (cmd === "conversation_translation")
+        return {
+          enabled: true,
+          target,
+          direction: "both",
+          provider,
+          preview: false,
+        };
+      requests++;
+      return requests === 1 ? first : [0, "result-" + requests];
+    });
+  function Message() {
+    const tx = useMessageTranslation(
+      "id",
+      text,
+      false,
+      expiring ? "expiring" : "message",
+    );
+    return createElement(
+      "span",
+      { ref: tx.ref },
+      tx.result?.text ?? (tx.autoPending ? "pending" : ""),
+    );
+  }
+  function List({ peer, row }: { peer: string; row: boolean }) {
+    const value = useConversationTranslation({
+      owner: "local",
+      account: "a",
+      generation,
+      peer,
+    });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      row && createElement(Message),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (peer: string, row = true) =>
+    act(async () => root.render(createElement(List, { peer, row })));
+  try {
+    await render("bob");
+    await render("alice", false);
+    await render("bob");
+    await act(async () => finish([0, "tomorrow"]));
+    expect(host.textContent).toBe("tomorrow");
+    expect(requests).toBe(1);
+    await render("alice");
+    expect(host.textContent).toBe("result-2");
+    await render("bob");
+    expect(host.textContent).toBe("tomorrow");
+    await render("bob", false);
+    await render("bob");
+    expect(host.textContent).toBe("tomorrow");
+    expect(requests).toBe(2);
+    text = "下午见";
+    await render("bob");
+    expect(host.textContent).toBe("result-3");
+    await render("alice", false);
+    target = "ja";
+    await render("bob");
+    expect(host.textContent).toBe("result-4");
+    await render("alice", false);
+    provider = "system";
+    await render("bob");
+    expect(host.textContent).toBe("result-5");
+    generation++;
+    await render("bob");
+    expect(host.textContent).toBe("result-6");
+    lock.locked = true;
+    await render("bob");
+    expect(host.textContent).toBe("");
+    lock.locked = false;
+    await render("bob");
+    expect(host.textContent).toBe("result-7");
+    expiring = true;
+    await render("bob");
+    expect(host.textContent).toBe("result-8");
+    await render("bob", false);
+    await render("bob");
+    expect(host.textContent).toBe("result-9");
+  } finally {
+    lock.locked = false;
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

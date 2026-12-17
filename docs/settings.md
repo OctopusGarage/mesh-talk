@@ -650,16 +650,24 @@ the editable text and leaves sending to you. Recognition may skip short phrases
 or mistake their language.
 
 The desktop device profile owns defaults and up to 2,048 overrides per local
-user and account. The host reads at most 512 KiB. No text or translation cache
-is stored by this feature. Visible rows retain their own result until invalidated
-or unmounted. The active chat remembers up to 2,048 hidden message IDs
+user and account. The host reads at most 512 KiB. No message or translation
+is written to disk by this feature. The unlocked chat view reuses up to 512
+completed translations or unchanged results across eligible conversations.
+Keys (including original text) and output together are limited to 1,048,576
+UTF-16 code units, evicting the oldest entries first. Reuse requires matching
+user, account, session generation, conversation, message ID, text, direction,
+automatic eligibility, service and target. Drafts, expiring messages and errors
+are never cached. Locking, leaving the eligible chat view or switching accounts
+drops the cache. A hit cannot grant permission to translate or show hidden text.
+The active chat remembers up to 2,048 hidden message IDs
 in memory, evicting the oldest first and clearing on chat switch or lock.
 Missing-language indicators follow individual mounted failures.
 The virtualized list supplies the row bound and owns scroll
 anchoring. One native job runs at a time. Manual requests take priority over
 pending rows. Input is capped at 4,000 characters. Draft previews wait for 450 ms
 of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit
-download. Closing the view discards late results. There is no idle polling,
+download. A dispatched job may fill its original session cache after a row
+unmounts. Queued rows recheck that cache before dispatch. There is no idle polling,
 history scan or cloud fallback. Exclude temporary chats, personal storage,
 protected or concealed text, recalled items, attachments, stickers and code blocks.
 

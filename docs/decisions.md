@@ -1946,6 +1946,9 @@ Keep system Translation frameworks weakly linked and create the SwiftUI host
 on demand on macOS 15. Keep device preferences and authorization in
 the Rust desktop host. Conversation overrides take precedence over device
 defaults. Only an explicit action can copy a draft preview into the editor.
+Keep a bounded in-memory result cache for ordinary messages across eligible
+chat switches. Check the current policy before reuse. Never cache authorization,
+drafts or expiring messages. Drop results on lock and account changes.
 Keep chat translation in More for direct and group chats, even when enabled.
 Show the target there and keep identity-change warnings visible in the header.
 See [chat translation](settings.md#desktop-chat-translation).

@@ -49,3 +49,36 @@ export function languageName(code: string, locale: string) {
     return code;
   }
 }
+
+// One unlocked chat session. Bound both short-message count and retained
+// UTF-16 payload. Reads during render must not change eviction order.
+export class TranslationCache {
+  private entries = new Map<
+    string,
+    { key: string; status: number; text: string; installation: undefined }
+  >();
+  private units = 0;
+
+  clear() {
+    this.entries.clear();
+    this.units = 0;
+  }
+
+  get(key: string) {
+    return this.entries.get(key);
+  }
+
+  remember(key: string, status: number, text: string) {
+    // 1 means unchanged / no language detected. Errors and downloads must retry.
+    if ((status !== 0 && status !== 1) || this.entries.has(key)) return;
+    const size = key.length + text.length;
+    if (size > 1_048_576) return;
+    while (this.entries.size >= 512 || this.units + size > 1_048_576) {
+      const oldest = this.entries.values().next().value!;
+      this.units -= oldest.key.length + oldest.text.length;
+      this.entries.delete(oldest.key);
+    }
+    this.entries.set(key, { key, status, text, installation: undefined });
+    this.units += size;
+  }
+}

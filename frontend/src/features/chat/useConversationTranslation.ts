@@ -4,12 +4,17 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@/lib/platform";
 import { useAppLock } from "@/store/appLock";
-import { eligibleText, TranslationQueue } from "./translationQueue";
+import {
+  eligibleText,
+  TranslationCache,
+  TranslationQueue,
+} from "./translationQueue";
 
 type Scope = {
   owner: string;
@@ -35,6 +40,17 @@ const refreshDefaults = new Set<() => void>();
 export function useConversationTranslation(scope: Scope | null) {
   const locked = useAppLock((s) => s.locked);
   const key = scope && !locked && isTauri() ? JSON.stringify(scope) : "";
+  // Peer changes reuse results, never settings or permission to send text.
+  const session =
+    key && scope && scope.peer !== "defaults"
+      ? JSON.stringify([scope.owner, scope.account, scope.generation])
+      : "";
+  const cache = useMemo(
+    () => (session ? new TranslationCache() : undefined),
+    [session],
+  );
+  // A running native call may retain the old cache until it settles.
+  useEffect(() => () => cache?.clear(), [cache]);
   const [setting, set] = useState<(Effective & { scope: string }) | null>(null);
   const [recent, remember] = useState<string[]>([]);
   // Only mounted failures hold a token. Session hide choices retain IDs, never message text.
@@ -158,6 +174,7 @@ export function useConversationTranslation(scope: Scope | null) {
     ? {
         ...(active ?? fallback),
         scope: key,
+        ...(cache && { cache }),
         retryLoad: loadError === key ? () => retry((n) => n + 1) : undefined,
         retrySave: failedSave
           ? () => {
@@ -198,9 +215,17 @@ export function nativeRequest(
   done: (status: number, value: string) => void,
   priority = true,
   purpose?: "draft" | "manual" | "incoming" | "outgoing",
+  reuse?: { cache: TranslationCache; key: string },
 ) {
   let live = true;
   const remove = queue.add(async () => {
+    // A remount can queue behind its own still-running request. Check again
+    // at dispatch before sending the same text to the service a second time.
+    const hit = reuse?.cache.get(reuse.key);
+    if (hit && mode === 0) {
+      if (live) done(hit.status, hit.text);
+      return;
+    }
     let result: [number, string];
     try {
       const args = JSON.parse(scope);
@@ -214,6 +239,9 @@ export function nativeRequest(
     } catch {
       result = [3, ""];
     }
+    // An already dispatched request may finish offscreen. Only its original
+    // session can reuse the result. Never update a detached row.
+    reuse?.cache.remember(reuse.key, ...result);
     if (live) done(...result);
   }, priority);
   return () => {
@@ -226,8 +254,9 @@ export function useMessageTranslation(
   id: string,
   text: string,
   mine = false,
-  draft = false,
+  kind: "message" | "expiring" | "draft" = "message",
 ) {
+  const draft = kind === "draft";
   const context = useContext(TranslationContext);
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, show] = useState(false);
@@ -251,7 +280,7 @@ export function useMessageTranslation(
     (online || context.native_available !== false) &&
     !context.retryLoad &&
     eligibleText(text)
-      ? JSON.stringify([scope, online, target, enabled, id, text])
+      ? JSON.stringify([scope, online, target, enabled, mine, kind, id, text])
       : "";
   // One manual request belongs to one exact message, provider and target.
   // Returning to a previous combination must not resurrect permission to send.
@@ -291,8 +320,11 @@ export function useMessageTranslation(
     choice?.key === key
       ? choice.show
       : enabled && (draft || !context?.hidden.has(id));
+  const cache =
+    kind === "message" && id && key && wanted ? context?.cache : undefined;
+  const cached = cache?.get(key);
   useEffect(() => {
-    set(undefined);
+    set(cache?.get(key));
     const el = ref.current;
     if (!key || draft || !el || !wanted) return;
     const observer = new IntersectionObserver(([entry]) =>
@@ -303,7 +335,7 @@ export function useMessageTranslation(
       observer.disconnect();
       show(false);
     };
-  }, [key, wanted, draft]);
+  }, [key, wanted, draft, cache]);
   const markMissing = context?.markMissing;
   const installation = context?.installation;
   const prepared = context?.prepared;
@@ -311,7 +343,7 @@ export function useMessageTranslation(
     result?.key === key &&
     (result.status !== 2 || result.installation === installation)
       ? result
-      : undefined;
+      : cached;
   const needsLanguage = current?.status === 2 && wanted;
   useEffect(() => {
     if (!needsLanguage || !markMissing) return;
@@ -362,6 +394,7 @@ export function useMessageTranslation(
                 ? "outgoing"
                 : "incoming"
           : undefined,
+        cache ? { cache, key } : undefined,
       );
     };
     if (!draft) return run();
@@ -376,6 +409,7 @@ export function useMessageTranslation(
     };
   }, [
     key,
+    cache,
     visible,
     wanted,
     context?.visible,

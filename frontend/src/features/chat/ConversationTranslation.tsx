@@ -659,7 +659,7 @@ export function DraftTranslation({
   apply: (v: string) => void;
 }) {
   const { result, target, request, pending, downloading, changeTarget } =
-    useMessageTranslation("draft", text, true, true);
+    useMessageTranslation("draft", text, true, "draft");
   const { t, i18n } = useTranslation();
   const recovery = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);

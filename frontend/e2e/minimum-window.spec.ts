@@ -249,6 +249,50 @@ test.describe("conversation actions on Mac", () => {
   }
 });
 
+test("returning from a group reuses the direct message translation without another Google request", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    let requests = 0;
+    api.invoke = async (cmd, args) => {
+      if (cmd === "conversation_translation")
+        return {
+          enabled: true,
+          target: "ja",
+          direction: "both",
+          preview: false,
+          provider: "google",
+          inherited: false,
+        };
+      if (cmd === "translate_message") {
+        if ((args as { text: string }).text === "hey, welcome to the mesh") {
+          document.body.dataset.translations = String(++requests);
+          return [0, "メッシュへようこそ"];
+        }
+        return [1, ""];
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await openBobDm(page);
+  const result = page.getByText("メッシュへようこそ", { exact: true });
+  await expect(result).toBeVisible();
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  await expect(result).toHaveCount(0);
+  await openBobDm(page);
+  await expect(result).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
+});
+
 for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
   test.describe(`Translation service on ${platform}`, () => {
     test.use({ userAgent: `Mozilla/5.0 (${platform})` });

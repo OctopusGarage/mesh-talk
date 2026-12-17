@@ -1015,6 +1015,7 @@ export function MessageBubble({
       ? ""
       : displayedText,
     mine,
+    m.expiresAtMs == null ? "message" : "expiring",
   );
   const translated = translation.result;
   const retryTranslation = (event: React.MouseEvent<HTMLButtonElement>) => {
