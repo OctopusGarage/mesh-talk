@@ -315,6 +315,38 @@ impl IndexedRelayState {
         self.observe_ingest(&result);
         result
     }
+    pub(crate) fn record_upstream(
+        &self,
+        upstream: &crate::postoffice::office_ingress::OfficeIngress,
+        event: &Event,
+        previous: i64,
+        cursor: i64,
+    ) -> Result<(), LogError> {
+        if !upstream.matches(&self.profile, event.conversation_id.as_bytes()) {
+            return Err(LogError::StaleCursor);
+        }
+        let now = crate::postoffice::network::unix_now();
+        let result = self.policy_transaction(now, |c, cutoff| {
+            // The policy owner may commit housekeeping on a stale cursor.
+            // Check it before accepting mail under the same write transaction.
+            upstream.validate_import_on(c, previous, cursor)?;
+            let outcome = self.record_on(c, cutoff, event, now, None)?;
+            if self
+                .eligible_on(c, &event.conversation_id, cutoff)?
+                .is_none()
+            {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            if matches!(outcome, AppendOutcome::Appended) {
+                upstream.mark_echo_on(c, event.id.as_bytes())?;
+            }
+            upstream.advance_on(c, previous, cursor)?;
+            Ok(outcome)
+        });
+        self.observe_ingest(&result);
+        result.map(|_| ())
+    }
+
     fn record_on(
         &self,
         c: &Connection,

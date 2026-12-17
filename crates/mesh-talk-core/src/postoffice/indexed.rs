@@ -114,6 +114,17 @@ impl IndexedPostOffice {
         )
     }
 
+    pub fn import_office_mail(
+        &self,
+        upstream: &super::office_ingress::OfficeIngress,
+        event: &Event,
+        previous: i64,
+        cursor: i64,
+    ) -> Result<(), LogError> {
+        self.state
+            .record_upstream(upstream, event, previous, cursor)
+    }
+
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }

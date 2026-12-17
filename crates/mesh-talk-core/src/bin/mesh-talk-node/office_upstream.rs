@@ -1,17 +1,18 @@
-//! A dedicated relay can import one explicitly approved public mailbox.
+//! Exchange custody with one explicitly approved public mailbox.
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::{
     browser_gateway::https_origin,
-    eventlog::{ConversationId, Event, sync::network::NetworkSyncStore},
+    eventlog::{ConversationId, Event},
     identity::device::DeviceIdentity,
     postoffice::{IndexedPostOffice, office_ingress::OfficeIngress},
 };
 use mesh_talk_protocol::mailbox::{
     RelayMailbox,
     browser::{
-        browser_mail_page_allows, browser_mail_page_max_rows, office_request_text, verify_envelope,
+        browser_mail_page_allows, browser_mail_page_max_rows, custody_text, office_request_text,
+        verify_envelope,
     },
 };
 use rand_core::{OsRng, RngCore};
@@ -52,6 +53,8 @@ struct Settings {
     account: String,
     mailbox: String,
     ca_der: Option<PathBuf>,
+    #[serde(default)]
+    publish: bool,
 }
 
 pub(super) struct OfficeUpstream {
@@ -64,6 +67,7 @@ pub(super) struct OfficeUpstream {
     device_key: String,
     store: IndexedPostOffice,
     progress: OfficeIngress,
+    publish: bool,
     client: reqwest::Client,
     socket_tls: Connector,
 }
@@ -156,7 +160,11 @@ impl OfficeUpstream {
         let progress = store
             .office_ingress(key, account, mailbox_id)
             .map_err(io::Error::other)?;
+        if settings.publish {
+            progress.enable_export().map_err(io::Error::other)?;
+        }
         Ok(Self {
+            publish: settings.publish,
             url,
             key,
             account: settings.account,
@@ -305,7 +313,6 @@ impl OfficeUpstream {
         page: MailPage,
         stop: watch::Receiver<bool>,
     ) -> io::Result<i64> {
-        let mut store = self.store.clone();
         let mut bytes = 0;
         for (index, item) in page.items.into_iter().enumerate() {
             if *stop.borrow() {
@@ -327,18 +334,8 @@ impl OfficeUpstream {
                 .reject_trailing_bytes()
                 .deserialize(&wire)
                 .map_err(|_| invalid("invalid upstream event"))?;
-            let id = event.id;
-            let mailbox = event.conversation_id;
-            store.ingest(event).map_err(io::Error::other)?;
-            if store
-                .browser_mail_receipt(&mailbox, &id)
-                .map_err(io::Error::other)?
-                .is_none()
-            {
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            self.progress
-                .advance(cursor, item.cursor)
+            self.store
+                .import_office_mail(&self.progress, &event, cursor, item.cursor)
                 .map_err(io::Error::other)?;
             cursor = item.cursor;
             bytes += size;
@@ -371,7 +368,89 @@ impl OfficeUpstream {
         }
     }
 
+    async fn deposit(&self, id: &[u8; 32], wire: &[u8]) -> io::Result<()> {
+        let mut body = self
+            .proof("deposit", &hex::encode(Sha256::digest(wire)))
+            .await?;
+        body["event"] = json!(hex::encode(wire));
+        let receipt = self.post("deposit", &body).await?;
+        let receipt_id = receipt["id"]
+            .as_str()
+            .ok_or(invalid("missing custody id"))?;
+        let cursor = receipt["cursor"]
+            .as_i64()
+            .filter(|value| (1..=MAX_CURSOR).contains(value))
+            .ok_or(invalid("invalid custody cursor"))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_millis();
+        let expires = receipt["expires"]
+            .as_u64()
+            .filter(|value| u128::from(*value) > now && *value <= MAX_CURSOR as u64)
+            .ok_or(invalid("invalid custody expiry"))?;
+        let signature = receipt["signature"]
+            .as_str()
+            .ok_or(invalid("missing custody signature"))?;
+        let signed = custody_text(
+            &self.account,
+            &self.mailbox,
+            receipt_id,
+            &cursor.to_string(),
+            &expires.to_string(),
+        );
+        if &fixed_hex::<32>(receipt_id)? != id
+            || !DeviceIdentity::verify(&self.key, signed.as_bytes(), &fixed_hex(signature)?)
+        {
+            return Err(invalid("invalid upstream custody receipt"));
+        }
+        Ok(())
+    }
+
+    async fn export_page(&self, stop: &mut watch::Receiver<bool>) -> io::Result<bool> {
+        let store = self.store.clone();
+        let checkpoint = self.progress.clone();
+        let mailbox = ConversationId::new(self.mailbox_id);
+        let (mut cursor, page) = tokio::task::spawn_blocking(move || {
+            let cursor = checkpoint.export_cursor()?;
+            Ok::<_, mesh_talk_core::eventlog::LogError>((
+                cursor,
+                store.browser_mail_page(&mailbox, cursor)?,
+            ))
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        for item in page.items {
+            if *stop.borrow() {
+                return Ok(false);
+            }
+            let checkpoint = self.progress.clone();
+            let id = item.id;
+            let excluded = tokio::task::spawn_blocking(move || checkpoint.export_excluded(&id))
+                .await
+                .map_err(io::Error::other)?
+                .map_err(io::Error::other)?;
+            if !excluded {
+                tokio::select! {
+                    biased;
+                    _ = stopped(stop) => return Ok(false),
+                    result = self.deposit(&item.id, &item.wire) => result?,
+                }
+            }
+            let checkpoint = self.progress.clone();
+            let next = item.cursor;
+            tokio::task::spawn_blocking(move || checkpoint.advance_export(cursor, next, &id))
+                .await
+                .map_err(io::Error::other)?
+                .map_err(io::Error::other)?;
+            cursor = next;
+        }
+        Ok(page.more)
+    }
+
     async fn session(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
+        let mut changes = self.store.subscribe_changes();
         let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
@@ -387,6 +466,9 @@ impl OfficeUpstream {
             {
                 // A proxy can drop WSS while signed HTTPS reads still succeed.
                 self.catch_up(stop).await?;
+                if self.publish {
+                    while self.export_page(stop).await? {}
+                }
                 return Err(error);
             }
             Err(error) => return Err(error),
@@ -395,6 +477,8 @@ impl OfficeUpstream {
         let mut deadline = Instant::now() + Duration::from_secs(25);
         let mut awaiting_reply = false;
         let mut stopping = stop.clone();
+        let mut export_pending = self.publish;
+        let mut export_retry = Instant::now();
         loop {
             tokio::select! {
                 biased;
@@ -421,6 +505,16 @@ impl OfficeUpstream {
                     }
                     awaiting_reply = false;
                     deadline = Instant::now() + Duration::from_secs(25);
+                }
+                _ = changes.changed(), if self.publish => {
+                    export_pending = true;
+                }
+                _ = sleep_until(export_retry), if export_pending => {
+                    match self.export_page(stop).await {
+                        Ok(more) => export_pending = more,
+                        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
+                        Err(_) => export_retry = Instant::now() + Duration::from_secs(5),
+                    }
                 }
             }
         }
@@ -484,6 +578,7 @@ mod tests {
                 "key": hex::encode([11; 32]),
                 "account": hex::encode([12; 32]),
                 "mailbox": hex::encode(first.conversation_id.as_bytes()),
+                "publish": true,
             })
             .to_string(),
         )
@@ -523,6 +618,32 @@ mod tests {
                 .items
                 .len(),
             1,
+        );
+        assert!(
+            upstream
+                .progress
+                .export_excluded(first.id.as_bytes())
+                .unwrap()
+        );
+        let stale = MailPage {
+            items: vec![make_item(2, &second)],
+            more: false,
+        };
+        assert!(upstream.import(0, stale, rx.clone()).is_err());
+        assert!(
+            !upstream
+                .progress
+                .export_excluded(second.id.as_bytes())
+                .unwrap()
+        );
+        assert_eq!(
+            upstream
+                .store
+                .browser_mail_page(&first.conversation_id, 0)
+                .unwrap()
+                .items
+                .len(),
+            1
         );
         drop(upstream);
 

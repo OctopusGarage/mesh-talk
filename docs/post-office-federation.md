@@ -685,7 +685,7 @@ An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
 revocation. Removing an account rule does not revoke individual credentials.
 
-### Import custody from an approved public mailbox
+### Connect a native office to an approved public mailbox
 
 A dedicated LAN office can own public mailbox import in its native process.
 Supply `--office-upstream /private/path/upstream.json` with its current
@@ -711,9 +711,22 @@ notifications and reconnects. A blocked WSS upgrade triggers an HTTPS
 catch-up under the same bounded reconnect schedule. The leased profile
 retains up to 64 scoped import checkpoints.
 
+Set `"publish": true` to authorize publication for that fixed mailbox.
+On first enablement the relay records its local cursor and the retained
+envelope IDs in one transaction. These historical IDs stay local even if
+they receive a later ordinal. Imports and their echo exclusions commit
+with the inbound cursor. For new local mail, one bounded page at a time
+is driven by local commits and retries over signed HTTPS, including when
+the WSS upgrade fails. The outbound cursor advances after a receipt
+signed by the pinned office or after skipping an excluded envelope.
+A lost receipt results in resubmission of the same sealed envelope.
+The leased profile caps outbound checkpoints at 64 scopes and retained
+historical exclusion IDs at the relay event count limit.
+
 Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
 with a current test binary and Worker bundle to verify WSS notification,
-restart and revocation against an empty native profile.
+historical exclusions, restart after a lost custody receipt, HTTPS fallback
+and revocation against an empty native profile.
 
 ### Exchange custody with a native office
 

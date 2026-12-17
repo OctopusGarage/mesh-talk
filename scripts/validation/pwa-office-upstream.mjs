@@ -225,7 +225,7 @@ try {
     );
     assert.equal(granted.status, 200);
   }
-  async function deposit() {
+  async function deposit(post = call) {
     const body = crypto.getRandomValues(new Uint8Array(540));
     const fields = new Uint8Array(108 + body.length);
     fields.set(bytes(mailbox, 32));
@@ -248,7 +248,7 @@ try {
       Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
       signature,
     );
-    const challenge = await call("challenge", { device, mailbox });
+    const challenge = await post("challenge", { device, mailbox });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
@@ -259,7 +259,7 @@ try {
       nonce,
       hex(await digest(wire)),
     );
-    const operation = await call("deposit", {
+    const operation = await post("deposit", {
       device,
       mailbox,
       nonce,
@@ -270,8 +270,8 @@ try {
         ),
       ),
     });
-    assert.equal(operation.status, 201);
-    return hex(id);
+    assert.ok([200, 201].includes(operation.status), await operation.text());
+    return hex(wire.subarray(0, 32));
   }
   const first = await deposit();
   const settings = join(dir, "upstream.json");
@@ -281,17 +281,18 @@ try {
     account,
     mailbox,
     ca_der: join(dir, "ca.der"),
+    publish: true,
   };
-  async function read() {
-    const scope = { account, device, mailbox };
-    const post = (action, body) =>
-      fetch(local.url + "/v1/" + action, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...scope, ...body }),
-        signal: AbortSignal.timeout(2000),
-      });
-    const challenge = await post("challenge", {});
+  const scope = { account, device, mailbox };
+  const localPost = (action, body) =>
+    fetch(local.url + "/v1/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...scope, ...body }),
+      signal: AbortSignal.timeout(2000),
+    });
+  async function read(post = localPost) {
+    const challenge = await post("challenge", { device, mailbox });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
@@ -307,7 +308,13 @@ try {
         await crypto.subtle.sign("Ed25519", signing.privateKey, text(proof)),
       ),
     );
-    const result = await post("read", { after: 0, nonce, signature });
+    const result = await post("read", {
+      device,
+      mailbox,
+      after: 0,
+      nonce,
+      signature,
+    });
     assert.equal(result.status, 200);
     return result.json();
   }
@@ -323,38 +330,59 @@ try {
   );
   assert.deepEqual((await read()).items, []);
   assert.equal(endpoint.requests, beforePin + 1);
+  const prior = await deposit(localPost);
   await stop(wrongPin);
 
   await writeFile(settings, JSON.stringify(upstream));
   const connector = await start(["--office-upstream", settings]);
   await awaitValue(async () => {
     const page = await read();
-    return page.items[0]?.id === first;
+    return page.items.some((item) => item.id === first);
   }, "Initial imported envelope");
   await awaitValue(() => endpoint.subscribed, "Native upstream WSS");
   const second = await deposit();
   const page = await awaitValue(async () => {
     const result = await read();
-    return result.items.length === 2 && result;
+    return result.items.length === 3 && result;
   }, "Envelope imported after a Worker wake");
   assert.deepEqual(
     page.items.map((item) => item.id),
-    [first, second],
+    [prior, first, second],
+  );
+  assert.equal(
+    endpoint.depositIds.length,
+    0,
+    "Historical and imported mail stayed local",
+  );
+  // Lose the reply after the Worker commits custody. The connector must
+  // resubmit the same envelope ID before advancing from durable local state.
+  endpoint.historyMailbox = mailbox;
+  endpoint.historyWires = [];
+  const forwarded = await deposit(localPost);
+  await awaitValue(
+    () => endpoint.historyWires.length === 1,
+    "Upstream commit with its reply lost",
   );
   await stop(connector);
   const resumedCursors = [];
   endpoint.trackRead = (cursor) => resumedCursors.push(cursor);
   endpoint.blockUpgrade = true;
-  const third = await deposit();
   const reopened = await start(["--office-upstream", settings]);
+  await awaitValue(() => resumedCursors.length, "Persisted upstream cursor");
+  assert.ok([2, 3].includes(resumedCursors[0]));
   await awaitValue(
-    () => resumedCursors.includes(2),
-    "Persisted upstream cursor",
+    () => endpoint.historyWires.length === 2,
+    "Retry after restart with a lost upstream custody receipt",
   );
-  assert.equal(resumedCursors[0], 2);
+  assert.equal(endpoint.historyWires[0], endpoint.historyWires[1]);
+  assert.deepEqual(
+    (await read(call)).items.map((row) => row.id),
+    [first, second, forwarded],
+  );
+  const third = await deposit();
   await awaitValue(async () => {
     const page = await read();
-    return page.items[2]?.id === third;
+    return page.items.some((item) => item.id === third);
   }, "HTTPS import with the socket blocked");
   const revoked = await call("revoke", { device: local.key }, true);
   assert.equal(revoked.status, 200);
@@ -365,11 +393,11 @@ try {
   await deposit();
   assert.deepEqual(
     (await read()).items.map((item) => item.id),
-    [first, second, third],
+    [prior, first, second, forwarded, third],
   );
   await stop(reopened);
   console.log(
-    "Native upstream imported preexisting and newly committed Worker mail over WSS wakes and recovered through HTTPS from its committed cursor.",
+    "Native upstream exchanged opaque custody, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
   );
 } finally {
   try {
