@@ -6,6 +6,7 @@ import { basename, resolve, join, sep } from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { escapeHtml } from "./render.mjs";
+import { manualLinks, publishReferences } from "./reference.mjs";
 import { buildHelp } from "./build.mjs";
 import { isDiagramPage, publishDiagrams } from "./publish-diagrams.mjs";
 import { repositoryRoot } from "./load.mjs";
@@ -35,6 +36,8 @@ export async function buildPublicSite({
   const data = await buildHelp({
     root,
     out: join(destination, "help"),
+    projectBase: base,
+    transformBody: (body) => manualLinks(body, base),
     url: new URL("help/", base).href,
   });
   const overview = data.topics.find((topic) => topic.id === "about-mesh-talk");
@@ -156,6 +159,7 @@ export async function buildPublicSite({
   const marker = "<!-- PUBLIC_SITE_METADATA -->";
   if (!html.includes(marker))
     throw Error("Missing public site metadata marker");
+  const references = await publishReferences(root, destination, base, data);
   const blog = await publishBlog(destination, base);
   const landing = await publishLanding(html, base, destination, schema);
   const helpBase = new URL("help/", base);
@@ -167,7 +171,7 @@ export async function buildPublicSite({
   const helpIndex = await readFile(join(destination, "help/llms.txt"), "utf8");
   await writeFile(
     join(destination, "llms.txt"),
-    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Blog\n\n${blog.index}\n\n## Common tasks\n\n- [Chat without internet](${helpBase}offline-office.md)\n- [Connect across existing networks](${helpBase}routed-networks.md)\n- [Recover group messages](${helpBase}channels.md)\n- [Store encrypted messages for later](${helpBase}post-offices.md)\n- [Resume a file transfer](${helpBase}send-files.md)\n- [Architecture diagrams](${base}architecture/index.html)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
+    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](${new URL("reference/public-help.html", base)})\n\n## Blog\n\n${blog.index}\n\n## Common tasks\n\n- [Chat without internet](${helpBase}offline-office.md)\n- [Connect across existing networks](${helpBase}routed-networks.md)\n- [Recover group messages](${helpBase}channels.md)\n- [Store encrypted messages for later](${helpBase}post-offices.md)\n- [Resume a file transfer](${helpBase}send-files.md)\n- [Architecture diagrams](${base}architecture/index.html)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
   );
   await cp(
     join(destination, "help/llms-full.txt"),
@@ -176,6 +180,7 @@ export async function buildPublicSite({
   await writeFile(
     join(destination, "sitemap.xml"),
     sitemap([
+      ...references,
       ...landing,
       ...blog.urls,
       new URL("help/index.html", base),

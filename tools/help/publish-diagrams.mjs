@@ -46,6 +46,18 @@ export async function publishDiagrams(sourceDir, destination) {
 
       const html = promotions
         .reduce((page, markup) => page.replace(markup, ""), source)
+        // Keep pinned evidence readable without navigating into a source tree.
+        .replace(
+          /(<script id="archify-source-evidence-data" type="application\/json">)([^<]+)(<\/script>)/,
+          (_, open, raw, close) => {
+            const evidence = JSON.parse(raw, (key, value) =>
+              key === "href" ? undefined : value,
+            );
+            return (
+              open + JSON.stringify(evidence).replaceAll("<", "\\u003c") + close
+            );
+          },
+        )
         .replace(/\bARCHIFY \/ PLATE (\d+)/g, "MESH-TALK / PLATE $1")
         .replaceAll(
           "window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'",

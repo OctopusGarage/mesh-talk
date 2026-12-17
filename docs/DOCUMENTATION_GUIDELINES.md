@@ -269,8 +269,10 @@ over making every document use identical prose.
 - Distinguish implemented behavior, required configuration, tested scenarios,
   and intended future work. Do not promote a test result into a universal claim.
 - Prefer stable links to the owning guide over duplicated instructions. Use
-  relative links within the repository; the static site links to GitHub's
-  published guides.
+  relative links within the repository. Publish linked guides through
+  `tools/help/reference.mjs` and preserve chapter anchors in the site build.
+  Keep GitHub destinations for repository access, releases and issue reporting.
+  Public diagram evidence retains the revision, path and line range as text.
 - Keep screenshots representative, accessible, and labeled as demo data when
   appropriate. See the [screenshot guide](screenshots/README.md).
 - Write durable copy in English. Avoid release-number-dependent claims on the

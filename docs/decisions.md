@@ -249,6 +249,14 @@ Switching tabs must not start directory requests or chat timers. Hide the
 bottom navigation during pairing and conversation entry to leave room for the
 keyboard. Keep route selection scoped to the open conversation.
 
+## Read technical guides on the project site
+
+The public build renders selected owning guides from the same checkout as the
+manual. Keep the [publication list](../tools/help/reference.mjs) explicit.
+Resolve links to published sections at build time and retain source-only
+citations as text. The standalone manual and desktop help keep their portable
+links. See the [documentation guidelines](DOCUMENTATION_GUIDELINES.md).
+
 ## Publish a single English blog
 
 All landing languages share the same [English blog](help-system.md#publishing-blog-articles).

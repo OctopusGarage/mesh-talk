@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdir,
+  readdir,
   readFile,
   writeFile,
   mkdtemp,
@@ -97,12 +98,78 @@ test("invalid publication URLs fail before writing output", async (t) => {
   }
 });
 
+async function checkPublishedLinks(out, url) {
+  const base = new URL(url);
+  const files = new Set(
+    (await readdir(out, { recursive: true })).map((name) =>
+      name.replaceAll("\\", "/"),
+    ),
+  );
+  const ids = new Map(),
+    links = [];
+  for (const file of files) {
+    if (!file.endsWith(".html")) continue;
+    const html = (await readFile(join(out, file), "utf8")).replace(
+      /<script\b[^>]*>[\s\S]*?<\/script>/gi,
+      "",
+    );
+    ids.set(
+      file,
+      new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])),
+    );
+    for (const [, raw] of html.matchAll(/\b(?:href|src)="([^"]*)"/g)) {
+      const target = new URL(raw.replaceAll("&amp;", "&"), new URL(file, url));
+      assert.doesNotMatch(
+        target.href,
+        /^https?:\/\/(?:raw\.githubusercontent\.com\/|github\.com\/[^/]+\/[^/]+\/(?:blob|tree|raw)\/)/i,
+        file,
+      );
+      if (target.origin !== base.origin) continue;
+      assert.ok(
+        target.href.startsWith(url),
+        file + " escapes project path: " + target,
+      );
+      links.push([file, target]);
+    }
+  }
+  for (const [file, target] of links) {
+    const path = decodeURIComponent(
+      target.pathname.slice(base.pathname.length),
+    );
+    const key = path === "" || path.endsWith("/") ? path + "index.html" : path;
+    assert.ok(files.has(key), file + " links to missing " + key);
+    if (target.hash && ids.has(key)) {
+      assert.ok(
+        ids.get(key).has(decodeURIComponent(target.hash.slice(1))),
+        file + " links to missing " + key + target.hash,
+      );
+    }
+  }
+}
+
 test("public site builds share the manual and honor a custom project subpath", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-discovery-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const url = "https://example.test/products/chat-$$/";
   const data = await buildPublicSite({ out, url });
+  await checkPublishedLinks(out, url);
+  for (const [prefix, relative] of [
+    ["", "../"],
+    ["v/" + data.version + "/", "../../../"],
+  ]) {
+    const calls = await readFile(
+      join(out, "help", prefix, "calls.html"),
+      "utf8",
+    );
+    assert.ok(
+      calls.includes(
+        'href="' +
+          relative +
+          'reference/post-office-federation.html#one-to-one-call-deployment"',
+      ),
+    );
+  }
   const recovery = await readFile(join(out, "404.html"), "utf8");
   const links = [...recovery.matchAll(/(?:href|src)="([^"]+)"/g)].map(
     ([, target]) => new URL(target, new URL("missing/deep/page", url)).href,
@@ -163,6 +230,10 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(
+    locationSet.has(url + "reference/post-office-metadata-privacy.html"),
+  );
+  assert.match(html, /href="reference\/post-office-metadata-privacy.html"/);
   const feed = await readFile(join(out, "blog/feed.xml"), "utf8");
   const posts = [...feed.matchAll(/<guid>([^<]+)<\/guid>/g)].map((m) => m[1]);
   const articles = await readPosts();
@@ -319,7 +390,10 @@ test("the PWA development label follows the build and changes its offline revisi
   const dev = JSON.parse(await asset("manifest.webmanifest"));
   assert.equal(dev.id, original.id);
   assert.equal(dev.short_name, "Mesh Talk Dev");
-  assert.match(await asset("index.html"), /id="dev-badge" data-zh="开发版">DEV/);
+  assert.match(
+    await asset("index.html"),
+    /id="dev-badge" data-zh="开发版">DEV/,
+  );
   assert.notEqual(await asset("sw.js"), worker);
 });
 

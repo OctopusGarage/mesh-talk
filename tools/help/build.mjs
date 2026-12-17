@@ -73,10 +73,15 @@ function page(
 export async function buildHelp({
   root,
   out,
+  projectBase,
+  transformBody,
   url = "https://octopusgarage.github.io/mesh-talk/help/",
 } = {}) {
   if (!out) throw Error("Output directory required");
   const data = await loadHelp({ root });
+  if (transformBody) {
+    for (const topic of data.topics) topic.body = transformBody(topic.body);
+  }
   const base = publicationBase(url, "Help");
   for (const dir of [resolve(out), resolve(out, "v", data.version)]) {
     const prefix = dir === resolve(out) ? "" : `v/${data.version}/`;
@@ -166,10 +171,16 @@ export async function buildHelp({
       ),
     );
     for (const t of data.topics) {
-      const body = renderMarkdown(t.body).replace(
+      let body = renderMarkdown(t.body).replace(
         /href="([a-z0-9-]+)\.md(#[^"]*)?"/g,
         'href="$1.html$2"',
       );
+      if (projectBase) {
+        body = body.replaceAll(
+          'href="' + e(projectBase.href),
+          () => 'href="' + projectHref.replace(/index\.html$/, ""),
+        );
+      }
       const sections = articleSections(body);
       const intro = sections.html.match(
         /^<h1>(.*?)<\/h1>\s*(?:<p>.*?<\/p>\s*)?/,

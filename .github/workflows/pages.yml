@@ -9,6 +9,9 @@ on:
     paths:
       - "site/**"
       - "docs/help/**"
+      - "docs/*.md"
+      - "specifications/*.md"
+      - "SECURITY.md"
       - "tools/help/**"
       - "Cargo.toml"
       - ".github/workflows/pages.yml"

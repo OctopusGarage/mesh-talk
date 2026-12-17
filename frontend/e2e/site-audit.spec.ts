@@ -381,6 +381,29 @@ test("mobile previews avoid unnecessarily fetching desktop-size images", async (
   }
 });
 
+test("relay privacy opens in the public reader at mobile width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(site);
+  await page
+    .getByRole("link", { name: /Read the relay privacy guide/ })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Post-office metadata privacy",
+  );
+  await page.getByText("On this page", { exact: true }).click();
+  await page.getByRole("link", { name: "What remains visible" }).click();
+  await expect(page.locator("#what-remains-visible")).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.getByRole("link", { name: "All reference guides" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Technical reference",
+  );
+});
+
 test("architecture diagrams open from the public gallery", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 390, height: 800 });
@@ -441,10 +464,10 @@ test("architecture diagrams open from the public gallery", async ({ page }) => {
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /Focus Desktop UI/ }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#focus-evidence-links a")).toHaveAttribute(
-    "href",
-    /github\.com.*\/blob\//,
-  );
+  const evidence = page.locator("#focus-evidence-links");
+  await expect(evidence.locator("small").first()).toContainText("frontend/");
+  await expect(evidence.locator("code").first()).toHaveText(/^L\d+/);
+  await expect(evidence.locator("a")).toHaveCount(0);
   await navigation.getByRole("link", { name: "Architecture" }).click();
   await expect(gallery).toBeVisible();
   await page

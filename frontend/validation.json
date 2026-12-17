@@ -2337,6 +2337,7 @@
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
         "tools/help/landing.mjs",
+        "tools/help/reference.mjs",
         "tools/help/blog.mjs",
         "tools/help/blog-figures.mjs",
         "tools/help/blog-posts.mjs",
@@ -2351,7 +2352,7 @@
         "docs/help/topics/about-mesh-talk.md"
       ],
       "escalation": [
-        "Verify the landing page and generated current/versioned readers at desktop and mobile widths, with keyboard navigation, reduced motion, JavaScript disabled and both reader color schemes. Preserve GitHub Pages project paths and truthful network, privacy, recovery and release guidance."
+        "Verify the landing page and generated current/versioned readers at desktop and mobile widths, with keyboard navigation, reduced motion, JavaScript disabled and both reader color schemes. Check public guide destinations and fragments across project subpaths. Preserve GitHub Pages project paths and truthful network, privacy, recovery and release guidance."
       ],
       "capability": {
         "summary": "Present the public product tour and searchable versioned user guide with accessible progressive interactions.",
@@ -4480,6 +4481,7 @@
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
         "tools/help/landing.mjs",
+        "tools/help/reference.mjs",
         "tools/help/blog.mjs",
         "tools/help/blog-figures.mjs",
         "tools/help/blog-posts.mjs",

@@ -452,3 +452,22 @@ article footer {
 .header-links .language-control {
   flex-shrink: 0;
 }
+
+.reference table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin-block: 1.5rem;
+}
+.reference :is(th, td) {
+  min-width: 9rem;
+  border: 1px solid var(--line);
+  padding: 0.65rem;
+  vertical-align: top;
+}
+.reference th {
+  background: var(--ink-2);
+}
+.reference nav {
+  overflow-wrap: anywhere;
+}
