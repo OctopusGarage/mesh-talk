@@ -2237,8 +2237,10 @@ delivery owner, clears only after a successful save, and resets on replacement.
 A restored cursor first establishes a commit of current live state, including
 changes made while delivery was unavailable. A persistence failure leaves that
 page pending without replaying its already-applied effects; an ambiguous ACK
-retries the same token. If the native runtime read lock times out before staging,
-the same writer retries once with the newest queued snapshot for that runtime.
+retries the same token. Snapshot staging checks the ready installation projection under the session,
+app-lock revision and startup ticket without acquiring the global runtime slot.
+The commit still requires live runtime authority, exact scope and cursor bounds.
+With older hosts a pre-staging admission timeout retries once in the same writer.
 A second timeout surfaces a delay until save succeeds and uses the existing
 delivery backoff. Storage and authorization errors remain immediately visible.
 The snapshot is scoped to local user, account and device;

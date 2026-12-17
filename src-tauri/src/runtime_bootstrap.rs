@@ -969,6 +969,25 @@ mod tests {
         );
         assert_eq!(wakes.try_recv().unwrap(), expected);
         drop(lifetime);
+        // Staging a reception snapshot must not wait for the global runtime
+        // slot, even with a lifecycle writer ahead of it.
+        {
+            let _exclusive = node.0.write().await;
+            let identity = node
+                .startup_identity(
+                    &session,
+                    &authority.lease,
+                    &crate::app_lock::AppLock::default(),
+                )
+                .unwrap()
+                .unwrap();
+            assert!(identity.matches_reception(
+                &expected.owner,
+                &expected.account_id,
+                &expected.device_id,
+                &expected.runtime_id
+            ));
+        }
         let installed = startup_projection(&session, &node, &authority);
         let admitted = node.node_for_owner(&session, "host-owner").await.unwrap();
         assert_eq!(installed["phase"], "ready");

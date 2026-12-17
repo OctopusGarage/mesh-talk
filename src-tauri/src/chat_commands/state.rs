@@ -50,6 +50,21 @@ enum StartupPhase {
 }
 
 impl StartupIdentity {
+    // Preflight for staging only. Publication still requires the live runtime.
+    pub(crate) fn matches_reception(
+        &self,
+        owner: &str,
+        account: &str,
+        device: &str,
+        runtime: &str,
+    ) -> bool {
+        self.phase == StartupPhase::Ready
+            && self.owner == owner
+            && self.startup_id == runtime
+            && self.account_id.as_deref() == Some(account)
+            && self.device_id.as_deref() == Some(device)
+    }
+
     pub(crate) fn device_profile_session(&self, account: &str) -> Option<&str> {
         (self.account_id.as_deref() == Some(account)
             && matches!(self.phase, StartupPhase::Identity | StartupPhase::Ready))
@@ -542,6 +557,24 @@ impl StartupPermit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reception_staging_requires_the_exact_ready_installation() {
+        let mut identity = StartupIdentity {
+            owner: "host".into(),
+            startup_id: "one".into(),
+            phase: StartupPhase::Identity,
+            account_id: Some("account".into()),
+            device_id: Some("device".into()),
+        };
+        assert!(!identity.matches_reception("host", "account", "device", "one"));
+        identity.phase = StartupPhase::Ready;
+        assert!(identity.matches_reception("host", "account", "device", "one"));
+        assert!(!identity.matches_reception("host", "account", "device", "two"));
+        assert!(!identity.matches_reception("host", "other", "device", "one"));
+        assert!(!identity.matches_reception("host", "account", "other", "one"));
+        assert!(!identity.matches_reception("other", "account", "device", "one"));
+    }
+
     #[tokio::test]
     async fn runtime_observation_deadline_releases_the_waiter_and_allows_recovery() {
         let node = NodeState::empty();
