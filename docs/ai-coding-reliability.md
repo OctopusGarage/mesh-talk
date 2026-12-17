@@ -3172,6 +3172,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For browser subscriptions, recheck the selected provider and conversation
+after asynchronous lookup and before calling subscribe or unsubscribe.
+Distinguish an unavailable API from a confirmed empty subscription. The
+[mobile provider fixture](../scripts/validation/pwa-mobile.mjs) changes
+the selected office during lookup and counts platform mutations on
+cancellation, denied changes and retry.
+
 For session cache regressions, navigate through views where the feature is
 unavailable. Also [unmount the entire page](../frontend/src/features/chat/useConversationTranslation.test.ts)
 with work in flight and prove that changing the account retires pending writes.

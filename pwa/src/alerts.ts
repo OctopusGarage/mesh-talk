@@ -61,6 +61,11 @@ export function alerts(t: Translate, current: () => Selection) {
       );
       return;
     }
+    const requireCurrent = () => {
+      const selected = current();
+      if (selected.office !== office || selected.peer !== peer)
+        throw Error("changed");
+    };
     for (const button of buttons) button.disabled = true;
     try {
       if (op === "switch") {
@@ -73,8 +78,10 @@ export function alerts(t: Translate, current: () => Selection) {
           )
         )
           return;
-        const registration = await navigator.serviceWorker.getRegistration();
-        const old = await registration?.pushManager?.getSubscription();
+        const registration = await navigator.serviceWorker?.getRegistration();
+        if (!registration?.pushManager) throw Error("install");
+        const old = await registration.pushManager.getSubscription();
+        requireCurrent();
         if (old && !(await old.unsubscribe())) throw Error("changed");
         status.textContent = t(
           "Previous subscription stopped. Enable alerts here.",
@@ -95,10 +102,8 @@ export function alerts(t: Translate, current: () => Selection) {
       const { certificate } = binding;
       const box = await federatedMailbox(device, peer);
       const request = async (data: object) => {
-        const selected = current();
-        if (selected.office !== office || selected.peer !== peer)
-          throw Error("changed");
-        return mailRequest(
+        requireCurrent();
+        const reply = await mailRequest(
           office,
           { ...device, certificate },
           hex(certificate.account_ed25519_pub),
@@ -106,6 +111,8 @@ export function alerts(t: Translate, current: () => Selection) {
           "mobile",
           JSON.stringify(data),
         );
+        requireCurrent();
+        return reply;
       };
       const info = await request({ op: "status" });
       if (info.version !== 1) throw Error("unsupported");
@@ -131,6 +138,7 @@ export function alerts(t: Translate, current: () => Selection) {
         if (!registration) throw Error("install");
         const manager = registration.pushManager;
         const prior = await manager.getSubscription();
+        requireCurrent();
         const key = decode(info.pushKey);
         if (
           prior &&
@@ -145,6 +153,7 @@ export function alerts(t: Translate, current: () => Selection) {
             userVisibleOnly: true,
             applicationServerKey: key,
           }));
+        requireCurrent();
         data.subscription = sub.toJSON();
         const name = "push-token/" + office.key + "/" + hex(box.id);
         const existing = await localPreference(name);
@@ -161,11 +170,7 @@ export function alerts(t: Translate, current: () => Selection) {
           ...data,
           response: await credential(op, answer),
         });
-      // Older offices acknowledge mute with an empty object. Verify its effect.
-      if (op === "unsubscribe") {
-        const after = await request({ op: "status" });
-        if (after.enabled !== false) throw Error("changed");
-      } else if (answer?.ok !== true) throw Error("changed");
+      if (answer?.ok !== true) throw Error("changed");
       status.textContent =
         op === "test"
           ? t("Test queued.", "测试通知已排队。")

@@ -160,7 +160,7 @@ export async function checkMobile(request) {
     );
     assert.equal(await read(), "updated");
     assert.equal((await request({ op: "status" })).enabled, true);
-    await request({ op: "unsubscribe" });
+    assert.deepEqual(await request({ op: "unsubscribe" }), { ok: true });
     assert.equal((await request({ op: "status" })).enabled, false);
     // Use a fresh device proof so that rejection is due to the consumed assertion.
     await request(subscription, 403);
@@ -180,6 +180,7 @@ export async function checkMobile(request) {
     }, challenge);
     assert.equal(missing, "NotAllowedError");
     assert.equal((await request({ op: "status" })).id, state.id);
+    await checkProviderSwitch(tablet.page);
     await tablet.page.context().close();
     console.log(
       "Independent phone and tablet identities, synced office assertion, replay and credential loss passed",
@@ -225,4 +226,63 @@ export async function checkMobile(request) {
   } finally {
     await browser.close();
   }
+}
+
+// Substitute the platform subscription only. Use the shipped alerts handler
+// and await its actual completion, including restoration of the controls.
+async function checkProviderSwitch(page) {
+  const results = await page.evaluate(async () => {
+    const { alerts } = await import("./alerts.js");
+    const section = document.querySelector("#alerts");
+    const button = section.querySelector('[data-op="switch"]');
+    const status = document.querySelector("#alert-status");
+    const peer = {};
+    let office = {};
+    alerts(
+      (english) => english,
+      () => ({ peer, office }),
+    );
+    const outcomes = [];
+    for (const mode of [
+      "cancel",
+      "unavailable",
+      "changed",
+      "failed",
+      "success",
+    ]) {
+      status.textContent = "";
+      let attempts = 0;
+      window.confirm = () => mode !== "cancel";
+      navigator.serviceWorker.getRegistration = async () =>
+        mode === "unavailable"
+          ? undefined
+          : {
+              pushManager: {
+                async getSubscription() {
+                  if (mode === "changed") office = {};
+                  return {
+                    async unsubscribe() {
+                      attempts++;
+                      return mode !== "failed";
+                    },
+                  };
+                },
+              },
+            };
+      await section.onclick({ target: button });
+      outcomes.push([attempts, button.disabled, status.textContent]);
+    }
+    return outcomes;
+  });
+  const failure = "Could not update. Check office support and authorization.";
+  assert.deepEqual(results, [
+    [0, false, ""],
+    [0, false, "Open from your Home Screen on a supported device."],
+    [0, false, failure],
+    [1, false, failure],
+    [1, false, "Previous subscription stopped. Enable alerts here."],
+  ]);
+  console.log(
+    "Provider switch cancellation, unavailable API, changed selection, failure and retry passed",
+  );
 }

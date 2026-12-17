@@ -1195,7 +1195,9 @@ only. An opaque bridge deposit can include a receipt. The office cannot infer
 unread chat counts. A notification tap resolves a random token locally after
 unlock. To change providers, stop the previous subscription before enabling
 each chat with the new office. Mute each old mailbox first if reachable.
-Browser subscription loss requires enabling alerts again.
+Browser subscription loss requires enabling alerts again. If the selected
+chat or office changes during subscription lookup, retry from the intended
+chat. An unavailable PushManager cannot confirm a provider switch.
 
 The queue coalesces new bridge deposits by device and mailbox. A duplicate
 custody response creates no work. The existing alarm drains four rows per

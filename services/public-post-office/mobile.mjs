@@ -83,7 +83,7 @@ export async function mobile(ctx, env, b, p, allowed) {
   if (p.op === "status") return [200, info()];
   if (p.op === "unsubscribe") {
     sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
-    return [200, {}];
+    return [200, { ok: true }];
   }
   if (!["register", "remove", "subscribe", "test"].includes(p.op))
     return [400, {}];
