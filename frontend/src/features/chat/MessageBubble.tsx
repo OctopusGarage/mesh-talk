@@ -1017,6 +1017,16 @@ export function MessageBubble({
     mine,
   );
   const translated = translation.result;
+  const retryTranslation = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    // The recovery button is removed while pending. Keep keyboard focus on its message.
+    if (event.currentTarget === document.activeElement) {
+      event.currentTarget
+        .closest<HTMLElement>("[data-context-menu]")
+        ?.focus({ preventScroll: true });
+    }
+    translation.request(true);
+  };
   const speaking = useRef<SpeechSynthesisUtterance | null>(null);
   useEffect(
     () => () => {
@@ -1441,6 +1451,38 @@ export function MessageBubble({
                     className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
                   >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
+                    {!translation.manual && translation.available && (
+                      <span
+                        role="status"
+                        aria-atomic="true"
+                        className="sr-only"
+                      >
+                        {translated?.status === 2
+                          ? t("translation.pack") +
+                            " " +
+                            t("translation.download")
+                          : translated?.status === 3
+                            ? t("translation.failed") +
+                              " " +
+                              t("translation.retry")
+                            : translated?.status === 4
+                              ? t("translation.unsupported") +
+                                " " +
+                                t("translation.target")
+                              : ""}
+                      </span>
+                    )}
+                    {translation.autoPending && (
+                      <span
+                        className="ml-1.5 inline-block text-xs opacity-70"
+                        title={t("translation.translating")}
+                      >
+                        <span aria-hidden="true">…</span>
+                        <span className="sr-only">
+                          {t("translation.translating")}
+                        </span>
+                      </span>
+                    )}
                     {translated &&
                       translated.status > 1 &&
                       translated.status !== 4 &&
@@ -1450,46 +1492,44 @@ export function MessageBubble({
                           className="ml-2 inline-flex align-middle opacity-75 hover:opacity-100"
                           title={t(
                             translated.status === 2
-                              ? "translation.pack"
+                              ? "translation.download"
                               : "translation.failed",
                           )}
-                          aria-label={
-                            t("translation.retry") +
-                            " · " +
-                            t(
-                              translated.status === 2
-                                ? "translation.pack"
-                                : "translation.failed",
-                            )
-                          }
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            translation.request(true);
-                          }}
+                          aria-label={t(
+                            translated.status === 2
+                              ? "translation.download"
+                              : "translation.retry",
+                          )}
+                          onClick={retryTranslation}
                         >
-                          <RotateCw className="size-3.5" />
+                          {translated.status === 2 ? (
+                            <Download className="size-3.5" />
+                          ) : (
+                            <RotateCw className="size-3.5" />
+                          )}
                         </button>
                       )}
-                    {translation.manual && !translated && (
+                    {(translation.manual ||
+                      translated?.status === 0 ||
+                      translated?.status === 4) && (
                       <span
-                        role="status"
-                        className="mt-1 block text-xs opacity-80"
+                        role={translation.manual ? "status" : undefined}
+                        aria-atomic={translation.manual || undefined}
+                        dir="auto"
+                        lang={
+                          translated?.status === 0
+                            ? translation.target
+                            : undefined
+                        }
+                        className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
                       >
-                        {t("translation.translating")}
-                      </span>
-                    )}
-                    {translated &&
-                      (translated.status === 0 || translation.manual) && (
-                        <span
-                          dir="auto"
-                          lang={
-                            translated.status === 0
-                              ? translation.target
-                              : undefined
-                          }
-                          className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
-                        >
-                          {translated.status === 0
+                        {!translated
+                          ? t(
+                              translation.downloading
+                                ? "translation.download"
+                                : "translation.translating",
+                            )
+                          : translated.status === 0
                             ? translated.text
                             : translated.status === 1
                               ? t("translation.unchanged")
@@ -1498,7 +1538,34 @@ export function MessageBubble({
                                 : translated.status === 4
                                   ? t("translation.unsupported")
                                   : t("translation.failed")}
-                        </span>
+                      </span>
+                    )}
+                    {translated?.status === 4 && (
+                      <button
+                        type="button"
+                        className="text-xs underline"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          translation.changeTarget();
+                        }}
+                      >
+                        {t("translation.target")}
+                      </button>
+                    )}
+                    {translation.manual &&
+                      (translated?.status === 2 ||
+                        translated?.status === 3) && (
+                        <button
+                          type="button"
+                          className="text-xs underline"
+                          onClick={retryTranslation}
+                        >
+                          {t(
+                            translated.status === 2
+                              ? "translation.download"
+                              : "translation.retry",
+                          )}
+                        </button>
                       )}
                   </span>
                 )}
@@ -1528,7 +1595,7 @@ export function MessageBubble({
                           </ContextMenuItem>
                         )}
                       {translated &&
-                        (translated.status === 0 || translation.manual) && (
+                        (translated.status !== 1 || translation.manual) && (
                           <ContextMenuItem
                             onSelect={() => translation.request(false)}
                           >
@@ -1547,14 +1614,16 @@ export function MessageBubble({
                             onSelect={() => translation.request(true)}
                           >
                             {translation.online && "Google · "}
-                            {translated && translated.status > 1
-                              ? t("translation.retry")
-                              : t("translation.translate", {
-                                  language: languageName(
-                                    translation.target ?? "en",
-                                    i18n.language,
-                                  ),
-                                })}
+                            {translated?.status === 2
+                              ? t("translation.download")
+                              : translated && translated.status > 1
+                                ? t("translation.retry")
+                                : t("translation.translate", {
+                                    language: languageName(
+                                      translation.target ?? "en",
+                                      i18n.language,
+                                    ),
+                                  })}
                           </ContextMenuItem>
                         )}
                     </>

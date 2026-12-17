@@ -104,7 +104,7 @@ test.describe("conversation actions on Mac", () => {
                 enabled: true,
                 target: "zh-TW",
                 direction: "both",
-                preview: false,
+                preview: true,
                 inherited: false,
               }
             : cmd === "translate_message"
@@ -131,8 +131,53 @@ test.describe("conversation actions on Mac", () => {
         await page.keyboard.press("Escape");
         await expect(message).toBeFocused();
       }
+      const checkActions = async () => {
+        const actions = menu.getByRole("button");
+        expect(await actions.count()).toBeGreaterThan(1);
+        for (const action of await actions.all()) {
+          if (
+            (await action.getAttribute("data-testid")) === "translation-menu"
+          ) {
+            const title = await action.locator("span").first().innerText();
+            const target = await action.getAttribute("title");
+            expect(target).toContain(" · ");
+            const translate = target!.split(" · ")[0];
+            expect(translate.length).toBeGreaterThan(2);
+            await expect(action).toHaveAccessibleName(
+              title + " · " + translate,
+            );
+          } else {
+            const text = (await action.innerText()).trim();
+            expect(text).not.toBe("");
+            await expect(action).toHaveAccessibleName(text);
+          }
+        }
+        const overflow = await menu.evaluate((el) =>
+          [el, ...el.querySelectorAll("button,span")]
+            .filter(
+              (node) =>
+                node.scrollWidth > node.clientWidth + 1 ||
+                node.scrollHeight > node.clientHeight + 1,
+            )
+            .map((node) => [
+              node.textContent,
+              node.scrollWidth,
+              node.clientWidth,
+            ]),
+        );
+        expect.soft(overflow).toEqual([]);
+        const icons = await menu
+          .locator("button > svg:first-child")
+          .evaluateAll((icons) =>
+            icons.map((svg) => svg.getBoundingClientRect().left),
+          );
+        expect(Math.max(...icons) - Math.min(...icons)).toBeLessThan(1);
+      };
       for (const width of [960, 760]) {
-        await page.setViewportSize({ width, height: 600 });
+        await page.setViewportSize({
+          width,
+          height: width === 760 ? 520 : 600,
+        });
 
         await trigger.click();
         await expect(menu).toBeVisible();
@@ -154,30 +199,31 @@ test.describe("conversation actions on Mac", () => {
           }),
           contentType: "image/png",
         });
-        const overflow = await menu.evaluate((el) =>
-          [el, ...el.querySelectorAll("button,span")]
-            .filter(
-              (node) =>
-                node.scrollWidth > node.clientWidth + 1 ||
-                node.scrollHeight > node.clientHeight + 1,
-            )
-            .map((node) => [
-              node.textContent,
-              node.scrollWidth,
-              node.clientWidth,
-            ]),
-        );
-        expect.soft(overflow).toEqual([]);
-        const icons = await menu
-          .locator("button svg")
-          .evaluateAll((icons) =>
-            icons.map((svg) => svg.getBoundingClientRect().left),
-          );
-        expect(Math.max(...icons) - Math.min(...icons)).toBeLessThan(1);
+        await checkActions();
         await menu.getByTestId("translation-menu").click();
         const panel = page.getByTestId("translation-options");
         await expect(panel).toBeVisible();
         await expect(panel.getByRole("switch").first()).toBeChecked();
+        const targetChoice = panel.getByRole("combobox").nth(1);
+        await expect(targetChoice).toBeEnabled();
+        const shown = targetChoice.locator("..").locator("span").first();
+        expect(await shown.innerText()).toBe(
+          await targetChoice.getAttribute("title"),
+        );
+        expect(
+          await shown.evaluate(
+            (el) =>
+              el.scrollWidth <= el.clientWidth + 1 &&
+              el.scrollHeight <= el.clientHeight + 1,
+          ),
+        ).toBe(true);
+        await testInfo.attach("options-" + width, {
+          body: await panel.screenshot({
+            animations: "disabled",
+            path: testInfo.outputPath("options-" + width + ".png"),
+          }),
+          contentType: "image/png",
+        });
         expect(
           await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
         ).toBe(0);
@@ -191,9 +237,14 @@ test.describe("conversation actions on Mac", () => {
       await trigger.click();
       await expect(menu.getByTestId("translation-menu")).toContainText("ZH-TW");
       await expect(headerTranslation).toHaveCount(0);
-      expect(await menu.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
-        0,
-      );
+      await checkActions();
+      await testInfo.attach("group-menu-760", {
+        body: await menu.screenshot({
+          animations: "disabled",
+          path: testInfo.outputPath("group-menu-760.png"),
+        }),
+        contentType: "image/png",
+      });
     });
   }
 });
@@ -246,12 +297,14 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
               return [0, JSON.stringify({ en: true, ja: true })];
             if (input.online)
               document.body.dataset.onlinePurpose = input.online.purpose;
-            return [1, ""];
+            return input.online ? [4, ""] : [1, ""];
           }
           return invoke(cmd, args);
         };
       }, platform === "Macintosh");
       await openBobDm(page);
+      const header = page.getByTestId("conversation-header");
+      const originalHeader = await header.innerText();
       await page.getByTestId("conversation-more").click();
       await page.getByTestId("translation-menu").click();
       const panel = page.getByTestId("translation-options");
@@ -273,7 +326,18 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         "data-online-purpose",
         /.+/,
       );
-      await toggles.first().click();
+      const target = panel.getByRole("combobox").nth(1);
+      await target.focus();
+      await target.selectOption("ja");
+      await expect(target).toHaveValue("ja");
+      await expect(target).toBeFocused();
+      const direction = panel.getByRole("combobox").nth(2);
+      await direction.focus();
+      await direction.selectOption("incoming");
+      await expect(direction).toBeFocused();
+      await toggles.first().focus();
+      await page.keyboard.press("Space");
+      await expect(toggles.first()).toBeFocused();
       await expect(page.locator("body")).toHaveAttribute(
         "data-online-purpose",
         /incoming|outgoing/,
@@ -282,11 +346,47 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       expect(
         await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
       ).toBe(0);
+      const translationEntry = page.getByTestId("translation-menu");
+      await expect(translationEntry).toHaveAttribute(
+        "aria-description",
+        /messages · On.*translation · Off/,
+      );
+      expect(await header.innerText()).toBe(originalHeader);
+      await toggles.last().click();
+      await expect(translationEntry).toHaveAttribute(
+        "aria-description",
+        /messages · On.*translation · On/,
+      );
+      await toggles.first().click();
+      await expect(translationEntry).toHaveAttribute(
+        "aria-description",
+        /messages · Off.*translation · On/,
+      );
       await provider.selectOption("system");
+      await expect(translationEntry).toHaveAttribute(
+        "aria-description",
+        /messages · Off.*translation · Off/,
+      );
       await expect(provider).toHaveValue("system");
       await expect(panel.getByRole("switch")).toHaveCount(
         platform === "Macintosh" ? 2 : 0,
       );
+      await provider.selectOption("google");
+      await toggles.first().click();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("conversation-actions")).toBeHidden();
+      await expect(page.getByTestId("conversation-more")).toBeFocused();
+      const changeTarget = page
+        .getByRole("button", { name: "Translate to", exact: true })
+        .first();
+      await changeTarget.focus();
+      await changeTarget.press("Enter");
+      await expect(target).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(page.getByTestId("conversation-more")).toBeFocused();
     });
   });
 }

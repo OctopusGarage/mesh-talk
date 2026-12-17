@@ -69,7 +69,7 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
                 finish(0, String(decoding: data, as: UTF8.self))
                 return
             }
-            if mode == 2 {
+            if mode == 2 && text.isEmpty {
                 let source = Locale.Language(identifier: target.languageCode == "en" ? "zh-Hans" : "en")
                 attach(source, target, nil)
                 return
@@ -92,6 +92,12 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
             }
             let source = Locale.Language(identifier: detected.rawValue)
             guard source.languageCode != target.languageCode else { finish(1); return }
+            // Only an explicit download from a message or draft may prepare its detected pair.
+            if mode == 2 {
+                guard callback != nil else { return }
+                attach(source, target, text, prepare: true)
+                return
+            }
             let status = await LanguageAvailability().status(from: source, to: target)
             guard callback != nil else { return }
             switch status {
@@ -109,25 +115,26 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
         }
     }
 
-    func attach(_ source: Locale.Language, _ target: Locale.Language, _ text: String?) {
+    func attach(_ source: Locale.Language, _ target: Locale.Language, _ text: String?, prepare: Bool = false) {
         guard let content = NSApp.mainWindow?.contentView else { finish(3); return }
         let view = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)
             .allowsHitTesting(false)
             .translationTask(source: source, target: target) { session in
-                await self.run(session, text)
+                await self.run(session, text, prepare: prepare)
             })
         host = view
         content.addSubview(view, positioned: .below, relativeTo: nil)
     }
 
-    func run(_ session: TranslationSession, _ text: String?) async {
+    func run(_ session: TranslationSession, _ text: String?, prepare: Bool = false) async {
         guard callback != nil else { return }
         do {
-            guard let text else {
-                try await session.prepareTranslation()
-                finish(0)
-                return
+            if prepare || text == nil {
+                do { try await session.prepareTranslation() }
+                catch { finish(prepare ? 2 : 3); return }
+                guard callback != nil else { return }
             }
+            guard let text else { finish(0); return }
             let result = try await session.translate(text)
             finish(0, result.targetText)
         } catch { finish(3) }

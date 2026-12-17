@@ -1310,8 +1310,10 @@ export function Composer({
           !pendingSend &&
           expiryDurationMs == null && (
             <DraftTranslation
+              focusEditor={() => ref.current?.focus({ preventScroll: true })}
               text={text}
               apply={(next) => {
+                setSendRejected(false);
                 setMentionQuery(null);
                 setDraftText(next);
                 onDraftChange?.(next);

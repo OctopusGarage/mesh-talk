@@ -132,12 +132,17 @@ it("debounces drafts, drops stale translations after a target change and cancels
             inherited: false,
             saving: false,
             failed: false,
+            attempted: undefined,
             update: async () => {},
             recent: [],
             missing: false,
             markMissing: vi.fn(),
+            hidden: new Set<string>(),
+            setHidden: vi.fn(),
             installation: 0,
             prepared: vi.fn(),
+            picking: false,
+            pickTarget: vi.fn(),
             retryLoad: undefined,
             retrySave: undefined,
           },
@@ -228,12 +233,17 @@ it("limits automatic translation to the selected side and allows manual translat
               inherited: true,
               saving: false,
               failed: false,
+              attempted: undefined,
               update: async () => {},
               recent: [],
               missing: false,
               markMissing: vi.fn(),
+              hidden: new Set<string>(),
+              setHidden: vi.fn(),
               installation: 0,
               prepared: vi.fn(),
+              picking: false,
+              pickTarget: vi.fn(),
               retryLoad: undefined,
               retrySave: undefined,
             },
@@ -427,3 +437,377 @@ it("retires an in-flight Google result when the same chat returns to local trans
     vi.unstubAllGlobals();
   }
 });
+
+it("only prepares a missing draft language pair after approval and keeps the draft through cancellation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockResolvedValueOnce({
+      provider: "system",
+      native_available: true,
+      enabled: false,
+      preview: true,
+      target: "en",
+      direction: "both",
+      inherited: false,
+    })
+    .mockResolvedValueOnce([2, ""])
+    .mockResolvedValueOnce([2, ""])
+    .mockResolvedValueOnce([2, ""])
+    .mockResolvedValueOnce([0, "Good morning"]);
+  const { DraftTranslation } = await import("./ConversationTranslation");
+  const apply = vi.fn();
+  let otherLanguageInstalled!: () => void;
+  function Editor() {
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      peer: "bob",
+      generation: 1,
+    });
+    if (value) otherLanguageInstalled = value.prepared;
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement(DraftTranslation, { text: "早上好", apply }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  document.body.append(host);
+  try {
+    await act(async () => root.render(createElement(Editor)));
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({ mode: 0 }),
+    );
+    host.querySelector("button")!.focus();
+    for (let n = 0; n < 2; n++) {
+      expect(host.querySelector("button")?.textContent).toBe(
+        "translation.download",
+      );
+      await act(async () => host.querySelector("button")!.click());
+      await act(async () => vi.advanceTimersByTimeAsync(450));
+      expect(document.activeElement).toBe(host.querySelector("button"));
+      expect(ipc).toHaveBeenLastCalledWith(
+        "translate_message",
+        expect.objectContaining({ mode: 2, text: "早上好", target: "en" }),
+      );
+      if (n === 0) {
+        await act(async () => otherLanguageInstalled());
+        await act(async () => vi.advanceTimersByTimeAsync(450));
+        expect(ipc).toHaveBeenLastCalledWith(
+          "translate_message",
+          expect.objectContaining({ mode: 0 }),
+        );
+        host.querySelector("button")!.focus();
+      }
+    }
+    expect(host.textContent).toContain("Good morning");
+    expect(apply).not.toHaveBeenCalled();
+    await act(async () => host.querySelector("button")!.click());
+    expect(apply).toHaveBeenCalledWith("Good morning");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps hidden results across row remounts and scopes missing language warnings to affected messages", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) => {
+      if (cmd === "conversation_translation")
+        return {
+          enabled: true,
+          target: "en",
+          preview: false,
+          direction: "both",
+          provider: "system",
+        };
+      return (args as { text: string }).text === "hola"
+        ? [2, ""]
+        : [0, "Hello"];
+    });
+  function Message({ id }: { id: string }) {
+    const tx = useMessageTranslation(id, id);
+    return createElement(
+      "button",
+      { id, onClick: () => tx.request(false) },
+      createElement("span", { ref: tx.ref }, tx.result?.text),
+    );
+  }
+  function List({ row }: { row: boolean }) {
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      generation: 1,
+      peer: "bob",
+    });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement("output", null, String(value?.missing)),
+      createElement(Message, { id: "hola" }),
+      row && createElement(Message, { id: "你好" }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (row: boolean) =>
+    act(async () => root.render(createElement(List, { row })));
+  try {
+    await render(false);
+    expect(host.textContent).toBe("true");
+    await render(true);
+    expect(host.textContent).toBe("trueHello");
+    await act(async () => host.querySelectorAll("button")[1].click());
+    await render(false);
+    await render(true);
+    expect(host.textContent).toBe("true");
+    expect(ipc).toHaveBeenCalledTimes(3);
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.textContent).toBe("false");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps language retry focused after failure and returns to the target when the inventory recovers", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { TranslationDefaults } = await import("./ConversationTranslation");
+  vi.mocked(invoke)
+    .mockReset()
+    .mockResolvedValueOnce({
+      enabled: false,
+      target: "en",
+      direction: "both",
+      preview: false,
+      provider: "system",
+    })
+    .mockResolvedValueOnce([3, ""])
+    .mockResolvedValueOnce([0, "{}"])
+    .mockResolvedValueOnce([0, '{"en":true,"ja":true}']);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(TranslationDefaults)));
+    const button = host.querySelector<HTMLButtonElement>(
+      '[role="alert"] button',
+    )!;
+    button.focus();
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(button);
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(host.querySelectorAll("select")[1]);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("invalidates a failed local preview decision before inherited Google settings can reuse it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let provider = "system";
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (_cmd, args) => {
+      const input = args as { peer: string; policy?: { provider?: string } };
+      if (input.policy) {
+        if (input.peer !== "defaults") throw new Error("save failed");
+        provider = input.policy.provider!;
+      }
+      return {
+        provider,
+        enabled: false,
+        preview: false,
+        direction: "both",
+        target: "en",
+        inherited: input.peer !== "defaults",
+      };
+    });
+  let chat!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  let defaults!: typeof chat;
+  function Screen() {
+    const user = { owner: "local", account: "a", generation: 1 };
+    defaults = useConversationTranslation({ ...user, peer: "defaults" })!;
+    chat = useConversationTranslation({ ...user, peer: "bob" })!;
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Screen)));
+    await act(async () => chat.update({ preview: true }));
+    const stale = chat.retrySave!;
+    expect(stale).toBeTypeOf("function");
+    await act(async () => defaults.update({ provider: "google" }));
+    expect(chat.provider).toBe("google");
+    expect(chat.preview).toBe(false);
+    expect(chat.retrySave).toBeUndefined();
+    ipc.mockClear();
+    await act(async () => stale());
+    expect(ipc).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retries only the initiating manual message when the unsupported target is corrected", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) => {
+      const input = args as { target: string; policy?: { target: string } };
+      if (cmd === "conversation_translation")
+        return {
+          enabled: false,
+          preview: false,
+          provider: "google",
+          target: input.policy?.target ?? "en",
+          direction: "both",
+        };
+      return input.target === "en" ? [4, ""] : [0, "Bonjour"];
+    });
+  function Item({ id }: { id: string }) {
+    const tx = useMessageTranslation(id, id);
+    return createElement(
+      "button",
+      {
+        onClick: () =>
+          tx.result?.status === 4 ? tx.changeTarget() : tx.request(true),
+      },
+      createElement("span", { ref: tx.ref }, tx.result?.text),
+    );
+  }
+  let settings!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  function List() {
+    const value = useConversationTranslation({
+      owner: "u",
+      account: "a",
+      generation: 1,
+      peer: "bob",
+    });
+    if (value) settings = value;
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement(Item, { id: "first" }),
+      createElement(Item, { id: "second" }),
+      value?.picking &&
+        createElement("button", {
+          onClick: () => value.update({ target: "fr" }),
+        }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(List)));
+    for (const i of [0, 0, 2])
+      await act(async () => host.querySelectorAll("button")[i].click());
+    expect(host.textContent).toBe("Bonjour");
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({ target: "fr", text: "first", mode: 0 }),
+    );
+    expect(ipc).toHaveBeenCalledTimes(4);
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({ online: { purpose: "manual", peer: "bob" } }),
+    );
+    await act(async () => settings.pickTarget(false));
+    ipc.mockClear();
+    await act(async () => settings.update({ target: "en" }));
+    await act(async () => settings.update({ target: "fr" }));
+    expect(host.textContent).toBe("");
+    expect(ipc.mock.calls.map(([name]) => name)).toEqual([
+      "conversation_translation",
+      "conversation_translation",
+    ]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([{ target: "ja" }, { direction: "incoming" as const }])(
+  "identifies and retries the exact rejected change %o",
+  async (patch) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const policy = {
+      enabled: false,
+      target: "en",
+      direction: "both",
+      preview: false,
+      provider: "system",
+    };
+    const ipc = vi
+      .mocked(invoke)
+      .mockReset()
+      .mockResolvedValueOnce(policy)
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValueOnce({ ...policy, ...patch });
+    let state!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+    function Chat() {
+      state = useConversationTranslation({
+        owner: "u",
+        account: "a",
+        peer: "bob",
+        generation: 1,
+      })!;
+      return null;
+    }
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => root.render(createElement(Chat)));
+      await act(async () => state.update(patch));
+      expect(state.attempted).toEqual(patch);
+      expect(state).toMatchObject(policy);
+      await act(async () => state.retrySave!());
+      expect(ipc.mock.calls[2]).toEqual(ipc.mock.calls[1]);
+      expect(state).toMatchObject(patch);
+      expect(state.failed).toBe(false);
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  },
+);

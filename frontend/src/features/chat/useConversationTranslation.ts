@@ -1,4 +1,11 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauri } from "@/lib/platform";
 import { useAppLock } from "@/store/appLock";
@@ -30,15 +37,25 @@ export function useConversationTranslation(scope: Scope | null) {
   const key = scope && !locked && isTauri() ? JSON.stringify(scope) : "";
   const [setting, set] = useState<(Effective & { scope: string }) | null>(null);
   const [recent, remember] = useState<string[]>([]);
-  const [missing, markMissing] = useState("");
+  // Only mounted failures hold a token. Session hide choices retain IDs, never message text.
+  const [missing, markMissing] = useState(new Set<symbol>());
+  const [hidden, setHidden] = useState(new Set<string>());
   const [reload, retry] = useState(0);
   const [installation, installed] = useState(0);
+  const prepared = useCallback(() => installed((n) => n + 1), []);
+  const [picker, setPicker] = useState("");
   const [loadError, setLoadError] = useState("");
   const [saving, save] = useState(false);
-  const [failedPatch, setFailedPatch] = useState<Partial<Policy> | null>();
-  const [failed, fail] = useState(false);
+  const [failedSave, setFailedSave] = useState<{
+    revision: number;
+    patch: Partial<Policy> | null;
+  }>();
   const [visible, show] = useState(true);
   const lifetime = useRef(0);
+  useEffect(() => {
+    setHidden(new Set());
+    setPicker("");
+  }, [key]);
   useEffect(() => {
     const invalidate = () => {
       ++lifetime.current;
@@ -46,22 +63,21 @@ export function useConversationTranslation(scope: Scope | null) {
     invalidate();
     set(null);
     setLoadError((old) => (old === key ? old : ""));
-    setFailedPatch(undefined);
+    setFailedSave(undefined);
     remember([]);
-    markMissing("");
     save(!!key && reload > 0);
-    fail(false);
     if (!key) return;
     const changed = () => show(!document.hidden);
     changed();
     document.addEventListener("visibilitychange", changed);
-    let read = 0;
     const load = () => {
-      const ticket = ++read;
-      const revision = lifetime.current;
+      // A refreshed policy may use a different service. Never replay a failed
+      // consent decision, even through a previously rendered retry callback.
+      const revision = ++lifetime.current;
+      setFailedSave(undefined);
       void invoke<Effective | null>("conversation_translation", JSON.parse(key))
         .then((value) => {
-          if (ticket !== read || revision !== lifetime.current) return;
+          if (revision !== lifetime.current) return;
           save(false);
           if (value) {
             setLoadError("");
@@ -69,7 +85,7 @@ export function useConversationTranslation(scope: Scope | null) {
           }
         })
         .catch(() => {
-          if (ticket === read && revision === lifetime.current) {
+          if (revision === lifetime.current) {
             save(false);
             setLoadError(key);
           }
@@ -110,7 +126,6 @@ export function useConversationTranslation(scope: Scope | null) {
       if (value) {
         if (value.provider !== provider) {
           remember([]);
-          markMissing("");
         } else if (value.target !== target) {
           remember((previous) =>
             [
@@ -120,17 +135,13 @@ export function useConversationTranslation(scope: Scope | null) {
               ),
             ].slice(0, 3),
           );
-          markMissing("");
         }
         set({ ...value, scope: key });
       }
-      setFailedPatch(undefined);
-      fail(false);
+      setFailedSave(undefined);
     } catch {
-      if (current === lifetime.current) {
-        setFailedPatch(patch);
-        fail(true);
-      }
+      if (current === lifetime.current)
+        setFailedSave({ revision: current, patch });
     } finally {
       if (current === lifetime.current) save(false);
     }
@@ -148,21 +159,25 @@ export function useConversationTranslation(scope: Scope | null) {
         ...(active ?? fallback),
         scope: key,
         retryLoad: loadError === key ? () => retry((n) => n + 1) : undefined,
-        retrySave:
-          failedPatch !== undefined
-            ? () => void update(failedPatch)
-            : undefined,
+        retrySave: failedSave
+          ? () => {
+              if (failedSave.revision === lifetime.current)
+                void update(failedSave.patch);
+            }
+          : undefined,
         installation,
-        prepared: () => {
-          markMissing("");
-          installed((n) => n + 1);
-        },
+        prepared,
+        picking: picker === key,
+        pickTarget: (open: boolean) => setPicker(open ? key : ""),
         saving,
-        failed,
+        failed: !!failedSave,
+        attempted: failedSave?.patch,
         update,
         visible,
         recent,
-        missing: active?.provider !== "google" && missing === active?.target,
+        missing: active?.provider !== "google" && missing.size > 0,
+        hidden,
+        setHidden,
         markMissing,
       }
     : null;
@@ -216,7 +231,11 @@ export function useMessageTranslation(
   const context = useContext(TranslationContext);
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, show] = useState(false);
-  const [choice, choose] = useState<{ key: string; show: boolean }>();
+  const [choice, choose] = useState<{
+    key: string;
+    show: boolean;
+    download?: symbol;
+  }>();
   const [result, set] = useState<Result>();
   const [pendingDraft, setPendingDraft] = useState("");
   const scope = context?.scope,
@@ -234,11 +253,46 @@ export function useMessageTranslation(
     eligibleText(text)
       ? JSON.stringify([scope, online, target, enabled, id, text])
       : "";
+  // One manual request belongs to one exact message, provider and target.
+  // Returning to a previous combination must not resurrect permission to send.
+  useEffect(() => {
+    choose((previous) => (previous?.key === key ? previous : undefined));
+  }, [key]);
+  // Carry an explicit retry across a target correction only for the initiating
+  // message. A new service, edit, dismissal or chat change retires the intent.
+  const correcting = useRef<{
+    scope: string;
+    online: boolean;
+    id: string;
+    text: string;
+    target: string;
+  } | null>(null);
+  useEffect(() => {
+    const prior = correcting.current;
+    if (!prior) return;
+    if (
+      !context?.picking ||
+      !key ||
+      scope !== prior.scope ||
+      online !== prior.online ||
+      id !== prior.id ||
+      text !== prior.text
+    ) {
+      correcting.current = null;
+    } else if (target !== prior.target) {
+      correcting.current = null;
+      choose({ key, show: true });
+    }
+  }, [context?.picking, key, scope, online, id, text, target]);
   const manual = choice?.key === key && choice.show;
-  const wanted = choice?.key === key ? choice.show : enabled;
+  const download = manual && !online ? choice.download : undefined;
+  const consumed = useRef<symbol | undefined>(undefined);
+  const wanted =
+    choice?.key === key
+      ? choice.show
+      : enabled && (draft || !context?.hidden.has(id));
   useEffect(() => {
     set(undefined);
-    if (!key) choose(undefined);
     const el = ref.current;
     if (!key || draft || !el || !wanted) return;
     const observer = new IntersectionObserver(([entry]) =>
@@ -252,11 +306,24 @@ export function useMessageTranslation(
   }, [key, wanted, draft]);
   const markMissing = context?.markMissing;
   const installation = context?.installation;
+  const prepared = context?.prepared;
   const current =
     result?.key === key &&
     (result.status !== 2 || result.installation === installation)
       ? result
       : undefined;
+  const needsLanguage = current?.status === 2 && wanted;
+  useEffect(() => {
+    if (!needsLanguage || !markMissing) return;
+    const token = Symbol();
+    markMissing((old) => new Set(old).add(token));
+    return () =>
+      markMissing((old) => {
+        const next = new Set(old);
+        next.delete(token);
+        return next;
+      });
+  }, [needsLanguage, markMissing]);
   useEffect(() => {
     if (
       !scope ||
@@ -268,16 +335,21 @@ export function useMessageTranslation(
       current
     )
       return;
-    const run = () =>
-      nativeRequest(
+    const run = () => {
+      // Consume the click once, even if visibility changes or the job is cancelled.
+      const prepare = download && consumed.current !== download;
+      if (prepare) consumed.current = download;
+      return nativeRequest(
         scope,
         target,
         text,
-        0,
+        prepare ? 2 : 0,
         (status, value) => {
-          if (status === 2) markMissing?.(target);
-          if (status === 0)
-            markMissing?.((current) => (current === target ? "" : current));
+          if (prepare && status === 0) prepared?.();
+          if (download)
+            choose((previous) =>
+              previous?.download === download ? { key, show: true } : previous,
+            );
           set({ key, status, text: value, installation });
         },
         manual || draft,
@@ -291,6 +363,7 @@ export function useMessageTranslation(
                 : "incoming"
           : undefined,
       );
+    };
     if (!draft) return run();
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
@@ -312,9 +385,10 @@ export function useMessageTranslation(
     text,
     manual,
     mine,
+    download,
     online,
-    markMissing,
     installation,
+    prepared,
     draft,
   ]);
   return {
@@ -327,12 +401,42 @@ export function useMessageTranslation(
       context?.visible &&
       !current,
     available: !!key,
+    changeTarget: () => {
+      if (manual && !draft && scope && target)
+        correcting.current = { scope, online, id, text, target };
+      context?.pickTarget(true);
+    },
+    autoPending:
+      !draft &&
+      !manual &&
+      !!key &&
+      !!wanted &&
+      visible &&
+      context?.visible &&
+      !current,
     online,
+    downloading: !!download && !current,
     target,
     manual,
     result: key && wanted ? current : undefined,
     request: (show: boolean) => {
-      choose({ key, show });
+      if (!draft && id)
+        context?.setHidden((old) => {
+          if (old.has(id) === !show) return old;
+          const next = new Set(old);
+          if (show) next.delete(id);
+          else {
+            if (next.size >= 2048) next.delete(next.values().next().value!);
+            next.add(id);
+          }
+          return next;
+        });
+      choose({
+        key,
+        show,
+        download:
+          show && current?.status === 2 && !online ? Symbol() : undefined,
+      });
       set(undefined);
     },
   };

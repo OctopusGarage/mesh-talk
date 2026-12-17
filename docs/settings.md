@@ -614,7 +614,7 @@ Open **Settings → General → Chat translation** for
 defaults on this device. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
 messages or sent messages. The More menu shows the active target.
-**Use global settings** removes the conversation override.
+**Use device defaults** removes the conversation override.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
 
@@ -634,12 +634,13 @@ timeout and a 256 KiB response limit. Failed requests leave the original intact.
 No account, contact or group identifiers are included in the form.
 
 For Apple, the list comes from macOS. Installed pairs appear first, with recent targets
-prioritized within each section while the conversation stays open. A down arrow
+prioritized within each section while the conversation stays open. A download label
 indicates a pair that may need a download. Choosing it requests system approval
 before saving the target. Availability uses English as a reference, or simplified
 Chinese for English targets. The actual source and target must both be available.
-For a missing source, open System Settings → General → Language & Region,
-install the language and retry from the message menu.
+If a message or draft needs a language, choose **Download languages** to
+prepare the detected pair and retry that text after approval. You can also
+install languages in System Settings → General → Language & Region.
 
 Right-click a message or focus it and press Shift+F10 to translate it once, hide or copy its translation, or
 listen to an English result when a local voice is available. The original stays
@@ -651,7 +652,10 @@ or mistake their language.
 The desktop device profile owns defaults and up to 2,048 overrides per local
 user and account. The host reads at most 512 KiB. No text or translation cache
 is stored by this feature. Visible rows retain their own result until invalidated
-or unmounted. The virtualized list supplies the row bound and owns scroll
+or unmounted. The active chat remembers up to 2,048 hidden message IDs
+in memory, evicting the oldest first and clearing on chat switch or lock.
+Missing-language indicators follow individual mounted failures.
+The virtualized list supplies the row bound and owns scroll
 anchoring. One native job runs at a time. Manual requests take priority over
 pending rows. Input is capped at 4,000 characters. Draft previews wait for 450 ms
 of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit

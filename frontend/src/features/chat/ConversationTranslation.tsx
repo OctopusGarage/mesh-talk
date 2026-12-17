@@ -1,6 +1,7 @@
 import { languageName } from "./translationQueue";
 import {
   useState,
+  useLayoutEffect,
   useId,
   useRef,
   useEffect,
@@ -8,7 +9,14 @@ import {
   type ComponentProps,
   useEffectEvent,
 } from "react";
-import { Ellipsis, Download, Languages } from "lucide-react";
+import {
+  TriangleAlert,
+  ChevronDown,
+  Ellipsis,
+  Download,
+  Languages,
+  PencilLine,
+} from "lucide-react";
 import {
   Popover,
   PopoverTrigger,
@@ -42,6 +50,27 @@ export function ConversationMain({
   );
 }
 type State = NonNullable<ReturnType<typeof useConversationTranslation>>;
+// Keep native keyboard and picker behavior while letting the selected label wrap.
+function Choice({
+  display,
+  ...props
+}: ComponentProps<"select"> & { display: string }) {
+  return (
+    <span className="relative inline-flex max-w-[62%] min-w-0 items-center gap-1 rounded-md border bg-background px-2 py-1 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-signal has-[:disabled]:opacity-60">
+      <span
+        aria-hidden="true"
+        className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"
+      >
+        {display}
+      </span>
+      <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
+      <select
+        {...props}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+      />
+    </span>
+  );
+}
 function Options({
   state,
   defaults = false,
@@ -52,19 +81,65 @@ function Options({
   const { t, i18n } = useTranslation();
   const visibilityId = useId();
   const restoreProviderFocus = useRef(false);
+  const provider = useRef<HTMLSelectElement | null>(null);
+  const lastControl = useRef<HTMLElement | null>(null);
+  const wasBusy = useRef(false);
   const [languages, set] = useState<Record<string, boolean>>({});
   const [prepare, select] = useState("");
   const [error, fail] = useState<string | null>(null);
   const [reload, retry] = useState(0);
+  const [reloading, setReloading] = useState(false);
+  const targetControl = useRef<HTMLSelectElement>(null);
+  const retryControl = useRef<HTMLButtonElement>(null);
+  const returnToLanguage = useRef(false);
+  const focusInitialTarget = useRef(state.picking);
+  useLayoutEffect(() => {
+    if (!focusInitialTarget.current || !Object.keys(languages).length) return;
+    focusInitialTarget.current = false;
+    if (
+      document.activeElement === provider.current ||
+      document.activeElement === document.body
+    )
+      targetControl.current?.focus();
+  }, [languages]);
   const { scope, target, update } = state;
   const online = state.provider === "google";
   const native = state.native_available !== false;
   const available = online || native;
   useEffect(() => {
     set({});
+    setReloading(false);
     fail(null);
     select("");
   }, [online]);
+  const busy = state.saving || !!prepare;
+  useLayoutEffect(() => {
+    if (!busy && !reloading && returnToLanguage.current) {
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === lastControl.current
+      ) {
+        (retryControl.current ?? targetControl.current)?.focus({
+          preventScroll: true,
+        });
+      }
+      returnToLanguage.current = false;
+    } else if (!busy && (restoreProviderFocus.current || wasBusy.current)) {
+      const previous = lastControl.current;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === previous
+      ) {
+        const destination =
+          previous?.isConnected && !previous.matches(":disabled")
+            ? previous
+            : provider.current;
+        destination?.focus({ preventScroll: true });
+      }
+      restoreProviderFocus.current = false;
+    }
+    wasBusy.current = busy;
+  }, [busy, reloading, state.retryLoad]);
   const accept = useEffectEvent((code: string) => {
     state.prepared();
     if (code !== target) void update({ target: code });
@@ -86,8 +161,11 @@ function Options({
             const list = JSON.parse(value);
             if (status || !Object.keys(list).length) throw new Error();
             set(list);
+            fail((current) => (current === "" ? null : current));
           } catch {
             fail("");
+          } finally {
+            setReloading(false);
           }
         }
       },
@@ -118,6 +196,7 @@ function Options({
       </div>
     );
   const chooseLanguage = (code: string) => {
+    returnToLanguage.current = lastControl.current === document.activeElement;
     fail(null);
     select(code);
   };
@@ -131,25 +210,64 @@ function Options({
         rank(a.code) - rank(b.code) ||
         a.label.localeCompare(b.label, i18n.language),
     );
+  const attempted = state.attempted;
+  function describeChange() {
+    if (!attempted) return t("translation.reset");
+    if (attempted.provider)
+      return t(
+        attempted.provider === "google"
+          ? "translation.google"
+          : native
+            ? "translation.apple"
+            : "translation.off",
+      );
+    if (attempted.target)
+      return t("translation.translate", {
+        language: languageName(attempted.target, i18n.language),
+      });
+    if (attempted.direction)
+      return (
+        t("translation.direction") +
+        " · " +
+        t("translation." + attempted.direction)
+      );
+    return (
+      t(
+        attempted.preview === undefined
+          ? "translation.auto"
+          : "translation.preview",
+      ) +
+      " · " +
+      t(
+        (attempted.preview ?? attempted.enabled)
+          ? "translation.on"
+          : "translation.off",
+      )
+    );
+  }
   const row = "flex items-center justify-between gap-3 py-1.5";
-  const control =
-    "max-w-[60%] rounded-md border bg-background px-2 py-1 focus-visible:outline-signal";
+
   return (
     <fieldset
-      disabled={state.saving || !!prepare}
+      disabled={busy}
+      aria-busy={busy}
+      onFocusCapture={(event) => {
+        lastControl.current = event.target;
+      }}
       className="min-w-0 space-y-1 text-sm"
     >
       <legend className="font-medium">{t("translation.title")}</legend>
       <label className={row}>
         {t("translation.provider")}
-        <select
-          className={control}
-          ref={(node) => {
-            if (node && !state.saving && restoreProviderFocus.current) {
-              restoreProviderFocus.current = false;
-              node.focus();
-            }
-          }}
+        <Choice
+          display={t(
+            online
+              ? "translation.google"
+              : native
+                ? "translation.apple"
+                : "translation.off",
+          )}
+          ref={provider}
           aria-describedby={visibilityId}
           data-testid="translation-provider"
           value={online ? "google" : "system"}
@@ -166,7 +284,7 @@ function Options({
             {t(native ? "translation.apple" : "translation.off")}
           </option>
           <option value="google">{t("translation.google")}</option>
-        </select>
+        </Choice>
       </label>
       <p id={visibilityId} className="mb-2 text-xs text-muted-foreground">
         {available && t("translation.local") + " "}
@@ -184,11 +302,17 @@ function Options({
           </label>
           <label className={row}>
             {t("translation.target")}
-            <select
-              className={control}
+            <Choice
+              display={
+                !names.length && error === null
+                  ? t("common.loading")
+                  : languageName(prepare || target, i18n.language)
+              }
+              data-translation-target=""
+              ref={targetControl}
               title={languageName(prepare || target, i18n.language)}
               value={prepare || target}
-              aria-busy={!names.length && error === null}
+              aria-busy={reloading || (!names.length && error === null)}
               disabled={!names.length}
               onChange={(e) => {
                 const code = e.target.value;
@@ -208,16 +332,18 @@ function Options({
               {names.map(({ code, label }) => (
                 <option key={code} value={code}>
                   {label}
-                  {languages[code] ? "" : " ↓"}
+                  {languages[code] ? "" : " ↓ " + t("translation.download")}
                 </option>
               ))}
-            </select>
+            </Choice>
           </label>
           {prepare ? (
             <p role="status" className="text-xs">
               {t("translation.download")}…
             </p>
           ) : (
+            !state.missing &&
+            error !== target &&
             languages[target] === false && (
               <Button
                 variant="ghost"
@@ -231,13 +357,13 @@ function Options({
           )}
           {state.missing && (
             <p role="status" className="text-xs text-muted-foreground">
-              {t("translation.pack")}
+              {t("translation.pairHelp", { action: t("translation.download") })}
             </p>
           )}
           <label className={row}>
             {t("translation.direction")}
-            <select
-              className={control}
+            <Choice
+              display={t("translation." + state.direction)}
               value={state.direction}
               onChange={(e) =>
                 void update({
@@ -250,7 +376,7 @@ function Options({
                   {t("translation." + dir)}
                 </option>
               ))}
-            </select>
+            </Choice>
           </label>
           <label className={row}>
             {t("translation.preview")}
@@ -262,12 +388,20 @@ function Options({
           </label>
         </>
       )}
+      {!defaults && (
+        <p role="status" className="text-xs text-muted-foreground empty:hidden">
+          {state.inherited ? t("translation.inherited") : ""}
+        </p>
+      )}
       {!defaults && !state.inherited && (
         <Button
           size="sm"
           variant="ghost"
           className="block h-auto max-w-full text-left px-0 py-1.5 text-xs text-muted-foreground whitespace-normal hover:bg-transparent hover:text-foreground"
-          onClick={() => void update(null)}
+          onClick={() => {
+            restoreProviderFocus.current = true;
+            void update(null);
+          }}
         >
           {t("translation.reset")}
           {state.device_defaults?.provider === "google" && (
@@ -290,23 +424,52 @@ function Options({
       )}
       {(state.failed || error !== null) && (
         <p role="alert" className="text-xs text-destructive">
-          {t("translation.failed")}{" "}
+          {state.failed ? (
+            <>
+              {t("translation.notSaved")}{" "}
+              {t("translation.translate", {
+                language: languageName(target, i18n.language),
+              })}{" "}
+              · {t("translation." + state.direction)} ·{" "}
+              {t(
+                online
+                  ? "translation.google"
+                  : native
+                    ? "translation.apple"
+                    : "translation.off",
+              )}{" "}
+              · {t("translation.auto")}{" "}
+              {t(state.enabled ? "translation.on" : "translation.off")} ·{" "}
+              {t("translation.preview")}{" "}
+              {t(state.preview ? "translation.on" : "translation.off")}
+            </>
+          ) : (
+            t(reloading ? "common.loading" : "translation.failed")
+          )}{" "}
           {state.retrySave && (
             <button
-              className="mr-2 underline"
+              className="block max-w-full text-left underline [overflow-wrap:anywhere]"
               type="button"
               onClick={state.retrySave}
             >
-              {t("common.save")}
+              {t("translation.retry")} · {describeChange()}
             </button>
           )}
           {error !== null && (
             <button
               type="button"
-              onClick={() => {
-                fail(null);
-                if (error) select(error);
-                else retry(reload + 1);
+              ref={retryControl}
+              aria-busy={reloading}
+              aria-disabled={reloading}
+              onClick={(event) => {
+                if (reloading) return;
+                if (error) chooseLanguage(error);
+                else {
+                  returnToLanguage.current =
+                    event.currentTarget === document.activeElement;
+                  setReloading(true);
+                  retry(reload + 1);
+                }
               }}
             >
               {t(error ? "translation.download" : "translation.retry")}
@@ -330,12 +493,39 @@ export function TranslationDefaults() {
     </div>
   ) : null;
 }
+// A closing popover must not reclaim focus after another control opened a new one.
+function preserveMovedFocus(event: Event) {
+  const focused = document.activeElement;
+  if (
+    focused &&
+    focused !== document.body &&
+    event.target instanceof HTMLElement &&
+    !event.target.contains(focused)
+  )
+    event.preventDefault();
+}
 function TranslationMenuItem() {
   const state = useContext(TranslationContext);
   const { t, i18n } = useTranslation();
   if (!state) return null;
   const name = languageName(state.target, i18n.language);
   const label = t("translation.translate", { language: name });
+  const active = !state.retryLoad && (state.enabled || state.preview);
+  const description = state.retryLoad
+    ? t("translation.failed")
+    : [
+        t("translation.auto") +
+          " · " +
+          t(state.enabled ? "translation.on" : "translation.off"),
+        t("translation.preview") +
+          " · " +
+          t(state.preview ? "translation.on" : "translation.off"),
+        state.missing
+          ? t("translation.pairHelp", { action: t("translation.download") })
+          : "",
+      ]
+        .filter(Boolean)
+        .join(". ");
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -343,31 +533,39 @@ function TranslationMenuItem() {
           variant="ghost"
           size="sm"
           data-testid="translation-menu"
-          aria-description={state.missing ? t("translation.pack") : undefined}
-          title={state.enabled ? label : t("translation.title")}
+          aria-description={description}
+          title={
+            (active ? label : t("translation.title")) + " · " + description
+          }
           aria-label={
-            state.enabled
+            active
               ? t("translation.title") + " · " + label
               : t("translation.title")
           }
         >
           <Languages className="size-4" />
           <span className="min-w-0">{t("translation.title")}</span>
-          {state.missing && (
-            <Download className="size-3 text-muted-foreground" />
+          {state.retryLoad && (
+            <TriangleAlert
+              aria-hidden="true"
+              className="ml-auto size-3.5 text-destructive"
+            />
           )}
-          {state.enabled && (
+          {!state.retryLoad && (active || state.missing) && (
             <span
-              className="ml-auto min-w-0 text-xs font-medium text-muted-foreground"
+              className="ml-auto flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground"
               aria-hidden="true"
             >
-              {state.target.toUpperCase()}
+              {state.missing && <Download className="size-3" />}
+              {state.preview && <PencilLine className="size-3.5" />}
+              {state.enabled && state.target.toUpperCase()}
             </span>
           )}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        onCloseAutoFocus={preserveMovedFocus}
         data-testid="translation-options"
         className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
       >
@@ -385,50 +583,105 @@ export function ConversationMore({
 }) {
   const state = useContext(TranslationContext);
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
   return (
-    <Popover>
+    <Popover
+      open={open || !!state?.picking}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next && state?.picking) state.pickTarget(false);
+      }}
+    >
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
           size="icon"
           ref={triggerRef}
           data-testid="conversation-more"
-          aria-description={state?.missing ? t("translation.pack") : undefined}
+          aria-description={
+            state?.missing
+              ? t("translation.pairHelp", { action: t("translation.download") })
+              : undefined
+          }
           aria-label={t("sidebar.moreActions")}
           title={t("sidebar.moreActions")}
         >
           <Ellipsis className="size-5" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        data-testid="conversation-actions"
-        className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
-      >
-        <TranslationMenuItem />
-        {children}
-      </PopoverContent>
+      {state?.picking ? (
+        <PopoverContent
+          align="end"
+          onCloseAutoFocus={preserveMovedFocus}
+          data-testid="translation-options"
+          onOpenAutoFocus={(event) => {
+            const panel = event.target as HTMLElement;
+            const first =
+              panel.querySelector<HTMLElement>(
+                "[data-translation-target]:enabled",
+              ) ??
+              panel.querySelector<HTMLElement>("select:enabled,button:enabled");
+            if (first) {
+              event.preventDefault();
+              first.focus();
+            }
+          }}
+          className="w-80 max-w-[calc(100vw-1rem)] p-4"
+        >
+          <Options key={state.scope} state={state} />
+        </PopoverContent>
+      ) : (
+        <PopoverContent
+          align="end"
+          onCloseAutoFocus={preserveMovedFocus}
+          data-testid="conversation-actions"
+          className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
+        >
+          <TranslationMenuItem />
+          {children}
+        </PopoverContent>
+      )}
     </Popover>
   );
 }
 export function DraftTranslation({
   text,
   apply,
+  focusEditor,
 }: {
   text: string;
+  focusEditor?: () => void;
   apply: (v: string) => void;
 }) {
-  const { result, target, request, pending } = useMessageTranslation(
-    "draft",
-    text,
-    true,
-    true,
-  );
-  const { t } = useTranslation();
-  if (pending)
+  const { result, target, request, pending, downloading, changeTarget } =
+    useMessageTranslation("draft", text, true, true);
+  const { t, i18n } = useTranslation();
+  const recovery = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useLayoutEffect(() => {
+    restore.current = false;
+  }, [text, target]);
+  useLayoutEffect(() => {
+    if (!restore.current || !result) return;
+    restore.current = false;
+    if (document.activeElement === document.body) {
+      if (recovery.current) recovery.current.focus({ preventScroll: true });
+      else focusEditor?.();
+    }
+  }, [result, focusEditor]);
+  if (pending || downloading)
     return (
       <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
-        {t("translation.translating")}
+        {t(downloading ? "translation.download" : "translation.translating")}
+      </p>
+    );
+  if (
+    result &&
+    (result.status === 1 || (result.status === 0 && result.text === text))
+  )
+    return (
+      <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+        {t("translation.unchanged")}
       </p>
     );
   if (result && result.status > 1)
@@ -441,13 +694,30 @@ export function DraftTranslation({
               ? "translation.unsupported"
               : "translation.failed",
         )}{" "}
-        {result.status !== 4 && (
+        {result.status === 4 ? (
+          <button
+            ref={recovery}
+            type="button"
+            className="text-signal underline"
+            onClick={changeTarget}
+          >
+            {t("translation.target")}
+          </button>
+        ) : (
           <button
             type="button"
             className="text-signal underline"
-            onClick={() => request(true)}
+            ref={recovery}
+            onClick={(event) => {
+              restore.current = event.currentTarget === document.activeElement;
+              request(true);
+            }}
           >
-            {t("translation.retry")}
+            {t(
+              result.status === 2
+                ? "translation.download"
+                : "translation.retry",
+            )}
           </button>
         )}
       </p>
@@ -457,18 +727,25 @@ export function DraftTranslation({
     <div className="flex items-center gap-2 border-b px-3 py-2 text-sm">
       <Languages className="size-4 shrink-0 text-muted-foreground" />
       <span
+        role="status"
+        aria-atomic="true"
         lang={target}
         tabIndex={0}
         dir="auto"
         className="max-h-24 flex-1 overflow-auto whitespace-pre-wrap break-words"
       >
         {result.text}
+        <span className="sr-only" lang={i18n.language}>
+          {" "}
+          · {t("translation.apply")}
+        </span>
       </span>
       <Button
         type="button"
         size="sm"
         variant="ghost"
         className="text-signal"
+        ref={recovery}
         onClick={() => apply(result.text)}
       >
         {t("translation.apply")}
