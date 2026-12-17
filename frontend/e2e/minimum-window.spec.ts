@@ -463,6 +463,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       const panel = page.getByTestId("translation-options");
       const provider = panel.getByTestId("translation-provider");
       await expect(provider).toHaveValue("system");
+      await expect(provider).not.toHaveAccessibleDescription(/With Google/);
       await expect(panel.getByRole("switch")).toHaveCount(
         platform === "Macintosh" ? 2 : 0,
       );
@@ -530,6 +531,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       }
       await provider.selectOption("google");
       await expect(provider).toHaveValue("google");
+      await expect(provider).toHaveAccessibleDescription(/With Google/);
       await expect(provider).toBeFocused();
       const toggles = panel.getByRole("switch");
       await expect(toggles.first()).not.toBeChecked();
@@ -728,6 +730,7 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await page.keyboard.type("needs-model");
   await submit.click();
   await expect(panel.getByRole("alert")).toContainText("requires a model");
+  await expect(panel.getByRole("alert")).toContainText("Re-enter the API key");
   await expect(panel.getByLabel("Model (optional)")).toBeFocused();
   const model = panel.getByLabel("Model (optional)");
   await model.fill("unknown");
@@ -772,4 +775,249 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   expect(
     await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);
+});
+
+test("compare translations only on confirmation, retry one service and reveal blind choices", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    const calls = { system: 0, google: 0, relay: 0 };
+    let target = "zh";
+    let provider = "system";
+    let rejectSwitch = true;
+    api.invoke = async (cmd, args) => {
+      if (cmd === "conversation_translation") {
+        const policy = (
+          args as {
+            policy?: {
+              target: string;
+              provider: string;
+              enabled: boolean;
+              preview: boolean;
+            };
+          }
+        ).policy;
+        if (policy) {
+          if (policy.provider === "google" && rejectSwitch) {
+            rejectSwitch = false;
+            throw Error("Write failed");
+          }
+          target = policy.target;
+          provider = policy.provider;
+          document.body.dataset.policy = JSON.stringify([
+            provider,
+            policy.enabled,
+            policy.preview,
+          ]);
+        }
+        return {
+          enabled: false,
+          target,
+          direction: "both",
+          preview: false,
+          provider,
+          native_available: true,
+          inherited: false,
+          relay: {
+            revision: "one",
+            endpoint: "http://127.0.0.1:3425",
+            model: "auto/auto",
+          },
+        };
+      }
+      if (cmd === "translate_message") {
+        if ((args as { mode: number }).mode === 1)
+          return [0, JSON.stringify({ ja: true, zh: true })];
+        const input = args as {
+          online?: {
+            purpose: { compare: { provider: string } };
+            relay_revision?: string;
+          };
+        };
+        const service = !input.online
+          ? "system"
+          : input.online.relay_revision
+            ? "relay"
+            : "google";
+        if (input.online && input.online.purpose.compare.provider !== service)
+          throw Error("Unconfirmed");
+        calls[service]++;
+        document.body.dataset.requests = JSON.stringify(calls);
+        if (target === "zh")
+          return service === "google" ? [4, ""] : [0, "初始结果"];
+        if (service === "relay" && calls.relay === 2) return [3, ""];
+        return [0, service === "google" ? "こんにちは" : "ようこそ"];
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await openBobDm(page);
+  const message = page.getByText("hey, welcome to the mesh");
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox", { name: /Apple/ })).toBeChecked();
+  await dialog.getByRole("checkbox", { name: "Google Translate" }).check();
+  await dialog.getByRole("checkbox", { name: /3425/ }).check();
+  await expect(page.locator("body")).not.toHaveAttribute("data-requests", /.+/);
+  await dialog.getByRole("button", { name: "Compare translations" }).click();
+  const results = page.getByTestId("translation-comparison");
+  await results.getByRole("button", { name: "Translate to" }).click();
+  await page.locator("[data-translation-target]").selectOption("ja");
+  await expect(results.getByText("こんにちは")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(
+    results.getByRole("button", { name: "Hide sources" }),
+  ).toHaveCount(0);
+  const retry = results.getByRole("button", { name: "Retry" });
+  await retry.focus();
+  await retry.press("Enter");
+  await expect(results).toBeFocused();
+  await expect(results.getByText("ようこそ", { exact: true })).toHaveCount(1);
+  await results.getByRole("button", { name: "Hide sources" }).click();
+  await expect(results).not.toContainText("Google");
+  for (const letter of ["A", "B"]) {
+    await expect(
+      results.getByRole("button", {
+        name: "Prefer this · " + letter,
+        exact: true,
+      }),
+    ).toHaveCount(1);
+    await expect(
+      results.getByRole("button", {
+        name: "Copy translation · " + letter,
+        exact: true,
+      }),
+    ).toHaveCount(1);
+  }
+  await results
+    .getByText("ようこそ", { exact: true })
+    .locator("..")
+    .getByRole("button", { name: "Prefer this" })
+    .click();
+  await results.getByRole("button", { name: "Reveal sources" }).click();
+  await expect(results).toContainText("Google Translate");
+  await expect(results).toContainText("Apple · On device ✓");
+  await expect(results).toContainText("auto/auto ✓");
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Google Translate" }),
+  ).toBeChecked();
+  await dialog.getByRole("checkbox", { name: "Google Translate" }).uncheck();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(results).toContainText("auto/auto ✓");
+  await expect(results).toContainText("こんにちは");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-requests",
+    JSON.stringify({ system: 2, google: 2, relay: 3 }),
+  );
+  await expectNoHorizontalOverflow(page, "translation comparison");
+  await results.getByRole("button", { name: /Preferred service/ }).click();
+  const panel = page.getByTestId("translation-options");
+  await expect(panel.getByRole("button", { name: /Apple/ })).toBeDisabled();
+  await expect(
+    panel.getByRole("button", { name: "Google Translate" }),
+  ).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(
+    results.getByRole("button", { name: /Preferred service/ }),
+  ).toBeFocused();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-policy",
+    '["system",false,false]',
+  );
+  await results.getByRole("button", { name: /Preferred service/ }).click();
+  const selectGoogle = panel.getByRole("button", { name: "Google Translate" });
+  await selectGoogle.focus();
+  await selectGoogle.press("Enter");
+  await expect(selectGoogle).toHaveAccessibleDescription(/Settings not saved/);
+  await expect(selectGoogle).toBeFocused();
+  await selectGoogle.press("Enter");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-policy",
+    '["google",false,false]',
+  );
+  await expect(panel).toHaveCount(0);
+  await expect(results).toHaveCount(0);
+});
+
+test("comparison retry names the online recipient, preserves focus and excludes history", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke.bind(api);
+    let failed = false;
+    const policy = {
+      provider: "system",
+      enabled: true,
+      preview: false,
+      target: "ja",
+      direction: "both",
+      native_available: true,
+      inherited: false,
+      compare: {},
+    };
+    api.invoke = async (cmd, args) => {
+      if (cmd === "conversation_translation") {
+        const change = (args as { policy?: { compare?: { google?: number } } })
+          .policy;
+        if (change?.compare) {
+          if (!failed) {
+            failed = true;
+            throw Error("Write failed");
+          }
+          policy.compare =
+            change.compare.google === 0 ? { google: Date.now() } : {};
+        }
+        return policy;
+      }
+      if (cmd === "translate_message") {
+        const input = args as { mode: number; online?: unknown };
+        if (input.mode === 1) return [0, JSON.stringify({ ja: true })];
+        if (input.online) document.body.dataset.forwarded = "yes";
+        return [1, ""];
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await openBobDm(page);
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("translation-menu").click();
+  const panel = page.getByTestId("translation-options");
+  await panel.getByText("Compare translations", { exact: true }).click();
+  const google = panel.getByRole("checkbox", { name: "Google Translate" });
+  await google.focus();
+  await google.press("Space");
+  const retry = panel.getByRole("button", {
+    name: /Retry.*Compare translations.*Google Translate.*On/,
+  });
+  await expect(retry).toBeVisible();
+  await expect(google).not.toBeChecked();
+  await retry.click();
+  await expect(google).toBeChecked();
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("body")).not.toHaveAttribute(
+    "data-forwarded",
+    "yes",
+  );
+  await expectNoHorizontalOverflow(page, "comparison permissions");
 });

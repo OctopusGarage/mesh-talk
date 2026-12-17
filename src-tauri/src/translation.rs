@@ -2,6 +2,7 @@
 mod google;
 mod online;
 pub(crate) mod relay;
+const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 static WRITER: Mutex<()> = Mutex::new(());
 use crate::{
     chat_commands::NodeState, commands::CommandError, config_store, contact_policy::valid_account,
@@ -21,9 +22,11 @@ enum Direction {
     Outgoing,
 }
 
-#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Default, Eq, PartialEq, Ord, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 #[serde(rename_all = "lowercase")]
-enum Provider {
+pub(crate) enum Provider {
     #[default]
     System,
     Google,
@@ -34,6 +37,8 @@ enum Provider {
 pub(crate) struct Policy {
     #[serde(default)]
     provider: Provider,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    compare: BTreeMap<Provider, u64>,
     enabled: bool,
     target: String,
     direction: Direction,
@@ -43,6 +48,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             provider: Provider::System,
+            compare: BTreeMap::new(),
             enabled: false,
             target: "en".into(),
             direction: Direction::Both,
@@ -112,6 +118,24 @@ fn update(
             next.enabled = false;
             next.preview = false;
         }
+        if !next.enabled || peer == "defaults" {
+            next.compare.clear();
+        }
+        if next.compare.contains_key(&next.provider)
+            || (next.compare.contains_key(&Provider::Relay) && settings.relay.is_none())
+            || (next.compare.contains_key(&Provider::System) && !native::available())
+        {
+            return Err(invalid());
+        }
+        // The host owns the start of each grant. Never backdate it from IPC.
+        for (service, since) in &mut next.compare {
+            *since = previous.compare.get(service).copied().unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            });
+        }
         if next.provider == Provider::Relay
             && settings.relay.is_none()
             && (next.enabled || next.preview)
@@ -177,11 +201,10 @@ pub(crate) async fn conversation_translation(
         let _writer = WRITER
             .lock()
             .map_err(|_| CommandError::Internal("Translation settings unavailable".into()))?;
-        let mut peers: Preferences = config_store::read_account_bounded(&path, 512 * 1024)?;
-        if (policy
-            .as_ref()
-            .is_some_and(|p| p.provider == Provider::Relay)
-            || reset == Some(true) && peers.defaults.provider == Provider::Relay)
+        let mut peers: Preferences = config_store::read_account_bounded(&path, MAX_SETTINGS_BYTES)?;
+        if (policy.as_ref().is_some_and(|p| {
+            p.provider == Provider::Relay || p.compare.contains_key(&Provider::Relay)
+        }) || reset == Some(true) && peers.defaults.provider == Provider::Relay)
             && peers.relay.as_ref().map(|r| &r.revision) != relay_revision.as_ref()
         {
             return Err(CommandError::Authorization("Relay changed".into()));
@@ -242,8 +265,14 @@ pub(crate) async fn translate_message(
                 "Invalid online translation".into(),
             ));
         }
-        static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
-        let Ok(_permit) = SLOT.try_acquire() else {
+        static GOOGLE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        static RELAY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let slot = if request.relay_revision.is_some() {
+            &RELAY
+        } else {
+            &GOOGLE
+        };
+        let Ok(_permit) = slot.try_acquire() else {
             return Ok((3, String::new()));
         };
         // Re-read the effective permission at dispatch, including after queue waits.
@@ -254,7 +283,7 @@ pub(crate) async fn translate_message(
                 })?;
                 let mut settings = config_store::read_account_bounded(
                     &profile.directory.join("english-translation.json"),
-                    512 * 1024,
+                    MAX_SETTINGS_BYTES,
                 )?;
                 let effective = update(&mut settings, request.peer.clone(), None, false)?;
                 let provider = if request.relay_revision.is_some() {
@@ -427,6 +456,73 @@ mod tests {
         ));
     }
     #[test]
+    fn comparisons_are_peer_scoped_and_never_authorize_drafts_or_history() {
+        use online::Purpose::*;
+        let mut prefs = Preferences::default();
+        let peer = "a".repeat(32);
+        let mut p = Policy {
+            enabled: true,
+            preview: true,
+            direction: Direction::Incoming,
+            ..Default::default()
+        };
+        p.compare.insert(Provider::Google, 1);
+        let p = update(&mut prefs, peer.clone(), Some(p), false)
+            .unwrap()
+            .policy;
+        let since = p.compare[&Provider::Google];
+        assert!(since > 1);
+        let parallel = |authored_at, outgoing| Parallel {
+            primary: Provider::System,
+            authored_at,
+            outgoing,
+        };
+        let allowed = |p: &Policy, purpose| online::authorized(p, Provider::Google, "en", purpose);
+        assert!(allowed(&p, parallel(since + 1, false)));
+        assert!(!allowed(&p, parallel(since - 1, false)));
+        assert!(!allowed(&p, parallel(since + 1, true)));
+        assert!(!allowed(&p, Draft));
+        assert!(!allowed(&p, Manual));
+        let other = update(&mut prefs, "b".repeat(32), None, false)
+            .unwrap()
+            .policy;
+        assert!(!allowed(&other, parallel(since + 1, false)));
+        assert!(allowed(
+            &other,
+            Compare {
+                primary: Provider::System,
+                provider: Provider::Google
+            }
+        ));
+        assert!(!allowed(
+            &other,
+            Compare {
+                primary: Provider::System,
+                provider: Provider::Relay
+            }
+        ));
+        let mut p = p;
+        p.enabled = false;
+        let off = update(&mut prefs, peer, Some(p), false).unwrap().policy;
+        assert!(off.compare.is_empty());
+        assert!(!allowed(&off, parallel(since + 1, false)));
+    }
+    #[test]
+    fn full_comparison_preferences_fit_the_read_budget() {
+        let mut prefs = Preferences::default();
+        for id in 0..2048 {
+            let mut policy = Policy {
+                enabled: true,
+                target: "a".repeat(32),
+                ..Default::default()
+            };
+            policy.compare.insert(Provider::Google, u64::MAX);
+            policy.compare.insert(Provider::Relay, u64::MAX);
+            prefs.overrides.insert(format!("group:{id:064x}"), policy);
+        }
+        assert!(serde_json::to_vec_pretty(&prefs).unwrap().len() < MAX_SETTINGS_BYTES as usize);
+    }
+    #[test]
     fn preferences_reopen_and_isolate_peers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("translation.json");
@@ -443,7 +539,7 @@ mod tests {
             .unwrap()
             .commit_durable()
             .unwrap();
-        let mut restored = config_store::read_account_bounded(&path, 512 * 1024).unwrap();
+        let mut restored = config_store::read_account_bounded(&path, MAX_SETTINGS_BYTES).unwrap();
         let old = update(&mut restored, id.clone(), None, false).unwrap();
         assert!(old.policy.enabled && !old.inherited);
         assert_eq!(old.policy.target, "en");

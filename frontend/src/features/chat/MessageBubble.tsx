@@ -1,5 +1,9 @@
+import { CompareDialog, ComparisonResults } from "./TranslationComparison";
 import { languageName } from "./translationQueue";
-import { useMessageTranslation } from "./useConversationTranslation";
+import {
+  useComparison,
+  useMessageTranslation,
+} from "./useConversationTranslation";
 import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
@@ -1002,20 +1006,31 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
-  const translation = useMessageTranslation(
-    m.clientId || m.id || "",
+  const translationText =
     hidden ||
-      m.protection ||
-      m.recalled ||
-      isSticker ||
-      isFile ||
-      codeBlock ||
-      readOnly ||
-      isPersonal
+    m.protection ||
+    m.recalled ||
+    isSticker ||
+    isFile ||
+    codeBlock ||
+    readOnly ||
+    isPersonal
       ? ""
-      : displayedText,
+      : displayedText;
+  const translationId = m.clientId || m.id || "";
+  const translation = useMessageTranslation(
+    translationId,
+    translationText,
     mine,
     m.expiresAtMs == null ? "message" : "expiring",
+  );
+  const comparison = useComparison(
+    translation,
+    translationId,
+    translationText,
+    mine,
+    m.wallClock,
+    m.expiresAtMs != null,
   );
   const translated = translation.result;
   const retryTranslation = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -1452,122 +1467,134 @@ export function MessageBubble({
                     className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
                   >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
-                    {!translation.manual && translation.available && (
-                      <span
-                        role="status"
-                        aria-atomic="true"
-                        className="sr-only"
-                      >
-                        {translated?.status === 2
-                          ? t("translation.pack") +
-                            " " +
-                            t("translation.download")
-                          : translated?.status === 3
-                            ? t("translation.failed") +
-                              " " +
-                              t("translation.retry")
-                            : translated?.status === 4
-                              ? t("translation.unsupported") +
+                    {comparison.dialog && (
+                      <CompareDialog {...comparison.dialog} />
+                    )}
+                    {comparison.results ? (
+                      <ComparisonResults
+                        {...comparison.results}
+                        copy={copyText}
+                      />
+                    ) : (
+                      <>
+                        {!translation.manual && translation.available && (
+                          <span
+                            role="status"
+                            aria-atomic="true"
+                            className="sr-only"
+                          >
+                            {translated?.status === 2
+                              ? t("translation.pack") +
                                 " " +
-                                t("translation.target")
-                              : ""}
-                      </span>
-                    )}
-                    {translation.autoPending && (
-                      <span
-                        className="ml-1.5 inline-block text-xs opacity-70"
-                        title={t("translation.translating")}
-                      >
-                        <span aria-hidden="true">…</span>
-                        <span className="sr-only">
-                          {t("translation.translating")}
-                        </span>
-                      </span>
-                    )}
-                    {translated &&
-                      translated.status > 1 &&
-                      translated.status !== 4 &&
-                      !translation.manual && (
-                        <button
-                          type="button"
-                          className="ml-2 inline-flex align-middle opacity-75 hover:opacity-100"
-                          title={t(
-                            translated.status === 2
-                              ? "translation.download"
-                              : "translation.failed",
+                                t("translation.download")
+                              : translated?.status === 3
+                                ? t("translation.failed") +
+                                  " " +
+                                  t("translation.retry")
+                                : translated?.status === 4
+                                  ? t("translation.unsupported") +
+                                    " " +
+                                    t("translation.target")
+                                  : ""}
+                          </span>
+                        )}
+                        {translation.autoPending && (
+                          <span
+                            className="ml-1.5 inline-block text-xs opacity-70"
+                            title={t("translation.translating")}
+                          >
+                            <span aria-hidden="true">…</span>
+                            <span className="sr-only">
+                              {t("translation.translating")}
+                            </span>
+                          </span>
+                        )}
+                        {translated &&
+                          translated.status > 1 &&
+                          translated.status !== 4 &&
+                          !translation.manual && (
+                            <button
+                              type="button"
+                              className="ml-2 inline-flex align-middle opacity-75 hover:opacity-100"
+                              title={t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : "translation.failed",
+                              )}
+                              aria-label={t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : "translation.retry",
+                              )}
+                              onClick={retryTranslation}
+                            >
+                              {translated.status === 2 ? (
+                                <Download className="size-3.5" />
+                              ) : (
+                                <RotateCw className="size-3.5" />
+                              )}
+                            </button>
                           )}
-                          aria-label={t(
-                            translated.status === 2
-                              ? "translation.download"
-                              : "translation.retry",
+                        {(translation.manual ||
+                          translated?.status === 0 ||
+                          translated?.status === 4) && (
+                          <span
+                            role={translation.manual ? "status" : undefined}
+                            aria-atomic={translation.manual || undefined}
+                            dir="auto"
+                            lang={
+                              translated?.status === 0
+                                ? translation.target
+                                : undefined
+                            }
+                            className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
+                          >
+                            {!translated
+                              ? t(
+                                  translation.downloading
+                                    ? "translation.download"
+                                    : "translation.translating",
+                                )
+                              : translated.status === 0
+                                ? translated.text
+                                : translated.status === 1
+                                  ? t("translation.unchanged")
+                                  : translated.status === 2
+                                    ? t("translation.pack")
+                                    : translated.status === 4
+                                      ? t("translation.unsupported")
+                                      : t("translation.failed")}
+                          </span>
+                        )}
+                        {translated?.status === 4 && (
+                          <button
+                            type="button"
+                            className="text-xs underline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              translation.changeTarget();
+                            }}
+                          >
+                            {t("translation.target")}
+                          </button>
+                        )}
+                        {translation.manual &&
+                          (translated?.status === 2 ||
+                            translated?.status === 3) && (
+                            <button
+                              type="button"
+                              className="text-xs underline"
+                              onClick={retryTranslation}
+                            >
+                              {t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : "translation.retry",
+                              )}
+                            </button>
                           )}
-                          onClick={retryTranslation}
-                        >
-                          {translated.status === 2 ? (
-                            <Download className="size-3.5" />
-                          ) : (
-                            <RotateCw className="size-3.5" />
-                          )}
-                        </button>
-                      )}
-                    {(translation.manual ||
-                      translated?.status === 0 ||
-                      translated?.status === 4) && (
-                      <span
-                        role={translation.manual ? "status" : undefined}
-                        aria-atomic={translation.manual || undefined}
-                        dir="auto"
-                        lang={
-                          translated?.status === 0
-                            ? translation.target
-                            : undefined
-                        }
-                        className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
-                      >
-                        {!translated
-                          ? t(
-                              translation.downloading
-                                ? "translation.download"
-                                : "translation.translating",
-                            )
-                          : translated.status === 0
-                            ? translated.text
-                            : translated.status === 1
-                              ? t("translation.unchanged")
-                              : translated.status === 2
-                                ? t("translation.pack")
-                                : translated.status === 4
-                                  ? t("translation.unsupported")
-                                  : t("translation.failed")}
-                      </span>
+                      </>
                     )}
-                    {translated?.status === 4 && (
-                      <button
-                        type="button"
-                        className="text-xs underline"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          translation.changeTarget();
-                        }}
-                      >
-                        {t("translation.target")}
-                      </button>
-                    )}
-                    {translation.manual &&
-                      (translated?.status === 2 ||
-                        translated?.status === 3) && (
-                        <button
-                          type="button"
-                          className="text-xs underline"
-                          onClick={retryTranslation}
-                        >
-                          {t(
-                            translated.status === 2
-                              ? "translation.download"
-                              : "translation.retry",
-                          )}
-                        </button>
-                      )}
                   </span>
                 )}
               </div>
@@ -1575,7 +1602,22 @@ export function MessageBubble({
             <ContextMenuContent data-testid="message-context-menu">
               {!masked && (
                 <>
-                  {translation.available && (
+                  {comparison.available && (
+                    <ContextMenuItem onSelect={comparison.open}>
+                      {t("translation.compare")}
+                    </ContextMenuItem>
+                  )}
+                  {comparison.active && (
+                    <ContextMenuItem
+                      onSelect={() => {
+                        comparison.close();
+                        translation.request(false);
+                      }}
+                    >
+                      {t("translation.hide")}
+                    </ContextMenuItem>
+                  )}
+                  {translation.available && !comparison.active && (
                     <>
                       {translated?.text && (
                         <ContextMenuItem

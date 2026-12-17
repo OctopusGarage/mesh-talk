@@ -1,7 +1,12 @@
+import { ComparisonSettings, ServiceName } from "./TranslationComparison";
 import { isTauri } from "@/lib/platform";
 import { SettingsDialog } from "./SettingsDialog";
 import { RelaySettings } from "./RelaySettings";
-import { useTranslationSession, type Policy } from "./translationSession";
+import {
+  services,
+  useTranslationSession,
+  type Policy,
+} from "./translationSession";
 import { languageName } from "./translationQueue";
 import {
   createContext,
@@ -118,7 +123,7 @@ function Options({
   const targetControl = useRef<HTMLSelectElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
   const returnToLanguage = useRef(false);
-  const focusInitialTarget = useRef(state.picking);
+  const focusInitialTarget = useRef(state.picking && !state.preferred);
   useLayoutEffect(() => {
     if (!focusInitialTarget.current || !Object.keys(languages).length) return;
     focusInitialTarget.current = false;
@@ -170,7 +175,7 @@ function Options({
     if (code !== target) void update({ target: code });
   });
   useEffect(() => {
-    if (state.retryLoad || !available) return;
+    if (state.retryLoad || !available || state.preferred) return;
     return nativeRequest(
       scope,
       prepare || target,
@@ -203,6 +208,7 @@ function Options({
     target,
     reload,
     state.retryLoad,
+    state.preferred,
     online,
     available,
     state.provider,
@@ -244,6 +250,62 @@ function Options({
         rank(a.code) - rank(b.code) ||
         a.label.localeCompare(b.label, i18n.language),
     );
+  if (state.preferred)
+    return (
+      <fieldset
+        disabled={busy}
+        aria-busy={busy}
+        onFocusCapture={(event) => {
+          lastControl.current = event.target;
+        }}
+        className="min-w-0 space-y-2 text-sm"
+      >
+        <legend className="font-medium">{t("translation.preferred")}</legend>
+        <p className="text-xs text-muted-foreground">
+          {t("translation.switchHint")}
+        </p>
+        {state.preferred.map((service) => {
+          const active = service === (state.provider ?? "system");
+          return (
+            <Button
+              type="button"
+              key={service}
+              disabled={active}
+              aria-describedby={
+                state.failed && state.attempted?.provider === service
+                  ? visibilityId
+                  : undefined
+              }
+              variant="outline"
+              className="w-full min-h-9 h-auto whitespace-normal [overflow-wrap:anywhere]"
+              onClick={() =>
+                void update({
+                  provider: service,
+                  enabled: false,
+                  preview: false,
+                  compare: {},
+                })
+              }
+            >
+              <span>
+                {active ? "✓ " : ""}
+                <ServiceName service={service} source={state} />
+              </span>
+            </Button>
+          );
+        })}
+
+        {state.failed && (
+          <p
+            role="alert"
+            id={visibilityId}
+            className="text-xs text-destructive"
+          >
+            {t("translation.notSaved")}
+          </p>
+        )}
+      </fieldset>
+    );
   const attempted = state.attempted;
   function describeChange() {
     if (!attempted) return t("translation.reset");
@@ -257,6 +319,24 @@ function Options({
               ? "translation.apple"
               : "translation.off",
       );
+    if (attempted.compare) {
+      const compare = attempted.compare;
+      const changed = services.filter(
+        (service) => service in compare !== service in (state.compare ?? {}),
+      );
+      return (
+        <>
+          {t("translation.compare")}
+          {changed.map((service) => (
+            <span key={service}>
+              {" "}
+              · <ServiceName service={service} source={state} /> ·{" "}
+              {t(service in compare ? "translation.on" : "translation.off")}
+            </span>
+          ))}
+        </>
+      );
+    }
     if (attempted.target)
       return t("translation.translate", {
         language: languageName(attempted.target, i18n.language),
@@ -338,7 +418,9 @@ function Options({
                 host: new URL(state.relay.endpoint).host,
               })
             : null
-          : t("translation.onlineNotice")}
+          : online
+            ? t("translation.onlineNotice")
+            : null}
       </p>
       {relay && !state.relay && !defaults && onSetup && (
         <Button
@@ -426,7 +508,9 @@ function Options({
           )}
           {state.missing && (
             <p role="status" className="text-xs text-muted-foreground">
-              {t("translation.pairHelp", { action: t("translation.download") })}
+              {t("translation.pairHelp", {
+                action: t("translation.download"),
+              })}
             </p>
           )}
           <label className={row}>
@@ -455,6 +539,7 @@ function Options({
               onCheckedChange={(preview) => void update({ preview })}
             />
           </label>
+          {!defaults && state.enabled && <ComparisonSettings state={state} />}
         </>
       )}
       {!defaults && (
@@ -597,7 +682,7 @@ function DefaultSummary({
           {t(policy.preview ? "translation.on" : "translation.off")}
         </p>
       )}
-      {google && current === "relay" && <p>{t("translation.onlineNotice")}</p>}
+      {google && current !== "google" && <p>{t("translation.onlineNotice")}</p>}
       {relay && host && current !== "relay" && (
         <p>{t("translation.relayNotice", { host })}</p>
       )}
@@ -807,7 +892,7 @@ export function ConversationMore({
                 first.focus();
               }
             }}
-            className="w-80 max-w-[calc(100vw-1rem)] p-4"
+            className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
           >
             <Options key={state.scope} state={state} onSetup={onSetup} />
           </PopoverContent>

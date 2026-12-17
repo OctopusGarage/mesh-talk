@@ -1971,6 +1971,10 @@ Support one Custom Relay per device profile using Chat Completions and a
 Bearer key. Keep the key in the OS credential store. Bind credentials, queued
 requests and cache eligibility to the configuration revision. Replacing the
 relay revokes automatic and draft permissions across affected chats.
+Comparison is opt-in for one message or one conversation. The desktop host
+owns a separate start time for each additional service. Require matching direction
+and newer message timestamps on automatic requests. Keep drafts on the primary
+service and keep one independent queue per service under the shared cache budget.
 Keep translation defaults next to the interface language in Appearance & language.
 Keep conversation overrides in More. A blank model delegates selection to the relay.
 Only the synthetic setup request may discover an advertised default or automatic

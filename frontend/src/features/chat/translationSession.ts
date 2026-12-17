@@ -1,7 +1,9 @@
 import { createContext, useContext } from "react";
 
+export type Service = "system" | "google" | "relay";
 export type Policy = {
-  provider?: "system" | "google" | "relay";
+  provider?: Service;
+  compare?: Partial<Record<Service, number>>;
   enabled: boolean;
   target: string;
   direction: "both" | "incoming" | "outgoing";
@@ -9,10 +11,26 @@ export type Policy = {
 };
 
 export type RelayInfo = { endpoint: string; model: string; revision: string };
+export const services: Service[] = ["system", "google", "relay"];
+export function alternatives(state: {
+  provider?: Service;
+  native_available?: boolean;
+  relay?: RelayInfo | null;
+}) {
+  return services.filter(
+    (s) =>
+      s !== (state.provider ?? "system") &&
+      (s !== "system" || state.native_available !== false) &&
+      (s !== "relay" || state.relay),
+  );
+}
 export type RelayChange =
   | { action: "save"; endpoint: string; model: string; key: string }
   | { action: "remove" };
-export type Display = Pick<Policy, "provider" | "target" | "direction"> & {
+export type Display = Pick<
+  Policy,
+  "provider" | "target" | "direction" | "compare"
+> & {
   relay?: RelayInfo | null;
 };
 export const refreshDefaults = new Set<(relayChanged?: boolean) => void>();

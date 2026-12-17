@@ -627,6 +627,25 @@ desktop to translate online. Switching services turns off automatic translation
 and draft previews. Turn each back on separately if desired. Check the target
 after switching. Unsupported Apple targets switch to English on Google.
 
+To compare one message, right-click it and choose **Compare translations**.
+Select additional services and confirm. This does not change your chat settings.
+For ongoing comparison, turn on **Auto-translate messages** in that chat and
+expand **Compare translations**. Each checked service also receives visible
+messages in the selected direction dated after you added it, based on the
+message timestamp and this device's clock. Drafts use only the primary service.
+Online services receive the original text and may charge separately. Uncheck a
+service to stop new requests. Turning off automatic translation clears the list.
+Changing the relay removes it from comparisons until selected again.
+
+Results appear under the original as each service responds. Identical translations
+share a row. Copy or retry individual results. Choose **Hide sources** to shuffle
+the results, pick a favorite and **Reveal sources** to see who produced it.
+This vote stays in the message view. **Preferred service** opens the chat's
+service picker under More. Confirming a different service turns off automatic
+translation and draft previews.
+A relay label shows the configured host and model or routing alias, which may
+route to different models.
+
 Google receives the text of each manual request, visible messages matching
 the enabled directions, and unsent drafts only if preview is enabled. Choosing
 Google for device defaults applies to every eligible chat without an override.
@@ -681,7 +700,7 @@ the editable text and leaves sending to you. Recognition may skip short phrases
 or mistake their language.
 
 The desktop device profile owns defaults and up to 2,048 overrides per local
-user and account. The host reads at most 512 KiB. No message or translation
+user and account. The host reads at most 1 MiB. No message or translation
 is written to disk by this feature. The unlocked account session reuses up to 512
 completed translations or unchanged results across eligible conversations.
 Keys (including original text) and output together are limited to 1,048,576
@@ -701,7 +720,7 @@ scoped by conversation and evicting the oldest first. Hiding applies during
 settings reads too. Choose Translate again to reveal a hidden result.
 Missing-language indicators follow individual mounted failures.
 The virtualized list supplies the row bound and owns scroll
-anchoring. One native job runs at a time. Manual requests take priority over
+anchoring. Each service runs at most one translation at a time, independently. Manual requests take priority over
 pending rows. Input is capped at 4,000 characters. Draft previews wait for 450 ms
 of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit
 download. A dispatched job may fill its original session cache after a row

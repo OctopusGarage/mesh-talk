@@ -23,6 +23,16 @@ pub(super) fn inventory() -> String {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Purpose {
     Manual,
+    // Explicit one-message confirmation, never inferred from automatic policy.
+    Compare {
+        primary: Provider,
+        provider: Provider,
+    },
+    Parallel {
+        primary: Provider,
+        authored_at: u64,
+        outgoing: bool,
+    },
     Incoming,
     Outgoing,
     Draft,
@@ -36,16 +46,40 @@ pub(super) fn authorized(
     code: &str,
     purpose: Purpose,
 ) -> bool {
-    provider != Provider::System
-        && policy.provider == provider
-        && policy.target == code
-        && match purpose {
-            Purpose::Manual => true,
-            Purpose::Draft => policy.preview,
-            Purpose::DraftRetry => provider == Provider::Relay && policy.preview,
-            Purpose::Incoming => policy.enabled && !matches!(policy.direction, Direction::Outgoing),
-            Purpose::Outgoing => policy.enabled && !matches!(policy.direction, Direction::Incoming),
+    if provider == Provider::System || policy.target != code {
+        return false;
+    }
+    match purpose {
+        Purpose::Compare {
+            primary,
+            provider: confirmed,
+        } => primary == policy.provider && confirmed == provider && primary != provider,
+        Purpose::Parallel {
+            primary,
+            authored_at,
+            outgoing,
+        } => {
+            primary == policy.provider
+                && primary != provider
+                && policy.enabled
+                && policy
+                    .compare
+                    .get(&provider)
+                    .is_some_and(|since| authored_at > *since)
+                && matches!(
+                    (&policy.direction, outgoing),
+                    (Direction::Both, _)
+                        | (Direction::Incoming, false)
+                        | (Direction::Outgoing, true)
+                )
         }
+        _ if policy.provider != provider => false,
+        Purpose::Manual => true,
+        Purpose::Draft => policy.preview,
+        Purpose::DraftRetry => provider == Provider::Relay && policy.preview,
+        Purpose::Incoming => policy.enabled && !matches!(policy.direction, Direction::Outgoing),
+        Purpose::Outgoing => policy.enabled && !matches!(policy.direction, Direction::Incoming),
+    }
 }
 
 pub(super) async fn bounded(response: reqwest::Response) -> Option<Vec<u8>> {

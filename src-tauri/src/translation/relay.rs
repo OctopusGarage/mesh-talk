@@ -152,7 +152,7 @@ impl Config {
     pub(super) fn paused(&self, purpose: online::Purpose) -> bool {
         !matches!(
             purpose,
-            online::Purpose::Manual | online::Purpose::DraftRetry
+            online::Purpose::Manual | online::Purpose::DraftRetry | online::Purpose::Compare { .. }
         ) && PAUSED
             .lock()
             .is_ok_and(|rev| rev.as_ref() == Some(&self.revision))
@@ -278,7 +278,9 @@ impl Config {
 fn replace(prefs: &mut Preferences, config: Option<Config>) {
     prefs.relay = config;
     for policy in std::iter::once(&mut prefs.defaults).chain(prefs.overrides.values_mut()) {
+        policy.compare.remove(&Provider::Relay);
         if policy.provider == Provider::Relay {
+            policy.compare.clear();
             policy.enabled = false;
             policy.preview = false;
         }
@@ -335,7 +337,8 @@ pub(crate) async fn configure_translation_relay(
             let _writer = WRITER.lock().map_err(|_| "storage")?;
             let path = profile.directory.join("english-translation.json");
             let mut prefs: Preferences =
-                config_store::read_account_bounded(&path, 512 * 1024).map_err(|_| "storage")?;
+                config_store::read_account_bounded(&path, super::MAX_SETTINGS_BYTES)
+                    .map_err(|_| "storage")?;
             let old = prefs.relay.take();
             if old.as_ref().map(|c| &c.revision) != revision.as_ref() {
                 return Err("session");
@@ -429,7 +432,14 @@ mod tests {
                 ..prefs.defaults.clone()
             },
         );
+        prefs
+            .overrides
+            .get_mut("other")
+            .unwrap()
+            .compare
+            .insert(Provider::Relay, 1);
         replace(&mut prefs, None);
+        assert!(prefs.overrides["other"].compare.is_empty());
         assert!(!prefs.defaults.enabled && !prefs.defaults.preview);
         assert!(!online::authorized(
             &prefs.defaults,

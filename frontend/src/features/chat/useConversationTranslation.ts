@@ -11,12 +11,15 @@ import { isTauri } from "@/lib/platform";
 import { useAppLock } from "@/store/appLock";
 import { eligibleText, TranslationQueue } from "./translationQueue";
 import {
+  alternatives,
+  services,
   refreshDefaults,
   useTranslationSession,
   type Display,
   type RelayInfo,
   type RelayChange,
   type Policy,
+  type Service,
   type TranslationCache,
 } from "./translationSession";
 
@@ -32,7 +35,14 @@ type Effective = Policy & {
   device_defaults?: Policy;
   relay?: RelayInfo | null;
 };
-const queue = new TranslationQueue();
+const queues = {
+  system: new TranslationQueue(),
+  google: new TranslationQueue(),
+  relay: new TranslationQueue(),
+};
+type ComparisonPurpose =
+  | { compare: { primary: Service; provider: Service } }
+  | { parallel: { primary: Service; authored_at: number; outgoing: boolean } };
 export const TranslationRestoreContext = createContext<{
   cache: TranslationCache;
   scope: string;
@@ -58,7 +68,13 @@ export function useConversationTranslation(scope: Scope | null) {
         return;
       if (displays.size >= 512) displays.delete(displays.keys().next().value!);
       const { provider, target, direction } = value;
-      displays.set(key, { provider, target, direction, relay: value.relay });
+      displays.set(key, {
+        provider,
+        target,
+        direction,
+        compare: value.compare,
+        relay: value.relay,
+      });
     },
     [displays, key],
   );
@@ -71,6 +87,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const prepared = useCallback(() => installed((n) => n + 1), []);
   const pickerReturn = useRef<(() => void) | undefined>(undefined);
   const [picker, setPicker] = useState("");
+  const [preferred, setPreferred] = useState<Service[]>();
   const [loadError, setLoadError] = useState("");
   const [saving, save] = useState(false);
   const [failedSave, setFailedSave] = useState<{
@@ -82,6 +99,7 @@ export function useConversationTranslation(scope: Scope | null) {
   useEffect(() => {
     pickerReturn.current = undefined;
     setPicker("");
+    setPreferred(undefined);
   }, [key]);
   useEffect(() => {
     const invalidate = () => {
@@ -100,7 +118,7 @@ export function useConversationTranslation(scope: Scope | null) {
     const load = (relayChanged = false) => {
       if (relayChanged) {
         displays?.delete(key);
-        set((current) => (current?.provider === "relay" ? null : current));
+        set((current) => (current?.relay ? null : current));
       }
       // A refreshed policy may use a different service. Never replay a failed
       // consent decision, even through a previously rendered retry callback.
@@ -154,6 +172,7 @@ export function useConversationTranslation(scope: Scope | null) {
                 direction,
                 preview,
                 provider,
+                ...(setting.compare && { compare: setting.compare }),
                 ...patch,
               },
             }
@@ -164,6 +183,11 @@ export function useConversationTranslation(scope: Scope | null) {
       if (value) {
         acknowledge(value);
         if (value.provider !== provider) {
+          if (preferred) {
+            pickerReturn.current = undefined;
+            setPicker("");
+            setPreferred(undefined);
+          }
           remember([]);
         } else if (value.target !== target) {
           remember((previous) =>
@@ -227,8 +251,15 @@ export function useConversationTranslation(scope: Scope | null) {
         installation,
         prepared,
         picking: picker === key,
+        preferred: picker === key ? preferred : undefined,
+        pickPreferred: (options: Service[], returnFocus: () => void) => {
+          pickerReturn.current = returnFocus;
+          setPreferred(options);
+          setPicker(key);
+        },
         pickTarget: (open: boolean, returnFocus?: () => void) => {
           if (open) pickerReturn.current = returnFocus;
+          setPreferred(undefined);
           setPicker(open ? key : "");
         },
         pickerReturn,
@@ -262,12 +293,23 @@ export function nativeRequest(
   mode: number,
   done: (status: number, value: string) => void,
   priority = true,
-  purpose?: "draft" | "draft_retry" | "manual" | "incoming" | "outgoing",
+  purpose?:
+    | ComparisonPurpose
+    | "draft"
+    | "draft_retry"
+    | "manual"
+    | "incoming"
+    | "outgoing",
   reuse?: { cache: TranslationCache; key: string },
   relayRevision?: string,
 ) {
   let live = true;
   const epoch = reuse?.cache.epoch;
+  const queue = !purpose
+    ? queues.system
+    : relayRevision
+      ? queues.relay
+      : queues.google;
   const remove = queue.add(async () => {
     if (reuse && reuse.cache.epoch !== epoch) return;
     // A remount can queue behind its own still-running request. Check again
@@ -315,6 +357,12 @@ export function useMessageTranslation(
   text: string,
   mine = false,
   kind: "message" | "expiring" | "draft" = "message",
+  comparison?: {
+    service: Service;
+    once: boolean;
+    authoredAt: number;
+    anchor: React.RefObject<HTMLSpanElement | null>;
+  },
 ) {
   const draft = kind === "draft";
   const context = useContext(TranslationContext);
@@ -335,17 +383,18 @@ export function useMessageTranslation(
   const scope = context?.scope ?? (display && restore?.scope),
     target = context?.target ?? display?.target;
   const source = context ?? display;
-  const enabled = draft
-    ? context?.preview
-    : source &&
-      (context?.enabled ?? true) &&
-      (source.direction === "both" ||
-        source.direction === (mine ? "outgoing" : "incoming"));
-  const relay = source?.provider === "relay";
-  const relayRevision = relay ? source.relay?.revision : undefined;
-  const service = relay
-    ? "relay:" + relayRevision
-    : (source?.provider ?? "system");
+  const enabled =
+    comparison?.once ||
+    (draft
+      ? context?.preview
+      : source &&
+        (context?.enabled ?? true) &&
+        (source.direction === "both" ||
+          source.direction === (mine ? "outgoing" : "incoming")));
+  const provider = comparison?.service ?? source?.provider ?? "system";
+  const relay = provider === "relay";
+  const relayRevision = relay ? source?.relay?.revision : undefined;
+  const service = relay ? "relay:" + relayRevision : provider;
   const online = relay || service === "google";
   const lookup =
     source &&
@@ -401,10 +450,11 @@ export function useMessageTranslation(
   const wanted = choice?.key === key ? choice.show : enabled && !hidden;
   const cache =
     kind === "message" && id && key && wanted ? context?.cache : undefined;
+  const anchor = comparison?.anchor ?? ref;
   const cached = cache?.get(key);
   useEffect(() => {
     set(cache?.get(key));
-    const el = ref.current;
+    const el = anchor.current;
     if (!key || draft || !el || !wanted) return;
     const observer = new IntersectionObserver(([entry]) =>
       show(entry.isIntersecting),
@@ -414,7 +464,7 @@ export function useMessageTranslation(
       observer.disconnect();
       show(false);
     };
-  }, [key, wanted, draft, cache]);
+  }, [key, wanted, draft, cache, anchor]);
   const markMissing = context?.markMissing;
   const installation = context?.installation;
   const prepared = context?.prepared;
@@ -423,6 +473,9 @@ export function useMessageTranslation(
     (result.status !== 2 || result.installation === installation)
       ? result
       : cached;
+  const primary = source?.provider ?? "system";
+  const once = comparison?.once;
+  const authoredAt = comparison?.authoredAt;
   const needsLanguage = current?.status === 2 && wanted;
   useEffect(() => {
     if (!needsLanguage || !markMissing) return;
@@ -463,17 +516,27 @@ export function useMessageTranslation(
             );
           set({ key, status, text: value, installation });
         },
-        manual || draft,
+        manual || draft || once,
         online
-          ? draft
-            ? manual && relayRevision
-              ? "draft_retry"
-              : "draft"
-            : manual
-              ? "manual"
-              : mine
-                ? "outgoing"
-                : "incoming"
+          ? authoredAt !== undefined
+            ? once || manual
+              ? { compare: { primary, provider } }
+              : {
+                  parallel: {
+                    primary,
+                    authored_at: authoredAt,
+                    outgoing: mine,
+                  },
+                }
+            : draft
+              ? manual && relayRevision
+                ? "draft_retry"
+                : "draft"
+              : manual
+                ? "manual"
+                : mine
+                  ? "outgoing"
+                  : "incoming"
           : undefined,
         cache ? { cache, key } : undefined,
         relayRevision,
@@ -503,6 +566,10 @@ export function useMessageTranslation(
     mine,
     download,
     online,
+    primary,
+    provider,
+    once,
+    authoredAt,
     relayRevision,
     installation,
     prepared,
@@ -510,6 +577,10 @@ export function useMessageTranslation(
   ]);
   return {
     ref,
+    source,
+    scope,
+    wanted: !!lookup && !!wanted,
+    automatic: !!enabled,
     pending:
       draft &&
       !!key &&
@@ -548,5 +619,107 @@ export function useMessageTranslation(
       });
       set(undefined);
     },
+  };
+}
+
+export function useComparison(
+  tx: ReturnType<typeof useMessageTranslation>,
+  id: string,
+  text: string,
+  mine: boolean,
+  authoredAt: number,
+  expiring: boolean,
+) {
+  const state = useContext(TranslationContext);
+  const source = tx.source;
+  const primary = source?.provider ?? "system";
+  const available = !!(state && tx.available && alternatives(state).length);
+  const identity = (target = tx.target) =>
+    JSON.stringify([
+      tx.scope,
+      primary,
+      source?.relay?.revision,
+      target,
+      id,
+      text,
+      mine,
+      authoredAt,
+      expiring,
+      state?.enabled,
+      state?.direction,
+      state?.compare,
+    ]);
+  const [choice, set] = useState<{
+    key: string;
+    services?: Service[];
+    editing?: boolean;
+    correcting?: string;
+  }>();
+  // A target correction carries only this message's confirmed recipients.
+  const key = choice && available ? identity() : "";
+  const current =
+    choice &&
+    (choice.key === key ||
+      (available &&
+        state?.picking &&
+        choice.correcting &&
+        choice.key === identity(choice.correcting)))
+      ? choice
+      : undefined;
+  useEffect(() => {
+    if (choice && !current) set(undefined);
+    else if (
+      current?.correcting &&
+      (!state?.picking || current.correcting !== tx.target)
+    )
+      set({ key, services: current.services });
+  }, [choice, current, key, state?.picking, tx.target]);
+  const once = current?.services;
+  const extra =
+    once ??
+    (tx.wanted && tx.automatic
+      ? services.filter((s) => {
+          const since = source?.compare?.[s];
+          return s !== primary && !!since && authoredAt > since;
+        })
+      : []);
+  const active = !!source && !!extra.length && !!tx.wanted;
+  return {
+    available,
+    active,
+    open: () => set({ key: identity(), services: once, editing: true }),
+    close: () => set(undefined),
+    dialog:
+      current?.editing && state
+        ? {
+            state,
+            initial: extra,
+            close: () =>
+              set(once ? { key: current.key, services: once } : undefined),
+            confirm: (selected: Service[]) => {
+              set({ key: current.key, services: selected });
+              if (!tx.wanted) tx.request(true);
+            },
+          }
+        : null,
+    results:
+      active && source
+        ? {
+            tx,
+            id,
+            text,
+            mine,
+            authoredAt,
+            expiring,
+            extra,
+            primary,
+            source,
+            once: !!once,
+            correctTarget: () => {
+              if (once && current) set({ ...current, correcting: tx.target });
+              tx.changeTarget();
+            },
+          }
+        : null,
   };
 }

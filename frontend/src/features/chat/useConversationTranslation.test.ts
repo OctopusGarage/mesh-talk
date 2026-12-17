@@ -12,6 +12,7 @@ import {
   TranslationContext,
   nativeRequest,
   useConversationTranslation,
+  useComparison,
   useMessageTranslation,
 } from "./useConversationTranslation";
 
@@ -148,6 +149,8 @@ it("debounces drafts, drops stale translations after a target change and cancels
             prepared: vi.fn(),
             picking: false,
             pickerReturn: { current: undefined },
+            preferred: undefined,
+            pickPreferred: vi.fn(),
             pickTarget: vi.fn(),
             retryLoad: undefined,
             retrySave: undefined,
@@ -248,6 +251,8 @@ it("limits automatic translation to the selected side and allows manual translat
               prepared: vi.fn(),
               picking: false,
               pickerReturn: { current: undefined },
+              preferred: undefined,
+              pickPreferred: vi.fn(),
               pickTarget: vi.fn(),
               retryLoad: undefined,
               retrySave: undefined,
@@ -1197,6 +1202,140 @@ it("retires visible and late relay translations before a delayed policy reload",
     await act(async () => reload(next));
     expect(host.textContent).toBe("");
   } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("runs comparisons independently, reuses each result and limits new services to eligible messages", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const { ComparisonResults } = await import("./TranslationComparison");
+  const scope = {
+    owner: "local",
+    account: "a",
+    generation: 1,
+    peer: "group:test",
+  };
+  let release!: (value: unknown) => void;
+  const slow = new Promise((resolve) => {
+    release = resolve;
+  });
+  const requests: string[] = [];
+  const { ConversationMain } = await import("./ConversationTranslation");
+  let resume!: (value: unknown) => void;
+  let pending: Promise<unknown> | undefined;
+  const policy = {
+    provider: "system",
+    enabled: true,
+    target: "en",
+    direction: "incoming",
+    preview: false,
+    compare: { google: 100, relay: 200 },
+    relay: {
+      endpoint: "https://relay.example/v1",
+      model: "demo",
+      revision: "one",
+    },
+  };
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) => {
+      if (cmd === "conversation_translation") return pending ?? policy;
+      const input = args as {
+        text: string;
+        online?: { relay_revision?: string; purpose: unknown };
+      };
+      const service = input.online
+        ? input.online.relay_revision
+          ? "relay"
+          : "google"
+        : "system";
+      requests.push(service + " " + input.text);
+      if (service === "google" && input.text === "新消息") return slow;
+      return [0, service + " result"];
+    });
+  function Message({
+    at,
+    text,
+    mine = false,
+  }: {
+    at: number;
+    text: string;
+    mine?: boolean;
+  }) {
+    const tx = useMessageTranslation(text, text, mine);
+    const { results } = useComparison(tx, text, text, mine, at, false);
+    return createElement(
+      "span",
+      { ref: tx.ref },
+      results
+        ? createElement(ComparisonResults, { ...results, copy: vi.fn() })
+        : tx.result?.text,
+    );
+  }
+  function Screen() {
+    return createElement(
+      ConversationMain,
+      { scope },
+      createElement(Message, { at: 300, text: "新消息" }),
+      createElement(Message, { at: 100, text: "旧消息" }),
+      createElement(Message, { at: 310, text: "发出的消息", mine: true }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const mount = (show: boolean) =>
+    act(async () =>
+      root.render(
+        createElement(
+          TranslationSessionProvider,
+          scope,
+          show && createElement(Screen),
+        ),
+      ),
+    );
+  try {
+    await mount(true);
+    expect(requests.sort()).toEqual(
+      [
+        "google 新消息",
+        "relay 新消息",
+        "system 新消息",
+        "system 旧消息",
+      ].sort(),
+    );
+    expect(host.textContent).toContain("relay result");
+    expect(host.textContent).toContain("translation.translating");
+    await mount(false);
+    pending = new Promise((resolve) => {
+      resume = resolve;
+    });
+    await mount(true);
+    expect(host.textContent).toContain("relay result");
+    expect(host.textContent).not.toContain("translation.translating");
+    expect(requests).toHaveLength(4);
+    await act(async () => resume(policy));
+    await act(async () => release([0, "google result"]));
+    expect(host.textContent).toContain("google result");
+    await mount(false);
+    await mount(true);
+    expect(host.textContent).toContain("relay result");
+    expect(host.textContent).toContain("google result");
+    expect(requests).toHaveLength(4);
+  } finally {
+    release([0, "done"]);
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }
