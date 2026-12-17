@@ -1145,9 +1145,54 @@ SQLite directory. Restore the original signing and push keys with the database.
    the migration is reconciled.
 
 The [bundle fixture](../services/public-post-office/custody.test.mjs) rehearses
-this with two local directories. It covers the Node storage layout only.
-Cloudflare Durable Objects and native indexed storage require separate migration
-adapters.
+this with two local directories.
+
+#### Move a public account between Node and a Worker
+
+1. Record retained counts, page cursors and sample signed receipts in a private
+   location. Pause the public ingress, including WebSockets, and let in-flight
+   writes and alert deliveries finish. Stop the Node process or take the Worker
+   offline before enabling its maintenance deployment. Keep the source offline
+   through verification and cutover. On the Worker, set
+   `OFFICE_MIGRATION_ACCOUNT` to the exact allowlisted account during the move.
+   This pauses public traffic and alarms for the entire Worker deployment.
+2. On Node, from `services/public-post-office`, run
+   `node office-snapshot-cli.mjs export BINDINGS DIRECTORY ACCOUNT OFFICE_KEY SNAPSHOT`
+   against the stopped source. Use `import` with the same arguments on an empty
+   stopped destination. The CLI holds the server's directory writer lock.
+   On a Worker use a private operator Worker with a Durable Object namespace
+   binding targeting `AccountMail`. Call `getByName(ACCOUNT)` on the binding,
+   then `exportSnapshot(ACCOUNT, OFFICE_KEY)` or
+   `importSnapshot(ACCOUNT, OFFICE_KEY, snapshot)` on that stub. The snapshot
+   is a JSON object. Treat the file and RPC result as private data and keep
+   them out of logs, shell arguments and support exports.
+3. Install the original signing key separately on the destination and verify
+   against the original pinned office public key. Keep the exact PWA origin
+   and push key pair, and rotate the admin token independently. The snapshot
+   carries retained ciphertext, cursor high water even after deletion,
+   access control, passkey credentials and push subscriptions with their
+   pending alert revisions. Clients must obtain fresh challenges and leases.
+   Version 1 uses one signed payload per account, capped at 20 MiB of encoded
+   data and 4096 rows per table. An account above these limits needs a separate
+   supported migration path. Import verifies the signature and scope before
+   one SQLite transaction, and rejects a destination with prior account state.
+4. Promote only the destination. Keep ingress restricted while verifying page
+   cursors, duplicate signed receipts, a revoked device and the rotated admin
+   token. On the Worker remove `OFFICE_MIGRATION_ACCOUNT` and call
+   `rearmMigratedAccount(ACCOUNT)` via the private binding before reopening
+   ingress. Node rearms its existing alarm during startup. The private
+   operation is one-shot per request and adds no recurring scans or timers.
+5. To roll back after any new write, pause and drain the current writer.
+   Export its current state and restore into a **fresh** destination with the
+   previous compatible host. Keeping the initial export alone would omit new
+   mail and revocations. Retire protected temporary snapshots when the move
+   has been verified.
+
+The [public custody fixture](../services/public-post-office/custody.test.mjs)
+rehearses a stopped Node to local Workers runtime handoff and a return to
+fresh Node storage. It exercises the real Worker class via a private
+binding. Live deployment and native indexed-store migration have separate
+acceptance gates.
 
 ### Office envelope verifier
 

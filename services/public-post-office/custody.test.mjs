@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
@@ -29,6 +31,7 @@ test("office entry points build without the PWA source tree", async () => {
       "worker.mjs",
       "server.mjs",
       "office-cli.mjs",
+      "office-snapshot-cli.mjs",
       "live-check.mjs",
     ],
     bundle: true,
@@ -295,7 +298,285 @@ test("custody survives process replacement, retries and account revocation", asy
     return { firstReceipt, lastReceipt, rejected };
   }
 
+  async function checkProviderMigration() {
+    const original = runtime;
+    const from = await mkdtemp(pathJoin(dir, "from-"));
+    const to = await mkdtemp(pathJoin(dir, "to-"));
+    const rotated = crypto.randomUUID();
+    const settings = {
+      ADMIN_TOKEN_HASH: hex(await digest(text("Bearer " + rotated))),
+      NODE_SIGNING_PKCS8: nodePkcs8,
+      ACCOUNT_KEYS: roots.slice(0, 2).join(","),
+      PWA_ORIGIN: "https://example.org",
+    };
+    await writeFile(
+      pathJoin(from, "settings.json"),
+      JSON.stringify({
+        ...settings,
+        ADMIN_TOKEN_HASH: hash,
+      }),
+      { mode: 0o600 },
+    );
+    await writeFile(pathJoin(to, "settings.json"), JSON.stringify(settings), {
+      mode: 0o600,
+    });
+    const account = roots[0];
+    const archived = pathJoin(from, "snapshot.json");
+    const rollback = pathJoin(to, "snapshot.json");
+    const nodeSnapshot = (action, directory, file, identity = owner) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "office-snapshot-cli.mjs",
+          action,
+          pathJoin(directory, "settings.json"),
+          pathJoin(directory, "host"),
+          account,
+          identity,
+          file,
+        ],
+        { cwd: import.meta.dirname, timeout: 10000 },
+      );
+    let provider;
+    async function startProvider(maintenance) {
+      await provider?.dispose();
+      provider = new Miniflare({
+        durableObjectsPersist: pathJoin(dir, "migration-worker"),
+        workers: [
+          {
+            ...source,
+            name: "office",
+            routes: ["office.test/*"],
+            compatibilityDate: "2026-07-01",
+            durableObjects: {
+              MAIL: { className: "AccountMail", useSQLite: true },
+            },
+            bindings: {
+              ...settings,
+              OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
+            },
+          },
+          {
+            name: "test-operator",
+            routes: ["operator.test/*"],
+            compatibilityDate: "2026-07-01",
+            modules: true,
+            durableObjects: {
+              MAIL: { className: "AccountMail", scriptName: "office" },
+            },
+            script: `export default {
+            async fetch(request, env) {
+              const { name, account, identity, snapshot, operation } = await request.json();
+              const stub = env.MAIL.getByName(name);
+              try {
+                if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
+                if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
+                if (operation === "rearm") await stub.rearmMigratedAccount(account);
+                return Response.json({});
+              } catch { return Response.json({}, { status: 409 }); }
+            },
+          }`,
+          },
+        ],
+      });
+      runtime = provider;
+    }
+    const rpc = (operation, snapshot, name = account, identity = owner) =>
+      provider.dispatchFetch("https://operator.test/", {
+        method: "POST",
+        body: JSON.stringify({ operation, account, identity, snapshot, name }),
+      });
+    const revoked = "3a".repeat(32);
+    let receipt, retired, pending, page;
+    try {
+      await withNodeOffice(from, "js", async (node) => {
+        runtime = node;
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+        assert.equal(
+          (
+            await call(
+              "grant",
+              account,
+              { role: "bridge", device: revoked },
+              true,
+            )
+          ).status,
+          200,
+        );
+        assert.equal(
+          (await call("revoke", account, { device: revoked }, true)).status,
+          200,
+        );
+        receipt = await deposit(account, event, 201);
+        retired = await deposit(account, await makeEnvelope(), 201);
+        pending = await signed("read", account, { after: 0 });
+        await assert.rejects(
+          nodeSnapshot("export", from, archived),
+          /post-office directory writer lock/,
+        );
+      });
+      // Model an expired tail already reclaimed by the stopped source.
+      const { DatabaseSync } = await import("node:sqlite");
+      const db = new DatabaseSync(pathJoin(from, "host", account + ".sqlite"));
+      try {
+        db.prepare("INSERT INTO passkey(device,credential) VALUES(?,?)").run(
+          pub,
+          JSON.stringify({ id: "fixture", counter: 3 }),
+        );
+        db.prepare("INSERT INTO alerts VALUES(?,?,?,?,?,?,?)").run(
+          pub,
+          mailbox,
+          '{"endpoint":"https://fcm.googleapis.com/fixture"}',
+          "fixture-token",
+          Date.now() + 86400000,
+          1,
+          "fixture-revision",
+        );
+        db.prepare("INSERT INTO directory VALUES(?,?,?,?)").run(
+          pub,
+          mailbox,
+          1,
+          "fixture 🌐",
+        );
+        assert.equal(
+          db.prepare("DELETE FROM mail WHERE cursor=?").run(retired.cursor)
+            .changes,
+          1,
+        );
+      } finally {
+        db.close();
+      }
+      await nodeSnapshot("export", from, archived);
+      if (process.platform !== "win32")
+        assert.equal((await stat(archived)).mode & 0o777, 0o600);
+      await assert.rejects(
+        nodeSnapshot("export", from, archived),
+        /Office snapshot operation failed/,
+      );
+      const snapshot = JSON.parse(await readFile(archived, "utf8"));
+      const exported = JSON.parse(snapshot.payload);
+      assert.equal(exported.cursor, retired.cursor);
+      assert.equal(exported.state.mail.length, 1);
+      assert.deepEqual(exported.state.revoked, [[revoked]]);
+      assert.equal(exported.state.directory[0][3], "fixture 🌐");
+      assert.equal(exported.state.passkey[0][0], pub);
+      assert.equal(exported.state.alerts[0][6], "fixture-revision");
+
+      await startProvider(true);
+      assert.equal((await call("challenge", account)).status, 503);
+      assert.equal((await rpc("import", snapshot, roots[1])).status, 409);
+      assert.equal(
+        (await rpc("import", snapshot, account, "0f".repeat(32))).status,
+        409,
+      );
+      assert.equal(
+        (await rpc("import", { ...snapshot, payload: snapshot.payload + " " }))
+          .status,
+        409,
+      );
+      const invalid = JSON.parse(snapshot.payload);
+      invalid.state.revoked.push(...invalid.state.revoked);
+      const invalidPayload = JSON.stringify(invalid);
+      const invalidSignature = hex(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            nodeKeys.privateKey,
+            text("mesh-talk-public-office-snapshot-v1\n" + invalidPayload),
+          ),
+        ),
+      );
+      assert.equal(
+        (
+          await rpc("import", {
+            payload: invalidPayload,
+            signature: invalidSignature,
+          })
+        ).status,
+        409,
+      );
+      const [winner, loser] = await Promise.all([
+        rpc("import", snapshot),
+        rpc("import", snapshot),
+      ]);
+      assert.deepEqual([winner.status, loser.status].sort(), [200, 409]);
+      assert.deepEqual(await (await rpc("export")).json(), snapshot);
+
+      await startProvider(false);
+      assert.equal((await rpc("export")).status, 409);
+      assert.equal((await rpc("rearm")).status, 200);
+      assert.equal((await call("read", account, pending)).status, 403);
+      assert.equal(
+        (await call("challenge", account, { device: revoked })).status,
+        403,
+      );
+      assert.deepEqual(await deposit(account, event, 200), receipt);
+      const next = await deposit(account, await makeEnvelope(), 201);
+      assert.equal(next.cursor, retired.cursor + 1);
+      page = await (
+        await call(
+          "read",
+          account,
+          await signed("read", account, { after: 0, batch: true }),
+        )
+      ).json();
+      assert.equal(page.items.length, 2);
+      assert.equal((await call("revoke", account, {}, true)).status, 403);
+
+      // Rollback is another handoff from the now-current writer, including
+      // revocations applied since the first export.
+      assert.equal(
+        (await call("revoke", account, {}, true, rotated)).status,
+        200,
+      );
+      await startProvider(true);
+      const current = await rpc("export");
+      assert.equal(current.status, 200);
+      const currentSnapshot = await current.text();
+      await writeFile(rollback, currentSnapshot, { mode: 0o600 });
+      await assert.rejects(
+        nodeSnapshot("import", to, rollback, "0f".repeat(32)),
+        /identity mismatch/,
+      );
+      await nodeSnapshot("import", to, rollback);
+      await assert.rejects(
+        nodeSnapshot("import", to, archived),
+        /already contains account state/,
+      );
+      await withNodeOffice(to, "js", async (node) => {
+        runtime = node;
+        assert.equal((await call("challenge", account)).status, 403);
+        assert.equal(
+          (await call("challenge", account, { device: revoked })).status,
+          403,
+        );
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true, rotated))
+            .status,
+          200,
+        );
+        const read = await signed("read", account, { after: 0, batch: true });
+        assert.deepEqual(
+          await (await call("read", account, read)).json(),
+          page,
+        );
+        assert.deepEqual(await deposit(account, event, 200), receipt);
+        assert.equal(
+          (await deposit(account, await makeEnvelope(), 201)).cursor,
+          next.cursor + 1,
+        );
+      });
+    } finally {
+      await provider?.dispose();
+      runtime = original;
+    }
+  }
+
   try {
+    await checkProviderMigration();
     for (const origin of ["https://example.org", "https://untrusted.invalid"]) {
       const denied = await runtime.dispatchFetch(
         "https://office.test/v1/challenge",

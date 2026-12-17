@@ -256,8 +256,9 @@ Then move the stopped store to a new directory, rotate admin credentials,
 compare every page field and the original receipt, reject consumed and
 pre-upgrade unscoped challenges, and verify that revocation survives program
 rollback. See the [stopped-host procedure](post-office-federation.md#move-a-stopped-self-hosted-office).
-Cross-provider migration still needs separate evidence. The Worker WASM
-module adds approximately 57 kB gzip before glue. Measure real request cost
+The [Node and Worker handoff](post-office-federation.md#move-a-public-account-between-node-and-a-worker)
+has its own round-trip fixture. The Worker WASM module adds approximately
+57 kB gzip before glue. Measure real request cost
 and hot account memory before changing the default.
 See [host selection](post-office-federation.md#office-envelope-verifier).
 
@@ -311,8 +312,10 @@ deposit can claim the released capacity. Native capacity semantics are
 checked in the [indexed policy tests](../crates/mesh-talk-core/src/postoffice/storage/role_tests/policy_tests.rs)
 and the [office adapter tests](../crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs).
 
-A cross-provider move needs a portable snapshot that accounts for active
-grants, revocations, retained envelope IDs, cursor order, original expiry and
-office identity. Verify existing signed receipts with the original pinned
-identity and prove cursor continuity before switching the writer. A Node
-directory copy exercises only the self-hosted SQLite layout.
+The [public account migration procedure](post-office-federation.md#move-a-public-account-between-node-and-a-worker)
+preserves active grants, revocations, retained envelope IDs, cursor high water,
+original expiry and the pinned office identity. The public custody suite
+rehearses Node → Worker → Node on disposable storage with exact receipt checks,
+admin rotation, atomic import failure and rollback from the latest writer.
+The native indexed store and a live cross-provider cutover remain separate
+stage 5 acceptance evidence.

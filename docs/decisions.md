@@ -1993,4 +1993,8 @@ See [chat translation](settings.md#desktop-chat-translation).
 Keep service, bridge and browser imports directed toward shared modules.
 Publish the shared web modules inside the existing offline shell before hashing.
 Preserve native and Worker adapters while converging rules by capability.
+Move public custody between hosts with an office-signed account snapshot.
+Keep cursor high water and revocation with the latest writer. Protect signing
+and push keys separately, and require a stopped or paused source and empty
+destination for every handoff, including rollback.
 See the [migration plan](shared-client-office-architecture.md).

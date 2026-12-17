@@ -1,6 +1,5 @@
 // Single process per private directory. Terminate HTTPS at a reverse proxy.
 import { createServer } from "node:http";
-import { DatabaseSync } from "node:sqlite";
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
@@ -8,6 +7,7 @@ import office, { accountClass } from "./office-core.mjs";
 import { officeVerifier } from "./office-wasm.mjs";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { acquireWriterLease } from "./node-writer-lease.mjs";
+import { openOfficeStorage } from "./node-office-storage.mjs";
 
 process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
@@ -52,10 +52,6 @@ const accounts = new Map();
 for (const id of env.ACCOUNT_KEYS.split(",")) {
   if (!/^[a-f0-9]{64}$/.test(id) || accounts.has(id))
     throw Error("Invalid account list");
-  const db = new DatabaseSync(join(dir, id + ".sqlite"));
-  db.exec(
-    "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;CREATE TABLE IF NOT EXISTS alarm(due INTEGER)",
-  );
   const sockets = new Map();
   let timer,
     running = false;
@@ -67,7 +63,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
       async () => {
         running = true;
         try {
-          db.exec("DELETE FROM alarm");
+          storage.clearAlarm();
           await account.alarm();
         } catch {
           storage.setAlarm(Date.now() + 10000);
@@ -79,40 +75,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
       Math.max(1, when - Date.now()),
     );
   };
-  const storage = {
-    sql: {
-      exec(q, ...args) {
-        if (!args.length && q.includes(";")) return db.exec(q);
-        const rows = db.prepare(q).all(...args);
-        return Object.assign(rows, {
-          toArray: () => rows,
-          one: () => {
-            if (rows.length !== 1) throw Error("Expected one row");
-            return rows[0];
-          },
-        });
-      },
-    },
-    transactionSync(fn) {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const value = fn();
-        db.exec("COMMIT");
-        return value;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-    getAlarm: () => db.prepare("SELECT due FROM alarm").get()?.due ?? null,
-    setAlarm(due) {
-      storage.transactionSync(() => {
-        db.exec("DELETE FROM alarm");
-        db.prepare("INSERT INTO alarm VALUES(?)").run(due);
-      });
-      schedule();
-    },
-  };
+  const storage = openOfficeStorage(join(dir, id + ".sqlite"), schedule);
   const account = new Account(
     {
       storage,

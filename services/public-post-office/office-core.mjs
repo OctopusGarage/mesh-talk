@@ -1,4 +1,10 @@
 import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+import {
+  officeSigningKey as signingKey,
+  signOfficeMessage as nodeSignature,
+  exportOfficeSnapshot,
+  importOfficeSnapshot,
+} from "./office-snapshot.mjs";
 
 import {
   bytes,
@@ -48,22 +54,6 @@ const validId = (value) =>
 // DELETE. Unscoped pre-upgrade nonces expire without being accepted.
 const challengeKey = (mailbox, nonce) => mailbox + "/" + nonce;
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
-async function signingKey(env) {
-  const secret = env.NODE_SIGNING_PKCS8;
-  if (!secret) throw Error("Post-office identity unavailable");
-  return crypto.subtle.importKey(
-    "pkcs8",
-    bytes(secret, secret.length / 2),
-    "Ed25519",
-    false,
-    ["sign"],
-  );
-}
-async function nodeSignature(key, message) {
-  return hex(
-    new Uint8Array(await crypto.subtle.sign("Ed25519", key, text(message))),
-  );
-}
 const actions = [
   "mobile",
   "identity",
@@ -100,6 +90,7 @@ function subscription(request) {
 }
 export default {
   async fetch(request, env) {
+    if (env.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
     const phone = new URL(request.url).pathname === "/v1/events";
     if (phone || new URL(request.url).pathname === "/v1/wake") {
       const proof = subscription(request);
@@ -252,7 +243,50 @@ export function accountClass(
         "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
       );
     }
+    #snapshotBusy = false;
+    #requireMigrationAccount(account, maintenance) {
+      const configured = this.config.OFFICE_MIGRATION_ACCOUNT;
+      if (
+        !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(account) ||
+        !this.ctx.id.equals(this.config.MAIL.idFromName(account)) ||
+        (maintenance ? account !== configured : configured)
+      )
+        throw Error("Office snapshot account unavailable");
+    }
+    async exportSnapshot(account, identity) {
+      this.#requireMigrationAccount(account, true);
+      return this.#runSnapshot(() =>
+        exportOfficeSnapshot(this.ctx.storage, this.config, account, identity),
+      );
+    }
+    async importSnapshot(account, identity, snapshot) {
+      this.#requireMigrationAccount(account, true);
+      await this.#runSnapshot(() =>
+        importOfficeSnapshot(
+          this.ctx.storage,
+          this.config,
+          account,
+          identity,
+          snapshot,
+        ),
+      );
+    }
+    async #runSnapshot(run) {
+      if (this.#snapshotBusy)
+        throw Error("Office snapshot operation already running");
+      this.#snapshotBusy = true;
+      try {
+        return await run();
+      } finally {
+        this.#snapshotBusy = false;
+      }
+    }
+    async rearmMigratedAccount(account) {
+      this.#requireMigrationAccount(account, false);
+      await this.#armStoredWork();
+    }
     async fetch(request) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
       const b = subscription(request);
       const phone = new URL(request.url).pathname === "/v1/events";
       const duplex = request.headers
@@ -330,6 +364,8 @@ export function accountClass(
       else socket.send(message);
     }
     async webSocketMessage(socket, message) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT)
+        return socket.close(1012, "Office maintenance");
       // Durable Object tags survive hibernation. Never trust a frame to select
       // an account, a different subscription, or an administrative operation.
       const tags = this.ctx.getTags(socket);
@@ -393,6 +429,7 @@ export function accountClass(
       }
     }
     async handle(action, b) {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       if (action === "disable") {
         this.ctx.storage.transactionSync(() => {
@@ -980,8 +1017,12 @@ export function accountClass(
       return answer;
     }
     async alarm() {
+      if (this.config.OFFICE_MIGRATION_ACCOUNT) return;
       this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
       await drain(this.ctx, this.config);
+      await this.#armStoredWork();
+    }
+    async #armStoredWork() {
       const next = this.sql
         .exec(
           "SELECT MIN(expires) AS due FROM (SELECT MIN(expires) AS expires FROM mail UNION ALL SELECT MIN(due) FROM alerts)",
