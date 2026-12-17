@@ -162,6 +162,9 @@ test("office migration pauses expiry only for the selected account", async () =>
 });
 
 test("custody survives process replacement, retries and account revocation", async () => {
+  const publicProfile = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
+  if (publicProfile)
+    assert.ok(process.env.MESH_TALK_NODE, "Public custody needs MESH_TALK_NODE");
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
   let device = await crypto.subtle.generateKey("Ed25519", false, [
     "sign",
@@ -934,6 +937,7 @@ test("custody survives process replacement, retries and account revocation", asy
           publicKey: transportKey,
           pkcs8: await raw("pkcs8", transport.privateKey),
         });
+        let originalReceipt;
         for (let attempt = 0; attempt < 2; attempt++) {
           const child = spawn(
             process.env.MESH_TALK_NODE,
@@ -951,6 +955,7 @@ test("custody survives process replacement, retries and account revocation", asy
               "0",
               "--office-http-port",
               String(http),
+              ...(publicProfile ? ["--office-http-public"] : []),
               "--office-http-grants",
               pathJoin(dir, "rules.json"),
               "--pwa-origin",
@@ -1059,6 +1064,7 @@ test("custody survives process replacement, retries and account revocation", asy
                 );
                 assert.equal(receipt.status, 200);
                 assert.equal(receipt.value.id, wire.slice(0, 64));
+                originalReceipt = receipt.value;
                 const ended = once(client, "close", {
                   signal: AbortSignal.timeout(5000),
                 });
@@ -1247,6 +1253,28 @@ test("custody survives process replacement, retries and account revocation", asy
               assert.equal(recovered.items.filter((x) => x.event === lateEvent).length, 1);
               await call("revoke", owner, {}, true);
               await runBridge(pathJoin(dir, "ac.json"), false);
+            } else {
+              // Read before retrying so a new deposit cannot hide lost custody.
+              const bridge = { signing: transport };
+              const read = () =>
+                mailRequest(local, bridge, owner, secondBox, "read", 0);
+              const retained = await read();
+              assert.deepEqual(
+                retained.items
+                  .filter((item) => item.event === wire)
+                  .map((item) => item.cursor),
+                [originalReceipt.cursor],
+              );
+              const retry = await mailRequest(
+                local,
+                bridge,
+                owner,
+                secondBox,
+                "deposit",
+                Buffer.from(wire, "hex"),
+              );
+              assert.deepEqual(retry, originalReceipt);
+              assert.deepEqual(await read(), retained);
             }
             assert.equal((await denied()).status, 403);
           } finally {
@@ -1256,6 +1284,7 @@ test("custody survives process replacement, retries and account revocation", asy
         }
         console.log(
           "Passed account bridge, new mailbox, prior mail exclusion, reply and durable native denial",
+          publicProfile ? "with public custody" : "with LAN custody",
         );
       }
     } finally {

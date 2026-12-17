@@ -1266,6 +1266,13 @@ Read authorization, duplicate custody and wake scope use the account key.
 The stage 5 cutover still requires native snapshot import and credential
 parity before public deployment.
 
+Run the [custody fixture](../services/public-post-office/custody.test.mjs)
+with `MESH_TALK_NODE` pointing to the current binary. Repeat with
+`PWA_TEST_NATIVE_PUBLIC=1` to start the public profile on a fresh store.
+Both runs restart the writer, read the retained event at its original
+cursor, retry the deposit and compare the signed receipt and mailbox page.
+The revoked device must still be denied.
+
 #### Move a stopped self-hosted office
 
 1. Drain incoming traffic and stop the only writer. Preserve its version,
