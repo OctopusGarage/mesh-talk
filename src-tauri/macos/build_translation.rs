@@ -1,50 +1,56 @@
-// A loadable library keeps Translation and SwiftUI out of the startup dependency
-// graph on older Macs. Tauri signs the nested library with the app.
+// Link the bridge into the signed executable. Hardened ad-hoc builds have
+// no signing team, so library validation would reject a bundled Swift dylib.
 pub fn build() {
     use std::{env, path::PathBuf, process::Command};
     println!("cargo:rerun-if-changed=macos/TranslationBridge.swift");
+    println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut merge = Command::new("xcrun");
-    merge.args(["lipo", "-create"]);
-    for arch in ["arm64", "x86_64"] {
-        let slice = out.join(format!("{arch}.dylib"));
-        assert!(
-            Command::new("xcrun")
-                .args([
-                    "swiftc",
-                    "-O",
-                    "-emit-library",
-                    "-target",
-                    &format!("{arch}-apple-macosx15.0"),
-                    "-module-name",
-                    "MeshTranslation",
-                    "-Xlinker",
-                    "-install_name",
-                    "-Xlinker",
-                    "@rpath/libMeshTranslation.dylib",
-                    "macos/TranslationBridge.swift",
-                    "-o"
-                ])
-                .arg(&slice)
-                .env_remove("MACOSX_DEPLOYMENT_TARGET")
-                .status()
-                .unwrap()
-                .success()
-        );
-        merge.arg(slice);
-    }
-    let dir = PathBuf::from("../tmp/mac-translation");
-    std::fs::create_dir_all(&dir).unwrap();
-    let library = dir.canonicalize().unwrap().join("libMeshTranslation.dylib");
-    let staged = library.with_extension(format!("{}.tmp", std::process::id()));
+    let target = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "aarch64" => "arm64-apple-macosx11.0",
+        "x86_64" => "x86_64-apple-macosx10.13",
+        other => panic!("Unsupported macOS architecture: {other}"),
+    };
+    let query = |args: &[&str]| {
+        let output = Command::new("xcrun").args(args).output().unwrap();
+        assert!(output.status.success(), "xcrun failed: {args:?}");
+        PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
+    };
+    let sdk = query(&["--sdk", "macosx", "--show-sdk-path"]);
+    let swift = query(&["--find", "swiftc"]);
+    let runtime = swift
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("lib/swift/macosx");
     assert!(
-        merge
-            .arg("-output")
-            .arg(&staged)
+        Command::new(&swift)
+            .args([
+                "-parse-as-library",
+                "-O",
+                "-emit-library",
+                "-static",
+                "-target",
+                target,
+                "-sdk"
+            ])
+            .arg(&sdk)
+            .args([
+                "-module-name",
+                "MeshTranslation",
+                "macos/TranslationBridge.swift",
+                "-o"
+            ])
+            .arg(out.join("libMeshTranslation.a"))
             .status()
             .unwrap()
             .success()
     );
-    std::fs::rename(staged, &library).unwrap();
-    println!("cargo:rustc-env=MESH_TRANSLATION_DEV={}", library.display());
+    for dir in [out, sdk.join("usr/lib/swift"), runtime] {
+        println!("cargo:rustc-link-search=native={}", dir.display());
+    }
+    println!("cargo:rustc-link-lib=static=MeshTranslation");
+    // Swift emits availability-aware autolinks for newer frameworks.
+    println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+    println!("cargo:rustc-link-arg=-Wl,-weak-lswiftCore,-weak-lswiftFoundation");
 }

@@ -1925,7 +1925,9 @@ an ambiguous submission and preserve that owner on retry. See
 
 ## Keep chat translation local to the Mac
 
-Use Apple Translation through a lazily loaded Swift library because the macOS
-15 session needs a SwiftUI host. Keep device preferences and authorization in
+Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
+a signing team and cannot load a separately signed custom translation library.
+Keep system Translation frameworks weakly linked and create the SwiftUI host
+on demand on macOS 15. Keep device preferences and authorization in
 the Rust desktop host. Translations are disposable reading aids and never
 become events or outgoing text. See [direct chat translation](settings.md#english-translation-in-direct-chats).

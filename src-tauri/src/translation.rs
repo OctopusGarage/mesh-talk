@@ -103,53 +103,21 @@ mod native {
 mod native {
     use std::{
         ffi::{CStr, CString, c_char},
-        sync::{Mutex, OnceLock},
+        sync::Mutex,
         time::Duration,
     };
     use tokio::sync::oneshot;
     type Callback = extern "C" fn(u64, *const c_char, i32);
-    type Translate = unsafe extern "C" fn(u64, *const c_char, Callback);
+    unsafe extern "C" {
+        fn mesh_translation_available() -> bool;
+        fn mesh_translate(id: u64, text: *const c_char, callback: Callback);
+    }
     type Reply = oneshot::Sender<(i32, String)>;
     static ACTIVE: Mutex<(u64, Option<Reply>)> = Mutex::new((0, None));
 
-    fn load() -> Option<Translate> {
-        static API: OnceLock<Option<Translate>> = OnceLock::new();
-        *API.get_or_init(|| {
-            if !objc2::available!(macos = 15.0) {
-                return None;
-            }
-            #[cfg(debug_assertions)]
-            let path = std::path::PathBuf::from(env!("MESH_TRANSLATION_DEV"));
-            #[cfg(not(debug_assertions))]
-            let path = std::env::current_exe()
-                .ok()?
-                .parent()?
-                .parent()?
-                .join("Frameworks/libMeshTranslation.dylib");
-            let path = CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-            // SAFETY: fixed application library, retained for the process lifetime.
-            // Both C signatures match TranslationBridge.swift.
-            unsafe {
-                let handle = libc::dlopen(path.as_ptr(), libc::RTLD_LOCAL | libc::RTLD_NOW);
-                if handle.is_null() {
-                    return None;
-                }
-                let check = libc::dlsym(handle, c"mesh_translation_available".as_ptr());
-                let call = libc::dlsym(handle, c"mesh_translate".as_ptr());
-                if check.is_null()
-                    || call.is_null()
-                    || !std::mem::transmute::<*mut libc::c_void, unsafe extern "C" fn() -> bool>(
-                        check,
-                    )()
-                {
-                    return None;
-                }
-                Some(std::mem::transmute::<*mut libc::c_void, Translate>(call))
-            }
-        })
-    }
     pub(super) fn available() -> bool {
-        load().is_some()
+        // SAFETY: only call Swift on supported systems. No borrowed state.
+        objc2::available!(macos = 15.0) && unsafe { mesh_translation_available() }
     }
 
     extern "C" fn complete(id: u64, value: *const c_char, status: i32) {
@@ -171,7 +139,7 @@ mod native {
     }
 
     pub(super) async fn translate(text: String) -> (i32, String) {
-        let (Some(call), Ok(input)) = (load(), CString::new(text)) else {
+        let (true, Ok(input)) = (available(), CString::new(text)) else {
             return (3, String::new());
         };
         let (tx, rx) = oneshot::channel();
@@ -189,7 +157,7 @@ mod native {
             slot.0
         };
         // SAFETY: Swift copies the input before dispatching to the main actor.
-        unsafe { call(id, input.as_ptr(), complete) }
+        unsafe { mesh_translate(id, input.as_ptr(), complete) }
         tokio::time::timeout(Duration::from_secs(17), rx)
             .await
             .ok()
@@ -201,9 +169,9 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(all(target_os = "macos", debug_assertions))]
+    #[cfg(target_os = "macos")]
     #[test]
-    fn library_exposes_expected_entry_points() {
+    fn linked_bridge_matches_system_availability() {
         assert_eq!(native::available(), objc2::available!(macos = 15.0));
     }
     #[test]

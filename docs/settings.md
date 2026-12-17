@@ -626,7 +626,7 @@ locally hidden, recalled, attachment, sticker and structured code rows are exclu
 Language detection can skip or misidentify short phrases. Review the original
 before relying on a translation.
 
-For native acceptance, verify the signed app loads its bundled library on both
-architectures, opens on older systems, and translates offline with installed
-languages. Check missing languages, lock and account changes, scrolling while
+For native acceptance, verify the signed, hardened app exposes the translation
+button in a regular direct chat on both architectures, opens on older systems,
+and translates offline with installed languages. Check missing languages, lock and account changes, scrolling while
 results arrive, pinned bottom and return to idle with a populated profile.

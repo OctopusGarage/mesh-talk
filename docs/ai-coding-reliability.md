@@ -3353,6 +3353,14 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+For native bridges, test the signed host under its actual library validation
+policy. A standalone loader can succeed while the hardened application rejects
+the same library. For Mac translation, run
+`translation::tests::linked_bridge_matches_system_availability` and verify
+the [direct chat entry point](settings.md#english-translation-in-direct-chats)
+in the installed app. Check the executable's weak framework dependencies
+when supporting systems that predate the API.
+
 For synthetic file pastes, verify the file count on the dispatched event and
 that the composer prevented default handling. Firefox can drop the supplied
 files when constructing a synthetic clipboard event. Restore the transfer on
