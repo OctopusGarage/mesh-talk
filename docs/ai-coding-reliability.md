@@ -649,6 +649,13 @@ runtime lifecycle boundaries in [module ownership](module-boundaries.md).
 
 ## R04: Deadlines cover the whole operation
 
+For optional request fields, test omission through the form, host and actual
+wire format. If a service requires a value, keep discovery and the confirmation
+probe inside one setup deadline. Never replay user content to infer defaults.
+The translation host covers both paths in
+`translation::relay::tests::optional_model_is_resolved_only_during_setup`,
+with the blank-field flow in `frontend/e2e/minimum-window.spec.ts`.
+
 **Failure pattern:** each route or phase has a timeout, but queueing, admission,
 serial alternatives or retries make the complete user operation effectively
 unbounded. A generic timeout error also triggers the wrong retry/recovery path.

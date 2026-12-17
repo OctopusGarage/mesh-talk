@@ -32,7 +32,7 @@
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Online services require explicit selection. Replacing the relay resets relay automation and separates cached results. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
+            "name": "Omit blank relay models on the wire. Resolve advertised automatic aliases only on explicit setup. Online services require explicit selection. Replacing the relay resets relay automation and separates cached results. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]

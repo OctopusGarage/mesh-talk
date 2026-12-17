@@ -1036,6 +1036,7 @@
       "scenario": "Open More in a direct chat and a group. Choose a target and direction, copy or hide a result, switch chats during translation, then preview and explicitly apply a draft. Reset the chat to device defaults.",
       "rubric": [
         "Use More as the only chat-level translation entry in both direct and group chats. Enabling translation must not add a header button or sentence. The More menu must have short localized action labels, aligned icons, no clipped labels and no horizontal scrolling at minimum width, with larger type and long target names. Preserve full accessible names. A width cap or hiding overflow alone does not count.",
+        "Check that searching settings for Custom Relay opens Chat translation under Appearance & language, loopback HTTP works with a blank model, and a relay that needs an explicit model gives actionable feedback.",
         "Check that Custom Relay setup uses synthetic test text, keeps saved keys out of the UI, identifies the recipient, and resets automation and cached result eligibility on replacement.",
         "Check Google opt-in on Windows, Linux and macOS, local Apple translation on supported Macs, disclosure of draft uploads and clearing both switches on a service change.",
         "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
@@ -1055,6 +1056,9 @@
         "frontend/src/components/ui/popover.tsx",
         "src-tauri/src/translation.rs",
         "frontend/src/features/chat/RelaySettings.tsx",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/model.ts",
         "src-tauri/src/translation/online.rs",
         "src-tauri/src/translation/relay.rs",
         "src-tauri/src/translation/google.rs",

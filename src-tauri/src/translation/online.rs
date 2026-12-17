@@ -48,11 +48,16 @@ pub(super) fn authorized(
         }
 }
 
-pub(super) async fn bounded(mut response: reqwest::Response) -> Option<Vec<u8>> {
+pub(super) async fn bounded(response: reqwest::Response) -> Option<Vec<u8>> {
+    if !response.status().is_success() {
+        return None;
+    }
+    bounded_body(response).await
+}
+
+pub(super) async fn bounded_body(mut response: reqwest::Response) -> Option<Vec<u8>> {
     const LIMIT: usize = 256 * 1024;
-    if !response.status().is_success()
-        || response.content_length().is_some_and(|n| n > LIMIT as u64)
-    {
+    if response.content_length().is_some_and(|n| n > LIMIT as u64) {
         return None;
     }
     let mut bytes = Vec::new();

@@ -610,7 +610,7 @@ unit tests do not certify system banner appearance.
 
 ## Desktop chat translation
 
-Open **Settings → App behavior → Chat translation** for
+Open **Settings → Appearance & language → Chat translation** for
 defaults on this device. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
 messages or sent messages. The More menu shows the active target.
@@ -633,13 +633,21 @@ limit requests. Mesh Talk makes one HTTPS POST per translation with a 15-second
 timeout and a 256 KiB response limit. Failed requests leave the original intact.
 No account, contact or group identifiers are included in the form.
 
-In **Settings → App behavior → Chat translation**, expand **Custom Relay**.
-Enter an OpenAI-compatible API URL, model ID and API key. A bare host uses
+In **Settings → Appearance & language → Chat translation**, expand **Custom Relay**.
+Enter an OpenAI-compatible API URL and API key. The model ID is optional.
+You can find the section by searching settings for **Custom Relay**.
+A bare host uses
 `/v1/chat/completions`. A base path such as `/proxy/v1` gets
 `/chat/completions` appended. A complete endpoint also works. Use HTTPS
 except on localhost, 127.0.0.1 or [::1]. Redirects are disabled.
 **Test & save** sends only “Hello” as test input with a translation instruction.
-The relay may charge for this and for subsequent translations. Enter the key
+With a blank model, the request omits the model field. If the relay requires
+one, setup checks the same API’s model list once for an advertised `default`,
+`auto` or `auto/auto` alias, in that order. It tests that alias once and saves it
+on success. If none is available, enter a model ID. The setup sequence shares
+a 30-second network deadline. Each response is limited to 256 KiB.
+No model lookup runs at startup, while idle or during ordinary translation.
+The relay may charge for tests and subsequent translations. Enter the key
 again for each save. The OS credential store holds the key. The device profile
 stores the URL, model and a random revision. Saving or removing the relay
 disables automatic translation and draft previews for all chats using it.
@@ -647,7 +655,7 @@ Previous revisions cannot supply cached translations or start queued requests.
 
 Select Custom Relay for the chats you want or as the device default.
 Each request sends one text and a translation instruction to the configured
-host with the model and Bearer key. The same direction and draft controls
+host with the Bearer key and the model when specified. The same direction and draft controls
 as Google apply. There is no conversation history or automatic fallback.
 Requests time out after 30 seconds with a 256 KiB response limit. After an
 authentication, access or rate-limit error, retry the draft or a message manually to

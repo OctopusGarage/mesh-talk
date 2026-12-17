@@ -1960,6 +1960,10 @@ Support one Custom Relay per device profile using Chat Completions and a
 Bearer key. Keep the key in the OS credential store. Bind credentials, queued
 requests and cache eligibility to the configuration revision. Replacing the
 relay revokes automatic and draft permissions across affected chats.
+Keep translation defaults next to the interface language in Appearance & language.
+Keep conversation overrides in More. A blank model delegates selection to the relay.
+Only the synthetic setup request may discover an advertised default or automatic
+alias when the service requires a model. Never choose a catalog entry by position.
 
 Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
 a signing team and cannot load a separately signed custom translation library.

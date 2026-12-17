@@ -1,3 +1,4 @@
+import { isTauri } from "@/lib/platform";
 import { RelaySettings } from "./RelaySettings";
 import { useTranslationSession, type Policy } from "./translationSession";
 import { languageName } from "./translationQueue";
@@ -279,7 +280,9 @@ function Options({
       }}
       className="min-w-0 space-y-1 text-sm"
     >
-      <legend className="font-medium">{t("translation.title")}</legend>
+      <legend className={defaults ? "sr-only" : "font-medium"}>
+        {t("translation.title")}
+      </legend>
       <label className={row}>
         {t("translation.provider")}
         <Choice
@@ -324,7 +327,7 @@ function Options({
               })
             : !defaults &&
               t("translation.relaySetup", {
-                category: t("settings.categories.general"),
+                category: t("settings.categories.appearance"),
                 section: t("translation.title"),
               })
           : t("translation.onlineNotice")}
@@ -549,16 +552,34 @@ function Options({
   );
 }
 export function TranslationDefaults() {
+  const { t } = useTranslation();
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
   const account = useChat((s) => s.myAccountId);
   const state = useConversationTranslation(
     owner && account ? { owner, account, generation, peer: "defaults" } : null,
   );
-  return state ? (
-    <div className="border-t py-4">
-      <Options key={state.scope} state={state} defaults />
-    </div>
+  return owner && account && isTauri() ? (
+    <details className="group/translation border-b py-2">
+      <summary
+        id="setting-chat-translation"
+        className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium [&::-webkit-details-marker]:hidden"
+      >
+        <Languages className="size-4 text-muted-foreground" aria-hidden />
+        {t("translation.title")}
+        <ChevronDown
+          className="ml-auto size-4 text-muted-foreground group-open/translation:rotate-180"
+          aria-hidden
+        />
+      </summary>
+      {state ? (
+        <Options key={state.scope} state={state} defaults />
+      ) : (
+        <p role="status" className="text-xs">
+          {t("common.loading")}
+        </p>
+      )}
+    </details>
   ) : null;
 }
 // A closing popover must not reclaim focus after another control opened a new one.

@@ -1,3 +1,4 @@
+import { TranslationDefaults } from "../ConversationTranslation";
 import { flushSync } from "react-dom";
 import { useState, useRef } from "react";
 import { Palette, Languages } from "lucide-react";
@@ -65,6 +66,7 @@ export function AppearanceSettings({
           </select>
         }
       />
+      <TranslationDefaults />
       <div id="setting-theme" tabIndex={-1} className="pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">

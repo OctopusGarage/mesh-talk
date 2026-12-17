@@ -29,11 +29,12 @@ export function RelaySettings({
     if (!error || testing || !open) return;
     const input = !url.current?.value.trim()
       ? url.current
-      : !model.current?.value.trim()
+      : error === "model"
         ? model.current
         : secret.current;
     if (
       document.activeElement === document.body ||
+      secret.current?.closest("[role=dialog]") === document.activeElement ||
       secret.current?.closest("fieldset")?.contains(document.activeElement)
     )
       input?.focus();
@@ -48,10 +49,7 @@ export function RelaySettings({
           model: model.current!.value.trim(),
           key: secret.current.value.trim(),
         };
-    if (
-      change.action === "save" &&
-      (!change.key || !change.model || !change.endpoint)
-    ) {
+    if (change.action === "save" && (!change.key || !change.endpoint)) {
       fail("invalid");
       return;
     }
@@ -63,7 +61,7 @@ export function RelaySettings({
     } catch (e) {
       fail(
         typeof e === "string" &&
-          ["invalid", "denied", "credential", "limited"].includes(e)
+          ["invalid", "denied", "credential", "limited", "model"].includes(e)
           ? e
           : "network",
       );
@@ -90,7 +88,7 @@ export function RelaySettings({
           className="ml-auto min-w-0 max-w-[50%] truncate text-xs text-muted-foreground"
           title={config?.model}
         >
-          {config?.model ?? "OpenAI"}
+          {config ? config.model || t("translation.relayDefault") : "OpenAI"}
         </span>
       </button>
       <div hidden={!open} className="min-w-0 space-y-2 text-xs">
@@ -117,7 +115,9 @@ export function RelaySettings({
             spellCheck={false}
             maxLength={200}
             defaultValue={config?.model}
-            placeholder="gpt-4o-mini"
+            placeholder={t("translation.relayDefault")}
+            aria-invalid={error === "model"}
+            aria-describedby={error === "model" ? errorId : undefined}
           />
         </label>
         <label className="block">
@@ -165,7 +165,7 @@ export function RelaySettings({
             <>
               <Button
                 type="button"
-                className="h-auto max-w-full whitespace-normal"
+                className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal"
                 size="sm"
                 onClick={() => void submit(false)}
               >

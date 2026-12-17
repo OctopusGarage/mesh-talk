@@ -38,6 +38,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   appearance: {
     "setting-language": "settings.language",
+    "setting-chat-translation": "translation.title",
     "setting-theme": "settings.theme",
     "setting-wallpaper": "redesign.wallpaper",
     "setting-app-icon": "settings.appIcon",
@@ -119,6 +120,11 @@ export const SETTINGS_SUBITEMS: Record<string, string[]> = {
     ]),
   ),
   "setting-privacy-level": ["settings.sections.privacyPreset"],
+  "setting-chat-translation": [
+    "translation.relay",
+    "translation.google",
+    "translation.apple",
+  ],
   "setting-chat-layout": [
     "settings.chatLayout.side",
     "settings.chatLayout.spacing",

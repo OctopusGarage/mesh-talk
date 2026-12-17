@@ -1,4 +1,3 @@
-import { selectSettingsCategory } from "./helpers/settings";
 import { expect, test } from "./tauri-mock";
 import { BOB, CAROL, CHANNEL, enterChat, openBobDm } from "./helpers/session";
 import {
@@ -458,7 +457,9 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         await provider.selectOption("relay");
         await expect(reset).toContainText("including drafts");
         await expect(
-          panel.getByText(/Settings → App behavior → Chat translation/),
+          panel.getByText(
+            /Settings → Appearance & language → Chat translation/,
+          ),
         ).toBeVisible();
         await provider.selectOption("system");
       }
@@ -580,7 +581,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
   });
 }
 
-test("Custom Relay tests a fresh key before saving and fits General settings", async ({
+test("Custom Relay tests a fresh key before saving and accepts a local URL without a model", async ({
   page,
 }) => {
   await enterChat(page);
@@ -613,6 +614,7 @@ test("Custom Relay tests a fresh key before saving and fits General settings", a
       };
       if (cmd === "configure_translation_relay") {
         const { key, model, endpoint, action } = input.change;
+        if (action === "save" && key === "needs-model" && !model) throw "model";
         if (action === "save" && key !== "test-key") throw "denied";
         relay = action === "save" ? { endpoint, model, revision: "r1" } : null;
       } else if (cmd !== "conversation_translation") {
@@ -630,13 +632,17 @@ test("Custom Relay tests a fresh key before saving and fits General settings", a
     };
   });
   await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "general");
-  const panel = page.getByTestId("settings-page-general");
+  await expect(page.locator("#setting-chat-translation")).toHaveCount(0);
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await search.fill("Custom Relay");
+  await search.press("Enter");
+  const panel = page.getByTestId("settings-page-appearance");
+  await expect(panel.locator("#setting-chat-translation")).toBeFocused();
   await panel.getByTestId("translation-provider").selectOption("relay");
   const url = panel.getByLabel("API URL");
   const secret = panel.getByLabel("API Key", { exact: true });
   await url.fill("https://relay.example/v1");
-  await panel.getByPlaceholder("gpt-4o-mini").fill("test-model");
+  await panel.getByLabel("Model (optional)").fill("test-model");
   await secret.fill("old");
   await url.fill("https://second.example/v1");
   await expect(secret).toHaveValue("");
@@ -645,19 +651,30 @@ test("Custom Relay tests a fresh key before saving and fits General settings", a
   await expect(url).toBeHidden();
   await toggle.click();
   await expect(url).toHaveValue("https://second.example/v1");
-  await expect(panel.getByPlaceholder("gpt-4o-mini")).toHaveValue("test-model");
+  await expect(panel.getByLabel("Model (optional)")).toHaveValue("test-model");
+  await panel.getByLabel("Model (optional)").fill("");
+  await url.fill("http://127.0.0.1:3425");
   await secret.fill("bad");
   const submit = panel.getByRole("button", { name: "Test & save" });
+  expect(
+    await submit.evaluate((btn) => btn.getBoundingClientRect().height),
+  ).toBeGreaterThanOrEqual(32);
   await submit.click();
   await expect(panel.getByRole("alert")).toContainText("API key rejected");
   await expect(secret).toHaveValue("");
   await expect(secret).toBeFocused();
   await expect(secret).toHaveAccessibleDescription(/API key rejected/);
-  await page.keyboard.type("test-key");
+  await page.keyboard.type("needs-model");
   await submit.click();
-  await expect(panel.getByText(/second\.example receives/)).toBeVisible();
+  await expect(panel.getByRole("alert")).toContainText("requires a model");
+  await expect(panel.getByLabel("Model (optional)")).toBeFocused();
+  await secret.fill("test-key");
+  await submit.click();
+  await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
   await expect(secret).toBeHidden();
-  await panel.getByRole("button", { name: /Custom Relay.*test-model/ }).click();
+  await panel
+    .getByRole("button", { name: /Custom Relay.*Relay default/ })
+    .click();
   await expect(secret).toHaveValue("");
   expect(
     await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
