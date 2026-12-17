@@ -52,6 +52,7 @@
     "relayNotice": "{{host}} receives text for translation, including drafts if preview is on. Charges may apply.",
     "relaySave": "Test & save",
     "relayTestInfo": "Tests with “Hello”. Enter the key each time. Saving resets relay automation in all chats.",
+    "relayError_missingKey": "Enter the API key.",
     "relayError_invalid": "Check the URL and API key. HTTP is local only.",
     "relayError_denied": "API key rejected or access denied.",
     "relayError_credential": "Unlock the system credential store and retry.",

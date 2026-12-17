@@ -1328,7 +1328,7 @@ it("runs comparisons independently, reuses each result and includes visible hist
       "relay 新消息",
       "system 新消息",
     ]);
-    expect(observers.size).toBe(3);
+    expect(observers.size).toBe(1);
     await act(async () => {
       historyVisible = true;
       observers.forEach((reveal) => reveal());

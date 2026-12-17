@@ -743,8 +743,13 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(panel.getByLabel("Model (optional)")).toHaveValue("test-model");
   await panel.getByLabel("Model (optional)").fill("");
   await url.fill("http://127.0.0.1:3425");
-  await secret.fill("bad");
   const submit = panel.getByRole("button", { name: "Test & save" });
+  await submit.click();
+  await expect(secret).toBeFocused();
+  await expect(secret).toHaveAttribute("aria-invalid", "true");
+  await expect(secret).toHaveAccessibleDescription("Enter the API key.");
+  await secret.fill("bad");
+  await expect(secret).toHaveAttribute("aria-invalid", "false");
   expect(
     await submit.evaluate((btn) => btn.getBoundingClientRect().height),
   ).toBeGreaterThanOrEqual(32);
@@ -908,6 +913,16 @@ test("compare translations only on confirmation, retry one service and reveal bl
     page.locator("body > .fixed.inset-0[data-state=open]"),
   ).toHaveCSS("animation-name", "none");
   await expect(dialog.getByRole("checkbox", { name: /Apple/ })).toBeChecked();
+  const relayChoice = dialog.getByRole("checkbox", {
+    name: "Custom Relay",
+    exact: true,
+  });
+  await dialog.getByRole("checkbox", { name: "Google Translate" }).press("Tab");
+  await expect(relayChoice).toBeFocused();
+  await expect(relayChoice).toHaveAccessibleDescription(
+    "127.0.0.1:3425 · auto/auto",
+  );
+  await expect(dialog.getByText("127.0.0.1:3425 · auto/auto")).toBeVisible();
   await dialog.getByRole("checkbox", { name: "Google Translate" }).check();
   await dialog
     .getByRole("checkbox", { name: "Custom Relay", exact: true })

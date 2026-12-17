@@ -52,6 +52,7 @@
     "relayNotice": "要翻譯嘅文字會傳去 {{host}}，開啟預覽亦會傳送草稿。可能要收費。",
     "relaySave": "測試並儲存",
     "relayTestInfo": "用「Hello」測試。每次儲存都要填金鑰，亦會關閉所有對話嘅中轉自動翻譯同草稿預覽。",
+    "relayError_missingKey": "請輸入 API 金鑰。",
     "relayError_invalid": "請檢查網址同金鑰。只限本機用 HTTP。",
     "relayError_denied": "金鑰無效或冇權限。",
     "relayError_credential": "請解鎖系統憑證庫再試。",

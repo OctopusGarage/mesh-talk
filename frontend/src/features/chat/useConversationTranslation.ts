@@ -307,7 +307,7 @@ export function nativeRequest(
     | "manual"
     | "incoming"
     | "outgoing",
-  reuse?: { cache: TranslationCache; key: string },
+  reuse?: { cache: TranslationCache; key: string; row?: string },
   relayRevision?: string,
 ) {
   let live = true;
@@ -350,7 +350,7 @@ export function nativeRequest(
     // An already dispatched request may finish offscreen. Only its original
     // session can reuse the result. Never update a detached row.
     if (reuse && reuse.cache.epoch !== epoch) return;
-    reuse?.cache.remember(reuse.key, ...result);
+    reuse?.cache.remember(reuse.key, ...result, reuse.row);
     if (live) done(...result);
   }, priority);
   return () => {
@@ -367,14 +367,14 @@ export function useMessageTranslation(
   comparison?: {
     service: Service;
     once: boolean;
-    anchor: React.RefObject<HTMLSpanElement | null>;
+    visible: boolean;
   },
 ) {
   const draft = kind === "draft";
   const context = useContext(TranslationContext);
   const restore = useContext(TranslationRestoreContext);
   const ref = useRef<HTMLSpanElement>(null);
-  const [visible, show] = useState(false);
+  const [inView, show] = useState<string | null>(null);
   const [choice, choose] = useState<{
     key: string;
     show: boolean;
@@ -402,8 +402,39 @@ export function useMessageTranslation(
   const relayRevision = relay ? source?.relay?.revision : undefined;
   const service = relay ? "relay:" + relayRevision : provider;
   const online = relay || service === "google";
+  const row = !draft && scope && id ? JSON.stringify([scope, id]) : "";
+  // One observer per message, shared by every comparison service. Overscan
+  // does not inspect fresh text. Keep mounted results stable as a row leaves.
+  const anchorVisible = comparison?.visible;
+  const visible = inView === row && anchorVisible !== false;
+  const [seen, markSeen] = useState("");
+  const observe = !comparison && !draft && !!source && !!text;
+  useEffect(() => {
+    // Wait for the comparison row to commit before starting billable work.
+    // Replayed mount effects must not consume a failed request as a retry.
+    if (anchorVisible !== undefined) {
+      show(anchorVisible ? row : null);
+      return;
+    }
+    const el = ref.current;
+    if (!observe || !el) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      show(entry.isIntersecting ? row : null);
+      if (entry.isIntersecting) markSeen(row);
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      show(null);
+    };
+  }, [observe, row, anchorVisible]);
   const lookup =
     source &&
+    (draft ||
+      visible ||
+      !!comparison ||
+      (row &&
+        (seen === row || (context?.cache ?? restore?.cache)?.hasRow(row)))) &&
     (relay ? !!relayRevision : online || context?.native_available !== false) &&
     !context?.retryLoad &&
     eligibleText(text)
@@ -456,21 +487,10 @@ export function useMessageTranslation(
   const wanted = choice?.key === key ? choice.show : enabled && !hidden;
   const cache =
     kind === "message" && id && key && wanted ? context?.cache : undefined;
-  const anchor = comparison?.anchor ?? ref;
   const cached = cache?.get(key);
   useEffect(() => {
     set(cache?.get(key));
-    const el = anchor.current;
-    if (!key || draft || !el || !wanted) return;
-    const observer = new IntersectionObserver(([entry]) =>
-      show(entry.isIntersecting),
-    );
-    observer.observe(el);
-    return () => {
-      observer.disconnect();
-      show(false);
-    };
-  }, [key, wanted, draft, cache, anchor]);
+  }, [key, wanted, cache]);
   const markMissing = context?.markMissing;
   const installation = context?.installation;
   const prepared = context?.prepared;
@@ -542,7 +562,7 @@ export function useMessageTranslation(
                   ? "outgoing"
                   : "incoming"
           : undefined,
-        cache ? { cache, key } : undefined,
+        cache ? { cache, key, row } : undefined,
         relayRevision,
       );
     };
@@ -559,6 +579,7 @@ export function useMessageTranslation(
   }, [
     key,
     cache,
+    row,
     visible,
     wanted,
     context?.visible,
@@ -582,6 +603,7 @@ export function useMessageTranslation(
     ref,
     source,
     scope,
+    visible,
     entry: cached ?? restored,
     wanted: !!lookup && !!wanted,
     automatic: !!enabled,

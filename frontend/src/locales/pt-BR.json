@@ -52,6 +52,7 @@
     "relayNotice": "O texto é enviado a {{host}}, inclusive rascunhos com prévia ativa. Pode haver cobrança.",
     "relaySave": "Testar e salvar",
     "relayTestInfo": "Teste com “Hello”. Salvar exige a chave e desativa a tradução automática e a prévia do relay em todas as conversas.",
+    "relayError_missingKey": "Digite a chave da API.",
     "relayError_invalid": "Verifique a URL e a chave. HTTP apenas local.",
     "relayError_denied": "Chave rejeitada ou acesso negado.",
     "relayError_credential": "Desbloqueie o cofre de credenciais do sistema.",

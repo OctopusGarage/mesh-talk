@@ -52,6 +52,7 @@
     "relayNotice": "待译文本会发给 {{host}}，开启预览还会发送草稿。可能产生费用。",
     "relaySave": "测试并保存",
     "relayTestInfo": "用「Hello」测试。每次保存需填写密钥，并会关闭所有会话的中转自动翻译和草稿预览。",
+    "relayError_missingKey": "请输入 API 密钥。",
     "relayError_invalid": "请检查地址和密钥。仅本机支持 HTTP。",
     "relayError_denied": "密钥无效或没有访问权限。",
     "relayError_credential": "请解锁系统凭据库后重试。",

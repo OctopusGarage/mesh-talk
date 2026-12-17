@@ -52,6 +52,7 @@
     "relayNotice": "翻訳する文は {{host}} に送信されます。プレビュー時は下書きも対象です。料金が発生する場合があります。",
     "relaySave": "テストして保存",
     "relayTestInfo": "「Hello」でテストします。保存時はキーの再入力が必要で、全チャットの中継自動翻訳と下書きプレビューがオフになります。",
+    "relayError_missingKey": "API キーを入力してください。",
     "relayError_invalid": "URL と API キーを確認してください。HTTP はローカルのみです。",
     "relayError_denied": "キーが無効か、権限がありません。",
     "relayError_credential": "システムの資格情報ストアを解除してください。",

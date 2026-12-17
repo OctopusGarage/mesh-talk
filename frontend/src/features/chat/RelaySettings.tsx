@@ -57,6 +57,7 @@ export function RelaySettings({
   const errorId = useId();
   const [host, showHost] = useState(() => recipient(config?.endpoint ?? ""));
   const addressError = error === "endpoint";
+  const keyError = error === "denied" || error === "missingKey";
   const modelError = error === "model" || error === "rejectedModel";
   useEffect(() => {
     if (selected) expand(true);
@@ -91,7 +92,7 @@ export function RelaySettings({
       change.action === "save" &&
       (!recipient(change.endpoint) || !change.key)
     ) {
-      fail(!recipient(change.endpoint) ? "endpoint" : "invalid");
+      fail(!recipient(change.endpoint) ? "endpoint" : "missingKey");
       return;
     }
     secret.current.value = "";
@@ -199,9 +200,9 @@ export function RelaySettings({
             ref={secret}
             onChange={() => {
               setKeyCleared(false);
-              if (error === "denied" || error === "invalid") fail("");
+              if (keyError || error === "invalid") fail("");
             }}
-            aria-invalid={error === "denied"}
+            aria-invalid={keyError}
             aria-describedby={
               error && !modelError && !addressError ? errorId : undefined
             }
@@ -229,7 +230,9 @@ export function RelaySettings({
         {error && (
           <p id={errorId} role="alert" className="text-destructive">
             {t("translation.relayError_" + error)}
-            {keyCleared && " " + t("translation.reenterKey")}
+            {keyCleared &&
+              error !== "missingKey" &&
+              " " + t("translation.reenterKey")}
           </p>
         )}
         <div

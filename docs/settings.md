@@ -705,7 +705,7 @@ The desktop device profile owns defaults and up to 2,048 overrides per local
 user and account. The host reads at most 1 MiB. No message or translation
 is written to disk by this feature. The unlocked account session reuses up to 512
 completed translations or unchanged results across eligible conversations.
-Keys (including original text) and output together are limited to 1,048,576
+Keys (including original text), row lookup hints and output together are limited to 1,048,576
 UTF-16 code units, evicting the oldest entries first. Reuse requires matching
 user, account, session generation, conversation, message ID, text, direction,
 automatic eligibility, service and target. Drafts, expiring messages and errors
@@ -722,7 +722,9 @@ scoped by conversation and evicting the oldest first. Hiding applies during
 settings reads too. Choose Translate again to reveal a hidden result.
 Missing-language indicators follow individual mounted failures.
 The virtualized list supplies the row bound and owns scroll
-anchoring. Each service runs at most one translation at a time, independently. Manual requests take priority over
+anchoring. All services share one visibility observer per message. Fresh
+offscreen rows wait for intersection before eligibility checks. A bounded row
+hint allows an exact cache check before intersection, never a request. Each service runs at most one translation at a time, independently. Manual requests take priority over
 pending rows. Input is capped at 4,000 characters. Draft previews wait for 450 ms
 of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit
 download. A dispatched job may fill its original session cache after a row

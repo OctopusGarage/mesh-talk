@@ -58,8 +58,20 @@ export function useTranslationSession(scope: Identity | null) {
 export class TranslationCache {
   private entries = new Map<
     string,
-    { key: string; status: number; text: string; installation: undefined }
+    {
+      key: string;
+      status: number;
+      text: string;
+      installation: undefined;
+      row?: string;
+    }
   >();
+  // A bounded hint for synchronous restoration before the first intersection.
+  // Only an exact full-key hit can ever supply a translation.
+  private rows = new Map<string, number>();
+  hasRow(row: string) {
+    return this.rows.has(row);
+  }
   private revision = 0;
   get epoch() {
     return this.revision;
@@ -83,6 +95,7 @@ export class TranslationCache {
   clear() {
     this.revision++;
     this.entries.clear();
+    this.rows.clear();
     this.hidden.clear();
     this.units = 0;
   }
@@ -91,17 +104,24 @@ export class TranslationCache {
     return this.entries.get(key);
   }
 
-  remember(key: string, status: number, text: string) {
+  remember(key: string, status: number, text: string, row?: string) {
     // 1 means unchanged / no language detected. Errors and downloads must retry.
     if ((status !== 0 && status !== 1) || this.entries.has(key)) return;
-    const size = key.length + text.length;
+    const size = key.length + text.length + (row?.length ?? 0);
     if (size > 1_048_576) return;
     while (this.entries.size >= 512 || this.units + size > 1_048_576) {
       const oldest = this.entries.values().next().value!;
-      this.units -= oldest.key.length + oldest.text.length;
+      this.units -=
+        oldest.key.length + oldest.text.length + (oldest.row?.length ?? 0);
+      if (oldest.row) {
+        const remaining = this.rows.get(oldest.row)! - 1;
+        if (remaining) this.rows.set(oldest.row, remaining);
+        else this.rows.delete(oldest.row);
+      }
       this.entries.delete(oldest.key);
     }
-    this.entries.set(key, { key, status, text, installation: undefined });
+    if (row) this.rows.set(row, (this.rows.get(row) ?? 0) + 1);
+    this.entries.set(key, { key, status, text, installation: undefined, row });
     this.units += size;
   }
 }

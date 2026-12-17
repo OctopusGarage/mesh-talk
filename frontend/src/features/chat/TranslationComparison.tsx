@@ -31,13 +31,15 @@ export function ServiceName({
   source: Display;
 }) {
   const { t } = useTranslation();
-  const detail =
-    service === "relay" && source.relay
-      ? [new URL(source.relay.endpoint).host, source.relay.model]
-          .filter(Boolean)
-          .join(" · ")
-      : undefined;
+  const detail = service === "relay" ? relayDetail(source) : undefined;
   return <span title={detail}>{serviceName(service, t)}</span>;
+}
+function relayDetail(source: Display) {
+  return source.relay
+    ? [new URL(source.relay.endpoint).host, source.relay.model]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
 }
 function serviceName(service: Service, t: (key: string) => string) {
   return t(
@@ -68,11 +70,20 @@ function Choices({
           <input
             className="size-4 shrink-0 accent-signal focus-visible:outline-2 focus-visible:outline-signal"
             type="checkbox"
+            aria-description={s === "relay" ? relayDetail(state) : undefined}
             checked={selected.includes(s)}
             onChange={() => toggle(s)}
           />
           <span>
             <ServiceName service={s} source={state} />
+            {s === "relay" && (
+              <span
+                aria-hidden="true"
+                className="hidden text-xs text-muted-foreground [label:has(:focus-visible)_&]:block"
+              >
+                {relayDetail(state)}
+              </span>
+            )}
           </span>
         </label>
       ))}
@@ -223,7 +234,7 @@ function useExtra(
     service ? text : "",
     mine,
     expiring ? "expiring" : "message",
-    service ? { service, once, anchor: tx.ref } : undefined,
+    service ? { service, once, visible: tx.visible } : undefined,
   );
 }
 export function ComparisonResults(
