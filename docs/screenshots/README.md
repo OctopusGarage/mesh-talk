@@ -31,7 +31,8 @@ for capture_name in app-conversations app-verification hero-barcelona hero-argen
 done
 ```
 
-The maintained capture uses mocked Tauri IPC, waits for message and avatar content,
+The maintained capture seeds the Google Noto pack and decodes all 40 sticker
+images before saving the picker. It uses mocked Tauri IPC, waits for message and avatar content,
 and uses reduced motion for stable frames. It asserts the native PNG dimensions.
 Review every image before committing it, and keep descriptions accurate. Public
 browser tests check Retina image selection, mobile candidates, decoded theme
@@ -39,8 +40,9 @@ switches and full-resolution viewer links.
 
 ## Landing page clips
 
-Reuse the two halves of the messaging poster in the hero. Keep the sender on
-the left and the recipient on the right. A `#tour-<clip>` link selects a poster.
+Use a light sender and a dark recipient for the illustrated hero exchange.
+Keep its final conversation readable with motion disabled. Link the illustration
+to the actual messaging recording. A `#tour-<clip>` link selects a poster.
 Wait for explicit playback before requesting an MP4 and release the player when
 the visitor leaves the clip. Keep direct MP4 links usable without JavaScript.
 
@@ -48,6 +50,8 @@ For theme comparison, frame the default and themed captures around the same
 conversation. Support both dragging the divider and adjusting the range by
 keyboard. Keep the selected theme available at full resolution.
 
+Each network tab selects a distinct topology with matching packet paths.
+Pause, reset, visibility changes and reduced motion must stop obsolete motion.
 The offline simulation assumes approved transfers and copy sharing. Distinguish
 a retained encrypted copy from receipt by each member. With every source offline,
 leave the file unavailable until a holder reconnects. Reset restores the initial

@@ -152,10 +152,44 @@
               >Other platforms and architectures</a
             >
           </div>
-          <a class="duet" href="#tour-messages" aria-label="Text, voice &amp; video messages">
-            <span><img src="screenshots/tour-messages.webp" alt="" width="1280" height="800" /></span>
-            <span><img src="screenshots/tour-messages.webp" alt="" width="1280" height="800" /></span>
-          </a>
+          <div class="duet">
+            <span class="chat-window dawn" aria-hidden="true" lang="en">
+              <span class="chat-head"><b class="portrait">M</b>Maya Chen<i></i></span>
+              <svg class="landscape" viewBox="0 0 260 330">
+                <circle cx="187" cy="83" r="32" fill="#ffefc0"/>
+                <path fill="#a3bec1" d="M0 114 60 71 116 122 148 102 226 149 260 131V330H0Z"/>
+                <path fill="#f9f5e7" d="m26 95 34-24 38 35-33-17-3 8-8-12Z"/>
+                <path fill="#77a4aa" d="M0 126 86 161 200 122 260 104V330H0Z"/>
+                <path fill="#568489" d="M0 140 143 191 260 178V330H0Z"/>
+                <path fill="#b7dcda" d="M0 188H260V330H0Z"/>
+                <path fill="#f9ead6" d="m115 203 133-5-32 7 22 5-89 6 43-9Z"/>
+              </svg>
+              <span class="chat-lines">
+                <span class="bubble outgoing">Found a new trail!</span>
+                <span class="bubble">Send me the route?</span>
+                <span class="bubble outgoing file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB</small></span>
+              </span>
+              <span class="chat-input">＋　Message Maya<i>➤</i></span>
+            </span>
+            <span class="chat-window dusk" aria-hidden="true" lang="en">
+              <span class="chat-head"><b class="portrait">J</b>June Lee<i></i></span>
+              <svg class="landscape" viewBox="0 0 260 330">
+                <path fill="#f9edda" d="M74 67a23 23 0 1 0 26 30A26 26 0 0 1 74 67"/>
+                <path stroke="#deefff" stroke-width="2.5" stroke-linecap="round" d="M34 84h0m117-12h0m-18 42h0m67-26h0m27 30h0M53 137h0"/>
+                <path fill="#47518b" d="M0 190 65 132 122 177 194 104 260 172V330H0Z"/>
+                <path fill="#888dcc" d="m158 140 36-36 33 34-30-15-7 10-4-9Z"/>
+                <path fill="#26355d" d="M0 145 154 206 260 159V330H0Z"/>
+                <path fill="#142b49" d="M0 185 89 220 260 193V330H0Z"/>
+              </svg>
+              <span class="chat-lines">
+                <span class="bubble file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB　✓</small></span>
+                <span class="bubble outgoing audio-note">▶ <svg viewBox="0 0 76 20"><path d="M2 8v4m5-8v12m5-9v6m5-10v14m5-16v18m5-14v10m5-7v4m5-8v12m5-13v14m5-10v6m5-8v10m5-13v16m5-11v6m5-8v10m5-6v2"/></svg> 0:06</span>
+                <span class="bubble">Sunrise it is! ☀️</span>
+              </span>
+              <span class="chat-input">＋　Message June<i>➤</i></span>
+            </span>
+            <a href="#tour-messages" aria-label="Text, voice &amp; video messages"></a>
+          </div>
         </div>
       </section>
       <section class="product-tour wrap" id="tour" aria-labelledby="tour-title">
@@ -365,178 +399,217 @@
               </figcaption>
             </figure>
           </div>
-          <figure class="network-proof" id="network-demo">
-            <svg
-              viewBox="0 0 480 340"
-              role="img"
-              aria-labelledby="network-title network-description"
-            >
-              <title id="network-title">
-                Independent local networks, connected by choice
-              </title>
-              <desc id="network-description">
-                Peers connect directly within each LAN. Optional trusted post
-                offices exchange encrypted events across an existing routed link
-                between sites.
-              </desc>
-              <rect
-                class="network-region"
-                x="6"
-                y="25"
-                width="204"
-                height="215"
-                rx="14"
-              />
-              <rect
-                class="network-region"
-                x="270"
-                y="25"
-                width="204"
-                height="215"
-                rx="14"
-              />
-              <text x="25" y="57">Local network</text>
-              <text x="290" y="57">Another site</text>
-              <path
-                class="network-edge"
-                d="M60 112H155 M60 112L108 194L155 112 M320 112H415 M320 112L368 194L415 112"
-              />
-              <path
-                class="network-bridge"
-                d="M108 194H368"
-                fill="none"
-                stroke="var(--signal)"
-                stroke-width="1.5"
-                stroke-dasharray="4 6"
-              />
-              <g class="network-traffic" aria-hidden="true">
-                <path id="flow-local" class="flow-guide" d="M60 112H155" />
-                <path id="flow-send" class="flow-guide" d="M60 112L108 194" />
-                <path id="flow-bridge" class="flow-guide" d="M108 194H368" />
-                <path
-                  id="flow-receive"
-                  class="flow-guide"
-                  d="M368 194L415 112"
-                />
-                <circle class="flow-packet" data-flow-packet="local" r="3.5" />
-                <circle class="flow-packet" data-flow-packet="send" r="3.5" />
-                <circle
-                  class="flow-packet flow-packet--tail"
-                  data-flow-packet="bridge-tail-2"
-                  r="2"
-                />
-                <circle
-                  class="flow-packet flow-packet--tail"
-                  data-flow-packet="bridge-tail-1"
-                  r="2.7"
-                />
-                <circle class="flow-packet" data-flow-packet="bridge" r="3.8" />
-                <circle
-                  class="flow-packet"
-                  data-flow-packet="receive"
-                  r="3.5"
-                />
-                <circle
-                  class="flow-arrival"
-                  data-flow-arrival="local"
-                  cx="155"
-                  cy="112"
-                  r="11"
-                />
-                <circle
-                  class="flow-arrival"
-                  data-flow-arrival="destination"
-                  cx="415"
-                  cy="112"
-                  r="11"
-                />
-                <rect
-                  class="flow-custody"
-                  data-flow-arrival="custody"
-                  x="90"
-                  y="176"
-                  width="36"
-                  height="36"
-                  rx="9"
-                />
-                <rect
-                  class="flow-custody"
-                  data-flow-arrival="forward"
-                  x="350"
-                  y="176"
-                  width="36"
-                  height="36"
-                  rx="9"
-                />
-              </g>
-              <circle class="network-peer" cx="60" cy="112" r="7" />
-              <circle class="network-peer" cx="155" cy="112" r="7" />
-              <circle class="network-peer" cx="320" cy="112" r="7" />
-              <circle class="network-peer" cx="415" cy="112" r="7" />
-              <text class="network-label" x="40" y="96">Peer A</text>
-              <text class="network-label" x="135" y="96">Peer B</text>
-              <text class="network-label" x="300" y="96">Peer C</text>
-              <text class="network-label" x="395" y="96">Peer D</text>
-              <rect
-                class="network-relay"
-                x="93"
-                y="179"
-                width="30"
-                height="30"
-                rx="6"
-              />
-              <rect
-                class="network-relay"
-                x="353"
-                y="179"
-                width="30"
-                height="30"
-                rx="6"
-              />
-              <text class="network-label" x="63" y="226">Post office</text>
-              <text class="network-label" x="323" y="226">Post office</text>
-              <text x="240" y="275" text-anchor="middle">
-                Existing routed connection
-              </text>
-              <text class="network-label" x="240" y="299" text-anchor="middle">
-                Direct locally. Encrypted between sites.
-              </text>
-            </svg>
-            <div class="flow-controls" hidden>
-              <span class="flow-explanation">Illustrative data flow</span>
-              <div>
-                <button type="button" data-flow-toggle>Pause data flow</button
-                ><button
-                  type="button"
-                  data-flow-replay
-                  aria-label="Replay data flow"
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
-                  >
-                    <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></svg
-                  ><span>Replay data flow</span>
-                </button>
-              </div>
+          <div class="route-story">
+            <div class="routes" role="tablist" aria-label="Discovery, delivery and sync" hidden>
+              <button role="tab" id="path-recovery" aria-controls="recovery">Offline delivery</button>
+              <button role="tab" id="path-how" aria-controls="how">Same network</button>
+              <button role="tab" id="path-networks" aria-controls="networks">Across networks</button>
+              <button role="tab" id="path-devices" aria-controls="devices">My devices</button>
             </div>
-            <figcaption>
-              Illustrative topology. Post offices are optional; cross-site
-              communication requires reachable routes and explicit trust.
-            </figcaption>
-          </figure>
+            <figure class="network-proof" id="network-demo">
+              <svg
+                viewBox="0 0 480 340"
+                role="img"
+                aria-labelledby="network-title network-description"
+              >
+                <title id="network-title">
+                  Independent local networks, connected by choice
+                </title>
+                <desc id="network-description">
+                  Peers connect directly within each LAN. Optional trusted post
+                  offices exchange encrypted events across an existing routed link
+                  between sites.
+                </desc>
+                <g data-scene="networks">
+                  <rect
+                    class="network-region"
+                    x="6"
+                    y="25"
+                    width="204"
+                    height="215"
+                    rx="14"
+                  />
+                  <rect
+                    class="network-region"
+                    x="270"
+                    y="25"
+                    width="204"
+                    height="215"
+                    rx="14"
+                  />
+                  <text x="25" y="57">Local network</text>
+                  <text x="290" y="57">Another site</text>
+                  <path
+                    class="network-edge"
+                    d="M60 112H155 M60 112L108 194L155 112 M320 112H415 M320 112L368 194L415 112"
+                  />
+                  <path
+                    class="network-bridge"
+                    d="M108 194H368"
+                    fill="none"
+                    stroke="var(--signal)"
+                    stroke-width="1.5"
+                    stroke-dasharray="4 6"
+                  />
+                  <circle class="network-peer" cx="60" cy="112" r="7" />
+                  <circle class="network-peer" cx="155" cy="112" r="7" />
+                  <circle class="network-peer" cx="320" cy="112" r="7" />
+                  <circle class="network-peer" cx="415" cy="112" r="7" />
+                  <text class="network-label" x="40" y="96">Peer A</text>
+                  <text class="network-label" x="135" y="96">Peer B</text>
+                  <text class="network-label" x="300" y="96">Peer C</text>
+                  <text class="network-label" x="395" y="96">Peer D</text>
+                  <rect
+                    class="network-relay"
+                    x="93"
+                    y="179"
+                    width="30"
+                    height="30"
+                    rx="6"
+                  />
+                  <rect
+                    class="network-relay"
+                    x="353"
+                    y="179"
+                    width="30"
+                    height="30"
+                    rx="6"
+                  />
+                  <text class="network-label" x="63" y="226">Post office</text>
+                  <text class="network-label" x="323" y="226">Post office</text>
+                  <text x="240" y="275" text-anchor="middle">
+                    Existing routed connection
+                  </text>
+                  <text class="network-label" x="240" y="299" text-anchor="middle">
+                    Direct locally. Encrypted between sites.
+                  </text>
+                </g>
+                <g class="route-scene" data-scene="recovery" display="none">
+                  <path class="network-edge" d="M68 160H222L400 78M222 160L400 242" />
+                  <circle class="network-peer" cx="68" cy="160" r="13"/>
+                  <rect class="network-relay" x="195" y="133" width="54" height="54" rx="15"/>
+                  <path class="mail-symbol" d="M208 150h28v20h-28ZM208 150l14 11 14-11"/>
+                  <circle class="network-peer" cx="400" cy="78" r="13"/>
+                  <circle class="network-peer" cx="400" cy="242" r="13"/>
+                  <text x="68" y="206">Alice</text>
+                  <text x="222" y="221">Post office</text>
+                  <text x="400" y="123">Bob</text>
+                  <text x="400" y="287">Carol</text>
+                </g>
+                <g class="route-scene" data-scene="how" display="none">
+                  <rect class="network-region" x="16" y="16" width="448" height="308" rx="24"/>
+                  <text x="240" y="56">Local network</text>
+                  <path class="network-edge" d="M100 108H380V244H100ZM100 108L380 244M100 244L380 108"/>
+                  <circle class="network-peer" cx="100" cy="108" r="12"/>
+                  <circle class="network-peer" cx="380" cy="108" r="12"/>
+                  <circle class="network-peer" cx="100" cy="244" r="12"/>
+                  <circle class="network-peer" cx="380" cy="244" r="12"/>
+                  <text x="100" y="84">Peer A</text><text x="380" y="84">Peer B</text>
+                  <text x="100" y="288">Peer C</text><text x="380" y="288">Peer D</text>
+                </g>
+                <g class="route-scene" data-scene="devices" display="none">
+                  <text x="240" y="62">Linked devices</text>
+                  <path class="network-edge" d="M150 151H330M330 181H150"/>
+                  <g class="mail-symbol">
+                    <rect x="38" y="115" width="112" height="80" rx="8"/>
+                    <path d="M25 205h138M321 207h119"/>
+                    <rect x="330" y="112" width="108" height="86" rx="12"/>
+                  </g>
+                  <circle class="network-peer" cx="94" cy="155" r="10"/>
+                  <circle class="network-peer" cx="384" cy="155" r="10"/>
+                  <text x="94" y="269">Maya · Mac</text><text x="384" y="269">Maya · PC</text>
+                </g>
+                <g class="network-traffic" aria-hidden="true">
+                  <path id="flow-local" class="flow-guide" d="M60 112H155" />
+                  <path id="flow-send" class="flow-guide" d="M60 112L108 194" />
+                  <path id="flow-bridge" class="flow-guide" d="M108 194H368" />
+                  <path
+                    id="flow-receive"
+                    class="flow-guide"
+                    d="M368 194L415 112"
+                  />
+                  <circle class="flow-packet" data-flow-packet="local" r="3.5" />
+                  <circle class="flow-packet" data-flow-packet="send" r="3.5" />
+                  <circle
+                    class="flow-packet flow-packet--tail"
+                    data-flow-packet="bridge-tail-2"
+                    r="2"
+                  />
+                  <circle
+                    class="flow-packet flow-packet--tail"
+                    data-flow-packet="bridge-tail-1"
+                    r="2.7"
+                  />
+                  <circle class="flow-packet" data-flow-packet="bridge" r="3.8" />
+                  <circle
+                    class="flow-packet"
+                    data-flow-packet="receive"
+                    r="3.5"
+                  />
+                  <circle
+                    class="flow-arrival"
+                    data-flow-arrival="local"
+                    cx="155"
+                    cy="112"
+                    r="11"
+                  />
+                  <circle
+                    class="flow-arrival"
+                    data-flow-arrival="destination"
+                    cx="415"
+                    cy="112"
+                    r="11"
+                  />
+                  <rect
+                    class="flow-custody"
+                    data-flow-arrival="custody"
+                    x="90"
+                    y="176"
+                    width="36"
+                    height="36"
+                    rx="9"
+                  />
+                  <rect
+                    class="flow-custody"
+                    data-flow-arrival="forward"
+                    x="350"
+                    y="176"
+                    width="36"
+                    height="36"
+                    rx="9"
+                  />
+                </g>
+              </svg>
+              <div class="flow-controls" hidden>
+                <span class="flow-explanation">Illustrative data flow</span>
+                <div>
+                  <button type="button" data-flow-toggle>Pause data flow</button
+                  ><button
+                    type="button"
+                    data-flow-replay
+                    aria-label="Replay data flow"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    >
+                      <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></svg
+                    ><span>Replay data flow</span>
+                  </button>
+                </div>
+              </div>
+              <figcaption>
+                Illustrative topology. Post offices are optional; cross-site
+                communication requires reachable routes and explicit trust.
+              </figcaption>
+            </figure>
+          </div>
         </div>
       </section>
 
-      <div class="wrap routes" role="tablist" aria-label="Discovery, delivery and sync" hidden>
-        <button role="tab" id="path-recovery" aria-controls="recovery">Offline delivery</button>
-        <button role="tab" id="path-how" aria-controls="how">Same network</button>
-        <button role="tab" id="path-networks" aria-controls="networks">Across networks</button>
-        <button role="tab" id="path-devices" aria-controls="devices">My devices</button>
-      </div>
       <!-- ===== communication paths ===== -->
       <section class="section" id="how">
         <div class="wrap">
@@ -658,6 +731,15 @@
             </div>
             <p>In this simulation, group members accept transfers and share retained copies.</p>
             <div class="peers">
+              <svg aria-hidden="true" class="flight-layer">
+                <defs>
+                  <g id="file-glyph">
+                    <circle r="17" fill="#a5e7d0" stroke="#153837" />
+                    <path d="M-6-8H2L6-4V8H-6ZM2-8V-4H6M-3 0H3M-3 4H2" fill="none" stroke="#153837" stroke-width="1.5"/>
+                  </g>
+                </defs>
+                <g class="flights"></g>
+              </svg>
               <button aria-pressed="true"><b>Alice</b><span></span></button>
               <button aria-pressed="true"><b>Post office</b><span></span></button>
               <button aria-pressed="false"><b>Bob</b><span></span></button>

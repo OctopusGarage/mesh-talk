@@ -2390,7 +2390,7 @@
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
-            "name": "A tour fragment selects a poster without loading video. Only the active player shows English explanations. The offline simulation distinguishes an encrypted copy from each recipient's transfer and supports a reset. Theme comparison remains operable by keyboard.",
+            "name": "A tour fragment selects a poster without loading video. Only the active player shows English explanations. Each route shows its own topology and packet path. The offline simulation distinguishes an encrypted copy from each recipient's transfer and resets in-flight visuals. Capture the sticker picker only after its pack images decode. Theme comparison remains operable by keyboard.",
             "reference": "docs/screenshots/README.md#landing-page-clips"
           },
           {

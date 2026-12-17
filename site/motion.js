@@ -13,13 +13,13 @@
     active.delete(element);
   }
 
-  function play(element, frames, duration, delay = 0) {
+  function play(element, frames, duration, delay = 0, timing = easing) {
     if (!element || preference.matches || document.hidden) return;
     cancel(element);
     const animation = element.animate(frames, {
       duration,
       delay,
-      easing,
+      easing: timing,
       fill: "backwards",
     });
     active.set(element, animation);
@@ -49,7 +49,9 @@
     const y = Math.max(0, window.scrollY);
     const height = Math.max(1, document.documentElement.scrollHeight - innerHeight);
     nav.style.setProperty("--progress", Math.min(1, y / height));
-    duet.style.setProperty("--tilt", Math.max(0, 1 - y / 430));
+    const tilt = Math.max(0, 1 - y / 430);
+    duet.style.setProperty("--tilt", tilt);
+    duet.style.setProperty("--spread", (1 - tilt) * 3 + "%");
   }
   window.addEventListener("scroll", updateScroll, { passive: true });
   preference.addEventListener("change", updateScroll);
@@ -88,6 +90,70 @@
     });
     document.querySelectorAll(".section__head").forEach((el) => reveal.observe(el));
   }
+
+  // One finite sequence. The resting UI is also the reduced-motion and no-JS view.
+  const bubbles = [...duet.querySelectorAll(".bubble")];
+  function exchange() {
+    bubbles.forEach((bubble, i) => {
+      const side = bubble.classList.contains("outgoing") ? 1 : -1;
+      play(bubble, [
+        { opacity: 0, transform: `translate(${side * 10}px, 8px) scale(.92)` },
+        { opacity: 1, transform: "none" },
+      ], 380, 120 + i * 450);
+    });
+    const waveform = duet.querySelector(".audio-note svg");
+    play(waveform, [
+      { clipPath: "inset(0 100% 0 0)" },
+      { clipPath: "inset(0 0 0 0)" },
+    ], 750, 1960);
+  }
+  if (!location.hash && scrollY < 100) exchange();
+  duet.addEventListener("pointerenter", () => {
+    if (precise.matches && !active.has(bubbles.at(-1))) exchange();
+  });
+
+  const peers = document.querySelector(".peers");
+  const layer = peers.querySelector(".flights");
+  function clearFlights() {
+    peers.querySelectorAll("small, .flights > *").forEach(cancel);
+    layer.replaceChildren();
+  }
+  peers.addEventListener("mesh-transfer", ({ detail: { source, targets } }) => {
+    clearFlights();
+    if (!targets.length || preference.matches || document.hidden) return;
+    // Geometry comes from the actual cards, including the narrow two-row layout.
+    const anchor = (peer) => [peer.offsetLeft + peer.offsetWidth / 2, peer.offsetTop + 24];
+    const [x, y] = anchor(source);
+    targets.forEach((target, i) => {
+      const [endX, endY] = anchor(target);
+      const arc = Math.min(y, endY) - 65 - i * 8;
+      const path = document.createElementNS(layer.namespaceURI, "path");
+      const curve = y === endY
+        ? `Q${(x + endX) / 2} ${arc} ${endX} ${endY}`
+        : `C${x + 42} ${y + 65} ${endX + 42} ${endY - 65} ${endX} ${endY}`;
+      path.setAttribute("d", `M${x} ${y} ${curve}`);
+      const file = document.createElementNS(layer.namespaceURI, "use");
+      file.setAttribute("href", "#file-glyph");
+      layer.append(path, file);
+      const length = path.getTotalLength();
+      const frames = Array.from({ length: 33 }, (_, step) => {
+        const point = path.getPointAtLength(length * step / 32);
+        return {
+          opacity: step === 0 || step === 32 ? 0 : 1,
+          transform: `translate(${point.x}px, ${point.y}px)`,
+        };
+      });
+      play(path, [{ opacity: 0 }, { opacity: .9, offset: .2 }, { opacity: 0 }], 1050, i * 120);
+      play(file, frames, 900, i * 120, "ease-in-out");
+      play(target.querySelector("small"), [
+        { opacity: 0, transform: "translateY(4px)" },
+        { opacity: 1, transform: "none" },
+      ], 220, 760 + i * 120);
+    });
+  });
+  preference.addEventListener("change", clearFlights);
+  window.addEventListener("resize", clearFlights);
+  document.querySelector(".network-proof").addEventListener("mesh-route-change", clearFlights);
 
   // The ownership statement resolves first; the real app settles into its
   // frame. Run once at the top of a visit, never on section navigation.

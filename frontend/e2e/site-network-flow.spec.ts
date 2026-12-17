@@ -105,3 +105,48 @@ test("reduced motion preserves the full static topology and cancels a live strea
     await figure.evaluate((el) => el.getAnimations({ subtree: true }).length),
   ).toBe(0);
 });
+
+test("changing routes replaces both the visible topology and the packet paths", async ({
+  page,
+}) => {
+  await page.goto(hosted.url + "#recovery");
+  const figure = page.locator(".network-proof");
+  const guides = new Set<string>();
+  for (const route of ["recovery", "devices", "how", "networks", "recovery"]) {
+    await page.locator("#path-" + route).click();
+    await expect(
+      figure.locator('[data-scene][display="inline"]'),
+    ).toHaveAttribute("data-scene", route);
+    guides.add(
+      await figure
+        .locator(".flow-guide")
+        .evaluateAll((paths) =>
+          paths.map((p) => p.getAttribute("d")).join("|"),
+        ),
+    );
+    await expect(figure).toHaveAttribute("data-flow-state", "playing");
+  }
+  expect(guides.size).toBe(4);
+  await figure.locator("[data-flow-toggle]").click();
+  await page.locator("#path-devices").click();
+  await expect(figure).toHaveAttribute("data-flow-state", "paused");
+  expect(
+    await figure.evaluate((el) => el.getAnimations({ subtree: true }).length),
+  ).toBe(0);
+});
+
+test("transfer animation resets and respects motion preference without losing receipt state", async ({
+  page,
+}) => {
+  await page.goto(hosted.url + "#recovery");
+  const demo = page.locator(".delivery");
+  const send = demo.locator(".btn--primary");
+  await send.click();
+  await expect(demo.locator(".flights use")).toHaveCount(1);
+  await demo.locator(".btn--ghost").click();
+  await expect(demo.locator(".flights use")).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await send.click();
+  await expect(demo.locator(".flights use")).toHaveCount(0);
+  await expect(demo.locator("[data-copy]")).toHaveCount(2);
+});

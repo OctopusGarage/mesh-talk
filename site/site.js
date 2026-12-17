@@ -151,7 +151,17 @@
   const paths = [...routes.querySelectorAll("button")];
   const panels = paths.map((button) => document.getElementById(button.getAttribute("aria-controls")));
   const chooseRoute = tabs(routes, (item) => {
-    document.querySelector(".network-proof").dataset.path = item.getAttribute("aria-controls");
+    const figure = document.querySelector(".network-proof");
+    const route = item.getAttribute("aria-controls");
+    if (figure.dataset.path !== route) {
+      figure.dataset.path = route;
+      for (const scene of figure.querySelectorAll("[data-scene]")) {
+        scene.setAttribute("display", scene.dataset.scene === route ? "inline" : "none");
+      }
+      figure.querySelector("svg").setAttribute("aria-labelledby",
+        route === "networks" ? "network-title network-description" : item.id);
+      figure.dispatchEvent(new Event("mesh-route-change"));
+    }
     panels.forEach((panel, i) => {
       panel.hidden = paths[i] !== item;
       panel.setAttribute("role", "tabpanel");
@@ -170,6 +180,9 @@
   function saveRoute() {
     const selected = paths.find((button) => button.getAttribute("aria-selected") === "true");
     history.replaceState(history.state, "", "#" + selected.getAttribute("aria-controls"));
+    const bounds = routes.getBoundingClientRect();
+    if (bounds.top < header.getBoundingClientRect().bottom || bounds.bottom + 240 > innerHeight)
+      routes.scrollIntoView({ block: "start" });
   }
   routes.addEventListener("click", saveRoute);
   routes.addEventListener("keydown", (event) => {
@@ -184,10 +197,14 @@
   const copies = new Set();
   function renderDelivery() {
     const connected = online();
-    const available = connected.some((on, i) => on && copies.has(i));
+    const source = connected.findIndex((on, i) => on && copies.has(i));
+    const available = source >= 0;
+    const targets = [];
     if (available) {
       connected.forEach((on, i) => {
-        if (on) copies.add(i);
+        if (!on || copies.has(i)) return;
+        targets.push(peers[i]);
+        copies.add(i);
       });
     }
     peers.forEach((peer, i) => {
@@ -207,6 +224,9 @@
       else hint = "Received by {count} of 2. Reconnect the remaining devices.";
     }
     put(demo.querySelector("output"), hint, { count });
+    demo.querySelector(".peers").dispatchEvent(new CustomEvent("mesh-transfer", {
+      detail: { source: peers[source], targets },
+    }));
   }
   peers.forEach((peer) => {
     peer.append(document.createElement("small"));

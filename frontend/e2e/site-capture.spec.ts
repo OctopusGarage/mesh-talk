@@ -66,6 +66,7 @@ test("capture current desktop surfaces for the site and README", async ({
     "argentina",
     "players",
     "clubs",
+    "google-noto",
   ]);
   await page.addInitScript(() =>
     localStorage.setItem("mesh-talk-theme", "dark"),
@@ -170,7 +171,18 @@ test("capture current desktop surfaces for the site and README", async ({
   await page.getByTestId("composer-more-tools").click();
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await expect(page.getByTestId("sticker-panel")).toBeVisible();
+  const grid = page.getByTestId("sticker-grid-scroll");
+  await expect(page.getByTestId("sticker-pack-switcher")).toHaveText(
+    "Google Noto",
+  );
+  const thumbs = grid.locator("img");
+  await expect(thumbs).toHaveCount(40);
+  await thumbs.evaluateAll(async (images) => {
+    await Promise.all(
+      images.map((image) => (image as HTMLImageElement).decode()),
+    );
+  });
+  await page.mouse.move(1000, 110);
   await page.screenshot({ path: resolve(output, "stickers.png") });
   await page.keyboard.press("Escape");
 

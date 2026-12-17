@@ -292,8 +292,8 @@
     transform: scaleX(var(--progress, 0));
   }
   @media (min-width: 960px) {
-    .duet span { transform: rotate(calc(-4deg * var(--tilt, 1))) rotateY(calc(9deg * var(--tilt, 1))); }
-    .duet span + span { transform: rotate(calc(4deg * var(--tilt, 1))) rotateY(calc(-9deg * var(--tilt, 1))); }
+    .duet .chat-window { translate: calc(-1 * var(--spread, 0%)) 0; transform: rotate(calc(-4deg * var(--tilt, 1))) rotateY(calc(9deg * var(--tilt, 1))); }
+    .duet .chat-window.dusk { translate: var(--spread, 0%) 0; transform: rotate(calc(4deg * var(--tilt, 1))) rotateY(calc(-9deg * var(--tilt, 1))); }
   }
   @media (hover: hover) and (pointer: fine) {
     .duet { transition: transform 260ms ease-out; transform: perspective(950px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg)); }

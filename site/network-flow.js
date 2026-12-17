@@ -12,6 +12,7 @@
   const toggle = figure.querySelector("[data-flow-toggle]");
   const cycle = 6800;
   const tracks = [];
+  let arrival;
   let visible = false,
     userPaused = false,
     time = 0,
@@ -50,31 +51,62 @@
       });
     }
   }
-  addPacket("local", "local", 0.02, 0.17);
-  addPacket("send", "send", 0.21, 0.36);
-  addPacket("bridge", "bridge", 0.39, 0.6);
-  addPacket("bridge-tail-1", "bridge", 0.405, 0.615);
-  addPacket("bridge-tail-2", "bridge", 0.42, 0.63);
-  addPacket("receive", "receive", 0.64, 0.79);
-  for (const [name, arrival] of [
-    ["local", 0.17],
-    ["custody", 0.36],
-    ["forward", 0.6],
-    ["destination", 0.79],
-  ]) {
-    const element = figure.querySelector(`[data-flow-arrival="${name}"]`);
-    tracks.push({
-      element,
-      frames: [
-        { offset: 0, opacity: 0 },
-        { offset: arrival, opacity: 0 },
-        { offset: arrival + 0.012, opacity: 0.9 },
-        { offset: arrival + 0.055, opacity: 0 },
-        { offset: 1, opacity: 0 },
-      ],
-    });
+  // Each scene reuses the same bounded set of packet and guide elements.
+  const paths = {
+    recovery: ["M68 160H222", "M222 160L400 78", "M222 160L400 242"],
+    how: ["M100 108H380", "M380 108L100 244", "M100 244H380", "M380 244L100 108"],
+    devices: ["M150 151H330", "M330 181H150"],
+  };
+  const guides = [...figure.querySelectorAll(".flow-guide")];
+  const original = guides.map((path) => path.getAttribute("d"));
+  function buildTracks() {
+    stop({ reset: true });
+    tracks.length = 0;
+    const scene = paths[figure.dataset.path];
+    guides.forEach((path, i) => path.setAttribute("d", (scene ?? original)[i] ?? ""));
+    if (scene) {
+      scene.forEach((_, i) => {
+        const name = guides[i].id.slice(5);
+        addPacket(name, name, (i + 0.02) / scene.length, (i + 0.94) / scene.length);
+      });
+    } else {
+      addPacket("local", "local", 0.02, 0.17);
+      addPacket("send", "send", 0.21, 0.36);
+      addPacket("bridge", "bridge", 0.39, 0.6);
+      addPacket("bridge-tail-1", "bridge", 0.405, 0.615);
+      addPacket("bridge-tail-2", "bridge", 0.42, 0.63);
+      addPacket("receive", "receive", 0.64, 0.79);
+      for (const [name, arrival] of [
+        ["local", 0.17],
+        ["custody", 0.36],
+        ["forward", 0.6],
+        ["destination", 0.79],
+      ]) {
+        const element = figure.querySelector(`[data-flow-arrival="${name}"]`);
+        tracks.push({
+          element,
+          frames: [
+            { offset: 0, opacity: 0 },
+            { offset: arrival, opacity: 0 },
+            { offset: arrival + 0.012, opacity: 0.9 },
+            { offset: arrival + 0.055, opacity: 0 },
+            { offset: 1, opacity: 0 },
+          ],
+        });
+      }
+    }
+    sync();
+    if (figure.dataset.flowState === "playing") {
+      const shown = figure.querySelector('[data-scene][display="inline"]');
+      arrival = shown?.animate(
+        [{ opacity: 0.3, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }],
+        { duration: 340, easing: "cubic-bezier(.16, 1, .3, 1)" },
+      );
+    }
   }
   function stop({ freeze = false, reset = false } = {}) {
+    arrival?.cancel();
+    arrival = null;
     if (animations.length)
       time = Number(animations[0].currentTime ?? time) % cycle;
     for (const animation of animations) {
@@ -150,5 +182,6 @@
   observer.observe(figure);
   preference.addEventListener("change", sync);
   document.addEventListener("visibilitychange", sync);
-  sync();
+  figure.addEventListener("mesh-route-change", buildTracks);
+  buildTracks();
 })();

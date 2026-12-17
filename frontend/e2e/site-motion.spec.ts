@@ -391,3 +391,39 @@ test("theme comparison follows keyboard and pointer without opening zoom", async
   expect(Number(await range.inputValue())).toBeGreaterThan(65);
   await expect(page.locator(".image-viewer")).toBeHidden();
 });
+
+test("download keeps dark text when hovered, focused and current", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1360, height: 880 });
+  await page.goto(hosted.url);
+  const download = page.locator(".nav-download");
+  await download.hover();
+  await expect(download).toHaveCSS("color", "rgb(9, 15, 18)");
+  await page.mouse.move(0, 0);
+  await download.focus();
+  await expect(download).toHaveCSS("color", "rgb(9, 15, 18)");
+  await download.click();
+  await expect(download).toHaveAttribute("aria-current", "location");
+  await expect(download).toHaveCSS("color", "rgb(9, 15, 18)");
+});
+
+test("hero exchange has distinct themes and a complete reduced motion state", async ({
+  page,
+}) => {
+  await page.goto(hosted.url);
+  const duet = page.locator(".duet");
+  await expect(duet.locator(".file-card")).toHaveCount(2);
+  const themes = await duet
+    .locator(".chat-window")
+    .evaluateAll((windows) =>
+      windows.map((window) => getComputedStyle(window).backgroundImage),
+    );
+  expect(new Set(themes).size).toBe(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(duet.locator(".audio-note")).toHaveCSS("opacity", "1");
+  expect(
+    await duet.evaluate((el) => el.getAnimations({ subtree: true }).length),
+  ).toBe(0);
+  await expect(page.locator("video")).toHaveCount(0);
+});
