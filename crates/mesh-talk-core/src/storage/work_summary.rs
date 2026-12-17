@@ -85,7 +85,7 @@ struct Window {
     total: Cost,
     overflow: u64,
     unknown: u64,
-    work: [u64; 15],
+    work: [u64; Activity::WatchError as usize + 1],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -148,6 +148,7 @@ impl fmt::Display for Summary {
             yielded,
             success,
             timeout,
+            ..,
         ] = w.work;
         write!(
             f,
@@ -158,6 +159,29 @@ impl fmt::Display for Summary {
             w.overflow,
             self.dropped
         )?;
+        // Keep quiet windows small. Absent reason fields mean zero observed.
+        for (event, label) in [
+            (Activity::Gate, "gate"),
+            (Activity::Membership, "membership"),
+            (Activity::NoProgress, "no_progress"),
+            (Activity::DrainTransport, "transport"),
+            (Activity::Store, "store"),
+            (Activity::Protocol, "protocol"),
+            (Activity::Resource, "resource"),
+            (Activity::Capacity, "capacity"),
+            (Activity::Stale, "stale"),
+            (Activity::SourceWake, "source_wake"),
+            (Activity::Dirty, "dirty"),
+            (Activity::WatchChanged, "watch_changed"),
+            (Activity::WatchAbort, "watch_abort"),
+            (Activity::Explicit, "restart"),
+            (Activity::WatchError, "watch_error"),
+        ] {
+            let count = w.work[event as usize];
+            if count != 0 {
+                write!(f, " drain_{label}={count}")?;
+            }
+        }
         let mut sites: Vec<_> = w.sites.iter().collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
@@ -208,6 +232,21 @@ pub(crate) enum Activity {
     Yielded,
     Success,
     Timeout,
+    Gate,
+    Membership,
+    NoProgress,
+    DrainTransport,
+    Store,
+    Protocol,
+    Resource,
+    Capacity,
+    Stale,
+    SourceWake,
+    Dirty,
+    WatchChanged,
+    WatchAbort,
+    Explicit,
+    WatchError,
 }
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
@@ -272,9 +311,14 @@ mod tests {
         );
         w.work[Activity::Yielded as usize] = 2;
         w.work[Activity::Success as usize] = 1;
+        w.work[Activity::Capacity as usize] = 3;
+        w.work[Activity::Stale as usize] = 4;
+        w.work[Activity::WatchError as usize] = 5;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
+        assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
+        assert!(!text.contains("drain_transport="));
         assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
         assert!(text.contains("overflow=1") && !text.contains("private"));
         assert!(text.len() < 1536 && w.sites.is_empty());

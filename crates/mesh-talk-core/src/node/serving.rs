@@ -4097,21 +4097,7 @@ impl Node {
             let result = budget.run(attempt).await;
             let reason = match &result {
                 Ok(Ok(())) => None,
-                Ok(Err(super::session::SessionError::NoProgress)) => {
-                    Some(super::work_observation::reason::DRAIN_NO_PROGRESS)
-                }
-                Ok(Err(super::session::SessionError::Transport(_))) => {
-                    Some(super::work_observation::reason::DRAIN_TRANSPORT_FAILED)
-                }
-                Ok(Err(super::session::SessionError::Store(_))) => {
-                    Some(super::work_observation::reason::DRAIN_STORE_FAILED)
-                }
-                Ok(Err(
-                    super::session::SessionError::Serialization(_)
-                    | super::session::SessionError::UnexpectedMessage
-                    | super::session::SessionError::ResourceUnavailable
-                    | super::session::SessionError::ShortCustodyUnsupported,
-                )) => Some(super::work_observation::reason::DRAIN_PROTOCOL_FAILED),
+                Ok(Err(error)) => Some(super::work_observation::reason::drain_error(error)),
                 Err(DrainExpiry::Stalled) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
                 Err(DrainExpiry::Yield) => {
                     // Our fairness cap expired with live progress. Discard the

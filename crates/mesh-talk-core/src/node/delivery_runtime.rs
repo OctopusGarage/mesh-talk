@@ -22,6 +22,23 @@ thread_local! {
     static FILE_RETRY_ROUTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(super) enum LocalRelayPause {
+    Resource,
+    Capacity,
+    StaleView,
+}
+
+pub(super) fn local_relay_pause(error: &SessionError) -> Option<LocalRelayPause> {
+    match error {
+        SessionError::ResourceUnavailable => Some(LocalRelayPause::Resource),
+        SessionError::Store(LogError::StaleCursor) => Some(LocalRelayPause::StaleView),
+        SessionError::Transport(error) if super::session_pool::local_capacity_busy(error) => {
+            Some(LocalRelayPause::Capacity)
+        }
+        _ => None,
+    }
+}
+
 pub(in crate::node) const MAX_FILE_TRANSFERS: usize = 8;
 const MAX_FILE_SOCKETS: usize = 4;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
@@ -2990,11 +3007,7 @@ impl Node {
         relay: &PublicIdentity,
         result: Result<bool, &SessionError>,
     ) -> bool {
-        if matches!(
-            result,
-            Err(SessionError::ResourceUnavailable | SessionError::Store(LogError::StaleCursor))
-        ) || matches!(result, Err(SessionError::Transport(error)) if super::session_pool::local_capacity_busy(error))
-        {
+        if result.is_err_and(|error| local_relay_pause(error).is_some()) {
             return false;
         }
         let success = result.unwrap_or(false);

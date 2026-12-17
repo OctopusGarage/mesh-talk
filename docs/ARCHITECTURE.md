@@ -3130,7 +3130,16 @@ admit a quiet watch. `drain_success` counts completed passes. `drain_failed`
 includes local admission deferrals and earlier batch errors, so it cannot
 establish remote fault. `drain_timeout` counts stalled attempts and can overlap
 failures. Counts are observations per window, not a partition of starts.
-The detailed receive trace appends the new yield count after existing labels.
+The desktop appends nonzero `drain_` counters for gate deferrals, membership
+lookup failures, no progress, transport, store, protocol, unavailable resources,
+local capacity pressure and stale views. The last three use the relay retry
+owner's local pause classification. Attempt counters include ordinary drains
+as well as watched ones. A missing field means zero observations on builds
+with these counters enabled. The detailed trace appends resource, capacity
+and stale counts after yield. Existing labels retain their positions.
+Source wakes, dirty follow-ups, changed watch tokens, watch aborts, explicit
+restarts and watch errors use separate sparse counters. A source wake alone
+does not imply that a drain ran.
 
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
 attempts by command name, with at most 256 names per window and a drop counter.
