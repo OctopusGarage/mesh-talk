@@ -6,8 +6,10 @@
     <string>MeshTalkTile.docktileplugin</string>
     <key>NSCameraUsageDescription</key>
     <string>Mesh-Talk needs camera access for video calls and taking photos to send in chats.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Convert voice messages to editable text on this Mac. Audio is not sent to a recognition service.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Mesh-Talk needs microphone access for voice and video calls.</string>
+    <string>Mesh-Talk needs microphone access for voice messages, voice input and calls.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Show your most recent photos and videos in the chat picker. Only items you select are copied for sending.</string>
 </dict>

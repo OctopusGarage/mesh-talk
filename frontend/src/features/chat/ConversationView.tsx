@@ -5,7 +5,6 @@ import {
   CameraCaptureDialog,
   ScreenshotEditor,
   ReactionSummaryDialog,
-  VoiceCaptureDialog,
 } from "./chatViews";
 import { warmChatViews } from "./warmChatViews";
 import { TemporaryLauncher } from "./CreateChannelDialog";
@@ -1440,7 +1439,22 @@ export function ConversationView() {
           onImage={attachments.pickMedia}
           onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
-          voiceOpen={attachments.voiceOpen}
+          voicePanel={
+            attachments.voiceOpen
+              ? {
+                  scope:
+                    owner && myAccountId
+                      ? { owner, account: myAccountId }
+                      : undefined,
+                  initial: attachments.voiceTake,
+                  current: attachments.voiceCurrent,
+                  reserveDraft: attachments.reserveVoiceDraft,
+                  retain: attachments.retainVoice,
+                  onCancel: attachments.cancelVoice,
+                  onSend: attachments.sendVoice,
+                }
+              : undefined
+          }
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;
@@ -1499,17 +1513,6 @@ export function ConversationView() {
           }}
           onPasteFiles={attachments.pasteFiles}
           onScreenshot={attachments.captureScreenshot}
-        />
-      )}
-      {attachments.voiceOpen && (
-        <VoiceCaptureDialog
-          key={`voice:${draftKey}`}
-          initial={attachments.voiceTake}
-          reserveDraft={attachments.reserveVoiceDraft}
-          retain={attachments.retainVoice}
-          cancelLoad={attachments.cancelVoice}
-          onCancel={attachments.cancelVoice}
-          onSend={attachments.sendVoice}
         />
       )}
       {attachments.cameraOpen && (

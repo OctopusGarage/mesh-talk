@@ -2627,6 +2627,18 @@
     "favorite": "加入收藏夾"
   },
   "voiceCapture": {
+    "input": "語音轉文字",
+    "notice": "喺本機辨識語音。最終文字跟返輸入翻譯設定，網上預覽會將文字傳送畀所選服務。",
+    "system": "跟系統語言",
+    "hold": "撳住講嘢",
+    "holdHint": "喺輸入框撳住快捷鍵講嘢，放手預覽，唔會自動傳送。",
+    "only": "淨係錄音",
+    "original": "傳送原聲",
+    "remove": "移除錄音，保留文字",
+    "transcribing": "轉寫緊…",
+    "unsupported": "呢種語言未能喺本機辨識，仍可傳送錄音。",
+    "speechPermission": "請喺系統設定允許語音辨識。",
+    "unavailable": "插入唔到轉寫文字，仍可使用錄音。",
     "limit": "已有四個對話保留錄音，請先傳送或放棄其中一條。",
     "playFailed": "播放失敗",
     "choose": "想保留邊段錄音？",

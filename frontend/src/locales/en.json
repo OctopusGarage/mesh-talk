@@ -2627,6 +2627,18 @@
     "favorite": "Add to Favorites"
   },
   "voiceCapture": {
+    "input": "Voice input",
+    "notice": "Transcribe on this Mac. Final text follows your draft translation settings. Online previews send text to the selected service.",
+    "system": "System language",
+    "hold": "Hold to talk",
+    "holdHint": "Hold in the message box. Release to review without sending.",
+    "only": "Voice only",
+    "original": "Send original audio",
+    "remove": "Remove audio, keep text",
+    "transcribing": "Transcribing…",
+    "unsupported": "On-device recognition is unavailable for this language. You can still send audio.",
+    "speechPermission": "Allow speech recognition in System Settings to transcribe audio.",
+    "unavailable": "Could not insert a transcript. Your recording is still available.",
     "limit": "Send or discard a recording in another chat first. Four voice drafts are open.",
     "playFailed": "Playback failed",
     "choose": "Which take do you want to keep?",

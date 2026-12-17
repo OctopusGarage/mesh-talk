@@ -612,6 +612,7 @@ export function useAttachmentIntake(
 
   return {
     voiceOpen: !!voice?.current(),
+    voiceCurrent: () => !!voice?.current(),
     voiceTake: voice?.initial,
     reserveVoiceDraft: () => {
       if (!voice?.current()) return;

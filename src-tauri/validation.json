@@ -2,6 +2,35 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-voice-input",
+      "paths": [
+        "src-tauri/src/speech.rs",
+        "src-tauri/macos/SpeechBridge.swift",
+        "src-tauri/macos/build_translation.rs",
+        "src-tauri/Info.plist"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "speech::tests::",
+            "settings::tests::draft_shortcut_is_local_and_cannot_override_capture_or_undo"
+          ]
+        }
+      ],
+      "consumers": ["frontend-voice-message"],
+      "capability": {
+        "summary": "Transcribe the active microphone stream locally on supported Macs.",
+        "guide": "docs/help/topics/send-files.md#send-a-voice-message",
+        "invariants": [
+          {
+            "name": "Bound PCM input, require on-device recognition and keep the recording available when recognition fails.",
+            "reference": "docs/decisions.md#voice-messages-in-chat"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-chat-translation",
       "paths": [
         "src-tauri/src/translation.rs",

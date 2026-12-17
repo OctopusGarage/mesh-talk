@@ -226,6 +226,8 @@ export function useSettingsController(open: boolean) {
         // The dialog may close while a save is pending. Keep the active chat's
         // presentation policy in step with acknowledged writes in that case too.
         const localEdit =
+          patch.speech_language !== undefined ||
+          patch.speech_shortcut !== undefined ||
           patch.draft_translation_shortcut !== undefined ||
           patch.retention_days !== undefined ||
           patch.retention_seconds !== undefined ||

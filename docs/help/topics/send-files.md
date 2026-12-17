@@ -275,4 +275,18 @@ video as a file. Protected image messages only offer photo capture.
 
 Select the microphone beside **Send** to start recording in the composer. Your text draft stays in place. Choose **Stop recording**. Listen or record again if needed, then select **Send**. Recording stops at 60 seconds without sending. After recording again, listen to either take and choose which to keep. Escape stops playback without choosing. If a replacement recording fails, the previous take remains available. Use **Discard** to remove a reviewed take. Switching chats stops recording and keeps the take for review without sending it. Completed takes stay in their original chats for up to four conversations while the chat session remains open. They are not saved across restarts or sign-out.
 
+On a Mac, choose **Voice input** at first use to transcribe on this device or
+**Voice only** to record without transcription. Change the language and the
+**Hold to talk** binding in **Settings → Shortcuts**. With the message box focused,
+hold Command-Shift-M and release to review. Recognition requires microphone
+and speech recognition access and on-device support for the selected language.
+If recognition is unavailable, you can still send the recording. Retry uses
+the same take without opening the microphone again.
+
+Review the final words in the normal message box. **Enter** sends text only.
+**Send original audio** sends the recording alone. Removing the audio keeps the
+text. Clear the audio preview before recording another passage. Final text follows
+the usual draft and translation settings. Online automatic preview sends that
+text to the selected provider. Interim words never trigger translation.
+
 Voice messages arrive automatically and stay silent until you select the bubble. Its width and seconds indicate the length. Select it again to pause or resume. Starting another message stops the first. During playback of messages at least 10 seconds long, select the speed to cycle between 1×, 1.5× and 2×. A dot indicates incoming audio not yet played in this session. The indicator can reset after restarting or clearing recent playback history. The conversation list shows a voice label. Older voice attachments may still require file approval, as do ordinary audio files under your file settings.

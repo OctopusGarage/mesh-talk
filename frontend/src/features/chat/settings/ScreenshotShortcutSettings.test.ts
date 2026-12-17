@@ -47,7 +47,7 @@ async function click(selector: string) {
 }
 async function record(
   code: string,
-  modifiers = { ctrlKey: true, shiftKey: true },
+  modifiers: KeyboardEventInit = { ctrlKey: true, shiftKey: true },
 ) {
   const event = new KeyboardEvent("keydown", {
     bubbles: true,
@@ -202,6 +202,32 @@ it("records and clears a composer-only shortcut, rejecting capture conflicts", a
   await click('[data-testid="clear-draft-translation"]');
   expect(update).toHaveBeenLastCalledWith(
     { draft_translation_shortcut: "" },
+    "shortcuts",
+  );
+});
+
+it("keeps Mac speech language and hold shortcuts independent from translation", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  await render();
+  const select = host.querySelector<HTMLSelectElement>(
+    "#setting-speech-language",
+  )!;
+  await act(async () => {
+    select.value = "zh-CN";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(update).toHaveBeenCalledWith(
+    { speech_language: "zh-CN" },
+    "shortcuts",
+  );
+  update.mockClear();
+  await click("#setting-speech-shortcut");
+  await record("KeyL", { metaKey: true, shiftKey: true });
+  expect(update).not.toHaveBeenCalled();
+  await record("KeyB", { metaKey: true, shiftKey: true });
+  expect(update).toHaveBeenCalledWith(
+    { speech_shortcut: "CommandOrControl+Shift+KeyB" },
     "shortcuts",
   );
 });

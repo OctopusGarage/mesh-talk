@@ -76,6 +76,7 @@ pub mod services;
 pub mod session_store;
 pub mod settings;
 mod shared_account_login;
+mod speech;
 pub mod state;
 mod tailscale_discovery;
 mod translation;
@@ -459,6 +460,7 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_message,
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
+                speech::voice_input,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,
                 translation::translate_message,

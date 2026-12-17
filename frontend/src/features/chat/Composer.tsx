@@ -1,3 +1,4 @@
+import { useVoiceDraft, type VoicePanel } from "./useVoiceDraft";
 import { useDraftEditor } from "./useDraftEditor";
 import { DirectSend, TransferPresets } from "./DirectTransfer";
 import { useDirectDevices } from "./useDirectDevices";
@@ -192,7 +193,7 @@ export function Composer({
   directRecipient,
   onCamera,
   onVoice,
-  voiceOpen,
+  voicePanel,
   onAttachDirectory,
   onPasteFiles,
   onScreenshot,
@@ -229,7 +230,7 @@ export function Composer({
   ) => void;
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
-  voiceOpen?: boolean;
+  voicePanel?: VoicePanel;
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
@@ -476,6 +477,21 @@ export function Composer({
     queueMicrotask(() => el.focus());
   };
 
+  const voice = useVoiceDraft(
+    voicePanel,
+    onVoice,
+    ref,
+    text,
+    draftRevision,
+    (next) => {
+      setDraftText(next);
+      onDraftChange?.(next);
+      setMentionQuery(null);
+      setSendRejected(false);
+    },
+    !!(protection || pendingSend || admissionPending || codeBlock),
+  );
+  const voiceOpen = !!voicePanel && !voice.review;
   const draft = useDraftEditor({
     editor: ref,
     revision: draftRevision,
@@ -553,6 +569,7 @@ export function Composer({
         rejected();
         return;
       }
+      if (voice.review) voicePanel?.onCancel();
       setSendRejected(false);
       setProtection(undefined);
       onProtectionChange?.(undefined);
@@ -598,7 +615,12 @@ export function Composer({
     const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
     if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
     if (codeBlock) return;
+    if (voice.start(nativeEvent)) return;
     if (draft.keyDown(e)) return;
+    if (voice.undo(nativeEvent)) {
+      e.preventDefault();
+      return;
+    }
     if (suggestions.length > 0 && e.key === "Enter") {
       e.preventDefault();
       applyMention(suggestions[0]);
@@ -746,7 +768,7 @@ export function Composer({
   const expiryLabel = expiryOptions.find(
     ([duration]) => duration === expiryDurationMs,
   )?.[1];
-  return (
+  const composer = (
     <div
       hidden={voiceOpen}
       data-testid="composer"
@@ -1433,7 +1455,7 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
-          {onVoice && (
+          {onVoice && !voice.review && (
             <Button
               variant="ghost"
               size="icon"
@@ -1445,12 +1467,22 @@ export function Composer({
               aria-description={
                 protection ? t("protectedMessage.unsupported") : undefined
               }
-              title={t(
+              aria-keyshortcuts={
+                protection ? undefined : ariaShortcut(voice.shortcut)
+              }
+              title={
                 protection
-                  ? "protectedMessage.unsupported"
-                  : "voiceCapture.title",
-              )}
-              onClick={protection ? undefined : onVoice}
+                  ? t("protectedMessage.unsupported")
+                  : voice.shortcut
+                    ? t("voiceCapture.title") +
+                      " · " +
+                      t("voiceCapture.hold") +
+                      " " +
+                      formatShortcut(voice.shortcut)
+                    : t("voiceCapture.title")
+              }
+              disabled={!!codeBlock || !!pendingSend || admissionPending}
+              onClick={protection ? undefined : () => voice.start()}
             >
               <Mic />
             </Button>
@@ -1499,6 +1531,17 @@ export function Composer({
         )}
       </div>
     </div>
+  );
+  return (
+    <>
+      {voice.panel && (
+        <VoiceCaptureDialog
+          {...voice.panel}
+          cancelLoad={voice.panel.onCancel}
+        />
+      )}
+      {composer}
+    </>
   );
 }
 

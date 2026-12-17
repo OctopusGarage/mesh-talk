@@ -3,6 +3,7 @@
 pub fn build() {
     use std::{env, path::PathBuf, process::Command};
     println!("cargo:rerun-if-changed=macos/TranslationBridge.swift");
+    println!("cargo:rerun-if-changed=macos/SpeechBridge.swift");
     println!("cargo:rerun-if-env-changed=DEVELOPER_DIR");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let target = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
@@ -39,6 +40,7 @@ pub fn build() {
                 "-module-name",
                 "MeshTranslation",
                 "macos/TranslationBridge.swift",
+                "macos/SpeechBridge.swift",
                 "-o"
             ])
             .arg(out.join("libMeshTranslation.a"))

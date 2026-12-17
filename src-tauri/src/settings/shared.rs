@@ -97,6 +97,8 @@ pub(super) fn installation_patch(patch: &Value) -> bool {
 pub(super) fn chat_reading_patch(patch: &Value) -> bool {
     const FIELDS: &[&str] = &[
         "draft_translation_shortcut",
+        "speech_language",
+        "speech_shortcut",
         "chat_message_side",
         "chat_message_spacing",
         "chat_text_size",

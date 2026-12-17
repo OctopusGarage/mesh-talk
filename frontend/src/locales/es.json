@@ -2627,6 +2627,18 @@
     "favorite": "Añadir a Favoritos"
   },
   "voiceCapture": {
+    "input": "Entrada de voz",
+    "notice": "Transcribe en este Mac. El texto final usa la traducción de borradores. La vista previa en línea lo envía al servicio elegido.",
+    "system": "Idioma del sistema",
+    "hold": "Mantener para hablar",
+    "holdHint": "Mantén el atajo en el editor y suelta para revisar sin enviar.",
+    "only": "Solo audio",
+    "original": "Enviar audio original",
+    "remove": "Quitar audio y conservar texto",
+    "transcribing": "Transcribiendo…",
+    "unsupported": "Este idioma no admite el reconocimiento local. Puedes enviar el audio.",
+    "speechPermission": "Permite el reconocimiento de voz en Ajustes del Sistema.",
+    "unavailable": "No se pudo insertar el texto. La grabación sigue disponible.",
     "limit": "Hay cuatro borradores de voz. Envía o descarta uno primero.",
     "playFailed": "Error de reproducción",
     "choose": "¿Qué toma quieres conservar?",

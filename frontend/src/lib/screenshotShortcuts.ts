@@ -76,6 +76,16 @@ export function bindingProblem(
   return null;
 }
 
+export const DEFAULT_SPEECH_SHORTCUT = "CommandOrControl+Shift+KeyM";
+export function speechShortcut(
+  saved: string | null | undefined,
+  capture: ScreenshotShortcuts,
+  translate: string | null,
+) {
+  const key = draftShortcut(saved ?? DEFAULT_SPEECH_SHORTCUT, capture);
+  return key === translate ? null : key;
+}
+
 export const DEFAULT_DRAFT_SHORTCUT = "CommandOrControl+Shift+KeyL";
 
 export function conflictsWithCapture(

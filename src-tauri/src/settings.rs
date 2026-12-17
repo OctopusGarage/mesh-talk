@@ -175,6 +175,10 @@ pub struct AppSettings {
     /// Composer only. Absent follows the default, empty explicitly disables it.
     #[serde(default)]
     pub draft_translation_shortcut: Option<String>,
+    #[serde(default)]
+    pub speech_language: Option<String>,
+    #[serde(default)]
+    pub speech_shortcut: Option<String>,
 }
 
 /// The default ringtone id (the classic phone ring).
@@ -230,6 +234,8 @@ impl Default for AppSettings {
             personal_chat_collapsed: false,
             screenshot_shortcuts: ScreenshotShortcuts::default(),
             draft_translation_shortcut: None,
+            speech_language: None,
+            speech_shortcut: None,
         }
     }
 }
@@ -314,6 +320,10 @@ struct AccountSettings {
     screenshot_shortcuts: ScreenshotShortcuts,
     #[serde(default)]
     draft_translation_shortcut: Option<String>,
+    #[serde(default)]
+    speech_language: Option<String>,
+    #[serde(default)]
+    speech_shortcut: Option<String>,
 }
 
 impl Default for AccountSettings {
@@ -360,6 +370,8 @@ impl From<&AppSettings> for AccountSettings {
             personal_chat_collapsed: value.personal_chat_collapsed,
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
             draft_translation_shortcut: value.draft_translation_shortcut.clone(),
+            speech_language: value.speech_language.clone(),
+            speech_shortcut: value.speech_shortcut.clone(),
         }
     }
 }
@@ -406,6 +418,8 @@ impl AccountSettings {
             chat_text_size: self.chat_text_size,
             personal_chat_collapsed: self.personal_chat_collapsed,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
+            speech_language: self.speech_language.clone(),
+            speech_shortcut: self.speech_shortcut.clone(),
             // Older versions accepted Redo. Disable that assignment on load
             // instead of rejecting the account or an unrelated settings edit.
             draft_translation_shortcut: self.draft_translation_shortcut.clone().map(|key| {
@@ -493,6 +507,44 @@ impl AppSettings {
         {
             if draft_uses_redo(key) {
                 return Err(CommandError::InvalidInput("reserved draft shortcut".into()));
+            }
+            self.screenshot_shortcuts.validate_local_binding(key)?;
+        }
+        if let Some(language) = &self.speech_language
+            && !matches!(
+                language.as_str(),
+                "" | "system"
+                    | "zh-CN"
+                    | "en-US"
+                    | "zh-HK"
+                    | "zh-TW"
+                    | "fr-FR"
+                    | "de-DE"
+                    | "es-ES"
+                    | "pt-BR"
+                    | "ja-JP"
+                    | "ko-KR"
+            )
+        {
+            return Err(CommandError::InvalidInput(
+                "unsupported speech locale".into(),
+            ));
+        }
+        if let Some(key) = self
+            .speech_shortcut
+            .as_deref()
+            .filter(|key| !key.is_empty())
+        {
+            if draft_uses_redo(key)
+                || key
+                    == self
+                        .draft_translation_shortcut
+                        .as_deref()
+                        .unwrap_or("CommandOrControl+Shift+KeyL")
+            {
+                return Err(CommandError::InvalidInput(
+                    "reserved speech shortcut".into(),
+                ));
             }
             self.screenshot_shortcuts.validate_local_binding(key)?;
         }
@@ -1304,6 +1356,8 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
+    next.speech_language.clone_from(&previous.speech_language);
+    next.speech_shortcut.clone_from(&previous.speech_shortcut);
     next.alternate_turn_office
         .clone_from(&previous.alternate_turn_office);
     next.call_turn_office.clone_from(&previous.call_turn_office);
@@ -1406,6 +1460,8 @@ async fn save_chat_reading(
                 inner.current.personal_chat_collapsed = next.personal_chat_collapsed;
                 inner.current.conversation_expiry = next.conversation_expiry;
                 inner.current.draft_translation_shortcut = next.draft_translation_shortcut;
+                inner.current.speech_language = next.speech_language;
+                inner.current.speech_shortcut = next.speech_shortcut;
                 inner.current.message_sound = next.message_sound;
                 inner.current.message_tone = next.message_tone;
                 Ok(())
@@ -1935,9 +1991,17 @@ mod tests {
         value.draft_translation_shortcut = Some("CommandOrControl+Shift+KeyL".into());
         assert!(normalize_settings(value.clone()).is_ok());
         assert!(!shared::values(&value).contains_key("settings.draft_translation_shortcut"));
+        value.speech_language = Some("zh-CN".into());
+        value.speech_shortcut = value.draft_translation_shortcut.clone();
+        assert!(value.validate_local().is_err());
+        value.speech_shortcut = Some("CommandOrControl+Shift+KeyM".into());
+        assert!(value.validate_local().is_ok());
+        assert!(!shared::values(&value).contains_key("settings.speech_language"));
         let local = AccountSettings::from(&value);
         let restored: AccountSettings =
             serde_json::from_slice(&serde_json::to_vec(&local).unwrap()).unwrap();
+        assert_eq!(restored.speech_language, value.speech_language);
+        assert_eq!(restored.speech_shortcut, value.speech_shortcut);
         assert_eq!(
             restored.draft_translation_shortcut,
             value.draft_translation_shortcut

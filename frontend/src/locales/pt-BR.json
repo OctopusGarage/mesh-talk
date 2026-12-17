@@ -2627,6 +2627,18 @@
     "favorite": "Adicionar aos Favoritos"
   },
   "voiceCapture": {
+    "input": "Entrada de voz",
+    "notice": "Transcreva neste Mac. O texto final usa a tradução de rascunhos. A prévia online envia o texto ao serviço escolhido.",
+    "system": "Idioma do sistema",
+    "hold": "Segure para falar",
+    "holdHint": "Segure o atalho no editor e solte para revisar sem enviar.",
+    "only": "Só áudio",
+    "original": "Enviar áudio original",
+    "remove": "Remover áudio e manter texto",
+    "transcribing": "Transcrevendo…",
+    "unsupported": "Reconhecimento local indisponível neste idioma. Você ainda pode enviar áudio.",
+    "speechPermission": "Permita o reconhecimento de fala nos Ajustes do Sistema.",
+    "unavailable": "Falha ao inserir o texto. A gravação continua disponível.",
     "limit": "Há quatro rascunhos de voz. Envie ou descarte um primeiro.",
     "playFailed": "Falha na reprodução",
     "choose": "Qual gravação manter?",

@@ -1,9 +1,8 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { enterChat, openBobDm } from "./helpers/session";
 
-test("voice recording supports cancel, failed replacement, review and explicit send", async ({
-  page,
-}) => {
+async function fakeMicrophone(page: Page) {
   await page.addInitScript(() => {
     const NativeRecorder = window.MediaRecorder;
     window.MediaRecorder = class extends NativeRecorder {
@@ -24,6 +23,11 @@ test("voice recording supports cancel, failed replacement, review and explicit s
         });
       }
     };
+    // Keep the patched wrapper alive. WebKit can recreate MediaDevices
+    // between the init script and the first recording gesture.
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: navigator.mediaDevices,
+    });
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       value: async () => {
         const data = document.documentElement.dataset;
@@ -47,6 +51,11 @@ test("voice recording supports cancel, failed replacement, review and explicit s
       },
     });
   });
+}
+test("voice recording supports cancel, failed replacement, review and explicit send", async ({
+  page,
+}) => {
+  await fakeMicrophone(page);
   await enterChat(page);
   await openBobDm(page);
   const openVoice = async () => {
@@ -200,5 +209,120 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(page.locator("html")).toHaveAttribute(
     "data-voice-track",
     "ended",
+  );
+});
+
+test("Mac voice input keeps partial text local, inserts once and sends only the chosen form", async ({
+  page,
+}) => {
+  await fakeMicrophone(page);
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "userAgent", {
+      value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    }),
+  );
+  await enterChat(page);
+  await openBobDm(page);
+  await page.evaluate(() => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke.bind(ipc);
+    ipc.invoke = async (cmd, args) => {
+      if (cmd !== "voice_input") return invoke(cmd, args);
+      if (
+        document.documentElement.dataset.unsupported &&
+        String(args.action).startsWith("start:")
+      )
+        return "!unsupported";
+      if (
+        args.action === "append" &&
+        Array.isArray(args.pcm) &&
+        args.pcm.length > 0
+      )
+        return "partial speech";
+      if (args.action === "finish") return "final speech";
+      return "";
+    };
+  });
+  const input = page.getByTestId("composer-input");
+  await input.fill("hello");
+  await page.getByTestId("composer-voice").click();
+  const voice = page.getByTestId("voice-capture-dialog");
+  await voice.getByRole("button", { name: "Voice input", exact: true }).click();
+  await expect(voice).toContainText("partial speech");
+  await expect(input).toHaveValue("hello");
+  await voice.getByRole("button", { name: "Stop recording" }).click();
+  await expect(input).toHaveValue("hello final speech");
+  await expect(input).toBeFocused();
+  await expect(page.locator("html")).toHaveAttribute("data-mic-requests", "1");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-voice-track",
+    "ended",
+  );
+  await voice.getByRole("button", { name: "Send original audio" }).click();
+  await expect(input).toHaveValue("hello");
+  await expect(voice).toHaveCount(0);
+  await input.focus();
+  await expect(input).toBeFocused();
+  await page.keyboard.down("Meta");
+  await page.keyboard.down("Shift");
+  await page.keyboard.down("KeyM");
+  await expect(voice).toContainText("partial speech");
+  await page.keyboard.up("KeyM");
+  await page.keyboard.up("Shift");
+  await page.keyboard.up("Meta");
+  await expect(input).toHaveValue("hello final speech");
+  await input.press("Enter");
+  await expect(voice).toHaveCount(0);
+  await expect(input).toHaveValue("");
+  await expect(
+    page.getByText("hello final speech", { exact: true }).first(),
+  ).toBeVisible();
+
+  await input.fill("before after");
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
+  await page.getByTestId("composer-voice").click();
+  await expect(voice).toContainText("partial speech");
+  await voice.getByRole("button", { name: "Stop recording" }).click();
+  await expect(input).toHaveValue("before final speech after");
+  await input.press("Meta+z");
+  await expect(input).toHaveValue("before after");
+  await voice.getByRole("button", { name: "Remove audio, keep text" }).click();
+  await expect(voice).toHaveCount(0);
+  await page.getByTestId("composer-voice").click();
+  await expect(voice).toContainText("partial speech");
+  await page.keyboard.press("Escape");
+  await expect(voice).toHaveCount(0);
+  await expect(input).toHaveValue("before after");
+  await page.evaluate(() => {
+    document.documentElement.dataset.unsupported = "1";
+  });
+  await page.getByTestId("composer-voice").click();
+  await expect(voice.getByRole("alert")).toContainText(
+    "On-device recognition is unavailable",
+  );
+  await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
+  await voice.getByRole("button", { name: "Stop recording" }).click();
+  await expect(
+    voice.getByRole("button", { name: "Send voice message" }),
+  ).toBeEnabled();
+  await expect(input).toHaveValue("before after");
+  const requests = await page.locator("html").getAttribute("data-mic-requests");
+  await page.evaluate(() => {
+    delete document.documentElement.dataset.unsupported;
+  });
+  await voice.getByRole("button", { name: /Voice input.*Retry/ }).click();
+  await expect(input).toHaveValue("before after final speech");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-mic-requests",
+    requests!,
   );
 });
