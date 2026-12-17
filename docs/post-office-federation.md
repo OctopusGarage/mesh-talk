@@ -891,17 +891,30 @@ verifies the sender signature, visit, destination and deadline. The call owner
 must supply the visit ID, seal and decrypt the frame and check user consent.
 The adapter alone does not initiate calls or enable remote input.
 
-For WebRTC, the PWA `liveCall` adapter uses separate visits for offer and
-answer. The foreground owner supplies a verified peer, a connection with
-consented tracks, and an abort signal. Wait for ICE gathering to complete.
-Seal a fresh 32-byte random nonce input and the UTF-8 JSON array
-`["mt-call-v1", visit, kind, sdp]` with the pair mailbox keys. Keep the
-length prefix and plaintext within the 32 KiB padding bucket. Never submit
-this envelope for custody. Register the receiver before sending. Apply the
-returned description once, only after checking its marker, visit, kind,
-cancellation and wall-clock deadline. The owner must abort on exit or peer
-change and close the connection and media tracks. The adapter provides no
-incoming call discovery, consent UI or ICE credentials.
+For PWA audio, each device generates its own 32-byte receive visit. The
+recipient selects **Allow a call for 20 seconds** and signs a `listen: "offer"`
+permit. When the exact peer registers `listen: "answer"` on the same account
+and mailbox, return the recipient's signed offer permit in the reply. Reject
+unmatched requests. Generic receive permits remain private. Verify the
+returned peer signature, route, role and expiry before sending an offer.
+A matching permit conveys no microphone or input authority.
+
+Require completed ICE gathering and a local candidate. Seal a fresh
+32-byte random nonce input
+and the UTF-8 JSON array `["mt-call-v1", visit, kind, sdp, replyVisit]` with
+the pair mailbox keys. The encrypted offer carries the caller's answer
+visit. An answer uses `null` for the reply visit. Keep the length prefix
+and plaintext within the 32 KiB padding bucket. Never submit this envelope
+for custody. Apply one description after checking its marker, visit, kind,
+single audio section, cancellation and wall-clock deadline.
+
+The foreground session owns one peer connection and a 20-second setup
+deadline. Request call audio only after both signed descriptions and the
+direct WebRTC connection succeed. A separate local microphone test stops
+its tracks immediately. Close on hangup, route or peer change, page hide,
+socket loss or failed media. Stop late permission results without attaching
+them. No background ringing, media relay or TURN credentials are provided
+by this PWA flow.
 
 Each socket retains at most one permit for up to 20 seconds. Office hibernation,
 disconnection or revocation requires fresh authorization. No office polling,

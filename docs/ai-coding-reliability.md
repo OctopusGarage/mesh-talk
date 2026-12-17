@@ -1753,6 +1753,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Browser permission prompts can outlive their originating session. Before
+attaching a returned media stream, recheck the foreground owner and its
+transport generation. Stop all tracks on a stale result even if the UI
+already closed. The [PWA audio test](../scripts/validation/pwa-live-call.mjs)
+holds a permission result across socket loss and checks both endpoints.
+
 When sibling editors reset with the same session, distinguish their React
 keys by role as well as session identity. The [linked PC settings cases](../frontend/e2e/personal-messages.spec.ts)
 mount both the capture and media check controls, check for duplicate keys

@@ -202,7 +202,10 @@ export async function mailProof(
   if (action === "live" && live !== 1)
     throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
-  if (action === "events") office.multiplex?.(multi === 1);
+  if (action === "events") {
+    office.multiplex?.(multi === 1);
+    office.live?.(live === 1);
+  }
   if (action === "read")
     office.capability?.(
       watch === 1 ? "watch" : events === 1 ? "events" : undefined,
@@ -320,6 +323,7 @@ export async function liveRequest(
   visit,
   operation,
   signal,
+  role,
 ) {
   signal?.throwIfAborted();
   const send = sessions.get(office.key);
@@ -328,6 +332,8 @@ export async function liveRequest(
   unhex(visit, 32);
   const expires = Date.now() + 20000;
   const listen = typeof operation === "function";
+  if (role !== undefined && (!listen || !["offer", "answer"].includes(role)))
+    throw Error("Invalid live role");
   if (
     !listen &&
     (!(operation instanceof Uint8Array) ||
@@ -339,10 +345,15 @@ export async function liveRequest(
     peer,
     visit,
     expires,
-    ...(listen ? { listen: true } : { sealed: hex(operation) }),
+    ...(listen ? { listen: role ?? true } : { sealed: hex(operation) }),
   });
   const proof = await mailProof(
-    signal ? { ...office, signal: office.signal ? AbortSignal.any([office.signal, signal]) : signal } : office,
+    signal
+      ? {
+          ...office,
+          signal: office.signal ? AbortSignal.any([office.signal, signal]) : signal,
+        }
+      : office,
     device,
     account,
     mailbox,
@@ -368,9 +379,21 @@ export async function liveRequest(
     throw Error("Live office session changed");
   if ((listen ? value.listening : value.forwarded) !== true)
     throw Error("Invalid live reply");
+  if (role === "answer") {
+    const invitation = await verifyLive(
+      value.invitation,
+      { account, mailbox, peer },
+      proof.device,
+      true,
+    );
+    signal?.throwIfAborted();
+    if (sessions.get(office.key) !== send || Date.now() >= expires)
+      throw Error("Live office session changed");
+    return invitation;
+  }
 }
 
-async function verifyLive(body, permit, recipient) {
+async function verifyLive(body, permit, recipient, invitation = false) {
   const { account, device, mailbox, packet, signature, nonce } = body;
   if (
     account !== permit.account ||
@@ -381,17 +404,23 @@ async function verifyLive(body, permit, recipient) {
     !/^[a-f0-9]{64}$/.test(nonce)
   )
     throw Error("Invalid live route");
-  const { peer, visit, expires, sealed } = JSON.parse(packet);
+  const frame = JSON.parse(packet);
+  const { peer, visit, expires, sealed } = frame;
   if (
     peer !== recipient ||
-    visit !== permit.visit ||
+    Object.keys(frame).length !== 4 ||
+    (invitation
+      ? frame.listen !== "offer" || typeof visit !== "string" || !/^[a-f0-9]{64}$/.test(visit)
+      : visit !== permit.visit) ||
     !Number.isSafeInteger(expires) ||
     expires <= Date.now() ||
     expires > Date.now() + 20000 ||
-    typeof sealed !== "string" ||
-    !sealed.length ||
-    sealed.length > 96 * 1024 ||
-    sealed.length % 2
+    (!invitation && (
+      typeof sealed !== "string" ||
+      !sealed.length ||
+      sealed.length > 96 * 1024 ||
+      sealed.length % 2
+    ))
   )
     throw Error("Invalid live payload");
   const input = await officeRequestText(
@@ -407,5 +436,5 @@ async function verifyLive(body, permit, recipient) {
     expires <= Date.now()
   )
     throw Error("Invalid live proof");
-  return unhex(sealed, sealed.length / 2);
+  return invitation ? visit : unhex(sealed, sealed.length / 2);
 }

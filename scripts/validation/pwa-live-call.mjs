@@ -92,6 +92,8 @@ try {
     args: [
       "--ignore-certificate-errors-spki-list=" + pin,
       "--autoplay-policy=no-user-gesture-required",
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
     ],
   });
   const pages = [],
@@ -113,7 +115,8 @@ try {
           contentType: "text/html",
           body: "<!doctype html><title>Call</title>",
         });
-      if (!/^[a-z0-9_-]+\.(js|wasm)$/i.test(name)) return route.abort();
+      if (!/^[a-z0-9_-]+\.(js|wasm|css|html|png|webmanifest|svg)$/i.test(name))
+        return route.abort();
       await route.fulfill({ path: join(site, name) });
     });
     await page.goto(origin + "/pwa/");
@@ -135,7 +138,8 @@ try {
     );
   }
   assert.notDeepEqual(ids[0], ids[1]);
-  const replies = [];
+  const replies = [],
+    contacts = [];
   endpoint.trackSocketReply = (r) => replies.push(r);
   for (const [i, page] of pages.entries()) {
     const mailbox = await page.evaluate(
@@ -186,6 +190,37 @@ try {
       }),
     });
     assert.equal(grant.status, 200);
+    contacts.push(
+      await page.evaluate(
+        async ({ root, signature, device }) => {
+          const { saveBinding } = await import("./device.js");
+          const { phoneAnnouncement, verifyRecipient } =
+            await import("./recipient.js");
+          const certificate = {
+            account_ed25519_pub: root,
+            device_ed25519_pub: device,
+            signature,
+          };
+          await saveBinding({
+            gateway: "https://offline.invalid",
+            source: { ed25519_pub: root, x25519_pub: root },
+            certificate,
+          });
+          const announcement = await phoneAnnouncement(
+            window.device,
+            certificate,
+            443,
+            "Test phone",
+          );
+          return verifyRecipient(announcement, announcement.user_id);
+        },
+        {
+          root: [...Buffer.from(account, "hex")],
+          signature: [...Buffer.from(certificate, "hex")],
+          device: [...pub],
+        },
+      ),
+    );
     await page.evaluate(
       async ({ account, office, mailbox }) => {
         const { officeListener, mailProof } = await import("./office.js");
@@ -218,6 +253,34 @@ try {
     await page.waitForFunction(() => window.ready);
   }
   const [a, b] = pages;
+  // Completion without a candidate cannot consume a remote permit.
+  await assert.rejects(
+    a.evaluate(
+      async ({ office, account, peer }) => {
+        const { liveCall } = await import("./live-call.js");
+        const connection = {
+          signalingState: "have-local-offer",
+          iceGatheringState: "complete",
+          localDescription: {
+            type: "offer",
+            sdp: "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n",
+          },
+        };
+        const call = await liveCall({
+          office,
+          account,
+          peer,
+          device: window.device,
+          connection,
+          signal: new AbortController().signal,
+        });
+        await call.send("offer", "11".repeat(32));
+      },
+      { office, account, peer: ids[1] },
+    ),
+    /without a media candidate/,
+  );
+  assert.equal(replies.filter((r) => r.action === "live").length, 0);
   for (const [sender, receiver, kind] of [
     [a, b, "offer"],
     [b, a, "answer"],
@@ -327,6 +390,149 @@ try {
       window.pc.close();
       await window.audio.close();
     });
+  // Use the installed application with two independent certified identities.
+  // Only the account and chosen route are seeded. User actions establish
+  // the receive windows and negotiate both visit IDs through the Worker.
+  for (const [i, page] of pages.entries()) {
+    await page.evaluate(
+      async ({ peer, office }) => {
+        const { localPreference } = await import("./outbox.js");
+        await localPreference("last-recipient", peer);
+        await localPreference("route/" + peer.account + "/" + peer.device, {
+          office: { ...office, presence: true },
+        });
+      },
+      { peer: contacts[1 - i], office },
+    );
+    await page.addInitScript(() => {
+      window.opened = [];
+      const NativePeer = window.RTCPeerConnection;
+      window.RTCPeerConnection = class extends NativePeer {
+        constructor(config) {
+          super(config);
+          window.connection = this;
+        }
+      };
+      const capture = navigator.mediaDevices.getUserMedia.bind(
+        navigator.mediaDevices,
+      );
+      navigator.mediaDevices.getUserMedia = async (options) => {
+        if (window.deny) throw new DOMException("Denied", "NotAllowedError");
+        const stream = await capture(options);
+        window.opened.push(...stream.getTracks());
+        return stream;
+      };
+    });
+    page.on("pageerror", (e) => console.error(e.message));
+    await page.route("https://offline.invalid/**", (route) => route.abort());
+    await page.goto(origin + "/pwa/index.html");
+    await page.locator("#recent").click();
+    await page.locator("#audio-call").click();
+  }
+  await a.locator("#voice-start").click();
+  await a.getByText(/Couldn’t connect/).waitFor();
+  for (const page of pages)
+    assert.equal(await page.evaluate(() => window.opened.length), 0);
+  for (const page of pages) {
+    await page.evaluate(() => {
+      window.deny = true;
+    });
+    await page.locator("#voice-check").click();
+    await page.getByText(/Allow microphone access in your browser/).waitFor();
+    assert.equal(await page.evaluate(() => window.opened.length), 0);
+    await page.evaluate(() => {
+      window.deny = false;
+    });
+    await page
+      .context()
+      .grantPermissions(["local-network-access", "microphone"], { origin });
+    await page.locator("#voice-check").click();
+    await page.getByText(/Microphone available/).waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => window.opened.map((t) => t.readyState)),
+      ["ended"],
+    );
+  }
+  await b.locator("#voice-wait").click();
+  await b.getByText(/Waiting for the other device/).waitFor();
+  // Even a successful office reply cannot replace the waiting device's signature.
+  await a.evaluate(() => {
+    const read = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const value = await read.call(this);
+      if (value?.invitation) {
+        value.invitation.signature = "00".repeat(64);
+        window.tampered = true;
+        Response.prototype.json = read;
+      }
+      return value;
+    };
+  });
+  await a.locator("#voice-start").click();
+  await a.getByText(/Couldn’t connect/).waitFor();
+  assert.equal(await a.evaluate(() => window.tampered), true);
+  assert.equal(await a.evaluate(() => window.opened.length), 1);
+  await a.locator("#voice-start").click();
+  for (const page of pages) {
+    await page.getByText(/Connected · Microphone on/).waitFor();
+    assert.deepEqual(
+      await page.evaluate(() => window.opened.map((t) => t.readyState)),
+      ["ended", "live"],
+    );
+    await page.waitForFunction(async () => {
+      const stats = await window.connection.getStats();
+      const audio = [...stats.values()].find(
+        (x) => x.type === "inbound-rtp" && x.kind === "audio",
+      );
+      if (!audio?.totalAudioEnergy) return false;
+      window.first ??= audio.totalSamplesReceived;
+      return audio.totalSamplesReceived > window.first;
+    });
+  }
+  await a.locator("#voice-end").click();
+  await b.getByText("Call ended.").waitFor();
+  for (const page of pages)
+    assert.deepEqual(
+      await page.evaluate(() => window.opened.map((t) => t.readyState)),
+      ["ended", "ended"],
+    );
+  // Repeat with the roles reversed. Hold the browser permission result
+  // past loss of the foreground socket. No late stream may be published.
+  await a.locator("#audio-call").click();
+  await a.locator("#voice-wait").click();
+  await a.getByText(/Waiting for the other device/).waitFor();
+  await a.evaluate(() => {
+    const capture = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async (options) => {
+      const stream = await capture(options);
+      return new Promise((resolve) => {
+        window.grant = () => resolve(stream);
+      });
+    };
+  });
+  await b.locator("#voice-start").click();
+  await a.waitForFunction(() => !!window.grant);
+  await a.context().setOffline(true);
+  await a.locator("#voice-session").waitFor({ state: "hidden" });
+  await a.evaluate(() => window.grant());
+  await a.waitForFunction(() =>
+    window.opened.every((track) => track.readyState === "ended"),
+  );
+  assert.equal(
+    await a.evaluate(() => document.querySelector("#voice-output").srcObject),
+    null,
+  );
+  await b.getByText("Call ended.").waitFor();
+  assert.equal(
+    await b.evaluate(() =>
+      window.opened.every((track) => track.readyState === "ended"),
+    ),
+    true,
+  );
+  assert.equal(endpoint.deposits, 0);
+  console.log(
+    "Two signed-in PWA pages negotiated audio with reciprocal consent and released both microphones on hangup.",
+  );
   console.log(
     "Two foreground WSS sessions negotiated WebRTC. Both received advancing non-silent audio. No custody deposits.",
   );

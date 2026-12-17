@@ -1,3 +1,4 @@
+import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
 import { prepareOfflineLaunch } from "./offline.js";
@@ -35,7 +36,7 @@ import {
   legacyListener,
 } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
-import { hex, unhex } from "./wire.js";
+import { fingerprint, hex, unhex } from "./wire.js";
 import {
   GatewayError,
   accountChat,
@@ -339,6 +340,7 @@ function rememberSheet(sheet: HTMLDialogElement) {
     { once: true },
   );
 }
+const voice = voiceSession(t, rememberSheet);
 const tools = chatTools($, t, field, rememberSheet, schedulePosition);
 let dayFormat: Intl.DateTimeFormat, timeFormat: Intl.DateTimeFormat;
 function dateFormats() {
@@ -502,6 +504,7 @@ for (const button of $("preferences").querySelectorAll<HTMLElement>(
 let returning = false,
   returnDevice: string | undefined;
 function show(next: string) {
+  voice.reset();
   returning = screen === "chat" && next === "choose";
   if (screen === "choose" && next === "chat" && rootIndex !== 2) {
     offsets[rootIndex] = $("choose").scrollTop;
@@ -919,6 +922,7 @@ dialog.onclose = () => {
   schedule();
 };
 window.addEventListener("popstate", () => {
+  if (voice.closeIfOpen()) return;
   if ($("camera").open) {
     $("stop-scan").click();
     return;
@@ -1873,6 +1877,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
     await restoreEditor(peer);
     legacy.reset();
     dirty.clear();
+    voice.reset();
     routeEpoch++;
     nextProbe = 0;
     officeRoute = choice?.office;
@@ -2775,6 +2780,7 @@ const listener = officeListener(
   },
   (office, ready, rtt) => {
     panel.live(office, ready, rtt);
+    if (ready && office && office.key === officeRoute?.key) showCall();
     if (
       !ready &&
       office?.key === officeRoute?.key &&
@@ -2786,6 +2792,7 @@ const listener = officeListener(
       schedule(1000);
   },
 );
+let showCall = () => {};
 async function maintainLinks(
   peer: Contact,
   binding: Binding,
@@ -2793,6 +2800,12 @@ async function maintainLinks(
 ) {
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const box = await federatedMailbox(device, peer);
+  const sameAccount =
+    peer.account ===
+    (await fingerprint(
+      "mesh-talk-account-v1",
+      Uint8Array.from(binding.certificate.account_ed25519_pub),
+    ));
   if (!current() || binding !== linked) return;
   const account = hex(binding.certificate.account_ed25519_pub),
     mailbox = hex(box.id);
@@ -2803,6 +2816,18 @@ async function maintainLinks(
   }
   const nodes = directoryNodes();
   activeMailbox = mailbox;
+  showCall = () => {
+    if (
+      !sameAccount ||
+      !current() ||
+      screen !== "chat" ||
+      !officeRoute ||
+      binding !== linked
+    )
+      return;
+    const socket = listener.callSession(officeRoute, mailbox);
+    if (socket) voice.select({ office: officeRoute, peer, device, socket });
+  };
   subscriptions.delete(mailbox);
   subscriptions.set(mailbox, {
     peer,
@@ -2823,11 +2848,16 @@ async function maintainLinks(
         url: office.url,
         scope: owner + boxes.join(""),
         bias: addressScope(office.url) === "public" ? 180 : 60,
-        async proof(signal: AbortSignal) {
+        async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
           let multi = false;
           const sign = (id: string) =>
             mailProof(
-              { ...office, signal, multiplex: (value) => (multi = value) },
+              {
+                ...office,
+                signal,
+                live,
+                multiplex: (value) => (multi = value),
+              },
               device,
               account,
               id,
@@ -2848,8 +2878,11 @@ async function maintainLinks(
       };
     }),
   ]);
+  showCall();
 }
 function suspendListener() {
+  showCall = () => {};
+  voice.reset();
   listener.reset();
   subscriptions.clear();
   otherMail.clear();
@@ -2999,6 +3032,7 @@ async function restoreDesktop(
   officeRoute = undefined;
   updateNodes();
   legacy.reset();
+  voice.reset();
   routeEpoch++;
   paint(rows);
   connection();
@@ -3441,6 +3475,7 @@ async function saveRoute() {
 async function useBackup(next = backupOffice) {
   if (!next || next === officeRoute) return;
   legacy.reset();
+  voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
   officeRoute = next;
@@ -3490,6 +3525,7 @@ async function enableOffice(office: Office) {
   const pinned = officeRoute && (await hasOfficeWork(peer, officeRoute));
   if (peer !== recipient || epoch !== routeEpoch || sending) return;
   legacy.reset();
+  voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
   const selected = office && { ...office, presence: true };

@@ -116,7 +116,8 @@ Native federation supports one intermediate office using the
 The Worker mailbox socket does not carry these Noise frames. Two foreground
 PWA devices on one account can exchange encrypted WebRTC descriptions over
 [one-use WSS permits](post-office-federation.md#foreground-phone-notifications)
-when their call owner has already shared the visits and obtained consent.
+after the receiving device explicitly allows a call and the other device
+requests it. Each endpoint issues its own visit for one audio description.
 Favor verified direct routes where appropriate. Rank allowed alternatives
 per operation using health, network cost and recent success. Preserve private
 LAN restrictions. Keep actual WebRTC ICE selection independent of signaling.

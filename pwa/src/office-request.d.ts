@@ -7,6 +7,7 @@ export interface Office {
   signal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
+  live?: (enabled: boolean) => void;
   multiplex?: (enabled: boolean) => void;
 }
 
@@ -43,7 +44,8 @@ export function liveRequest(
   visit: string,
   operation: Uint8Array | ((sealed: Uint8Array<ArrayBuffer>) => void),
   signal?: AbortSignal,
-): Promise<void>;
+  role?: "offer" | "answer",
+): Promise<string | undefined>;
 
 export function checkOffice(office: Office): Promise<boolean>;
 export function mailProof(

@@ -1548,7 +1548,9 @@ Use the bounded native route through at most one transit office. On a public
 Worker, allow only a single sealed frame per foreground receive permit.
 Bind both devices to the same account and mailbox and require a fresh shared
 visit ID. For PWA WebRTC use a separate visit for each complete, encrypted
-SDP description. Recheck expiry after decryption because a browser may
+SDP description. Match reciprocal device permissions on the selected
+foreground socket and verify the peer signature at the caller. Keep local
+microphone checks separate from transmitting call audio. Recheck expiry after decryption because a browser may
 suspend timeout clocks. A WSS handoff grants no call or remote-control authority.
 A visible desktop viewer may retry one interrupted visit with a new
 identity and fresh checks. Never transfer input authority or queued actions

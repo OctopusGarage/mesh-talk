@@ -20,9 +20,13 @@ interface Route {
   office?: Office;
   mailbox?: string;
   bias?: number;
-  proof(signal: AbortSignal): Promise<DesktopProof | Subscription | undefined>;
+  proof(
+    signal: AbortSignal,
+    live: (enabled: boolean) => void,
+  ): Promise<DesktopProof | Subscription | undefined>;
 }
 interface Link extends Route {
+  live?: boolean;
   failures: number;
   ready: boolean;
   rtt: number;
@@ -77,6 +81,7 @@ export function officeListener(
     }
     link.socket = undefined;
     link.ready = false;
+    link.live = false;
     link.retry?.clear();
   }
   function reset() {
@@ -100,7 +105,9 @@ export function officeListener(
       );
     }
     async function listen() {
-      const proof = await link.proof(controller.signal);
+      const proof = await link.proof(controller.signal, (enabled) => {
+        if (current()) link.live = enabled;
+      });
       if (!current()) return;
       if (!proof) {
         clearTimeout(link.timer);
@@ -250,7 +257,27 @@ export function officeListener(
     if (link?.ready && link.mailboxes.includes(mailbox))
       (link.retry ??= new Set()).add(mailbox);
   }
-  return { sync, reset, ready, rank, cost, result, report, retryRead };
+  function callSession(office: Office, mailbox: string) {
+    const link = links.get(key(office));
+    if (
+      link?.ready &&
+      link.live &&
+      link.url === office.url &&
+      link.mailboxes.includes(mailbox)
+    )
+      return link.controller?.signal;
+  }
+  return {
+    sync,
+    reset,
+    ready,
+    rank,
+    cost,
+    result,
+    report,
+    retryRead,
+    callSession,
+  };
 }
 
 // A proxy may pass HTTPS but reject upgrades. Keep one cancellable long poll.

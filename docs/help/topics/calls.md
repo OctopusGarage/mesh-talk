@@ -7,6 +7,19 @@ Calling is on by default. If the call buttons are missing, check **More → Sett
 1. Open a direct conversation and choose **Voice call** or **Video call**.
 2. Grant microphone or camera access when the operating system asks.
 
+## Call another browser device on your account
+
+Open the verified device chat on both phones or tablets. Both devices need
+the same public post office with live calls enabled and a direct network path.
+Select **Audio call** in each chat. On first use, choose **Test microphone
+locally** and allow browser access. This checks the microphone briefly
+without sending sound.
+
+On one device, choose **Allow a call for 20 seconds**. On the other, choose
+**Call this device**. Keep both pages visible. Audio starts when connected.
+Choose **Hang up** to stop. If setup expires, open a new window for the
+call by choosing **Allow a call for 20 seconds** again.
+
 ## Answer on any device
 
 Calling a contact rings their known, reachable devices with calling enabled.

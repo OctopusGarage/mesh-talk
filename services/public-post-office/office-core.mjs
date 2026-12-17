@@ -434,24 +434,47 @@ export function accountClass(Base, checks) {
         frame.expires > now + 20000
       )
         return [400, {}];
-      if (frame.listen === true && frame.sealed === undefined) {
+      if ([true, "offer", "answer"].includes(frame.listen) && frame.sealed === undefined) {
+        // Only an explicit offer window exposes its signed visit, and only
+        // to the selected device registering the reciprocal answer permit.
+        let invitation;
+        if (frame.listen === "answer") {
+          for (const target of this.ctx.getWebSockets("device/" + frame.peer)) {
+            const waiting = this.live.get(target);
+            if (
+              target.readyState === 1 &&
+              waiting?.invitation &&
+              waiting.peer === device &&
+              waiting.account === account &&
+              waiting.mailbox === mailbox &&
+              waiting.expires > now
+            ) {
+              invitation = waiting.invitation;
+              break;
+            }
+          }
+          if (!invitation) return [409, {}];
+        }
         for (const previous of this.ctx.getWebSockets("device/" + device)) {
           const prior = this.live.get(previous);
           if (
             prior?.mailbox === mailbox &&
             prior.peer === frame.peer &&
-            prior.visit === frame.visit
+            (prior.visit === frame.visit || (prior.invitation && frame.listen === "offer"))
           )
             this.live.delete(previous);
         }
         this.live.set(socket, {
+          invitation: frame.listen === "offer"
+            ? { account, device, mailbox, nonce, signature, packet }
+            : undefined,
           account,
           mailbox,
           visit: frame.visit,
           peer: frame.peer,
           expires: frame.expires,
         });
-        return [200, { listening: true }];
+        return [200, { listening: true, invitation }];
       }
       if (
         frame.listen !== undefined ||

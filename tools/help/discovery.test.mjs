@@ -390,7 +390,7 @@ test("the PWA development label follows the build and changes its offline revisi
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of [
     "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
-    "office.js", "live-call.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+    "office.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
     "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
     "message-storage.js", "directory.js", "outbox.js", "app.js",
   ]) {
