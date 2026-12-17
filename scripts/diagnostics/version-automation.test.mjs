@@ -338,6 +338,7 @@ test("remote tag reads distinguish exact lightweight/annotated tags from same-na
   git("commit", "-m", "first");
   const first = git("rev-parse", "HEAD");
   git("tag", "v0.4.5");
+  git("tag", "v0.4.5.1");
   writeFileSync(join(root, "value"), "second");
   git("commit", "-am", "second");
   const second = git("rev-parse", "HEAD");
@@ -351,9 +352,15 @@ test("remote tag reads distinguish exact lightweight/annotated tags from same-na
     "refs/heads/main",
     "refs/heads/v0.4.5",
     "refs/tags/v0.4.5",
+    "refs/tags/v0.4.5.1",
     "refs/tags/v0.4.6",
   );
   assert.equal(maintenance.existingTagSource("v0.4.5", { cwd: root }), first);
+  assert.equal(maintenance.existingTagSource("v0.4.5.1", { cwd: root }), first);
+  assert.equal(maintenance.existingTagSource("v0.4.5.2", { cwd: root }), null);
+  for (const tag of ["v0.4.5.0", "v0.4.5.01", "v0.4.5.1.2", "x0.4.5.1"]) {
+    assert.throws(() => maintenance.existingTagSource(tag, { cwd: root }));
+  }
   assert.equal(maintenance.existingTagSource("v0.4.6", { cwd: root }), second);
   assert.equal(maintenance.existingTagSource("v0.4.7", { cwd: root }), null);
   assert.throws(() => maintenance.existingTagSource("v00.4.5", { cwd: root }));

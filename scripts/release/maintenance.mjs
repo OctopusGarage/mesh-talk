@@ -221,7 +221,8 @@ export function prepareStableDraft(input, effects) {
 }
 
 export function existingTagSource(tag, { cwd } = {}) {
-  assert.equal(tag, `v${parts(tag.slice(1)).join(".")}`, "invalid Stable tag");
+  assert.ok(tag.startsWith("v"), "invalid Stable tag");
+  stableParts(tag.slice(1));
   // Exact refs distinguish an absent tag from authentication/network errors and
   // dereference annotated tags without accepting any other repository's ref.
   const ref = `refs/tags/${tag}`;
