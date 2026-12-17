@@ -670,10 +670,10 @@ function DefaultSummary({
       className="space-y-1 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
     >
       <p>
-        {service && service + " · "}
+        {service ?? t("translation.provider") + " · " + t("translation.off")} ·{" "}
         {languageName(policy.target, i18n.language)} ·{" "}
         {t("translation." + policy.direction)}
-        {!active && " · " + t("translation.off")}
+        {service && !active && " · " + t("translation.off")}
       </p>
       {active && (
         <p>

@@ -1,5 +1,7 @@
 {
   "translation": {
+    "revealFix": "Mostrar fontes para corrigir",
+    "reenterKey": "Insira a chave de API novamente.",
     "compare": "Comparar traduções",
     "compareNew": "Traduza novas mensagens também com estes serviços.",
     "compareOnce": "Só esta mensagem.",
@@ -43,8 +45,8 @@
     "relayError_session": "A sessão ou o relay mudou. Reabra as configurações e tente novamente.",
     "relayError_endpoint": "Use HTTPS ou HTTP local sem credenciais, consulta ou fragmento.",
     "relayDefault": "Padrão do relay",
-    "relayError_rejectedModel": "O relay rejeitou o modelo. Verifique o ID ou tente outro modelo. Insira a chave de API novamente.",
-    "relayError_model": "Este relay exige um ID de modelo. Insira a chave de API novamente.",
+    "relayError_rejectedModel": "O relay rejeitou o modelo. Verifique o ID ou tente outro modelo.",
+    "relayError_model": "Este relay exige um ID de modelo.",
     "relaySetup": "Configurar relay personalizado",
     "relayNotice": "O texto é enviado a {{host}}, inclusive rascunhos com prévia ativa. Pode haver cobrança.",
     "relaySave": "Testar e salvar",

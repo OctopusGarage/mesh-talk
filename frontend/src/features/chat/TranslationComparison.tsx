@@ -264,6 +264,9 @@ function Results(props: Props & { copy: (text: string) => void }) {
   }
 
   if (!groups.length) return null;
+  const revealToFix =
+    blind &&
+    groups.some(({ row }) => [2, 4, 5].includes(row.result?.status ?? 0));
   const action =
     "inline-flex min-h-7 items-center justify-center rounded-md border border-current/30 bg-background/60 px-2 py-1 text-xs font-medium text-foreground hover:bg-background focus-visible:outline-2 disabled:opacity-50";
   return (
@@ -387,7 +390,13 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 shuffle(order.flat());
               }}
             >
-              {t(blind ? "translation.reveal" : "translation.blind")}
+              {t(
+                revealToFix
+                  ? "translation.revealFix"
+                  : blind
+                    ? "translation.reveal"
+                    : "translation.blind",
+              )}
             </button>
           )}
           {!blind && (

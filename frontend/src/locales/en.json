@@ -1,5 +1,7 @@
 {
   "translation": {
+    "revealFix": "Reveal sources to fix",
+    "reenterKey": "Re-enter the API key.",
     "compare": "Compare translations",
     "compareNew": "Also translate new messages with these services.",
     "compareOnce": "This message only.",
@@ -43,8 +45,8 @@
     "relayError_session": "The session or relay changed. Reopen settings and try again.",
     "relayError_endpoint": "Use HTTPS or a local HTTP address without credentials, query or fragment.",
     "relayDefault": "Relay default",
-    "relayError_rejectedModel": "The relay rejected this model. Check the ID or try another model. Re-enter the API key.",
-    "relayError_model": "This relay requires a model. Enter a model ID. Re-enter the API key.",
+    "relayError_rejectedModel": "The relay rejected this model. Check the ID or try another model.",
+    "relayError_model": "This relay requires a model. Enter a model ID.",
     "relaySetup": "Set up Custom Relay",
     "relayNotice": "{{host}} receives text for translation, including drafts if preview is on. Charges may apply.",
     "relaySave": "Test & save",

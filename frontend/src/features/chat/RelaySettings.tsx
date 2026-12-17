@@ -36,6 +36,7 @@ export function RelaySettings({
   const model = useRef<HTMLInputElement>(null);
   const secret = useRef<HTMLInputElement>(null);
   const [open, expand] = useState(selected);
+  const [keyCleared, setKeyCleared] = useState(false);
   const [error, fail] = useState("");
   const [testing, test] = useState(false);
   const [removing, remove] = useState(false);
@@ -77,6 +78,7 @@ export function RelaySettings({
   }, [error, testing, open, modelError]);
   async function submit(clear: boolean) {
     if (testing || !secret.current) return;
+    setKeyCleared(false);
     const change: RelayChange = clear
       ? { action: "remove" }
       : {
@@ -93,6 +95,7 @@ export function RelaySettings({
       return;
     }
     secret.current.value = "";
+    setKeyCleared(!clear);
     test(true);
     fail("");
     try {
@@ -206,6 +209,7 @@ export function RelaySettings({
         {error && (
           <p id={errorId} role="alert" className="text-destructive">
             {t("translation.relayError_" + error)}
+            {keyCleared && " " + t("translation.reenterKey")}
           </p>
         )}
         <div

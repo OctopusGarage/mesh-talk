@@ -1095,7 +1095,7 @@ test("blind comparison conceals sources from the first result and sends a reject
   expect(await results.ariaSnapshot()).not.toMatch(
     /Google|3425|unavailable-model/,
   );
-  await results.getByRole("button", { name: "Reveal sources" }).click();
+  await results.getByRole("button", { name: "Reveal sources to fix" }).click();
   await expect(results).toContainText("The relay rejected this model");
   await results.getByRole("button", { name: /Set up Custom Relay/ }).click();
   await expect(
