@@ -926,7 +926,10 @@ export function ConversationMore({
             }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              triggerRef?.current?.focus({ preventScroll: true });
+              const focus = state?.relayReturn.current;
+              if (state) state.relayReturn.current = undefined;
+              if (focus) focus();
+              else triggerRef?.current?.focus({ preventScroll: true });
             }}
           />
         </OpenRelayEditor.Provider>
@@ -983,7 +986,7 @@ export function DraftTranslation({
           type="button"
           ref={recovery}
           className="text-signal underline"
-          onClick={() => context?.editRelay(true)}
+          onClick={() => context?.editRelay(true, focusEditor)}
         >
           {t("translation.relaySetup")}
         </button>

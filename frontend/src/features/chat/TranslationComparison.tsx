@@ -250,7 +250,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
   const list = [primary, ...extra];
   const ready = rows
     .slice(0, list.length)
-    .every((r) => r.result?.status === 0 && r.result.text);
+    .every((r) => r.result?.status === 0 || r.result?.status === 1);
 
   const groups: { names: Service[]; row: Translation }[] = [];
   for (const service of blind ?? list) {
@@ -264,6 +264,10 @@ function Results(props: Props & { copy: (text: string) => void }) {
   }
 
   if (!groups.length) return null;
+  const canVote =
+    ready &&
+    groups.filter((g) => g.row.result?.status === 0 && g.row.result.text)
+      .length > 1;
   const revealToFix =
     blind &&
     groups.some(({ row }) => [2, 4, 5].includes(row.result?.status ?? 0));
@@ -359,7 +363,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   {recovery}
                 </button>
               )}
-            {blind && ready && groups.length > 1 && result?.text && (
+            {blind && canVote && result?.text && (
               <button
                 type="button"
                 aria-label={t("translation.prefer") + " · " + label}
@@ -376,7 +380,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
       })}
       {state && (
         <span className="flex flex-wrap items-center gap-2">
-          {(blind || (ready && groups.length > 1)) && (
+          {(blind || canVote) && (
             <button
               type="button"
               className={action}

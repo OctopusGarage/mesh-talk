@@ -86,6 +86,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const [installation, installed] = useState(0);
   const prepared = useCallback(() => installed((n) => n + 1), []);
   const pickerReturn = useRef<(() => void) | undefined>(undefined);
+  const relayReturn = useRef<(() => void) | undefined>(undefined);
   const [relayEditor, editRelay] = useState("");
   const [picker, setPicker] = useState("");
   const [preferred, setPreferred] = useState<Service[]>();
@@ -100,6 +101,7 @@ export function useConversationTranslation(scope: Scope | null) {
   useEffect(() => {
     pickerReturn.current = undefined;
     setPicker("");
+    relayReturn.current = undefined;
     editRelay("");
     setPreferred(undefined);
   }, [key]);
@@ -254,7 +256,11 @@ export function useConversationTranslation(scope: Scope | null) {
         prepared,
         picking: picker === key,
         editingRelay: relayEditor === key,
-        editRelay: (open: boolean) => editRelay(open ? key : ""),
+        relayReturn,
+        editRelay: (open: boolean, focus?: () => void) => {
+          if (open) relayReturn.current = focus;
+          editRelay(open ? key : "");
+        },
         preferred: picker === key ? preferred : undefined,
         pickPreferred: (options: Service[], returnFocus: () => void) => {
           pickerReturn.current = returnFocus;

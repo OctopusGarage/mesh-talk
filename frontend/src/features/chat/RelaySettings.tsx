@@ -176,6 +176,9 @@ export function RelaySettings({
             maxLength={200}
             defaultValue={config?.model}
             placeholder={t("translation.relayDefault")}
+            onChange={() => {
+              if (modelError) fail("");
+            }}
             aria-invalid={modelError}
             aria-describedby={modelError ? errorId : undefined}
           />
@@ -184,6 +187,7 @@ export function RelaySettings({
           API Key
           <Input
             ref={secret}
+            onChange={() => setKeyCleared(false)}
             aria-invalid={error === "denied"}
             aria-describedby={
               error && !modelError && !addressError ? errorId : undefined
@@ -198,6 +202,9 @@ export function RelaySettings({
         <p className="text-muted-foreground">
           {t("translation.relayTestInfo")}
         </p>
+        {keyCleared && !error && !testing && (
+          <p role="status">{t("translation.reenterKey")}</p>
+        )}
         {host && !removing && (
           <p
             className="font-medium [overflow-wrap:anywhere]"

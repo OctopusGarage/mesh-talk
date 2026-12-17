@@ -740,6 +740,11 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(panel.getByLabel("Model (optional)")).toBeFocused();
   const model = panel.getByLabel("Model (optional)");
   await model.fill("unknown");
+  await expect(model).toHaveAttribute("aria-invalid", "false");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(
+    panel.getByText("Re-enter the API key.", { exact: true }),
+  ).toBeVisible();
   await secret.fill("needs-model");
   await submit.click();
   await expect(model).toHaveAccessibleDescription(/rejected this model/);
