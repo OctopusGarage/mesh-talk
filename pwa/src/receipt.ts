@@ -94,12 +94,12 @@ export async function makeReceipt(
   account: string,
   reply: Reply,
   chain: Chain | null | undefined,
+  clock = Date.now(),
 ) {
   const ed = await raw(device.signing),
     x = await raw(device.exchange);
   const otherEd = Uint8Array.from(peer.public.ed25519_pub),
     otherX = Uint8Array.from(peer.public.x25519_pub);
-  const clock = Date.now();
   const payload = join(
     Uint8Array.of(1),
     domain,
@@ -181,7 +181,7 @@ export async function openReceipt(
   )
     throw Error("Invalid receipt binding");
   p.finish();
-  return { conv, eventId, logicalId, clock };
+  return { conv, eventId, logicalId, clock, confirmedAt: ev.clock };
 }
 
 // Reuse the native control envelope for paired-device RPCs. Domain separation

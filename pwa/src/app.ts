@@ -1971,13 +1971,30 @@ function paint(rows: View, bottom = false, opening = false) {
     : undefined;
   const items = [];
   let previousDay;
-  for (const { id, text, own, state, clock } of rows) {
+  for (const {
+    id,
+    text,
+    own,
+    state,
+    clock,
+    receivedAt,
+    officeAt,
+    confirmedAt,
+    receiptAt,
+  } of rows) {
     const row = document.createElement("li"),
       body = document.createElement("button");
     if (id) row.dataset.message = id;
     body.setAttribute("aria-haspopup", "dialog");
     body.textContent = text;
     body.dir = "auto";
+    body.dataset.times = JSON.stringify({
+      clock,
+      receivedAt,
+      officeAt,
+      confirmedAt,
+      receiptAt,
+    });
     row.append(body);
     const time =
       clock > 0 && clock <= 8640000000000000 ? timeFormat.format(clock) : "";
@@ -2006,7 +2023,27 @@ function paint(rows: View, bottom = false, opening = false) {
               : t("Saved on this device", "待发送 · 已存本机");
     if (time || delivery) {
       const note = document.createElement("small");
-      note.textContent = [time, delivery].filter(Boolean).join(" · ");
+      const late =
+        receivedAt &&
+        time &&
+        receivedAt >= clock &&
+        receivedAt <= 8640000000000000 &&
+        (receivedAt - clock > 300000 ||
+          dayFormat.format(clock) !== dayFormat.format(receivedAt));
+      note.textContent = [
+        time,
+        delivery,
+        late && receivedAt
+          ? t("Received", "收到") +
+            " " +
+            (dayFormat.format(clock) !== dayFormat.format(receivedAt)
+              ? dayFormat.format(receivedAt) + " "
+              : "") +
+            timeFormat.format(receivedAt)
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       row.append(note);
     }
     const prior = items.at(-1);

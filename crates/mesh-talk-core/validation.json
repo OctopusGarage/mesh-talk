@@ -1267,6 +1267,7 @@
             "account_dm_recovers_when_only_the_mailbox_returns",
             "segmented_account_dm_recovers_when_only_the_mailbox_returns",
             "account_dm_mailbox_retry_",
+            "automatic_export_native_receipts_merge_each_file_and_import_legacy_once",
             "account_reply_keeps_established_mailbox_after_office_presence_expires",
             "browser_mailbox_survives_office_presence_and_restart",
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
@@ -2804,6 +2805,10 @@
           {
             "name": "Accepted channel files retain one durable event identity and their protected manifest across failed sidecar projection, lock transitions and restart; recovery never requests send authorization again",
             "reference": "docs/ARCHITECTURE.md#protected-messages"
+          },
+          {
+            "name": "First verified recipient and local receipt clocks survive replay, later confirmations and compaction. Office custody and local attachment saves stay independent.",
+            "reference": "docs/network-design-reference.md#delivery-clocks"
           },
           {
             "name": "Bounded runtime observations describe only exact recipient attempts; stale or missing details never change durable delivery confirmation",

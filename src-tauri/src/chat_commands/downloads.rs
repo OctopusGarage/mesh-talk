@@ -145,6 +145,10 @@ pub(crate) enum DownloadChange {
         id: String,
         path: Option<std::path::PathBuf>,
     },
+    SavedTime {
+        scope: String,
+        id: String,
+    },
     Receipts {
         scope: String,
     },
@@ -248,6 +252,20 @@ pub(crate) async fn download_projection<R: tauri::Runtime>(
                     .lock()
                     .map_err(|_| CommandError::Internal("download writer unavailable".into()))
             };
+            if let DownloadChange::SavedTime {
+                scope: expected,
+                id,
+            } = &change
+            {
+                if expected != &scope || id.len() > 128 {
+                    return Err(CommandError::Authorization(
+                        "download profile changed".into(),
+                    ));
+                }
+                let saved = node.download_saved_time(&owner, id)?;
+                return admission
+                    .checked_at_lock_revision(runtime, revision, || Ok(serde_json::json!(saved)));
+            }
             if let DownloadChange::CheckSaved {
                 scope: expected_scope,
                 id,

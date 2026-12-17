@@ -2,6 +2,7 @@ import {
   nativeDownloads,
   checkSavedPath,
   readDownloadPaths,
+  readSavedTime,
   registerOriginal,
   resolveOriginal,
 } from "./downloadProjection";
@@ -104,6 +105,18 @@ const subscribe = (listener: () => void) => {
 
 export function savedDownloadPath(fileConv: string): string | undefined {
   return snapshot(useAuth.getState().user?.id ?? null)[fileConv];
+}
+
+export async function savedDownloadTime(fileConv: string) {
+  const profile = nativeScope;
+  if (
+    !profile ||
+    profile.owner !== useAuth.getState().user?.id ||
+    !profile.paths[fileConv]
+  )
+    return;
+  const time = await readSavedTime(profile.owner, profile.scope, fileConv);
+  return profile === nativeScope ? (time ?? undefined) : undefined;
 }
 
 export function useSavedDownloadPath(fileConv: string): string | undefined {

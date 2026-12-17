@@ -72,7 +72,7 @@ interface Row {
   officeKey?: string;
   fallbackKey?: string;
   alternates?: string[];
-  custody?: { office: string; receipt: CustodyReceipt };
+  custody?: { office: string; receipt: CustodyReceipt; observedAt?: number };
   requiresRetry?: boolean;
   historyCustody?: boolean;
   recoveryOffice?: string;
@@ -87,13 +87,15 @@ interface HistoryRecord {
   target: Target;
   copy: Copy;
 }
-export interface View extends Array<{
-  id?: string;
-  text: string;
-  clock: number;
-  own?: boolean;
-  state?: string;
-}> {
+export interface View extends Array<
+  import("./message-storage.js").MessageTimes & {
+    id?: string;
+    text: string;
+    clock: number;
+    own?: boolean;
+    state?: string;
+  }
+> {
   lastDelivery?: string;
   recover?: boolean;
   more?: boolean;
@@ -840,6 +842,7 @@ export async function deliverPending(
             await wrapMail(box, row.event),
           );
         }
+        const observedAt = Date.now();
         if (receipt)
           await depositHistory(db, key, office, device, binding, owner, peer, {
             text,
@@ -857,7 +860,7 @@ export async function deliverPending(
           tx.objectStore("outbox").put({
             ...row,
             requiresRetry: false,
-            custody: { office: office.key, receipt },
+            custody: { office: office.key, receipt, observedAt },
           });
         else tx.objectStore("outbox").delete(row.eventId);
         await done;
@@ -1105,7 +1108,8 @@ async function visibleMessages(db: IDBDatabase, inbox: Inbox) {
           own: row.own,
           state: row.delivered ? "delivered" : "accepted",
         };
-      if (!row.outgoing) return { text: row.text, clock: row.clock };
+      if (!row.outgoing)
+        return { text: row.text, clock: row.clock, receivedAt: row.receivedAt };
       const pending: Row | undefined = await result(store.get(row.outgoing));
       const state = !pending
         ? "delivered"
@@ -1115,6 +1119,9 @@ async function visibleMessages(db: IDBDatabase, inbox: Inbox) {
       return {
         text: row.text,
         clock: row.clock,
+        confirmedAt: row.confirmedAt,
+        receiptAt: row.receiptAt,
+        officeAt: row.officeAt ?? pending?.custody?.observedAt,
         state,
         own: true,
       };
@@ -1452,6 +1459,7 @@ export async function replies(
                       Number(src.getBigUint64(120 + parentCount * 32, true)) ===
                       proof.clock
                     ) {
+                      const receiptAt = Date.now();
                       wake = true;
                       const { text } = await unprotect<Draft>(
                         key,
@@ -1478,7 +1486,12 @@ export async function replies(
                       const visible = inbox.messages.find(
                         (m) => m.outgoing === proof.eventId,
                       );
-                      if (visible) visible.historyQueued = true;
+                      if (visible) {
+                        visible.historyQueued = true;
+                        visible.confirmedAt ??= proof.confirmedAt;
+                        visible.receiptAt ??= receiptAt;
+                        visible.officeAt ??= row.custody?.observedAt;
+                      }
                       inbox.lastDelivery = proof.logicalId;
                       if (
                         !row.historyCustody &&
@@ -1526,9 +1539,14 @@ export async function replies(
                 await save(confirmed);
                 continue;
               }
-              if (!inbox.messages.some((row) => row.id === reply.logicalId))
+              const previous = inbox.messages.find(
+                (row) => row.id === reply.logicalId,
+              );
+              const receivedAt = previous?.receivedAt ?? Date.now();
+              if (!previous)
                 inbox.messages.push({
                   id: reply.logicalId,
+                  receivedAt,
                   text: reply.text,
                   clock: reply.clock,
                 });
@@ -1540,6 +1558,7 @@ export async function replies(
                   account,
                   reply,
                   inbox.receiptChain,
+                  receivedAt,
                 );
                 pending[office.key] = hex(receipt.event);
                 inbox.receiptChain = receipt.next;

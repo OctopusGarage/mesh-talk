@@ -220,13 +220,16 @@ export function DeliveryFooter({
           icon={<SourceIcon className="h-3 w-3" aria-hidden="true" />}
         >
           {() => (
-            <p>
-              {t(
-                source === "unknown"
-                  ? "message.source.unknownHelp"
-                  : "message.source.help",
-              )}
-            </p>
+            <>
+              <MessageTimes message={message} />
+              <p>
+                {t(
+                  source === "unknown"
+                    ? "message.source.unknownHelp"
+                    : "message.source.help",
+                )}
+              </p>
+            </>
           )}
         </MessageStatus>
       )}
@@ -267,16 +270,19 @@ export function DeliveryFooter({
           }
         >
           {() => (
-            <p>
-              {t(
-                custody === "unknown"
-                  ? "message.custody.unknownHelp"
-                  : postOfficeOnly
-                    ? "message.custody.postOfficeHelp"
-                    : "message.custody.help",
-              )}
-              {message.file && ` ${t("message.custody.fileRecordHelp")}`}
-            </p>
+            <>
+              <MessageTimes message={message} />
+              <p>
+                {t(
+                  custody === "unknown"
+                    ? "message.custody.unknownHelp"
+                    : postOfficeOnly
+                      ? "message.custody.postOfficeHelp"
+                      : "message.custody.help",
+                )}
+                {message.file && ` ${t("message.custody.fileRecordHelp")}`}
+              </p>
+            </>
           )}
         </MessageStatus>
       )}

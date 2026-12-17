@@ -2189,6 +2189,19 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(send.mock.callCount(), 3);
 });
 
+test("phone message details keep receipt clocks separate and skip missing times", async () => {
+  const { describeTimes } = await import("../../pwa/src/chat-tools.ts");
+  const en = (label) => label;
+  const sent = describeTimes({ clock: 1000, confirmedAt: 62000, receiptAt: 65000 }, en);
+  assert.match(sent, /Recipient device confirmed/);
+  assert.match(sent, /Receipt delay/);
+  assert.doesNotMatch(sent, /Received on this device/);
+  const skew = describeTimes({ clock: 3000, receivedAt: 1000 }, en);
+  assert.match(skew, /Device clocks may differ/);
+  assert.doesNotMatch(skew, /≈/);
+  assert.equal(describeTimes({ clock: 0, receiptAt: Number.MAX_VALUE }, en), "");
+});
+
 test("foreground leases publish promptly and ignore stale or retired replies", async () => {
   const { leaseDelay, observeOfficeLeases } = await import("../../pwa/src/office.ts");
   const slow = Promise.withResolvers();

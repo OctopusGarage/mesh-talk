@@ -7,6 +7,56 @@ interface Lookup {
   (id: string): HTMLElement;
 }
 type ChatKey = string | null | undefined;
+export function describeTimes(
+  {
+    clock,
+    officeAt,
+    receivedAt,
+    confirmedAt,
+    receiptAt,
+  }: import("./message-storage.js").MessageTimes & { clock: number },
+  t: Translate,
+) {
+  const fmt = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  });
+  const valid = (at?: number): at is number =>
+    typeof at === "number" &&
+    Number.isSafeInteger(at) &&
+    at > 0 &&
+    at <= 8640000000000000;
+  const rows = [
+    [t("Sent", "发送时间"), clock],
+    [t("Office confirmation received", "收到邮局存储确认"), officeAt],
+    [t("Received on this device", "本机收到"), receivedAt],
+    [t("Recipient device confirmed", "对方设备确认"), confirmedAt],
+    [t("Receipt received", "本机收到回执"), receiptAt],
+  ] as const;
+  const lines = rows.flatMap(([label, at]) =>
+    valid(at) ? [label + "  " + fmt.format(at)] : [],
+  );
+  const at = confirmedAt ?? receivedAt;
+  if (valid(at) && valid(clock)) {
+    if (at < clock || (valid(receiptAt) && receiptAt < at))
+      lines.push(t("Device clocks may differ", "设备时间可能存在偏差"));
+    else {
+      const duration = (ms: number) =>
+        " ≈ " +
+        new Intl.NumberFormat(undefined, {
+          style: "unit",
+          unit: ms >= 60000 ? "minute" : "second",
+          maximumFractionDigits: 1,
+        }).format(ms / (ms >= 60000 ? 60000 : 1000));
+      if (at - clock >= 1000)
+        lines.push(t("Delivery time", "投递耗时") + duration(at - clock));
+      if (valid(receiptAt) && receiptAt - at >= 1000)
+        lines.push(t("Receipt delay", "回执延迟") + duration(receiptAt - at));
+    }
+  }
+  return lines.join("\n");
+}
+
 export function chatTools(
   $: Lookup,
   t: Translate,
@@ -306,6 +356,7 @@ export function chatTools(
   actions.onclose = () => {
     selected = undefined;
     $("selection").value = "";
+    $("message-times").textContent = "";
     $("copy-result").textContent = "";
   };
   $("reply-list").onclick = (event) => {
@@ -314,6 +365,9 @@ export function chatTools(
     if (!bubble || !key) return;
     selected = bubble.textContent;
     $("selection").value = selected;
+    $("message-times").textContent = bubble.dataset.times
+      ? describeTimes(JSON.parse(bubble.dataset.times), t)
+      : "";
     bubble.focus({ preventScroll: true });
     actions.showModal();
     rememberSheet(actions);

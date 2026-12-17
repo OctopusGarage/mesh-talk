@@ -510,6 +510,10 @@ export const chat = {
         id: string;
         status: "awaiting" | "delivered";
         custody_at?: number;
+        other_confirmations?: {
+          confirmed_at: number;
+          receipt_received_at: number;
+        }[];
         timing?: { confirmed_at: number; receipt_received_at: number };
         observation?: DeliveryObservation;
         custody?: DeliveryCustody;

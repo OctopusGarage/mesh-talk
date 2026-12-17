@@ -1,3 +1,8 @@
+import { useEffect, useState } from "react";
+import { chat } from "@/lib/api/chat";
+import { savedDownloadTime, useSavedDownloadPath } from "@/lib/savedDownloads";
+import { useChat } from "@/store/chat";
+import { captureChatOwner } from "@/store/ownership";
 import { Clock, Inbox, Mailbox } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageStatus } from "./MessageStatus";
@@ -37,6 +42,37 @@ function observationAge(
 
 export function MessageTimes({ message: m }: { message: ChatMessage }) {
   const { t, i18n } = useTranslation();
+  const [others, setOthers] = useState<
+    NonNullable<ChatMessage["deliveryTiming"]>[]
+  >([]);
+  const [saved, setSaved] = useState<number>();
+  const file = m.file?.fileConv;
+  const path = useSavedDownloadPath(file ?? "");
+  const id = m.id;
+  const delivered = m.fromMe && m.delivery === "delivered";
+  useEffect(() => {
+    const lease = captureChatOwner(useChat.getState);
+    const active = useChat.getState().active;
+    let alive = true;
+    if (file && path)
+      void savedDownloadTime(file)
+        .then((at) => {
+          if (alive && lease.current()) setSaved(at);
+        })
+        .catch(() => {});
+    if (delivered && id && active?.kind === "account" && lease.owner)
+      void chat
+        .deliveryStatuses(lease.owner, active.id, [id])
+        .then((rows) => {
+          const row = rows.find((r) => r.id === id && r.status === "delivered");
+          if (alive && lease.current() && row?.other_confirmations)
+            setOthers(row.other_confirmations.slice(0, 7));
+        })
+        .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [file, path, id, delivered]);
   const fmt = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: "medium",
     timeStyle: "medium",
@@ -71,6 +107,7 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
       t("message.delivery.replyTime"),
       m.fromMe ? m.deliveryTiming?.receipt_received_at : undefined,
     ],
+    [t("message.delivery.savedTime"), path ? saved : undefined],
   ] as const;
   return (
     <dl className="grid gap-1.5">
@@ -88,6 +125,31 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
             </dd>
           </div>
         ) : null,
+      )}
+      {others.map((item, i) =>
+        valid(item.confirmed_at) && valid(item.receipt_received_at) ? (
+          <div key={i} className="border-t pt-1">
+            <dt>
+              {t("message.delivery.anotherDevice")} · {i + 2}
+            </dt>
+            <dd>
+              {t("message.delivery.confirmTime")}{" "}
+              {fmt.format(item.confirmed_at)}
+            </dd>
+            <dd>
+              {t("message.delivery.replyTime")}{" "}
+              {fmt.format(item.receipt_received_at)}
+            </dd>
+          </div>
+        ) : null,
+      )}
+      {m.fromMe && (m.replicas != null || m.postOfficeCopies != null) && (
+        <div>
+          <dt>{t("message.delivery.copies")}</dt>
+          <dd>
+            {m.replicas ?? "—"} / {m.postOfficeCopies ?? "—"}
+          </dd>
+        </div>
       )}
       {skew ? (
         <div>

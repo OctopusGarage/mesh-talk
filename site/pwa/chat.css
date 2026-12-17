@@ -1979,3 +1979,13 @@ header #forwarding span {
   border-radius: 50%;
   background: #079668;
 }
+
+#message-times {
+  white-space: pre-line;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+}
+#message-times:empty {
+  display: none;
+}

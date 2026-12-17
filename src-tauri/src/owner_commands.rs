@@ -692,6 +692,8 @@ pub struct MessageStatus {
     custody_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timing: Option<mesh_talk_core::node::DeliveryTiming>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_confirmations: Vec<mesh_talk_core::node::DeliveryTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observation: Option<mesh_talk_core::node::DeliveryObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -742,7 +744,11 @@ pub async fn owner_delivery_statuses(
                     id: hex::encode(id.as_bytes()),
                     status,
                     custody_at: custody.get(&id).map(|(_, at)| *at),
-                    timing: timings.get(&id).copied(),
+                    timing: timings.get(&id).and_then(|rows| rows.first().copied()),
+                    other_confirmations: timings
+                        .get(&id)
+                        .map(|rows| rows.iter().skip(1).copied().collect())
+                        .unwrap_or_default(),
                     observation,
                     custody: (status == mesh_talk_core::node::DeliveryStatus::Awaiting)
                         .then(|| custody.get(&id).map(|(kind, _)| *kind))
@@ -7463,6 +7469,7 @@ mod tests {
             status: mesh_talk_core::node::DeliveryStatus::Awaiting,
             custody_at: None,
             timing: None,
+            other_confirmations: vec![],
             observation: None,
             custody: None,
             file_progress: None,

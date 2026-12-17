@@ -14,7 +14,13 @@ export interface Sealed {
 interface SessionRecord extends Sealed {
   local: CryptoKeyPair | WrappedExchange;
 }
-export interface StoredMessage {
+export interface MessageTimes {
+  receivedAt?: number;
+  confirmedAt?: number;
+  receiptAt?: number;
+  officeAt?: number;
+}
+export interface StoredMessage extends MessageTimes {
   clock: number;
   text: string;
   id?: string;

@@ -222,6 +222,16 @@ Hide durations for inverted clocks. Highlight local arrivals over five minutes
 late or on a later local date. Office storage observations follow the existing
 session and permission lifetime, independently of recipient confirmation.
 
+Keep up to eight distinct verified destination confirmations in local processing
+order. An exact repeated envelope contributes once. Device numbers indicate
+order only. Neither reading nor attachment completion follows from a receipt.
+Group details show member and office custody separately. For file exports the
+local download receipt transaction records save time, scoped to owner, account,
+device and file. Evict that time with the path and leave legacy paths undated.
+Phone office messages keep optional timing fields in the existing sealed
+32-message session window. Desktop-projected rows without local evidence
+show only their known timestamps. No new receipt fields go on the wire.
+
 ### Person presence contract
 
 **Online** is this client's presentation of eligible public availability, with

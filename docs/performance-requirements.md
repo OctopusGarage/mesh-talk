@@ -99,6 +99,18 @@ stable peers should schedule one peer exchange. Keep at most one bounded
 mapping per watch, drop it with the watch, and retain the five-minute full
 repair deadline. Measure full and delta passes separately from message delivery.
 
+### Message time disclosure
+
+Use the existing 256-ID account status projection and at most eight verified
+destination times per message. Only the open disclosure can request a single
+local status refresh and an indexed save time for an existing file path.
+Dismissal drops the view and ignores stale replies. No timer, network fetch,
+startup history scan or idle subscription is added for time details. Bound
+save times by the same 500 local download paths and phone times by the last
+32 session rows. Exercise `account_dm_mailbox_retry_`, the native download
+receipt test and the delivery footer disclosure tests. Real device latency
+under large history loads remains a native measurement.
+
 ### Participant mailbox and DM recovery
 
 Use the relay ordering owner's recent route cost for mailbox observation,

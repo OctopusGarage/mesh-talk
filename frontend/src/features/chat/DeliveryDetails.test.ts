@@ -46,10 +46,14 @@ it("discloses member and post-office confirmations independently as status chang
     );
   try {
     await show(0);
-    expect(host.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(
+      host.querySelectorAll(
+        "button[data-testid=message-status-trigger][aria-expanded]",
+      ),
+    ).toHaveLength(1);
     await show(1);
     const buttons = host.querySelectorAll<HTMLButtonElement>(
-      "button[aria-expanded]",
+      "button[data-testid=message-status-trigger][aria-expanded]",
     );
     expect(buttons).toHaveLength(2);
     expect(buttons[0].getAttribute("aria-label")).toBe(
@@ -79,7 +83,11 @@ it("discloses member and post-office confirmations independently as status chang
     expect(buttons[1].getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(buttons[1]);
     await show(0);
-    expect(host.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(
+      host.querySelectorAll(
+        "button[data-testid=message-status-trigger][aria-expanded]",
+      ),
+    ).toHaveLength(1);
     expect(host.textContent).not.toContain(
       "Post office confirmed a stored copy",
     );
@@ -567,7 +575,7 @@ it("keeps copy and delivered states icon-only until explicitly expanded inline",
       ),
     );
     const button = host.querySelector<HTMLButtonElement>(
-      "button[aria-expanded]",
+      "button[data-testid=message-status-trigger][aria-expanded]",
     )!;
     expect(button).not.toBeNull();
     expect(button.getAttribute("aria-label")).toBe(variant.label);
@@ -739,6 +747,42 @@ it("retires open reception details on source, message, conversation and session 
     expect(
       host.querySelector('[data-testid="message-source-trigger"]'),
     ).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("reveals local arrival on the time button and dismisses with Escape", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DeliveryFooter, {
+          message: { ...base, fromMe: false, receivedAt: 5000 },
+          isChannel: false,
+        }),
+      ),
+    );
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-testid="message-info-trigger"]',
+    )!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    const panel = host.querySelector('[data-testid="message-info"]')!;
+    expect(
+      Array.from(panel.querySelectorAll("time"), (t) => t.dateTime),
+    ).toEqual([new Date(1).toISOString(), new Date(5000).toISOString()]);
+    await act(async () => {
+      panel.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(trigger);
+    expect(host.querySelector('[data-testid="message-info"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

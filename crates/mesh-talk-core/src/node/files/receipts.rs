@@ -9,6 +9,11 @@ CREATE TABLE IF NOT EXISTS download_receipts(
     owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
     file TEXT NOT NULL, path TEXT NOT NULL, legacy INTEGER NOT NULL,
     UNIQUE(owner,account,device,file));
+CREATE TABLE IF NOT EXISTS download_saved_times(
+    owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
+    file TEXT NOT NULL, saved INTEGER NOT NULL, PRIMARY KEY(owner,account,device,file)) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS retire_download_time AFTER DELETE ON download_receipts
+BEGIN DELETE FROM download_saved_times WHERE owner=OLD.owner AND account=OLD.account AND device=OLD.device AND file=OLD.file; END;
 CREATE INDEX IF NOT EXISTS download_receipt_scope ON download_receipts(owner,account,device,legacy);
 CREATE TABLE IF NOT EXISTS download_receipt_tickets(
     token TEXT PRIMARY KEY, owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
@@ -115,17 +120,53 @@ impl<'a> ReceiptKey<'a> {
              WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4 AND rowid<?5",
             params![self.owner, self.account, self.device, self.file, order],
         )?;
-        db.execute(
+        let inserted = db.execute(
             "INSERT OR REPLACE INTO download_receipts(owner,account,device,file,path,legacy)
              SELECT ?1,?2,?3,?4,?5,0 WHERE NOT EXISTS
              (SELECT 1 FROM download_receipts WHERE owner=?1 AND account=?2 AND device=?3
               AND file=?4 AND path=?5 AND legacy=0)",
             params![self.owner, self.account, self.device, self.file, path],
         )?;
+        if inserted > 0 {
+            db.execute(
+                "INSERT OR REPLACE INTO download_saved_times VALUES(?1,?2,?3,?4,?5)",
+                params![
+                    self.owner,
+                    self.account,
+                    self.device,
+                    self.file,
+                    crate::node::node::now_millis() as i64
+                ],
+            )?;
+        }
         reclaim(db, self.owner, &self.account, &self.device)
     }
 }
 impl Node {
+    pub fn download_saved_time(&self, owner: &str, file: &str) -> Result<Option<i64>, NodeError> {
+        let account = self.account_id();
+        let device = self.user_id();
+        Ok(self.storage.database().read(|db| {
+            let available = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                 WHERE type='table' AND name='download_saved_times')",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !available {
+                return Ok(None);
+            }
+            Ok(db
+                .query_row(
+                    "SELECT saved FROM download_saved_times
+                     WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4",
+                    params![owner, account, device, file],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?)
+    }
+
     pub fn record_download_receipt(
         &self,
         owner: &str,

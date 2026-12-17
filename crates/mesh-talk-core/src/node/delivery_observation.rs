@@ -508,7 +508,7 @@ impl Node {
         &self,
         peer: &str,
         ids: &[EventId],
-    ) -> BTreeMap<EventId, super::DeliveryTiming> {
+    ) -> BTreeMap<EventId, Vec<super::DeliveryTiming>> {
         if peer == self.account_id() || self.runtime_work.is_closed() {
             return BTreeMap::new();
         }
@@ -518,7 +518,12 @@ impl Node {
             .take(CAPACITY)
             .filter_map(|id| {
                 let m = store.completed_delivery(*id)?;
-                (m.conversation == conv).then_some((*id, m.timing?))
+                (m.conversation == conv).then_some((
+                    *id,
+                    std::iter::once(m.timing?)
+                        .chain(m.additional.iter().copied())
+                        .collect(),
+                ))
             })
             .collect()
     }

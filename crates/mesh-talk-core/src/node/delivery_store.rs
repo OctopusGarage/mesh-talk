@@ -302,6 +302,8 @@ mod control_index_tests {
 pub(crate) struct CompletedDelivery {
     #[serde(skip)]
     pub(crate) timing: Option<DeliveryTiming>,
+    #[serde(skip)]
+    pub(crate) additional: Vec<DeliveryTiming>,
     pub(crate) logical_id: EventId,
     pub(crate) conversation: ConversationId,
     pub(crate) wall_clock: u64,
@@ -329,6 +331,7 @@ impl From<&OutgoingDelivery> for CompletedDelivery {
     fn from(message: &OutgoingDelivery) -> Self {
         Self {
             timing: None,
+            additional: Vec::new(),
             logical_id: message.logical_id,
             conversation: message.conversation,
             wall_clock: message.wall_clock,
@@ -666,6 +669,8 @@ enum OutboxRecord {
     FileComplete(EventId, EventId),
     Request(RequestRecord),
     TimedDelivery(CompletedDelivery, DeliveryTiming),
+    TimedRetirement(EventId, EventId, DeliveryTiming),
+    DeliveryHistory(CompletedDelivery, DeliveryTiming, Vec<DeliveryTiming>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2034,7 +2039,17 @@ impl DeliveryStore {
         if !self.pending.is_empty() {
             return Err(invalid("recover delivery before confirming"));
         }
-        if self.completed.contains_key(&id) {
+        if let Some(existing) = self.completed.get(&id) {
+            if let Some(time) = timing
+                && existing.timing.is_some()
+                && existing.additional.len() < 7
+                && existing
+                    .remaining
+                    .iter()
+                    .any(|d| d.event_id == original && d.receipt_eligible)
+            {
+                return self.install_record(OutboxRecord::TimedRetirement(id, original, time));
+            }
             return self.retire_destination(id, original);
         }
         let message = self
@@ -3135,7 +3150,9 @@ impl DeliveryStore {
                     }
                 }
             }
-            OutboxRecord::Delivered(message) | OutboxRecord::TimedDelivery(message, _) => {
+            OutboxRecord::Delivered(message)
+            | OutboxRecord::TimedDelivery(message, _)
+            | OutboxRecord::DeliveryHistory(message, _, _) => {
                 match self.completed.get(&message.logical_id) {
                     Some(existing) if existing != message => {
                         Err(invalid("conflicting completed delivery metadata"))
@@ -3161,14 +3178,25 @@ impl DeliveryStore {
         if self.record_installed(&record)? {
             return Ok(());
         }
+        let additional = match &record {
+            OutboxRecord::DeliveryHistory(_, _, times) if times.len() <= 7 => times.clone(),
+            OutboxRecord::DeliveryHistory(..) => return Err(invalid("too many delivery clocks")),
+            _ => Vec::new(),
+        };
         let timing = match &record {
-            OutboxRecord::TimedDelivery(_, time) => Some(*time),
+            OutboxRecord::TimedDelivery(_, time)
+            | OutboxRecord::TimedRetirement(_, _, time)
+            | OutboxRecord::DeliveryHistory(_, time, _) => Some(*time),
             _ => None,
         };
         let changed = match &record {
             OutboxRecord::Message(m) => Some(m.logical_id),
-            OutboxRecord::Delivered(m) | OutboxRecord::TimedDelivery(m, _) => Some(m.logical_id),
-            OutboxRecord::RetireDestination(id, _) | OutboxRecord::Cancel(_, id) => Some(*id),
+            OutboxRecord::Delivered(m)
+            | OutboxRecord::TimedDelivery(m, _)
+            | OutboxRecord::DeliveryHistory(m, _, _) => Some(m.logical_id),
+            OutboxRecord::TimedRetirement(id, _, _)
+            | OutboxRecord::RetireDestination(id, _)
+            | OutboxRecord::Cancel(_, id) => Some(*id),
             _ => None,
         };
         if let Some(id) = changed {
@@ -3320,7 +3348,9 @@ impl DeliveryStore {
                 }
                 self.receipts.insert(receipt.destination.event.id, *receipt);
             }
-            OutboxRecord::Delivered(completed) | OutboxRecord::TimedDelivery(completed, _) => {
+            OutboxRecord::Delivered(completed)
+            | OutboxRecord::TimedDelivery(completed, _)
+            | OutboxRecord::DeliveryHistory(completed, _, _) => {
                 if let Some(message) = self.messages.get(&completed.logical_id) {
                     let expected = CompletedDelivery::from(message);
                     if expected.conversation != completed.conversation
@@ -3369,9 +3399,11 @@ impl DeliveryStore {
                 self.messages.remove(&completed.logical_id);
                 let mut completed = completed;
                 completed.timing = timing;
+                completed.additional = additional;
                 self.completed.insert(completed.logical_id, completed);
             }
-            OutboxRecord::RetireDestination(id, event) => {
+            OutboxRecord::TimedRetirement(id, event, _)
+            | OutboxRecord::RetireDestination(id, event) => {
                 let completed = self
                     .completed
                     .get_mut(&id)
@@ -3379,6 +3411,15 @@ impl DeliveryStore {
                 self.mailbox_retries.remove(event);
                 self.first_attempts.remove(&event);
                 self.ready_destinations.remove(&event);
+                if let Some(time) = timing
+                    && completed.additional.len() < 7
+                    && completed
+                        .remaining
+                        .iter()
+                        .any(|d| d.event_id == event && d.receipt_eligible)
+                {
+                    completed.additional.push(time);
+                }
                 completed.remaining.retain(|d| d.event_id != event);
                 if completed.remaining.is_empty() {
                     completed.recipient_account = None;
@@ -3677,6 +3718,7 @@ impl DeliveryStore {
         let delivered_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
             CompletedDelivery {
                 timing: None,
+                additional: Vec::new(),
                 logical_id: EventId::new([0; 32]),
                 conversation: ConversationId::new([0; 32]),
                 wall_clock: 0,
@@ -3764,7 +3806,9 @@ impl DeliveryStore {
                     .entry(receipt.destination.event.id)
                     .or_insert(receipt.as_ref());
             }
-            OutboxRecord::Delivered(message) | OutboxRecord::TimedDelivery(message, _) => {
+            OutboxRecord::Delivered(message)
+            | OutboxRecord::TimedDelivery(message, _)
+            | OutboxRecord::DeliveryHistory(message, _, _) => {
                 messages.insert(message.logical_id, DeliveryStatus::Delivered);
             }
             OutboxRecord::FinishedReceipt(receipt)
@@ -3793,7 +3837,8 @@ impl DeliveryStore {
                         || (receipt.logical_id != *id && receipt.original_event_id != *id)
                 });
             }
-            OutboxRecord::RetireDestination(_, _)
+            OutboxRecord::TimedRetirement(..)
+            | OutboxRecord::RetireDestination(_, _)
             | OutboxRecord::FileCard(_)
             | OutboxRecord::RetireFileDestination(_, _)
             | OutboxRecord::FileComplete(_, _)
@@ -3812,9 +3857,13 @@ impl DeliveryStore {
             .sum::<u64>()
             .saturating_add((cancel_size + finished_size).saturating_mul(receipts.len() as u64))
             .saturating_add(cancel_size.saturating_mul(completed_receipts.len() as u64));
-        let retire_size = bincode::serialized_size(&OutboxRecord::RetireDestination(
+        let retire_size = bincode::serialized_size(&OutboxRecord::TimedRetirement(
             EventId::new([0; 32]),
             EventId::new([0; 32]),
+            DeliveryTiming {
+                confirmed_at: 0,
+                receipt_received_at: 0,
+            },
         ))
         .map_err(|_| invalid("delivery encoding"))?
         .saturating_add(FRAME_OVERHEAD);
@@ -3842,10 +3891,13 @@ impl DeliveryStore {
             OutboxRecord::Message(m) => {
                 work.insert(m.logical_id, (true, CompletedDelivery::from(m).remaining));
             }
-            OutboxRecord::Delivered(m) | OutboxRecord::TimedDelivery(m, _) => {
+            OutboxRecord::Delivered(m)
+            | OutboxRecord::TimedDelivery(m, _)
+            | OutboxRecord::DeliveryHistory(m, _, _) => {
                 work.insert(m.logical_id, (false, m.remaining.clone()));
             }
-            OutboxRecord::RetireDestination(id, event) => {
+            OutboxRecord::TimedRetirement(id, event, _)
+            | OutboxRecord::RetireDestination(id, event) => {
                 if let Some((_, refs)) = work.get_mut(id) {
                     refs.retain(|r| r.event_id != *event);
                 }
@@ -3910,6 +3962,9 @@ impl DeliveryStore {
         );
         snapshot.extend(self.messages.values().cloned().map(OutboxRecord::Message));
         snapshot.extend(self.completed.values().cloned().map(|m| match m.timing {
+            Some(t) if !m.additional.is_empty() => {
+                OutboxRecord::DeliveryHistory(m.clone(), t, m.additional)
+            }
             Some(t) => OutboxRecord::TimedDelivery(m, t),
             None => OutboxRecord::Delivered(m),
         }));
@@ -4045,7 +4100,9 @@ impl DeliveryStore {
             }
             OutboxRecord::Message(message) => self.validate_message(message),
             OutboxRecord::Receipt(receipt) => self.validate_destination(&receipt.destination),
-            OutboxRecord::Delivered(completed) | OutboxRecord::TimedDelivery(completed, _) => {
+            OutboxRecord::Delivered(completed)
+            | OutboxRecord::TimedDelivery(completed, _)
+            | OutboxRecord::DeliveryHistory(completed, _, _) => {
                 let mut ids = HashSet::new();
                 if completed.remaining.len() > self.limits.destinations
                     || completed

@@ -4438,6 +4438,16 @@ mod indexed_file_payload_tests {
         });
         let first_id = hex::encode(first.as_bytes());
         let second_id = hex::encode(second.as_bytes());
+        assert!(
+            node.download_saved_time("alice", &first_id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            node.download_saved_time("bob", &first_id)
+                .unwrap()
+                .is_none()
+        );
         let mut legacy =
             std::collections::BTreeMap::from([(first_id.clone(), "old-destination".into())]);
         for i in 0..499 {
