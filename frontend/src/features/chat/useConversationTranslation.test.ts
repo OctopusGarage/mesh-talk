@@ -1293,8 +1293,8 @@ it("runs comparisons independently, reuses each result and includes visible hist
     text: string;
     mine?: boolean;
   }) {
-    const tx = useMessageTranslation(text, text, mine);
-    const control = useComparison(tx, text, text, mine, false);
+    const tx = useMessageTranslation(String(at), text, mine);
+    const control = useComparison(tx, String(at), text, mine, false);
     if (at === 300) comparison = control;
     const { results } = control;
     return createElement(
@@ -1365,7 +1365,19 @@ it("runs comparisons independently, reuses each result and includes visible hist
     inspect.mockClear();
     expect(host.textContent).toContain("google result");
     await mount(false);
-    await mount(true);
+    historyVisible = false;
+    const serialize = vi.spyOn(JSON, "stringify");
+    try {
+      await mount(true);
+      await mount(true);
+      expect(
+        serialize.mock.calls.some(
+          ([value]) => Array.isArray(value) && value.includes("旧消息"),
+        ),
+      ).toBe(false);
+    } finally {
+      serialize.mockRestore();
+    }
     expect(host.textContent).toContain("relay result");
     expect(host.textContent).toContain("google result");
     expect(inspect).not.toHaveBeenCalledWith("旧消息");

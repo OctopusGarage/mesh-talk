@@ -323,7 +323,8 @@ function Options({
             id={visibilityId}
             className="text-xs text-destructive"
           >
-            {t("translation.notSaved")}
+            {t("translation.notSaved")}{" "}
+            <ServiceName service={state.provider ?? "system"} source={state} />
           </p>
         )}
       </fieldset>

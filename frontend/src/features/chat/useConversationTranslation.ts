@@ -710,6 +710,10 @@ export function useComparison(
   const source = tx.source;
   const primary = source?.provider ?? "system";
   const available = !!(state && tx.available && alternatives(state).length);
+  // Retained rows need edit invalidation without serializing the message body.
+  const [revision, setRevision] = useState({ text, version: 0 });
+  if (revision.text !== text)
+    setRevision({ text, version: revision.version + 1 });
   const identity = (target = tx.target) =>
     JSON.stringify([
       tx.scope,
@@ -717,7 +721,7 @@ export function useComparison(
       revisions(source),
       target,
       id,
-      text,
+      revision.version,
       mine,
       expiring,
       state?.enabled,
@@ -820,6 +824,7 @@ export function useComparison(
         ? {
             tx,
             id,
+            version: revision.version,
             text,
             mine,
             expiring,

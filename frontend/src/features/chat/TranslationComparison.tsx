@@ -264,6 +264,7 @@ type Props = {
   mine: boolean;
   expiring: boolean;
   extra: Service[];
+  version: number;
   primary: Service;
   source: Display;
   once: boolean;
@@ -289,7 +290,7 @@ function useExtra(
 export function ComparisonResults(
   props: Props & { copy: (text: string) => void },
 ) {
-  const { tx, id, primary, source, text, extra, once } = props;
+  const { tx, id, primary, source, version, extra, once } = props;
   return (
     <Results
       key={JSON.stringify([
@@ -298,7 +299,7 @@ export function ComparisonResults(
         primary,
         revisions(source),
         tx.target,
-        text,
+        version,
         extra,
         once,
       ])}

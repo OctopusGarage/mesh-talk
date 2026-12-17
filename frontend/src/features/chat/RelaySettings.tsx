@@ -179,12 +179,15 @@ function RelaySettings({
       fail(!recipient(change.endpoint) ? "endpoint" : "missingKey");
       return;
     }
-    secret.current.value = "";
-    setKeyCleared(!clear);
+    if (!clear) {
+      secret.current.value = "";
+      setKeyCleared(true);
+    }
     test(true);
     fail("");
     try {
       await configure(change);
+      if (clear && secret.current) secret.current.value = "";
     } catch (e) {
       if (e === "model" && change.action === "save" && change.model) {
         fail("rejectedModel");

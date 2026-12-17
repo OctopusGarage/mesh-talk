@@ -843,6 +843,7 @@ test("AI Translation tests a fresh key before saving and accepts a local URL wit
       };
       if (cmd === "configure_translation_relay") {
         const { key, model, endpoint, action } = input.change;
+        if (action === "remove") throw "storage";
         if (key === "session" || key === "storage") throw key;
         if (action === "save" && key === "needs-model") throw "model";
         if (action === "save" && key !== "test-key") throw "denied";
@@ -944,6 +945,14 @@ test("AI Translation tests a fresh key before saving and accepts a local URL wit
     .getByRole("button", { name: /AI Translation.*Default model/ })
     .click();
   await expect(secret).toHaveValue("");
+  await secret.fill("unsaved-replacement");
+  const remove = panel.getByRole("button", { name: "Remove", exact: true });
+  await remove.click();
+  await remove.click();
+  await expect(panel.getByRole("alert")).toContainText("disk space");
+  await expect(panel.getByRole("alert")).not.toContainText("Re-enter");
+  await expect(secret).toHaveValue("unsaved-replacement");
+  await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
   await url.fill("http://other.example/v1");
   await secret.fill("test-key");
   await submit.click();
@@ -1174,7 +1183,9 @@ test("compare translations only on confirmation, retry one service and reveal bl
   const selectGoogle = panel.getByRole("button", { name: "Google Translate" });
   await selectGoogle.focus();
   await selectGoogle.press("Enter");
-  await expect(selectGoogle).toHaveAccessibleDescription(/Settings not saved/);
+  await expect(selectGoogle).toHaveAccessibleDescription(
+    /Settings not saved.*Apple/,
+  );
   await expect(selectGoogle).toBeFocused();
   await selectGoogle.press("Enter");
   await expect(page.locator("body")).toHaveAttribute(
