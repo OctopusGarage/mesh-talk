@@ -3998,6 +3998,7 @@
             "delete_clear_and_prune_erase_local_history",
             "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
+            "parent_pages_reuse_view_checks_but_observe_membership_and_retirement",
             "selection_lookup_plans_reuse_indexed_statements",
             "published_generation_observes_committed_source_and_retirement",
             "published_stub_checks_current_file_type_length_and_bytes",

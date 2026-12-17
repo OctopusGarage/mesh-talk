@@ -3,6 +3,9 @@
 use super::*;
 use crate::eventlog::sync::network::{PreparationBudget, PreparationStep};
 
+const CUSTODY_KINDS: &str = "SELECT kind = ?3, ordinal FROM participant_kind_revisions
+    WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)";
+
 pub(super) const DDL: &str = "
 CREATE TABLE IF NOT EXISTS participant_kind_scan(
  domain BLOB PRIMARY KEY CHECK(length(domain)=16),ordinal INTEGER NOT NULL CHECK(ordinal>=-1)
@@ -42,11 +45,10 @@ impl EventRepository {
     pub(crate) fn destructive_policy_revision(&self) -> Result<i64, LogError> {
         self.database.read(|c| {
             let revision: Option<i64> = c
-                .query_row(
+                .prepare_cached(
                     "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
-                    [self.domain.0.as_slice()],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row([self.domain.0.as_slice()], |row| row.get(0))
                 .optional()?;
             nonnegative(revision.unwrap_or(0))
         })
@@ -191,20 +193,21 @@ impl EventRepository {
     pub(crate) fn network_authority_revisions(
         &self,
     ) -> Result<(i64, i64, Option<[i64; 32]>), LogError> {
-        self.database.read(|c| self.authority_revisions_on(c))
+        self.database
+            .read(|c| self.authority_revisions_on(c, self.committed_source_on(c)?))
     }
 
     fn authority_revisions_on(
         &self,
         c: &Connection,
+        committed: Option<CommittedSource>,
     ) -> Result<NetworkAuthorityRevisions, LogError> {
-        let committed = self.committed_source_on(c)?;
         if let Some(committed) = committed
             && let Ok(last) = self.network_revisions.try_lock()
-            && let Some((source, revisions)) = *last
-            && source == committed
+            && let Some(snapshot) = last.as_ref()
+            && snapshot.committed == committed
         {
-            return Ok(revisions);
+            return Ok(snapshot.revisions);
         }
         let source = self.source_revision_on(c)?;
         let (destructive, classified) = self.compaction_revisions_on(c)?;
@@ -216,7 +219,11 @@ impl EventRepository {
         if let Some(committed) = committed
             && let Ok(mut last) = self.network_revisions.try_lock()
         {
-            *last = Some((committed, revisions));
+            *last = Some(NetworkRevisionSnapshot {
+                committed,
+                revisions,
+                custody: None,
+            });
         }
         Ok(revisions)
     }
@@ -232,16 +239,24 @@ impl EventRepository {
             return self.network_authority_revisions();
         }
         self.database.read(|c| {
-            let (source, destructive, mut controls) = self.authority_revisions_on(c)?;
+            let committed = self.committed_source_on(c)?;
+            let (source, destructive, mut controls) = self.authority_revisions_on(c, committed)?;
             if let Some(kinds) = &mut controls {
                 let message = EventKind::Message as usize;
                 let manifest = EventKind::FileManifest as usize;
+                if let Some(version) = committed
+                    && let Ok(last) = self.network_revisions.try_lock()
+                    && let Some(snapshot) = last.as_ref()
+                    && snapshot.committed == version
+                    && let Some((ids, maxima)) = &snapshot.custody
+                    && ids.as_ref() == groups
+                {
+                    [kinds[message], kinds[manifest]] = *maxima;
+                    return Ok((source, destructive, controls));
+                }
                 kinds[message] = -1;
                 kinds[manifest] = -1;
-                let mut statement = c.prepare_cached(
-                    "SELECT kind = ?3, ordinal FROM participant_kind_revisions
-                     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)",
-                )?;
+                let mut statement = c.prepare_cached(CUSTODY_KINDS)?;
                 for group in groups {
                     let mut rows = statement.query(params![
                         self.domain.0.as_slice(),
@@ -258,6 +273,13 @@ impl EventRepository {
                         let ordinal = nonnegative(row.get(1)?)?;
                         kinds[kind] = kinds[kind].max(ordinal);
                     }
+                }
+                if let Some(version) = committed
+                    && let Ok(mut last) = self.network_revisions.try_lock()
+                    && let Some(snapshot) = last.as_mut()
+                    && snapshot.committed == version
+                {
+                    snapshot.custody = Some((groups.into(), [kinds[message], kinds[manifest]]));
                 }
             }
             Ok((source, destructive, controls))
@@ -381,6 +403,27 @@ mod tests {
         let work = |groups: &[ConversationId]| repository.custody_work_revisions(groups).unwrap().2;
         assert_eq!(work(&[other]).unwrap()[message_slot], -1);
         assert!(work(&[appended.conversation_id]).unwrap()[message_slot] >= 0);
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(CUSTODY_KINDS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let before = steps();
+        assert!(before > 0);
+        for _ in 0..16 {
+            assert!(work(&[appended.conversation_id]).unwrap()[message_slot] >= 0);
+            assert_eq!(repository.network_authority_revisions().unwrap(), revisions);
+        }
+        assert_eq!(
+            steps(),
+            before,
+            "unchanged groups repeated the custody scan"
+        );
+        assert_eq!(work(&[other]).unwrap()[message_slot], -1);
+        assert!(steps() > before);
+        assert_eq!(repository.network_authority_revisions().unwrap(), revisions);
         let many: Vec<_> = (2..=18)
             .map(|byte| ConversationId::new([byte; 32]))
             .collect();

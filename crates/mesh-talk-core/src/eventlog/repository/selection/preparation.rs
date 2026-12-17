@@ -121,7 +121,9 @@ impl EventRepository {
         let limit = crate::eventlog::sync::network::scan_limit(edges)?;
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
+            // Only the source validation is shared with the rank read.
+            // The selection and pending parents may change without a source commit.
+            self.validate_committed_view_on(c, view, None)?;
             // Cache only the two statement shapes. Each execution checks
             // this view and the current transaction's selected parents.
             let mut stmt = c.prepare_cached(parents_sql(receipts_only))?;
@@ -491,6 +493,61 @@ mod tests {
     use crate::eventlog::repository::tests::{database, event};
     use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn parent_pages_reuse_view_checks_but_observe_membership_and_retirement() {
+        use std::sync::atomic::Ordering;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let author = DeviceIdentity::generate();
+        let root = event(&author, 1, vec![], 1, EventKind::Message);
+        let child = event(&author, 2, vec![root.id], 2, EventKind::Message);
+        repo.append(&root).unwrap();
+        repo.append(&child).unwrap();
+        let view = repo.open_view(&root.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let parents = |receipts| {
+            repo.selection_parents_step(&selection, &view, child.id, None, (receipts, &[]), 1)
+        };
+        repo.validate_view(&view).unwrap();
+        repo.scope_queries.store(0, Ordering::Relaxed);
+        for _ in 0..128 {
+            let step = parents(false).unwrap();
+            assert_eq!(step.examined, 1);
+            assert!(!step.closed);
+        }
+        assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "INSERT INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own)
+                 VALUES(?1,?2,0,1,1,0)",
+                params![selection.id.as_slice(), root.id.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        }).unwrap();
+        assert!(parents(false).unwrap().closed);
+        assert!(!parents(true).unwrap().closed);
+        assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
+
+        let other = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [selection.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(parents(false), Err(LogError::StaleCursor)));
+        repo.begin_retirement(&root.conversation_id).unwrap();
+        assert!(matches!(
+            repo.selection_parents_step(&other, &view, child.id, None, (false, &[]), 1),
+            Err(LogError::StaleCursor | LogError::ConversationRetiring)
+        ));
+    }
 
     #[test]
     fn unchanged_selection_resume_preserves_authority_without_durable_writes() {

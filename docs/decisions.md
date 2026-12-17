@@ -29,6 +29,10 @@ digest and selection lifetime across every page boundary.
 Ranked reads may share [view validation](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
 when the same leased database still reports the same committed source and
 logical order job. Plain view checks cannot establish order validity.
+Parent traversal uses the same source check and reads current selection
+membership on every page. One scheduling hint per repository can retain
+the last scoped custody maxima for the exact group list on that source.
+It grants no permission to send, accept or retain an event.
 
 ## Coalesce unchanged mailbox work at its owner
 

@@ -1478,6 +1478,9 @@ checks SQL mutations, committed writes and body reads together.
 When both the scoped queue and its undiscovered commit suffix are empty, check
 the current owner and return through indexed reads. On the next wake, an append
 must enter bounded discovery even when the preceding poll found nothing.
+When source validation spans several pages, exercise changes to scratch
+membership and retirement without a source commit. Assert both the scope
+query count and current membership in the [parent page test](../crates/mesh-talk-core/src/eventlog/repository/selection/preparation.rs).
 Within one operation, traverse a shared bounded source once rather than
 reconstructing its SQL iterator for every candidate peer. Retain only the
 already-bounded candidate metadata; do not collect historical scopes or turn

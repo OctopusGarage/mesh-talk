@@ -76,6 +76,17 @@ changed job, connection or source, or when a committed version is unavailable.
 Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
+After warming the view, 128 parent page reads must add zero scope queries
+on an unchanged version. Check current selection ownership, retirement,
+pending edges and receipt membership every time. Exercise
+`parent_pages_reuse_view_checks_but_observe_membership_and_retirement`.
+For channel custody scheduling, reuse only the two message and manifest
+maxima for the same committed source and exact list of at most 16 groups.
+Replace the prior list on a miss. Larger lists retain global invalidation
+and cold indexes retain source fallback. Keep the global revisions intact.
+In `idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance`,
+16 unchanged observations must add zero VM steps to the scoped kind lookup.
+The observation still enters the database guard to verify the version.
 For ranked headers, both parent membership checks and the per-row retention
 check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.

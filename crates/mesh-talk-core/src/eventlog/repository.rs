@@ -96,6 +96,13 @@ struct RankedHeader {
 
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
 
+struct NetworkRevisionSnapshot {
+    committed: CommittedSource,
+    revisions: NetworkAuthorityRevisions,
+    // Scheduling only. One exact group list and its message/manifest maxima.
+    custody: Option<(Box<[ConversationId]>, [i64; 2])>,
+}
+
 struct PublishedOrder {
     source: CommittedSource,
     conversation: ConversationId,
@@ -114,7 +121,7 @@ pub(crate) struct EventRepository {
     store_uuid: [u8; 16],
     selection_owner: [u8; 16],
     selection_admission: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    network_revisions: std::sync::Mutex<Option<(CommittedSource, NetworkAuthorityRevisions)>>,
+    network_revisions: std::sync::Mutex<Option<NetworkRevisionSnapshot>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
     rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
