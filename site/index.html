@@ -50,6 +50,27 @@
     <script src="network-flow.js" defer></script>
   </head>
   <body>
+    <svg class="art-library" width="0" height="0" aria-hidden="true">
+      <symbol id="fox" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="32" fill="#ffdbb1"/>
+        <path fill="#cb5629" d="M8 32 7 6l19 12h12L57 6l-1 26 5 10-29 16L3 42Z"/>
+        <path fill="#ff9249" d="M8 32Q32 0 56 32l-4 12-20 12L9 44Z"/>
+        <path fill="#fffae7" d="M4 39q16-3 28 10 12-13 28-10-27 39-56 0"/>
+        <path fill="#432b38" d="M28 46h8l-4 5Z"/><g fill="#432b38"><circle cx="21" cy="35" r="3"/><circle cx="43" cy="35" r="3"/></g>
+      </symbol>
+      <symbol id="owl" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="32" fill="#a1e5df"/>
+        <path fill="#43528e" d="M8 43 6 9l17 8h18L58 9l-2 34Q32 80 8 43Z"/>
+        <g fill="#fffbe4"><circle cx="21" cy="33" r="13"/><circle cx="43" cy="33" r="13"/></g>
+        <g fill="#162341"><circle cx="22" cy="33" r="6"/><circle cx="42" cy="33" r="6"/></g>
+        <path fill="#ffc150" d="M26 42h12l-6 9Z"/>
+      </symbol>
+      <symbol id="sun" viewBox="0 0 64 64">
+        <path fill="#ffb524" d="m32 0 7 11 13-5-1 14 13 4-9 10 8 12-14 2v14l-17-7-15 7-2-14-14-2 8-12-9-10 13-4-1-14 13 5Z"/>
+        <circle cx="32" cy="33" r="21" fill="#ffe782"/>
+        <path d="M21 29v3m22-3v3M26 39q6 7 12 0" stroke="#75331a" fill="none" stroke-width="4" stroke-linecap="round"/>
+      </symbol>
+    </svg>
     <a class="skip" href="#top">Skip to content</a>
     <!-- ===== nav ===== -->
     <header class="nav">
@@ -114,6 +135,8 @@
           >
           <a class="nav-download" href="#download">Download</a>
         </nav>
+        <button class="appearance" type="button" hidden aria-label="Appearance" title="Appearance">☾</button>
+        <a class="quick-download" href="#download" aria-label="Download">↓</a>
         <label class="language-control" hidden
           ><span class="sr-only">Language</span
           ><select id="site-language" aria-label="Language">
@@ -135,26 +158,41 @@
       <section class="hero" aria-label="Mesh-Talk">
         <div class="wrap hero__in">
           <div class="hero__copy">
+            <div class="hero-mark" aria-hidden="true"><svg viewBox="0 0 32 32" aria-hidden="true">
+            <g stroke="currentColor" stroke-width="1.4" fill="currentColor">
+              <line x1="9" y1="10" x2="23" y2="9" stroke-opacity=".5" />
+              <line x1="9" y1="10" x2="15" y2="23" stroke-opacity=".5" />
+              <line x1="23" y1="9" x2="15" y2="23" stroke-opacity=".5" />
+              <line x1="23" y1="9" x2="24" y2="22" stroke-opacity=".5" />
+              <circle cx="9" cy="10" r="2.6" />
+              <circle cx="23" cy="9" r="2.6" />
+              <circle cx="15" cy="23" r="2.6" />
+              <circle cx="24" cy="22" r="2.2" fill="currentColor" />
+            </g>
+          </svg>Mesh-Talk</div>
             <h1>Serverless LAN chat <br /><span>Decentralized. Encrypted.</span></h1>
             <p class="hero__sub">
               Mesh-Talk is an open-source, decentralized LAN messenger. Chat, call and share files without internet or a central server.
             </p>
             <div class="hero__cta">
+              <div class="package-action">
               <a class="btn btn--primary" data-download-primary href="#download"
                 >Get Mesh-Talk <span aria-hidden="true">↗</span></a
               >
+              <small id="hero-package" hidden></small>
+              </div>
               <a class="btn btn--ghost" href="#tour"
                 >Explore the app <span aria-hidden="true">↓</span></a
               >
             </div>
-            <small id="hero-package" hidden></small>
+
             <a class="other-platforms" href="#download"
               >Other platforms and architectures</a
             >
           </div>
           <div class="duet">
             <span class="chat-window dawn" aria-hidden="true" lang="en">
-              <span class="chat-head"><b class="portrait">M</b>Maya Chen<i></i></span>
+              <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#fox"/></svg>Maya Chen<i></i></span>
               <svg class="landscape" viewBox="0 0 260 330">
                 <circle cx="187" cy="83" r="32" fill="#ffefc0"/>
                 <path fill="#a3bec1" d="M0 114 60 71 116 122 148 102 226 149 260 131V330H0Z"/>
@@ -166,13 +204,13 @@
               </svg>
               <span class="chat-lines">
                 <span class="bubble outgoing">Found a new trail!</span>
-                <span class="bubble">Send me the route?</span>
-                <span class="bubble outgoing file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB</small></span>
+                <span class="typing">•••</span><span class="bubble">Send me the route?</span>
+                <span class="bubble outgoing file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB</small><em class="transfer"></em></span>
               </span>
               <span class="chat-input">＋　Message Maya<i>➤</i></span>
             </span>
             <span class="chat-window dusk" aria-hidden="true" lang="en">
-              <span class="chat-head"><b class="portrait">J</b>June Lee<i></i></span>
+              <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#owl"/></svg>June Lee<i></i></span>
               <svg class="landscape" viewBox="0 0 260 330">
                 <path fill="#f9edda" d="M74 67a23 23 0 1 0 26 30A26 26 0 0 1 74 67"/>
                 <path stroke="#deefff" stroke-width="2.5" stroke-linecap="round" d="M34 84h0m117-12h0m-18 42h0m67-26h0m27 30h0M53 137h0"/>
@@ -200,6 +238,7 @@
             <div aria-live="polite" aria-atomic="true">
               <small></small>
               <strong></strong>
+              <p class="clip-story"></p>
             </div>
             <button type="button" aria-label="Next video">→</button>
           </div>
@@ -265,13 +304,17 @@
               </a>
             </div>
           </div>
+          <div class="reel-tools" hidden>
+            <label><input type="checkbox" checked /> <span>Autoplay</span></label>
+            <button type="button" class="expand-clip">Full screen</button>
+          </div>
           <div class="reel-strip" hidden></div>
           <p class="reel-note">Demo data</p>
         </div>
         <p class="product-principles">
-          No central server required
-          <span aria-hidden="true">/</span> End-to-end encrypted
-          <span aria-hidden="true">/</span> Open source
+          <b>No central server required</b>
+          <b>End-to-end encrypted</b>
+          <b>Open source</b>
         </p>
       </section>
       <section class="section features-section" id="features">
@@ -281,6 +324,7 @@
           </div>
           <div class="caps">
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i></i></div>
               <b>DMs and channels</b>
               <p>
                 One-to-one and group conversations with replies, reactions,
@@ -291,6 +335,7 @@
               >
             </div>
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i></i></div>
               <b>Encrypted files</b>
               <p>
                 Send media and files in encrypted chunks. Interrupted transfers
@@ -302,6 +347,7 @@
               >
             </div>
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i></i></div>
               <b>Linked devices</b>
               <p>
                 Link certified devices to one account. Choose which history,
@@ -313,6 +359,7 @@
               >
             </div>
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i></i></div>
               <b>Manual backup</b>
               <p>
                 Export an encrypted backup with a separate recovery key for
@@ -323,6 +370,7 @@
               >
             </div>
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i></i></div>
               <b>Privacy choices</b>
               <p>
                 Choose notification, app lock, visibility, and local retention
@@ -333,6 +381,7 @@
               >
             </div>
             <div class="cap">
+              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i></i></div>
               <b>Bots and AI assistants</b>
               <p>
                 Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
@@ -350,6 +399,28 @@
             ·
             <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
           </p>
+        </div>
+      </section>
+
+      <section class="wrap sandbox" id="try-chat" hidden>
+        <div class="section__head">
+          <small>Local simulation</small>
+          <h2>Try a disappearing message</h2>
+          <p>Send a note, then open it on the other side. Nothing leaves this page.</p>
+        </div>
+        <div class="pair">
+          <form autocomplete="off">
+            <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya</strong>
+            <input aria-label="Message" maxlength="100" required value="Meet at sunrise? ☀️" />
+            <label><input type="checkbox" checked /> <span>View once</span></label>
+            <button class="btn btn--primary">Send</button>
+          </form>
+          <div class="recipient">
+            <strong><svg aria-hidden="true"><use href="#owl"/></svg>June</strong>
+            <output aria-live="polite"><span>Waiting for a message</span><bdi translate="no"></bdi></output>
+            <button class="btn btn--ghost" hidden>Open message</button>
+            <button class="text-link" type="button">Reset</button>
+          </div>
         </div>
       </section>
 
@@ -611,6 +682,15 @@
       </section>
 
       <!-- ===== communication paths ===== -->
+      <div class="wrap route-compare">
+        <details>
+          <summary>Direct connection or post office?</summary>
+          <div>
+            <div><h3>Direct connection</h3><p>Reachable devices exchange messages directly. Group members can share retained copies.</p></div>
+            <div><h3>Post office</h3><p>An optional relay can hold encrypted copies for offline recipients. Storage is not delivery.</p><a href="help/post-offices.html">User guide</a></div>
+          </div>
+        </details>
+      </div>
       <section class="section" id="how">
         <div class="wrap">
           <div class="section__head">
@@ -908,7 +988,7 @@
                     height="800"
                     loading="lazy"
                     alt="An optional Messi theme installed in Mesh-Talk. Demo data."
-                /></a>
+                /></a><span class="seam" aria-hidden="true" hidden>↔</span><span class="before-label" hidden>Default</span><span class="after-label" hidden>Messi</span>
               </div>
               <label class="comparison" hidden>
                 <span>Compare with default</span>
@@ -995,6 +1075,31 @@
                   alt="An optional sticker pack in Mesh-Talk. Demo data."
               /></a>
             </figure>
+          </div>
+          <div class="pack-lab" hidden>
+            <div class="pack-controls">
+              <small>Demo data</small>
+              <h3>Make it yours</h3>
+              <fieldset><legend>Themes</legend>
+                <button data-skin="alpine" aria-pressed="true">Alpine</button>
+                <button data-skin="orbit" aria-pressed="false">Orbit</button>
+                <button data-skin="linen" aria-pressed="false">Linen</button>
+              </fieldset>
+              <fieldset><legend>Avatars</legend>
+                <button data-face="fox" aria-pressed="true" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                <button data-face="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+              </fieldset>
+              <fieldset><legend>Stickers</legend>
+                <button data-stamp="sun" aria-label="Sun"><svg aria-hidden="true"><use href="#sun"/></svg></button>
+                <button data-stamp="fox" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                <button data-stamp="owl" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+              </fieldset>
+            </div>
+            <div class="pack-sample" data-look="alpine">
+              <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya Chen</strong>
+              <span lang="en">Found a new trail!</span>
+              <svg class="stamp" aria-hidden="true"><use href="#sun"/></svg>
+            </div>
           </div>
           <div class="marketplace-install">
             <h3>Create and install your own packs</h3>
@@ -1331,6 +1436,12 @@ make tauri-dev</code></pre>
             </details>
           </div>
         </div>
+      </section>
+      <section class="wrap closing">
+        <h2>Ready to connect?</h2>
+        <p>No central server required</p>
+        <a class="btn btn--primary" href="#download">Get Mesh-Talk</a>
+        <a class="btn btn--ghost" href="https://github.com/OctopusGarage/mesh-talk">GitHub</a>
       </section>
     </main>
 

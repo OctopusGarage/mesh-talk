@@ -196,9 +196,10 @@ test("failed previews retain the current image and can be retried", async ({
   await expect(page.locator(".preview-status")).toHaveText("");
 });
 
-test("tour clips load only on selection and release playback on dismissal", async ({
+test("manual mode loads only the selected clip and releases it on dismissal", async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const requests: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith(".mp4")) requests.push(request.url());
@@ -228,8 +229,8 @@ test("tour clips load only on selection and release playback on dismissal", asyn
     expect(url.endsWith(`/tour-${clips[i]}.mp4`)).toBe(true);
     await posters.nth(i).click();
     await expect(posters.nth(i)).toHaveAttribute("aria-pressed", "true");
-    await link.focus();
-    await page.keyboard.press("Enter");
+    await expect(link).toBeVisible();
+    await link.press("Enter");
     await expect.poll(() => requests.includes(url)).toBe(true);
     if (await video.count()) await page.keyboard.press("Escape");
     await expect(video).toHaveCount(0);
@@ -240,6 +241,7 @@ test("tour clips load only on selection and release playback on dismissal", asyn
 test("tour subtitles stay in English on localized pages and clear on dismissal", async ({
   page,
 }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(new URL("zh-hans/", hosted.url).href);
   await page.locator('.reel-strip [data-clip="temporary"]').click();
   // Inspect cues before media decoding so this works without an H.264 codec.
@@ -304,6 +306,7 @@ test("tour arrows, drag and keyboard wrap without fetching media", async ({
 });
 
 test("a failed tour restores its direct file link", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.route("**/*.mp4", (route) => route.abort());
   await page.goto(hosted.url);
   const first = page.locator(".tour-clips a").first();
@@ -360,16 +363,87 @@ test("offline simulation distinguishes custody, missing sources and delivery", a
   await expect(page).toHaveURL(/#how$/);
 });
 
-test("clip fragments select the poster without starting playback", async ({
+test("clip fragments start muted and selection plays without another click", async ({
   page,
 }) => {
   await page.goto(hosted.url + "#tour-devices");
-  const current = page.locator('.reel-strip [aria-pressed="true"]');
-  await expect(current).toHaveText("My devices");
-  await expect(page.locator(".reel video")).toHaveCount(0);
+  const video = page.locator(".reel video");
+  await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
+  await expect(video).toHaveJSProperty("muted", true);
+  await expect(video).toHaveJSProperty("paused", false);
+  await page.locator('[data-clip="calls"]').click();
+  await expect(video).toHaveAttribute("src", /tour-calls.mp4$/);
+  await expect(video).toHaveJSProperty("paused", false);
+  await expect(page).toHaveURL(/#tour-calls$/);
+  await page.locator(".reel-bar button").last().click();
+  await expect(video).toHaveAttribute("src", /tour-capture.mp4$/);
+  await page.keyboard.press("ArrowRight");
+  await expect(video).toHaveAttribute("src", /tour-files.mp4$/);
+  await expect(video).toHaveJSProperty("paused", false);
+  await expect
+    .poll(() => video.evaluate((el: HTMLVideoElement) => el.readyState))
+    .toBeGreaterThan(0);
+  await video.evaluate((el: HTMLVideoElement) => {
+    // The static fixture serves a complete file without byte ranges. Let the
+    // decoder reach the real end even when Chromium cannot seek in it.
+    el.playbackRate = 12;
+  });
+  await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
+  await page.locator(".reel-tools input").uncheck();
+  await expect(video).toHaveJSProperty("paused", true);
   await page.locator(".duet").click();
-  await expect(current).toHaveText("Messages");
   await expect(page).toHaveURL(/#tour-messages$/);
+  await expect(video).toHaveCount(0);
+});
+
+test("data saving keeps the tour manual and appearance follows the selected mode", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, "connection", {
+      value: { saveData: true },
+    }),
+  );
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(hosted.url + "#tour-files");
+  await expect(page.locator(".reel-tools input")).not.toBeChecked();
+  await expect(page.locator(".reel video")).toHaveCount(0);
+  const mode = page.locator(".appearance");
+  await mode.click();
+  await expect(page.locator("html")).toHaveClass(/daylight/);
+  await mode.click();
+  await expect(page.locator("html")).not.toHaveClass(/daylight/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveClass(/daylight/);
+});
+
+test("local notes expire, reset and never interpret HTML, and pack choices update the preview", async ({
+  page,
+}) => {
+  await page.goto(hosted.url + "#try-chat");
+  const box = page.locator("#try-chat");
+  await box.locator("input").first().fill("<strong>Hello</strong>");
+  await box.locator("form button").click();
+  const output = box.locator("output");
+  await expect(output).not.toContainText("Hello");
+  await box.getByRole("button", { name: "Open message" }).click();
+  await expect(output.locator("bdi")).toHaveText("<strong>Hello</strong>");
+  await expect(output.locator("strong")).toHaveCount(0);
+  await expect(output).toHaveText("Message expired", { timeout: 8000 });
+  await box.getByRole("button", { name: "Reset" }).click();
+  await expect(output).toHaveText("Waiting for a message");
+  await page.locator('[data-skin="orbit"]').click();
+  await page.locator('[data-face="owl"]').click();
+  await page.locator('[data-stamp="fox"]').click();
+  await expect(page.locator(".pack-sample")).toHaveAttribute(
+    "data-look",
+    "orbit",
+  );
+  await expect(page.locator(".pack-sample strong use")).toHaveAttribute(
+    "href",
+    "#owl",
+  );
+  await expect(page.locator(".stamp use")).toHaveAttribute("href", "#fox");
 });
 
 test("theme comparison follows keyboard and pointer without opening zoom", async ({
@@ -426,4 +500,32 @@ test("hero exchange has distinct themes and a complete reduced motion state", as
     await duet.evaluate((el) => el.getAnimations({ subtree: true }).length),
   ).toBe(0);
   await expect(page.locator("video")).toHaveCount(0);
+});
+
+test("rapid changes load just the final clip and leaving the tour pauses playback", async ({
+  page,
+}) => {
+  const clips = new Set<string>();
+  page.on("request", (request) => {
+    if (request.url().endsWith(".mp4"))
+      clips.add(new URL(request.url()).pathname.split("/").pop()!);
+  });
+  await page.goto(hosted.url);
+  await page.locator(".tour-clips").evaluate((stage) => {
+    stage.scrollIntoView({ block: "center", behavior: "instant" });
+    for (const key of ["messages", "privacy", "style"])
+      document
+        .querySelector<HTMLButtonElement>(`[data-clip="${key}"]`)!
+        .click();
+  });
+  const player = page.locator(".reel video");
+  await expect(player).toHaveJSProperty("paused", false);
+  await expect.poll(() => [...clips]).toEqual(["tour-style.mp4"]);
+  await page
+    .locator("#faq")
+    .evaluate((el) => el.scrollIntoView({ behavior: "instant" }));
+  await expect(player).toHaveJSProperty("paused", true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(player).toHaveCount(0);
+  await expect(page.locator(".reel-tools input")).not.toBeChecked();
 });

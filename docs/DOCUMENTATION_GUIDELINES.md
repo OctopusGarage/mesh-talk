@@ -130,7 +130,9 @@ The [download adapter](../site/downloads.js) owns public Stable metadata lookup,
 platform detection, direct asset links and platform-specific installation help;
 see [website download behavior](updates.md#public-website-downloads). Tabs use arrow,
 Home and End keys; closing the viewer restores focus to the originating link.
-Avoid autoplay, scroll interception, remote fonts or analytics dependencies.
+Limit muted autoplay to the [visible tour](screenshots/README.md#landing-page-clips).
+Avoid scroll interception, remote fonts and analytics dependencies. The appearance
+switch affects this page only. Keep local examples independent of account data.
 Download choices lead to the authoritative Stable release assets and notes;
 they must not hard-code a current version or guess a binary URL.
 

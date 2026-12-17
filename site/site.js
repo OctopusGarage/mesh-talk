@@ -22,6 +22,101 @@
   };
 
   const header = document.querySelector(".nav");
+  // Website appearance is local to this page. Keep the existing dark default.
+  const appearance = header.querySelector(".appearance");
+  const systemLight = matchMedia("(prefers-color-scheme: light)");
+  const modes = ["Dark", "Light", "System"];
+  let mode = 0;
+  function paint() {
+    const light = mode === 1 || (mode === 2 && systemLight.matches);
+    document.documentElement.classList.toggle("daylight", light);
+    appearance.textContent = ["☾", "☀", "◐"][mode];
+    const values = { mode: modes[mode], next: modes[(mode + 1) % modes.length] };
+    for (const name of ["aria-label", "title"])
+      putAttribute(appearance, name, "Appearance: {mode}. Switch to {next}", values);
+  }
+  appearance.hidden = false;
+  appearance.onclick = () => {
+    mode = (mode + 1) % modes.length;
+    paint();
+  };
+  systemLight.addEventListener("change", paint);
+  paint();
+
+  {
+    // No storage, network, account data or background tick. At most one note
+    // and one expiry deadline survive until replacement, reset or page exit.
+    const sandbox = document.querySelector("#try-chat");
+    sandbox.hidden = false;
+    const form = sandbox.querySelector("form");
+    const draft = form.querySelector("input");
+    const once = form.querySelector("[type=checkbox]");
+    const output = sandbox.querySelector("output");
+    const [open, reset] = sandbox.querySelectorAll(".recipient button");
+    let note = "", expiry;
+    function clearNote(status) {
+      clearTimeout(expiry);
+      note = "";
+      output.classList.remove("reading");
+      open.hidden = true;
+      output.querySelector("bdi").textContent = "";
+      output.querySelector("span").hidden = false;
+      put(output.querySelector("span"), status);
+    }
+    function reveal() {
+      output.querySelector("span").hidden = true;
+      output.querySelector("bdi").textContent = note;
+      note = "";
+    }
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (!draft.value.trim()) return;
+      clearNote("New message");
+      note = draft.value.trim();
+      draft.value = "";
+      if (once.checked) open.hidden = false;
+      else reveal();
+    };
+    open.onclick = () => {
+      reveal();
+      open.hidden = true;
+      output.classList.add("reading");
+      expiry = setTimeout(() => clearNote("Message expired"), 5000);
+    };
+    function resetChat() {
+      clearNote("Waiting for a message");
+      form.reset();
+    }
+    reset.onclick = resetChat;
+    window.addEventListener("pagehide", resetChat);
+
+    const lab = document.querySelector(".pack-lab");
+    const sample = lab.querySelector(".pack-sample");
+    lab.hidden = false;
+    lab.onclick = (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      const { skin, face, stamp } = button.dataset;
+      if (skin || face) {
+        for (const option of button.parentElement.querySelectorAll("button"))
+          option.setAttribute("aria-pressed", String(option === button));
+      }
+      if (skin) sample.dataset.look = skin;
+      if (face) sample.querySelector("strong use").setAttribute("href", "#" + face);
+      if (stamp) {
+        const art = sample.querySelector(".stamp");
+        art.querySelector("use").setAttribute("href", "#" + stamp);
+        art.dispatchEvent(new Event("mesh-sticker-send"));
+      }
+    };
+  }
+  const language = header.querySelector(".language-control");
+  function shortLanguage() {
+    const code = document.documentElement.lang;
+    language.dataset.short = { "zh-Hans": "简", "zh-Hant": "繁", yue: "粵" }[code] ?? code.slice(0, 2).toUpperCase();
+  }
+  shortLanguage();
+  document.addEventListener("mesh-language-change", shortLanguage);
   const menu = header.querySelector(".menu-toggle");
   menu.hidden = false;
   header.dataset.enhanced = "";
@@ -49,7 +144,7 @@
       String(menu.getAttribute("aria-expanded") !== "true"),
     );
   });
-  header.querySelectorAll("nav a").forEach((link) =>
+  header.querySelectorAll("nav a, .quick-download").forEach((link) =>
     link.addEventListener("click", () => {
       closeMenu();
       if (!mobile.matches || !link.hash || link.origin !== location.origin)
@@ -259,12 +354,13 @@
   const divider = comparison.querySelector("input");
   const original = document.querySelector("#preview-image");
   function compare() {
-    preview.style.setProperty("--split", divider.value + "%");
+    imagePanel.style.setProperty("--split", divider.value + "%");
   }
   function enableComparison() {
     if (!original.naturalWidth) return;
     preview.style.setProperty("--original", 'url("' + original.currentSrc + '")');
     comparison.hidden = false;
+    imagePanel.querySelectorAll("span").forEach((label) => label.hidden = false);
     compare();
   }
   // A deep link can skip the lazy app preview entirely (notably in Firefox).
@@ -342,6 +438,7 @@
         { theme: themeNames[name] },
       );
       preview.href = denseSource(src);
+      imagePanel.querySelector(".after-label").textContent = themeNames[name];
       imagePanel.setAttribute("aria-labelledby", item.id);
       put(previewStatus, "");
       document.dispatchEvent(
@@ -521,7 +618,27 @@
       temporary: ["Temporary", "#ff9eaf", "M4 3h16M4 21h16M6 3c0 9 12 9 12 18M18 3c0 9-12 9-12 18"],
       style: ["Style", "#eea5ff", "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"],
     };
-    let index = 0;
+    const stories = {
+      overview: "Meet your team on the local network.",
+      messages: "Mix text, voice notes and video in one chat.",
+      calls: "Call a friend or join a group voice meeting.",
+      capture: "Capture a detail, mark it up and share it.",
+      files: "Send files and folders to a person or a group.",
+      devices: "Pick up your own files on another device.",
+      offline: "Watch two members reconnect and receive a file.",
+      privacy: "Unlock a protected message and watch it disappear.",
+      temporary: "See what happens when a temporary chat expires.",
+      style: "Change your theme, avatar and stickers.",
+    };
+    const tools = reel.querySelector(".reel-tools");
+    const autoplay = tools.querySelector("input");
+    const expand = tools.querySelector("button");
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const saver = navigator.connection?.saveData;
+    tools.hidden = false;
+    autoplay.checked = !reduced.matches && !saver && "IntersectionObserver" in window;
+    expand.hidden = !video.requestFullscreen && !video.webkitEnterFullscreen;
+    let index = 0, pending, visible = false, attempted = false;
     const tabs = slides.map((slide, i) => {
       const link = slide.querySelector("a");
       const duration = link.querySelector("small");
@@ -544,16 +661,37 @@
         if (slide.dataset.failed && i === index) return;
         event.preventDefault();
         if (i !== index) return select(i);
-        video.setAttribute("aria-labelledby", link.querySelector("span").id);
-        slide.append(video, close);
-        video.src = link.href;
-        showCues(link.querySelector("span").id);
-        video.focus({ preventScroll: true });
-        video.play().catch(() => {}); // Native controls handle playback restrictions.
+        play(true);
       };
       return button;
     });
+    function play(focus = false) {
+      clearTimeout(pending);
+      const slide = slides[index];
+      if (document.hidden || slide.dataset.failed) return;
+      attempted = true;
+      if (!video.isConnected) {
+        const link = slide.querySelector("a");
+        const id = link.querySelector("span").id;
+        video.setAttribute("aria-labelledby", id);
+        video.poster = link.querySelector("img").src;
+        video.muted = true;
+        slide.append(video, close);
+        video.src = link.href;
+        showCues(id);
+      }
+      if (focus || slide.contains(document.activeElement)) video.focus({ preventScroll: true });
+      video.play().catch(() => {}); // Keep native play controls on policy denial.
+    }
+    function schedule() {
+      clearTimeout(pending);
+      if (!visible || !autoplay.checked || attempted || document.hidden) return;
+      // A rapid swipe through the strip should request only the final clip.
+      pending = setTimeout(() => play(), 240);
+    }
     function stop() {
+      clearTimeout(pending);
+      reel.style.removeProperty("--played");
       if (!video.isConnected) return;
       video.pause();
       clearCues();
@@ -563,30 +701,70 @@
       close.remove();
     }
     function dismiss() {
+      attempted = true;
       stop();
       slides[index].querySelector("a").focus({ preventScroll: true });
     }
     close.onclick = dismiss;
+    video.ontimeupdate = () => {
+      if (video.isConnected && video.duration)
+        reel.style.setProperty("--played", video.currentTime / video.duration);
+    };
+    video.onended = () => {
+      if (video.ended && autoplay.checked && visible && !document.hidden)
+        select(index + 1, true, false);
+    };
+    expand.onclick = () => {
+      if (!video.isConnected) play();
+      if (!video.isConnected) return;
+      if (video.requestFullscreen) {
+        video.requestFullscreen().catch(() => video.focus({ preventScroll: true }));
+      } else if (video.readyState) video.webkitEnterFullscreen();
+    };
+    autoplay.onchange = () => {
+      clearTimeout(pending);
+      if (autoplay.checked) {
+        if (!visible) stage.scrollIntoView({ block: "center" });
+        play();
+      } else video.pause();
+    };
+    reduced.addEventListener("change", () => {
+      if (!reduced.matches) return;
+      autoplay.checked = false;
+      stop();
+    });
     video.onerror = () => {
       if (!video.isConnected || !video.error) return;
       slides[index].dataset.failed = "true";
-      dismiss();
+      if (stage.contains(document.activeElement)) dismiss();
+      else stop();
     };
     function caption() {
       const slide = slides[index];
       bar.querySelector("small").textContent =
         String(index + 1).padStart(2, "0") + " / " + String(slides.length).padStart(2, "0");
+      put(bar.querySelector(".clip-story"), stories[tabs[index].dataset.clip]);
       bar.querySelector("strong").textContent = slide.querySelector("span").textContent;
       tabs.forEach((button, i) => {
         button.title = slides[i].querySelector("span").textContent;
       });
     }
-    function select(n, updateAddress = true) {
+    function select(n, updateAddress = true, center = updateAddress) {
       const focusSlide = stage.contains(document.activeElement);
       stop();
+      attempted = false;
       index = (n + slides.length) % slides.length;
       const key = tabs[index].dataset.clip;
       reel.style.setProperty("--accent", styles[key][1]);
+      if (updateAddress) bar.dispatchEvent(new Event("mesh-clip-change"));
+      if (center && autoplay.checked) {
+        // The arrows and filmstrip sit outside the player. A short viewport
+        // can show the control while clipping most of the selected video.
+        const box = stage.getBoundingClientRect();
+        if (box.bottom > 0 && box.top < innerHeight &&
+            (box.top < 72 || box.bottom > innerHeight))
+          stage.scrollIntoView({ block: "center", behavior: "instant" });
+      }
       if (updateAddress) history.replaceState(history.state, "", "#tour-" + key);
       slides.forEach((slide, i) => {
         let offset = i - index;
@@ -598,11 +776,12 @@
         tabs[i].setAttribute("aria-pressed", String(!offset));
       });
       caption();
+      schedule();
       if (strip.scrollWidth > strip.clientWidth) {
         const tab = tabs[index];
         strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
       }
-      if (focusSlide) slides[index].querySelector("a").focus({ preventScroll: true });
+      if (focusSlide) tabs[index].focus({ preventScroll: true });
     }
     // WebKit leaves clicked buttons unfocused. Keep subsequent arrow keys in the reel.
     for (const button of [previous, next, ...tabs]) {
@@ -612,12 +791,18 @@
     next.onclick = () => select(index + 1);
     document.addEventListener("mesh-language-change", caption);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) video.pause();
+      if (document.hidden) {
+        clearTimeout(pending);
+        video.pause();
+      } else schedule();
     });
     if ("IntersectionObserver" in window)
-      new IntersectionObserver(([entry]) => {
-        if (!entry.isIntersecting) video.pause();
-      }).observe(stage);
+      new IntersectionObserver((entries) => {
+        const entry = entries.at(-1);
+        visible = entry.intersectionRatio >= .45;
+        if (!entry.isIntersecting && document.fullscreenElement !== video) video.pause();
+        schedule();
+      }, { threshold: [0, .45] }).observe(stage);
     reel.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && video.isConnected) return dismiss();
       if (event.target === video || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -650,9 +835,9 @@
     stage.addEventListener("pointerdown", (event) => {
       resetDrag();
       swiped = false;
-      if (!event.isPrimary || event.button || event.target.closest("video,button")) return;
-      const link = event.target.closest("a");
-      if (!link) return;
+      if (!event.isPrimary || event.button || event.target.closest("button")) return;
+      const link = event.target.closest("a,video");
+      if (!link || (link === video && event.clientY > video.getBoundingClientRect().bottom - 54)) return;
       link.setPointerCapture(event.pointerId);
       drag = { x: event.clientX, y: event.clientY, id: event.pointerId };
     });
@@ -683,7 +868,7 @@
       const i = tabs.findIndex((button) => location.hash === "#tour-" + button.dataset.clip);
       if (i < 0) return;
       select(i, false);
-      reel.scrollIntoView({ block: "start", behavior: "instant" });
+      stage.scrollIntoView({ block: "center", behavior: "instant" });
     }
     window.addEventListener("hashchange", followClip);
     select(0, false);

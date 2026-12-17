@@ -69,7 +69,7 @@
     return (
       !element ||
       element.closest(
-        "script,style,pre,code,select,option,.article-heading,.article-contents a,#results li,aside nav a",
+        "script,style,pre,code,select,option,[translate=no],.article-heading,.article-contents a,#results li,aside nav a",
       ) ||
       (element.closest("article") && !element.closest("footer"))
     );

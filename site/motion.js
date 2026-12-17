@@ -47,6 +47,7 @@
   function updateScroll() {
     if (preference.matches || document.hidden) return;
     const y = Math.max(0, window.scrollY);
+    nav.classList.toggle("compact", y > 80);
     const height = Math.max(1, document.documentElement.scrollHeight - innerHeight);
     nav.style.setProperty("--progress", Math.min(1, y / height));
     const tilt = Math.max(0, 1 - y / 430);
@@ -101,6 +102,8 @@
         { opacity: 1, transform: "none" },
       ], 380, 120 + i * 450);
     });
+    play(duet.querySelector(".typing"), [{ opacity: 0 }, { opacity: 1, offset: .3 }, { opacity: 1, offset: .8 }, { opacity: 0 }], 470, 170);
+    play(duet.querySelector(".transfer"), [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 480, 1210);
     const waveform = duet.querySelector(".audio-note svg");
     play(waveform, [
       { clipPath: "inset(0 100% 0 0)" },
@@ -112,6 +115,38 @@
     if (precise.matches && !active.has(bubbles.at(-1))) exchange();
   });
 
+  const sticker = document.querySelector(".stamp");
+  sticker.addEventListener("mesh-sticker-send", () => {
+    play(sticker, [
+      { transform: "translateY(18px) scale(.6)", opacity: .2 },
+      { transform: "none", opacity: 1 },
+    ], 260);
+  });
+  const bar = document.querySelector(".reel-bar");
+  bar.addEventListener("mesh-clip-change", () => {
+    play(bar.querySelector("div"), [
+      { opacity: .3, transform: "translateY(5px)" },
+      { opacity: 1, transform: "none" },
+    ], 240);
+  });
+
+  const features = document.querySelectorAll(".cap-art");
+  function illustrate(art) {
+    play(art.querySelector("i"), [{ transform: "scaleX(.05)" }, { transform: "scaleX(1)" }], 540);
+    play(art.querySelector("svg"), [{ transform: "translateY(6px) scale(.8)" }, { transform: "none" }], 320);
+  }
+  if ("IntersectionObserver" in window) {
+    const seen = new IntersectionObserver((entries) => {
+      for (const entry of entries) if (entry.isIntersecting) {
+        illustrate(entry.target);
+        seen.unobserve(entry.target);
+      }
+    });
+    for (const art of features) {
+      seen.observe(art);
+      art.parentElement.addEventListener("pointerenter", () => illustrate(art));
+    }
+  }
   const peers = document.querySelector(".peers");
   const layer = peers.querySelector(".flights");
   function clearFlights() {

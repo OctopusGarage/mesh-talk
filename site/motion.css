@@ -306,3 +306,20 @@
     .hero .btn:hover { transform: translateY(-2px); }
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes connect-mark { from { opacity:.15; transform:translateY(5px); } }
+  @keyframes note-lifetime { to { transform:scaleX(0); } }
+  .hero-mark, .hero-mark circle, .hero__sub { animation: connect-mark 440ms ease-out backwards; }
+  .hero-mark circle:nth-of-type(even), .hero__sub { animation-delay:110ms; }
+  .recipient output.reading::after { animation:note-lifetime 5s linear forwards; }
+  .nav { transition:transform .24s ease-out; }
+  .nav__in { transition:min-height .24s ease-out; }
+  .nav__links > a, .pack-controls button, .appearance { transition:background-color .18s, color .18s, transform .18s; }
+  .package-action #hero-package { transition:transform .2s; }
+  .package-action:has(a:hover) #hero-package { transform:translateY(-2px); }
+  .btn:active,.pack-controls button:active { scale:.97; }
+  .reel-strip button::after { transition:transform 200ms linear; }
+  .reel-slide video, .pack-sample strong svg { animation:connect-mark .24s ease-out; }
+  body { transition:background-color .24s, color .18s; }
+}
