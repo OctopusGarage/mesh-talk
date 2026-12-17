@@ -1,10 +1,10 @@
-//! Exchange custody with one explicitly approved public mailbox.
+//! Exchange custody with a pinned public office.
 #[path = "office_upstream/account.rs"]
 mod account;
 #[path = "office_upstream/socket.rs"]
 mod socket;
 
-use self::socket::MailSocket;
+use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
@@ -48,6 +48,7 @@ const PROTOCOL: &str = "mt-mail-v2";
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CURSOR: i64 = (1 << 53) - 1;
 const MAX_RESPONSE: usize = 144 * 1024;
+const DISCOVER: &str = r#"{"discover":true}"#;
 const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -89,6 +90,7 @@ struct Remote {
     client: reqwest::Client,
     socket_tls: Connector,
     admission: Option<tokio::sync::Mutex<Instant>>,
+    account_socket: AccountSocket,
 }
 
 pub(super) struct OfficeUpstream {
@@ -204,6 +206,7 @@ impl OfficeConnector {
             device_key,
             client,
             socket_tls,
+            account_socket: AccountSocket::default(),
             admission: settings
                 .discover
                 .then(|| tokio::sync::Mutex::new(Instant::now())),
@@ -367,6 +370,50 @@ impl Remote {
         Ok(socket)
     }
 
+    async fn signed_request(
+        &self,
+        mailbox: &str,
+        action: &'static str,
+        payload: &str,
+        (field, value): (&str, Value),
+        active: &mut Option<MailSocket>,
+        authorize: impl Fn() -> io::Result<()> + Sync,
+    ) -> io::Result<Value> {
+        authorize()?;
+        let mut body = self.proof(mailbox, action, payload).await?;
+        body[field] = value.clone();
+        authorize()?;
+        let result = match active {
+            Some(socket) => socket.request(action, &body, None).await,
+            None => self.account_socket.request(action, &body).await,
+        };
+        match result {
+            Ok(Some(reply)) => return reply.into_value(),
+            Ok(None) => {} // The proof has not been submitted.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::ConnectionReset | io::ErrorKind::TimedOut
+                ) =>
+            {
+                *active = None;
+                // The peer may have committed the original envelope. Retry its
+                // exact ID over HTTPS with a fresh proof.
+                authorize()?;
+                body = self.proof(mailbox, action, payload).await?;
+                body[field] = value;
+            }
+            Err(error) => {
+                if error.kind() == io::ErrorKind::InvalidData {
+                    *active = None;
+                }
+                return Err(error);
+            }
+        }
+        authorize()?;
+        self.post(action, &body).await
+    }
+
     async fn bridge_presence(&self, mailbox: &str, packet: &str) -> io::Result<Value> {
         let payload = hex::encode(Sha256::digest(packet.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
@@ -412,12 +459,11 @@ impl OfficeUpstream {
 
     fn with_mail_authority<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         if let Some(gate) = &self.gate {
-            gate.office.with_upstream_phone(
-                &self.remote.account,
-                &self.mailbox,
-                &gate.key,
-                operation,
-            )
+            gate.office
+                .with_upstream_phone(&self.remote.account, &self.mailbox, &gate.key, || {
+                    self.check_mail_authority()?;
+                    operation()
+                })
         } else if let Some(office) = &self.account_office {
             office.with_upstream_account(&self.remote.account_id, &self.remote.key, operation)
         } else {
@@ -512,53 +558,18 @@ impl OfficeUpstream {
         Ok(true)
     }
 
-    async fn send_mail(
-        &self,
-        active: &mut Option<MailSocket>,
-        action: &'static str,
-        payload: &str,
-        field: &str,
-        value: Value,
-    ) -> io::Result<Value> {
-        let mut body = self.remote.proof(&self.mailbox, action, payload).await?;
-        body[field] = value.clone();
-        if let Some(socket) = active {
-            match socket.request(action, &body).await {
-                Ok(Some(reply)) => return Ok(reply),
-                Ok(None) => {} // The proof has not been submitted.
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::ConnectionReset | io::ErrorKind::TimedOut
-                    ) =>
-                {
-                    *active = None;
-                    // The office may have consumed the proof and committed the
-                    // original ID. Request a fresh nonce before retrying.
-                    body = self.remote.proof(&self.mailbox, action, payload).await?;
-                    body[field] = value;
-                }
-                Err(error) => {
-                    if error.kind() == io::ErrorKind::InvalidData {
-                        *active = None;
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        self.remote.post(action, &body).await
-    }
-
     async fn page(&self, cursor: i64, socket: &mut Option<MailSocket>) -> io::Result<MailPage> {
         let page: MailPage = serde_json::from_value(
-            self.send_mail(
-                socket,
-                "read",
-                &format!("page-v1:{cursor}"),
-                "after",
-                json!(cursor),
-            )
-            .await?,
+            self.remote
+                .signed_request(
+                    &self.mailbox,
+                    "read",
+                    &format!("page-v1:{cursor}"),
+                    ("after", json!(cursor)),
+                    socket,
+                    || self.check_mail_authority(),
+                )
+                .await?,
         )
         .map_err(|_| invalid("invalid upstream page"))?;
         if page.items.len() > browser_mail_page_max_rows() as usize
@@ -648,12 +659,14 @@ impl OfficeUpstream {
         socket: &mut Option<MailSocket>,
     ) -> io::Result<()> {
         let receipt = self
-            .send_mail(
-                socket,
+            .remote
+            .signed_request(
+                &self.mailbox,
                 "deposit",
                 &hex::encode(Sha256::digest(wire)),
-                "event",
-                json!(hex::encode(wire)),
+                ("event", json!(hex::encode(wire))),
+                socket,
+                || self.check_mail_authority(),
             )
             .await?;
         let receipt_id = receipt["id"]

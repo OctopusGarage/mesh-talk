@@ -370,25 +370,31 @@ export function accountClass(Base, checks) {
       this.busy.add(socket);
       try {
         const { id, action, body } = JSON.parse(message);
+        const inventory = tags.includes("inventory");
+        const lookup =
+          inventory &&
+          action === "presence-bridge" &&
+          body?.packet === '{"discover":true}' &&
+          body?.mailbox === control;
+        const mail =
+          ["read", "deposit"].includes(action) &&
+          (inventory
+            ? body?.mailbox !== control
+            : tags.includes("mail/" + body?.mailbox));
         if (
           !Number.isSafeInteger(id) ||
           id < 1 ||
-          (tags.includes("inventory")
-            ? action !== "presence-bridge" ||
-              body?.packet !== '{"discover":true}' ||
-              body?.mailbox !== control
-            : !["read", "deposit"].includes(action)) ||
+          !(lookup || mail) ||
           !validId(body?.account) ||
           !validId(body.device) ||
           !validId(body.mailbox) ||
           !tags.includes("account/" + body.account) ||
           !tags.includes("device/" + body.device) ||
-          !tags.includes("mail/" + body.mailbox) ||
           !(this.config.ACCOUNT_KEYS ?? "").split(",").includes(body.account) ||
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
-        const [status, value] = await this.handle(action, body);
+        const [status, value] = await this.handle(action, body, inventory);
         await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
@@ -422,7 +428,7 @@ export function accountClass(Base, checks) {
         }
       }
     }
-    async handle(action, b) {
+    async handle(action, b, inventorySocket = false) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       if (action === "disable") {
@@ -591,7 +597,8 @@ export function accountClass(Base, checks) {
           .toArray().length === 1;
       const permitted = !explicit() && delegated() && (await certified(b));
       // Check authority after crypto and again in the storage transaction.
-      const allowed = () => explicit() || (permitted && delegated());
+      const allowed = () =>
+        inventorySocket ? this.bridge(b) : explicit() || (permitted && delegated());
       if (!allowed()) return [403, {}];
       const now = Date.now();
       if (action === "challenge") {

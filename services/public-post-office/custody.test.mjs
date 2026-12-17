@@ -863,40 +863,44 @@ test("custody survives process replacement, retries and account revocation", asy
           !calls.slice(before).includes("office.test/v1/presence-bridge"),
         );
         inventory.removeEventListener("message", receiveInventory);
-        const discover = await mailProof(
-          remote,
-          { signing: transport },
-          owner,
+        let id = 1;
+        async function socketRequest(action, body, status) {
+          id++;
+          const frame = once(inventory, "message", {
+            signal: AbortSignal.timeout(5000),
+          });
+          inventory.send(JSON.stringify({ id, action, body }));
+          const answer = JSON.parse((await frame)[0].data);
+          assert.equal(answer.id, id);
+          assert.equal(answer.status, status);
+          return answer.value;
+        }
+        const proofFor = (box, action, payload) =>
+          mailProof(remote, { signing: transport }, owner, box, action, payload);
+        const discover = await proofFor(
           control,
           "presence-bridge",
           '{"discover":true}',
         );
-        for (const [id, status] of [
-          [2, 200],
-          [3, 403],
-        ]) {
-          const frame = once(inventory, "message", {
-            signal: AbortSignal.timeout(5000),
-          });
-          inventory.send(
-            JSON.stringify({ id, action: "presence-bridge", body: discover }),
-          );
-          const answer = JSON.parse((await frame)[0].data);
-          assert.equal(answer.id, id);
-          assert.equal(answer.status, status);
-        }
+        await socketRequest("presence-bridge", discover, 200);
+        await socketRequest("presence-bridge", discover, 403);
+        const read = await proofFor(secondBox, "read", 0);
+        const unknown = "4d544633" + "d1".repeat(28);
+        await socketRequest("read", { ...read, mailbox: unknown }, 403);
+        const page = await socketRequest("read", read, 200);
+        assert.ok(page.items.some((item) => item.event === wire));
+        await socketRequest("read", read, 403);
+        await socketRequest("read", await proofFor(unknown, "read", 0), 403);
         const closed = once(inventory, "close", {
           signal: AbortSignal.timeout(5000),
         });
-        const read = await mailProof(
-          remote,
-          { signing: transport },
-          owner,
-          control,
-          "read",
-          0,
+        inventory.send(
+          JSON.stringify({
+            id: id + 1,
+            action: "read",
+            body: { ...read, device: victim },
+          }),
         );
-        inventory.send(JSON.stringify({ id: 4, action: "read", body: read }));
         assert.equal((await closed)[0].code, 1008);
       } finally {
         controller.abort();

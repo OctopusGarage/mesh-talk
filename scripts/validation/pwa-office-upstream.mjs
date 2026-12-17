@@ -607,7 +607,55 @@ fixture: try {
     await stop(resumed);
 
     endpoint.blockUpgrade = false;
+    const socketReplies = [];
+    endpoint.trackSocketReply = (reply) => socketReplies.push(reply);
     const watching = await start(["--office-upstream", settings]);
+    const connected = await awaitValue(() => {
+      return socketReplies.find(
+        ({ connection, action, mailbox: scope, status }) =>
+          action === "read" &&
+          scope === mailbox &&
+          status === 200 &&
+          socketReplies.some(
+            (reply) =>
+              reply.connection === connection &&
+              reply.action === "read" &&
+              reply.mailbox === otherMailbox &&
+              reply.status === 200,
+          ),
+      );
+    }, "One authenticated connection reads two distinct mailboxes");
+    const secondSocketDeposit = await deposit(localPost, otherMailbox);
+    await awaitValue(
+      () =>
+        socketReplies.some(
+          ({ connection, action, mailbox, status }) =>
+            connection === connected.connection &&
+            action === "deposit" &&
+            mailbox === otherMailbox &&
+            status === 201,
+        ),
+      "Second mailbox deposits on the existing account session",
+    );
+    assert.ok(
+      (await read(call, 0, otherMailbox, phone)).items.some(
+        (item) => item.id === secondSocketDeposit,
+      ),
+    );
+
+    const httpsDeposits = [];
+    endpoint.trackHttpDeposit = (id) => httpsDeposits.push(id);
+    endpoint.dropNextSocketReceipt = true;
+    const lost = await deposit(localPost);
+    await awaitValue(
+      () => httpsDeposits.includes(lost),
+      "An ambiguous WSS deposit is retried over HTTPS with the original ID",
+    );
+    assert.equal(endpoint.depositIds.filter((id) => id === lost).length, 2);
+    assert.equal(
+      (await read(call)).items.filter((item) => item.id === lost).length,
+      1,
+    );
     const phoneScope = {
       device: phone.device,
       mailbox,
@@ -627,7 +675,7 @@ fixture: try {
     assert.equal((await localPost("challenge", phoneScope)).status, 403);
     await stop(parked);
     console.log(
-      "Native account discovery connected two LAN profiles, skipped earlier mail, recovered an independent mailbox over HTTPS and persisted revocation.",
+      "Native account WSS used one session for two mailboxes, retried a lost receipt, recovered over HTTPS and persisted revocation.",
     );
     break fixture;
   }

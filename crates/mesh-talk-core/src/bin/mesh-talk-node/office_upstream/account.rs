@@ -1,7 +1,7 @@
 //! Account discovery owns an inventory stream and one writer for scoped mail.
 use super::{
-    IO_TIMEOUT, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote, fixed_hex, invalid,
-    stopped,
+    DISCOVER, IO_TIMEOUT, MailSocket, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote,
+    fixed_hex, invalid, stopped,
 };
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::{
@@ -11,6 +11,8 @@ use mesh_talk_core::{
 use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
+use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     future::pending,
@@ -201,6 +203,7 @@ impl AccountUpstream {
         let mut delay = Duration::from_secs(1);
         while !*stop.borrow() {
             let result = self.watch(wake, &mut stop, &mut delay).await;
+            self.remote.account_socket.disconnect();
             if result.is_ok() {
                 return;
             }
@@ -227,11 +230,14 @@ impl AccountUpstream {
     ) -> io::Result<()> {
         let mut denials = self.office.subscribe_denials();
         self.check_account()?;
-        let mut socket = tokio::select! {
+        let socket = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
             socket = self.remote.subscribe(&self.control, true) => socket?,
         };
+        let mut socket = MailSocket::new(socket);
+        let mut requests = self.remote.account_socket.connect();
+        let notice = |message: &str| wake.note(message);
         *delay = Duration::from_secs(1);
         wake.link(true);
         let heartbeat = Duration::from_secs(25);
@@ -241,18 +247,45 @@ impl AccountUpstream {
             tokio::select! {
                 biased;
                 _ = stopped(stop) => {
-                    let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
+                    let _ = timeout(Duration::from_secs(1), socket.stream.close(None)).await;
                     return Ok(());
                 }
                 _ = denials.changed() => self.check_account()?,
                 _ = sleep_until(deadline) => {
                     if awaiting { return Err(io::ErrorKind::TimedOut.into()); }
-                    timeout(IO_TIMEOUT, socket.send(Message::Text("ping".into())))
+                    timeout(IO_TIMEOUT, socket.stream.send(Message::Text("ping".into())))
                         .await.map_err(io::Error::other)?.map_err(io::Error::other)?;
                     awaiting = true;
                     deadline = Instant::now() + IO_TIMEOUT;
                 }
-                message = socket.next() => {
+                Some(request) = requests.recv() => {
+                    if request.reply.is_closed() {
+                        continue;
+                    }
+                    if let Err(error) = self.check_account() {
+                        let _ = request.reply.send(Err(io::ErrorKind::PermissionDenied.into()));
+                        return Err(error);
+                    }
+                    let result = tokio::select! {
+                        biased;
+                        _ = stopped(stop) => {
+                            let _ = timeout(Duration::from_secs(1), socket.stream.close(None)).await;
+                            return Ok(());
+                        }
+                        _ = self.account_revoked(&mut denials) => Err(io::ErrorKind::PermissionDenied.into()),
+                        result = socket.request(request.action, &request.body, Some(&notice)) => result,
+                    };
+                    let failed = result.as_ref().err().map(io::Error::kind);
+                    let _ = request.reply.send(result);
+                    if let Some(error) = failed {
+                        return Err(error.into());
+                    }
+                    if socket.take_activity() {
+                        awaiting = false;
+                        deadline = Instant::now() + heartbeat;
+                    }
+                }
+                message = socket.stream.next() => {
                     match message {
                         Some(Ok(Message::Text(text))) if text == "heartbeat-v1" || text == "pong" => {}
                         Some(Ok(Message::Text(text))) => wake.note(&text)?,
@@ -267,6 +300,10 @@ impl AccountUpstream {
                 }
             }
         }
+    }
+
+    async fn account_revoked(&self, denials: &mut watch::Receiver<()>) {
+        while self.check_account().is_ok() && denials.changed().await.is_ok() {}
     }
 
     fn check_account(&self) -> io::Result<()> {
@@ -285,10 +322,19 @@ impl AccountUpstream {
         reconcile: bool,
         stop: &mut watch::Receiver<bool>,
     ) -> io::Result<()> {
+        let payload = hex::encode(Sha256::digest(DISCOVER.as_bytes()));
+        let mut without_direct_socket = None;
         let reply = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            reply = self.remote.bridge_presence(&self.control, r#"{"discover":true}"#) => reply?,
+            reply = self.remote.signed_request(
+                &self.control,
+                "presence-bridge",
+                &payload,
+                ("packet", json!(DISCOVER)),
+                &mut without_direct_socket,
+                || self.check_account(),
+            ) => reply?,
         };
         let snapshot: Inventory = serde_json::from_value(reply)
             .map_err(|_| invalid("invalid upstream account inventory"))?;

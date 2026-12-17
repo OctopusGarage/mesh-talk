@@ -152,6 +152,8 @@ export async function prepareOffice(tls, listen) {
         JSON.parse(JSON.parse(body).packet).result
       )
         endpoint.presenceReplies++;
+      if (response.ok && req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.trackHttpDeposit?.(JSON.parse(body).event.slice(0, 64));
       if (
         response.ok &&
         req.method === "POST" &&
@@ -182,6 +184,7 @@ export async function prepareOffice(tls, listen) {
       protocols.has("mt-mail-v2") ? "mt-mail-v2" : false,
   });
   const bridges = new Set();
+  let nextSocket = 0;
   endpoint.disconnectBridges = () => {
     const count = bridges.size;
     for (const socket of bridges) socket.terminate();
@@ -201,11 +204,24 @@ export async function prepareOffice(tls, listen) {
           client.once("close", () => bridges.delete(client));
         }
         const remote = response.webSocket;
+        const connection = ++nextSocket;
+        let pending;
         let dropReceipt;
         client.on("message", (data) => {
           const message = data.toString();
           if (message.startsWith("{")) {
             const frame = JSON.parse(message);
+            pending = {
+              id: frame.id,
+              action: frame.action,
+              mailbox: frame.body.mailbox,
+              device: frame.body.device,
+            };
+            if (
+              frame.action === "presence-bridge" &&
+              frame.body.packet === '{"discover":true}'
+            )
+              endpoint.inventoryReads++;
             if (frame.action === "read")
               endpoint.trackSocketRead?.(frame.body.after);
             if (frame.action === "deposit") {
@@ -226,11 +242,19 @@ export async function prepareOffice(tls, listen) {
         remote.addEventListener("message", ({ data }) => {
           if (data === "heartbeat-v1") endpoint.subscribed = true;
           if (
-            dropReceipt !== undefined &&
+            pending &&
             typeof data === "string" &&
             data.startsWith("{")
           ) {
             const reply = JSON.parse(data);
+            if (reply.id === pending.id) {
+              endpoint.trackSocketReply?.({
+                ...pending,
+                connection,
+                status: reply.status,
+              });
+              pending = undefined;
+            }
             if (reply.id === dropReceipt && [200, 201].includes(reply.status)) {
               client.terminate();
               return;

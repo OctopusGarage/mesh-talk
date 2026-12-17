@@ -751,11 +751,13 @@ the selected public office. Set `publish` and optionally `start_on_phone`
 to apply the same activation policy independently to each discovered
 mailbox.
 
-The native connector owns one account inventory WSS subscription. It
-refreshes the pinned inventory at startup, on directory changes and on
-reconnect. Each mailbox transfer uses separately signed HTTPS requests. The Worker
-rechecks that the route is still active when an account bridge reads or
-deposits mail.
+The native connector owns one authenticated account WSS session. It refreshes
+the pinned inventory at startup, on directory changes and on reconnect. The
+same session carries separately signed read and deposit requests for the
+discovered mailboxes. The Worker rechecks the account-bridge grant and the
+active mailbox route before committing an operation. One request occupies the
+session at a time. On a lost reply, the connector retires the socket and
+retries the original envelope ID over HTTPS with a fresh proof.
 LAN commits wake the existing scoped mailbox watch and schedule one page
 per direction in turn. Phone lease hints schedule presence renewal for that
 mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses HTTPS inventory and catch-up under a

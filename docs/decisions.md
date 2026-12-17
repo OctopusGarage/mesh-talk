@@ -270,9 +270,12 @@ across conversations. A signed device certificate and a fresh proof for the
 target mailbox still protect each request. A shared network or TLS root alone
 never grants access. Keep device exclusions independent from mailbox addresses
 and keep bridges scoped to their transport role. Use a separate account bridge
-credential for automatic discovery. A single public wake stream drives a
-bounded set of independent cursor pairs. Replicate only operator-signed
-device exclusions to native offices that explicitly pin the issuer.
+credential for automatic discovery. A single account WSS session carries
+directory notices and separately signed operations for a bounded set of
+independent cursor pairs. Socket retirement cancels its queued requests.
+After an ambiguous deposit, use a fresh proof and the original envelope ID.
+Replicate operator-signed device exclusions to native offices that explicitly
+pin the issuer.
 Preserve restricted deployments
 and the pending application path. See
 [LAN office setup](post-office-federation.md#serve-a-local-office-over-https).
