@@ -13,6 +13,7 @@ import {
 } from "./office-cli.mjs";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
+import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import {
   bytes,
   digest,
@@ -74,6 +75,7 @@ async function withNodeOffice(dir, verifier, run) {
     ]);
     assert.ok(Number.isInteger(port) && port > 0);
     await run({
+      socketOrigin: "ws://127.0.0.1:" + port,
       dispatchFetch(url, init) {
         return fetch("http://127.0.0.1:" + port + new URL(url).pathname, init);
       },
@@ -1544,6 +1546,49 @@ test("custody survives process replacement, retries and account revocation", asy
         runtime = node;
         await checkQuota(rowAccount, 540, 256);
         byteQuota = await checkQuota(byteAccount, largeSize, largeCount);
+        const { WebSocket } = await import("ws");
+        const receive = async (socket) =>
+          String((await once(socket, "message", {
+            signal: AbortSignal.timeout(5000),
+          }))[0]);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const proof = {
+            account: byteAccount,
+            device: pub,
+            mailbox,
+            ...(await signed("presence-bridge", byteAccount, {
+              packet: '{"subscribe":true}',
+            })),
+          };
+          const socket = new WebSocket(node.socketOrigin + "/v1/wake", [
+            "mt-mail-v2",
+            Buffer.from(JSON.stringify(proof)).toString("base64url"),
+          ]);
+          try {
+            assert.equal(await receive(socket), "heartbeat-v1");
+            const pong = receive(socket);
+            socket.send("ping");
+            assert.equal(await pong, "pong");
+            const body = {
+              account: byteAccount,
+              device: pub,
+              mailbox,
+              ...(await signed("read", byteAccount, { after: 0 })),
+            };
+            const reply = receive(socket);
+            socket.send(JSON.stringify({ id: 1, action: "read", body }));
+            const result = JSON.parse(await reply);
+            assert.equal(result.id, 1);
+            assert.equal(result.status, 200);
+            assert.equal(result.value.items[0].id, byteQuota.firstReceipt.id);
+          } finally {
+            const closed = once(socket, "close", {
+              signal: AbortSignal.timeout(5000),
+            });
+            socket.terminate();
+            await closed;
+          }
+        }
       });
 
       // Move one real stored envelope past its expiry while the only
@@ -1586,6 +1631,32 @@ test("custody survives process replacement, retries and account revocation", asy
     await runtime.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Node office discards a saturated socket without queuing another frame", () => {
+  const sent = [];
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 512 * 1024 - 13,
+    send(message) {
+      sent.push(message);
+      this.bufferedAmount += Buffer.byteLength(message) + 10;
+    },
+    terminate() {
+      this.readyState = 3;
+    },
+  };
+  sendNodeOfficeFrame(socket, "邮");
+  assert.equal(socket.bufferedAmount, 512 * 1024);
+  sendNodeOfficeFrame(socket, "changed");
+  sendNodeOfficeFrame(socket, "pong");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(sent, ["邮"]);
+
+  const healthy = { ...socket, readyState: 1, bufferedAmount: 0 };
+  sendNodeOfficeFrame(healthy, "changed");
+  assert.equal(healthy.readyState, 1);
+  assert.deepEqual(sent, ["邮", "changed"]);
 });
 
 test("bridge wake hints preserve legacy reconciliation and coalesce both directions", async () => {

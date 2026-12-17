@@ -806,6 +806,10 @@ a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late
 replies. Never repeat a possibly committed deposit at the transport layer.
 The outbox retains the selected office and original event for reconciliation.
+The self-hosted Node adapter counts queued transport bytes before sending
+each reply, hint or heartbeat. It drops a connection if the next frame would
+take its queue beyond 512 KiB. Reconnect resumes from the committed cursor or
+original pending envelope. The native gateway has a five-second send deadline.
 
 Ping after 30 seconds and close after ten more seconds without a pong.
 Reconnect with jittered exponential backoff capped near one minute.

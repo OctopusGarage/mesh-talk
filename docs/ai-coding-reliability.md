@@ -2515,6 +2515,13 @@ existing frame, file, count, depth and byte limits. Preserve exact account/devic
 bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
+
+An in-flight operation limit and an outbound transport queue are separate
+bounds. Where the transport exposes queued bytes, check the next encoded frame
+before enqueueing it, including notifications and heartbeats. Retire a saturated
+connection and let the existing reconnect path reconcile committed work. The
+[Node office custody suite](../services/public-post-office/custody.test.mjs)
+checks the queue boundary and continued operation of a healthy connection.
 When a native notification can preserve access, validate its identifier,
 payload size and complete typed value before accepting it. The
 [Windows display fixture](../src-tauri/windows/LinkedInputTests.c) sends

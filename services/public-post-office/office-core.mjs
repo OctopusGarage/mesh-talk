@@ -325,6 +325,10 @@ export function accountClass(
         },
       });
     }
+    sendSocket(socket, message) {
+      if (this.ctx.sendSocket) this.ctx.sendSocket(socket, message);
+      else socket.send(message);
+    }
     async webSocketMessage(socket, message) {
       // Durable Object tags survive hibernation. Never trust a frame to select
       // an account, a different subscription, or an administrative operation.
@@ -359,7 +363,7 @@ export function accountClass(
         const [status, value] = await this.handle(action, body);
         await signReply(this.config, action, body, status, value);
         if (socket.readyState === 1)
-          socket.send(JSON.stringify({ id, status, value }));
+          this.sendSocket(socket, JSON.stringify({ id, status, value }));
       } catch {
         socket.close(1008, "Invalid request");
       } finally {
@@ -382,7 +386,7 @@ export function accountClass(
           const hint = this.ctx.getTags(socket).includes("directional")
             ? kind
             : "changed";
-          socket.send(mailbox ? hint + "/" + mailbox : "changed");
+          this.sendSocket(socket, mailbox ? hint + "/" + mailbox : "changed");
         } catch {
           /* reconnect replays the inventory */
         }
@@ -963,7 +967,7 @@ export function accountClass(
                   tag.startsWith("slot/") && tag.endsWith("/" + b.mailbox),
               )
               ?.split("/")[1];
-            socket.send(index > 0 ? "changed/" + index : "changed");
+            this.sendSocket(socket, index > 0 ? "changed/" + index : "changed");
           } catch {
             /* Reconnect drains committed mail. */
           }

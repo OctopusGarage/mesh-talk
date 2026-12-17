@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import office, { accountClass } from "./office-core.mjs";
 import { officeVerifier } from "./office-wasm.mjs";
+import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 
 process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
@@ -107,6 +108,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
   const account = new Account(
     {
       storage,
+      sendSocket: sendNodeOfficeFrame,
       getTags: (s) => sockets.get(s) ?? [],
       getWebSockets: (tag) =>
         [...sockets.keys()].filter((s) => !tag || sockets.get(s).includes(tag)),
@@ -115,14 +117,16 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
           sockets.set(socket, tags);
           socket.on("close", () => sockets.delete(socket));
           socket.on("error", () => socket.terminate());
-          socket.on("message", (data, binary) =>
-            !binary && data.toString() === "ping"
-              ? socket.send("pong")
-              : account
-                  .webSocketMessage(socket, binary ? data : data.toString())
-                  .catch(() => socket.terminate()),
-          );
-          socket.send("heartbeat-v1");
+          socket.on("message", (data, binary) => {
+            if (socket.readyState !== 1) return;
+            const message = binary ? data : data.toString();
+            if (message === "ping") sendNodeOfficeFrame(socket, "pong");
+            else
+              account
+                .webSocketMessage(socket, message)
+                .catch(() => socket.terminate());
+          });
+          sendNodeOfficeFrame(socket, "heartbeat-v1");
         },
       }),
     },
