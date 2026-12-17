@@ -317,7 +317,7 @@ mod tests {
             public
                 .deposit(&account, &mailbox, &wire, Access::Scoped)
                 .unwrap(),
-            (7, 4_000_000_000_000)
+            (7, 4_000_000_000_000, None)
         );
         let next = row(4);
         assert_eq!(

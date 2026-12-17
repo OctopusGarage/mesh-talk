@@ -74,11 +74,14 @@ impl Office {
         if current.is_none() && leases.len() >= 256 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        if self.accounts.admits(scope) {
+        let account_route = self.accounts.admits(scope);
+        let discovered = if account_route {
             public
                 .phone_present(&decode(&scope.account)?, &decode(&scope.mailbox)?)
-                .map_err(public_rejection)?;
-        }
+                .map_err(public_rejection)?
+        } else {
+            false
+        };
         let result = current
             .filter(|v| v.device == scope.device)
             .and_then(|v| v.result.clone())
@@ -94,6 +97,11 @@ impl Office {
                 },
             );
         }
+        self.sessions.publish(
+            scope,
+            if discovered { "changed" } else { "presence" },
+            account_route,
+        );
         Ok(Json(result.unwrap_or_else(|| json!({}))))
     }
 }

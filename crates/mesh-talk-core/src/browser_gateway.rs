@@ -230,10 +230,29 @@ pub fn protocol_proof<T: serde::de::DeserializeOwned>(
     origin: &HeaderValue,
     protocol: &str,
 ) -> Result<T, StatusCode> {
-    use base64::Engine;
     if headers.get(header::ORIGIN) != Some(origin) {
         return Err(StatusCode::FORBIDDEN);
     }
+    decode_protocol_proof(headers, protocol)
+}
+
+/// Dedicated office connectors have no browser origin. Never accept a
+/// browser-originated subscription on the native transport endpoint.
+pub fn native_protocol_proof<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    protocol: &str,
+) -> Result<T, StatusCode> {
+    if headers.contains_key(header::ORIGIN) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    decode_protocol_proof(headers, protocol)
+}
+
+fn decode_protocol_proof<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    protocol: &str,
+) -> Result<T, StatusCode> {
+    use base64::Engine;
     let (_, proof) = headers
         .get(header::SEC_WEBSOCKET_PROTOCOL)
         .and_then(|h| h.to_str().ok())
@@ -260,7 +279,7 @@ pub async fn serve_events(
 pub async fn serve_session<F, R>(
     mut socket: WebSocket,
     lifetime: Option<Extension<SocketLifetime>>,
-    mut events: tokio::sync::mpsc::Receiver<&'static str>,
+    mut events: tokio::sync::mpsc::Receiver<impl Into<axum::extract::ws::Utf8Bytes>>,
     request: F,
 ) where
     F: Fn(String) -> R,

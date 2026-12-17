@@ -1,6 +1,8 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
 #[path = "office_http/public_presence.rs"]
 mod public_presence;
+#[path = "office_http/public_wake.rs"]
+mod public_wake;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -15,7 +17,7 @@ use mesh_talk_core::{
         IndexedPostOffice,
         browser_mail_page::BrowserMailPage,
         federation::FederationDirectory,
-        public_custody::{PublicCustody, routes::Access},
+        public_custody::{DepositChange, PublicCustody, routes::Access},
     },
 };
 use mesh_talk_protocol::mailbox::{
@@ -138,6 +140,7 @@ pub(super) struct Office {
     watch_capacity: tokio::sync::Semaphore,
     phone_capacity: Arc<tokio::sync::Semaphore>,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
+    sessions: public_wake::Sessions,
     leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
@@ -345,12 +348,14 @@ pub(super) fn router(
         paired,
         revoked,
         directory,
+        sessions: Default::default(),
         leases: Mutex::default(),
         snapshots: Mutex::default(),
         challenges: Mutex::default(),
     });
     let router = Router::new()
         .route("/v1/{action}", post(handler))
+        .route("/v1/wake", axum::routing::get(public_wake::wake))
         .route(
             "/v1/events",
             axum::routing::get(events).layer(axum::Extension(origin.clone())),
@@ -475,11 +480,17 @@ async fn mail_frame(
     }
     let Request { action, id, body } = serde_json::from_str(&message).ok()?;
     let scope = request_scope(&body).ok()?;
+    let inventory = permitted.is_empty() && public_wake::control(primary);
+    let allowed = if inventory && public_wake::control(&scope) {
+        action == "presence-bridge" && body["packet"] == r#"{"discover":true}"#
+    } else {
+        matches!(action.as_str(), "read" | "deposit")
+            && (inventory || permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?)))
+    };
     if !(1..=9_007_199_254_740_991).contains(&id)
-        || !matches!(action.as_str(), "read" | "deposit")
+        || !allowed
         || scope.account != primary.account
         || scope.device != primary.device
-        || !permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?))
     {
         return None;
     }
@@ -538,7 +549,7 @@ async fn handler(
         }
     }
     let bridge = office.accounts.bridge(&scope);
-    let control = office.public_custody.is_some() && decode::<32>(&scope.mailbox)?[4..] == [0; 28];
+    let control = office.public_custody.is_some() && public_wake::control(&scope);
     if control && (!bridge || !matches!(action.as_str(), "challenge" | "presence-bridge")) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -636,6 +647,16 @@ async fn handler(
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    }
+    if action == "presence-bridge"
+        && office.public_custody.is_some()
+        && field(&body, "packet")? == r#"{"subscribe":true}"#
+    {
+        return if office.bridge_allowed(&scope) {
+            Ok(Json(Value::Null))
+        } else {
+            Err(StatusCode::FORBIDDEN)
+        };
     }
     if control {
         if field(&body, "packet")? != r#"{"discover":true}"# {
@@ -1151,9 +1172,16 @@ impl Office {
             Access::Scoped
         };
         if let Some(wire) = wire {
-            let (cursor, expires) = custody
+            let (cursor, expires, change) = custody
                 .deposit(&account, &mailbox, &wire, access)
                 .map_err(public_rejection)?;
+            if let Some(change) = change {
+                let kind = match change {
+                    DepositChange::RouteAdded => "changed",
+                    DepositChange::MailAdded => "mail",
+                };
+                self.sessions.publish(scope, kind, access != Access::Scoped);
+            }
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }
         let page = custody

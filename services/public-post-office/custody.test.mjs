@@ -1188,6 +1188,24 @@ test("custody survives process replacement, retries and account revocation", asy
               cursorFile: "offset",
               keyFile: "key.json",
             });
+            const openBridge = async (bridge) => {
+              const { WebSocket } = await import("ws");
+              const ticket = await mailProof(local, bridge, owner, control, "presence-bridge", '{"subscribe":true}');
+              ticket.directional = true;
+              const socket = new WebSocket(localUrl.replace("http:", "ws:") + "/v1/wake",
+                ["mt-mail-v2", Buffer.from(JSON.stringify(ticket)).toString("base64url")]);
+              const receive = async () => String((await once(socket, "message", {
+                signal: AbortSignal.timeout(5000),
+              }))[0]);
+              const rpc = async (id, action, body) => {
+                const reply = receive();
+                socket.send(JSON.stringify({ id, action, body }));
+                const answer = JSON.parse(await reply);
+                assert.equal(answer.id, id);
+                return answer;
+              };
+              return { socket, receive, rpc };
+            };
             const forged = { ...notice, device: pub };
             assert.equal((await post("deny", forged)).status, 403);
             const denied = () =>
@@ -1206,18 +1224,44 @@ test("custody survives process replacement, retries and account revocation", asy
                   assert.equal((await post(action, proof)).status, 403);
                 }
                 assert.deepEqual((await query(local)).mailboxes, []);
-                const admitted = { signing: device, certificate: { signature: bytes(certificate, 64) } };
-                await mailRequest(local, admitted, owner, secondBox, "deposit", Buffer.from(wire, "hex"));
-                assert.deepEqual((await query(local)).mailboxes, [secondBox]);
-                const exchange = (packet) =>
-                  mailRequest(local, admitted, owner, old, "presence", packet);
-                const expired = await announce(owner, Math.floor(Date.now()/1000)-1, undefined, certificate);
-                await assert.rejects(exchange(expired.packet));
-                assert.deepEqual((await query(local)).mailboxes, [secondBox]);
-                const request = await announce(owner, Math.floor(Date.now()/1000)+14, undefined, certificate);
-                assert.deepEqual(await exchange(request.packet), {});
-                const lookup = () => mailRequest(local, bridge, owner, old, "presence-bridge", "{}");
-                assert.equal((await lookup()).packet, request.packet);
+                const { socket, receive, rpc } = await openBridge(bridge);
+                try {
+                  assert.equal(await receive(), "heartbeat-v1");
+                  const missing = await mailProof(local, bridge, owner, secondBox, "read", 0);
+                  assert.equal((await rpc(5, "read", missing)).status, 403);
+                  const admitted = { signing: device, certificate: { signature: bytes(certificate, 64) } };
+                  const discovery = receive();
+                  await mailRequest(local, admitted, owner, secondBox, "deposit", Buffer.from(wire, "hex"));
+                  assert.equal(await discovery, "changed/" + secondBox);
+                  const discover = await mailProof(local, bridge, owner, control, "presence-bridge", '{"discover":true}');
+                  const inventory = await rpc(1, "presence-bridge", discover);
+                  assert.equal(inventory.status, 200);
+                  assert.deepEqual(inventory.value.mailboxes, [secondBox]);
+                  assert.equal((await rpc(2, "presence-bridge", discover)).status, 403);
+                  const read = await mailProof(local, bridge, owner, secondBox, "read", 0);
+                  assert.equal((await rpc(3, "read", read)).value.items[0].event, wire);
+                  const duplicate = await mailProof(local, bridge, owner, secondBox, "deposit", Buffer.from(wire,"hex"));
+                  assert.equal((await rpc(4, "deposit", duplicate)).value.id, wire.slice(0,64));
+                  const exchange = (packet) =>
+                    mailRequest(local, admitted, owner, old, "presence", packet);
+                  const expired = await announce(owner, Math.floor(Date.now()/1000)-1, undefined, certificate);
+                  await assert.rejects(exchange(expired.packet));
+                  assert.deepEqual((await query(local)).mailboxes, [secondBox]);
+                  const request = await announce(owner, Math.floor(Date.now()/1000)+14, undefined, certificate);
+                  const newRoute = receive();
+                  assert.deepEqual(await exchange(request.packet), {});
+                  assert.equal(await newRoute, "changed/" + old);
+                  const renewal = receive();
+                  await exchange(request.packet);
+                  assert.equal(await renewal, "presence/" + old);
+                  const lookup = () => mailRequest(local, bridge, owner, old, "presence-bridge", "{}");
+                  assert.equal((await lookup()).packet, request.packet);
+                  const closed = once(socket, "close", { signal: AbortSignal.timeout(5000) });
+                  socket.send(JSON.stringify({ id: 6, action: "read", body: { ...read, account: roots[1] } }));
+                  await closed;
+                } finally {
+                  socket.close();
+                }
               }
               await runBridge(pathJoin(dir, "ac.json"), false);
               const page = await mailRequest(
@@ -1480,7 +1524,25 @@ test("custody survives process replacement, retries and account revocation", asy
               if (publicProfile) {
                 const inventory = await query(local);
                 assert.deepEqual(inventory.mailboxes.sort(), [old, secondBox].sort());
-                assert.ok(inventory.denied.some((entry) => entry.device === pub));
+                const exclusion = inventory.denied.find((entry) => entry.device === pub);
+                const officeKey = await crypto.subtle.importKey(
+                  "raw", bytes(identity.publicKey, 32), "Ed25519", false, ["verify"],
+                );
+                assert.ok(await crypto.subtle.verify(
+                  "Ed25519", officeKey, bytes(exclusion.signature, 64),
+                  text(["mesh-talk-office-deny-v1", owner, pub].join("\n")),
+                ));
+                const { socket, receive, rpc } = await openBridge(bridge);
+                try {
+                  assert.equal(await receive(), "heartbeat-v1");
+                  const proof = await mailProof(local, bridge, owner, control, "presence-bridge", '{"discover":true}');
+                  const reply = await rpc(1, "presence-bridge", proof);
+                  assert.deepEqual(reply.value.mailboxes.sort(), inventory.mailboxes);
+                  const page = await rpc(2, "read", await mailProof(local, bridge, owner, secondBox, "read", 0));
+                  assert.equal(page.value.items[0].event, wire);
+                } finally {
+                  socket.close();
+                }
               }
               const retained = await read();
               assert.deepEqual(

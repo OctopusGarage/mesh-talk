@@ -31,9 +31,9 @@ pub(super) fn authorize(
     mailbox: &Key,
     access: Access,
     now: i64,
-) -> Result<(), LogError> {
+) -> Result<bool, LogError> {
     if access == Access::Scoped {
-        return Ok(());
+        return Ok(false);
     }
     let prior: Option<i64> = db
         .prepare_cached("SELECT expires FROM public_routes WHERE account=?1 AND mailbox=?2")?
@@ -42,14 +42,14 @@ pub(super) fn authorize(
     let active = prior.is_some_and(|expires| expires > now);
     if access == Access::AccountBridge {
         return active
-            .then_some(())
+            .then_some(false)
             .ok_or(LogError::RelayMailboxUnavailable);
     }
     let deadline = now
         .checked_add(RETENTION_MS)
         .ok_or(LogError::ClockExhausted)?;
     if prior.is_some_and(|expires| expires >= deadline - 3_600_000) {
-        return Ok(());
+        return Ok(false);
     }
     if !active {
         db.execute(
@@ -69,11 +69,11 @@ pub(super) fn authorize(
         "INSERT OR REPLACE INTO public_routes VALUES(?1,?2,?3)",
         params![account, mailbox, deadline],
     )?;
-    Ok(())
+    Ok(!active)
 }
 
 impl PublicCustody {
-    pub fn phone_present(&self, account: &Key, mailbox: &Key) -> Result<(), LogError> {
+    pub fn phone_present(&self, account: &Key, mailbox: &Key) -> Result<bool, LogError> {
         self.profile.database().transaction(|db| {
             authorize(
                 db,

@@ -757,9 +757,13 @@ The native connector owns one authenticated account WSS session. It refreshes
 the pinned inventory at startup, on directory changes and on reconnect. The
 same session carries separately signed read and deposit requests for the
 discovered mailboxes. Both public hosts check the account bridge grant and the active mailbox
-route before reading or depositing mail. The native public host serves
-signed inventory and presence over HTTPS. It still needs the account WSS
-wake stream for immediate change notices. One request occupies the
+route before reading or depositing mail. The native public host accepts a signed bridge subscription at
+`/v1/wake` without a browser Origin header. Account sessions receive
+mailbox-specific route, mail and presence notices. An exact bridge
+subscribes to its own mailbox. A replacement retires the prior sender.
+Each queue holds at most 16 notices. Exhausting the queue retires the
+sender and the connector reconciles on reconnect. Signed HTTPS requests
+remain available while the socket is unavailable. One request occupies the
 session at a time. On a lost reply, the connector retires the socket and
 retries the original envelope ID over HTTPS with a fresh proof.
 LAN commits wake the existing scoped mailbox watch and schedule one page
@@ -1270,7 +1274,7 @@ Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
 supports custody, scoped access, sealed phone contact lists, account
 bridges and their route deadlines. Public cutover still requires credential,
-notification and account WSS parity.
+notification and live signaling parity.
 
 Up to four account bridges can discover the account's active routes and
 signed device denials. Only a certified phone using account access may

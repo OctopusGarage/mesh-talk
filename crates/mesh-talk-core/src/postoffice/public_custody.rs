@@ -14,6 +14,12 @@ const RETENTION_MS: i64 = 7 * 86_400_000;
 const MAX_WIRE_CURSOR: i64 = (1 << 53) - 1;
 const EXPIRE_BATCH: i64 = 64;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum DepositChange {
+    RouteAdded,
+    MailAdded,
+}
+
 #[derive(Clone)]
 pub struct PublicCustody {
     profile: Arc<ProfileStorage>,
@@ -81,69 +87,72 @@ impl PublicCustody {
         mailbox: &[u8; 32],
         wire: &[u8],
         access: Access,
-    ) -> Result<(i64, u64), LogError> {
+    ) -> Result<(i64, u64, Option<DepositChange>), LogError> {
         if !verify_envelope(wire, mailbox) {
             return Err(LogError::AdmissionRejected(
                 "invalid public custody envelope".into(),
             ));
         }
         let id = &wire[..32];
-        let (cursor, expires, appended) = self.profile.database().transaction(|db| {
-            let now = sql_timestamp(super::plain_custody::unix_ms())?;
-            routes::authorize(db, account, mailbox, access, now)?;
-            let existing = db
-                .prepare_cached(
-                    "SELECT cursor,expires FROM public_custody_mail
+        let (cursor, expires, appended, discovered) =
+            self.profile.database().transaction(|db| {
+                let now = sql_timestamp(super::plain_custody::unix_ms())?;
+                let discovered = routes::authorize(db, account, mailbox, access, now)?;
+                let existing = db
+                    .prepare_cached(
+                        "SELECT cursor,expires FROM public_custody_mail
                  WHERE account=?1 AND id=?2 AND expires>?3",
-                )?
-                .query_row(params![account.as_slice(), id, now], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-                })
-                .optional()?;
-            if let Some((cursor, expires)) = existing {
-                return Ok((cursor, expires, false));
-            }
-            let (rows, bytes): (u32, u32) = db
-                .prepare_cached(
-                    "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
+                    )?
+                    .query_row(params![account.as_slice(), id, now], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .optional()?;
+                if let Some((cursor, expires)) = existing {
+                    return Ok((cursor, expires, false, discovered));
+                }
+                let (rows, bytes): (u32, u32) = db
+                    .prepare_cached(
+                        "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
                  WHERE account=?1 AND expires>?2",
+                    )?
+                    .query_row(params![account.as_slice(), now], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?;
+                if !public_custody_allows(rows, bytes, wire.len() as u32) {
+                    return Err(LogError::RelayCapacityUnavailable);
+                }
+                db.prepare_cached(
+                    "DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2",
                 )?
-                .query_row(params![account.as_slice(), now], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            if !public_custody_allows(rows, bytes, wire.len() as u32) {
-                return Err(LogError::RelayCapacityUnavailable);
-            }
-            db.prepare_cached("DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2")?
                 .execute(params![account.as_slice(), now])?;
-            let cursor = db
-                .prepare_cached(
-                    "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
+                let cursor = db
+                    .prepare_cached(
+                        "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
                  ON CONFLICT(account) DO UPDATE SET high_water=high_water+1
                  WHERE high_water<?2 RETURNING high_water",
-                )?
-                .query_row(params![account.as_slice(), MAX_WIRE_CURSOR], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .optional()?
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            let expires = now
-                .checked_add(RETENTION_MS)
-                .ok_or(LogError::ClockExhausted)?;
-            db.prepare_cached(
-                "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
+                    )?
+                    .query_row(params![account.as_slice(), MAX_WIRE_CURSOR], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .optional()?
+                    .ok_or(LogError::RepositoryCounterExhausted)?;
+                let expires = now
+                    .checked_add(RETENTION_MS)
+                    .ok_or(LogError::ClockExhausted)?;
+                db.prepare_cached(
+                    "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
                  VALUES(?1,?2,?3,?4,?5,?6)",
-            )?
-            .execute(params![
-                account.as_slice(),
-                mailbox.as_slice(),
-                id,
-                cursor,
-                expires,
-                wire
-            ])?;
-            Ok((cursor, expires, true))
-        })?;
+                )?
+                .execute(params![
+                    account.as_slice(),
+                    mailbox.as_slice(),
+                    id,
+                    cursor,
+                    expires,
+                    wire
+                ])?;
+                Ok((cursor, expires, true, discovered))
+            })?;
         if appended {
             self.changes
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -151,6 +160,11 @@ impl PublicCustody {
         Ok((
             cursor,
             u64::try_from(expires).map_err(|_| LogError::ClockExhausted)?,
+            if discovered {
+                Some(DepositChange::RouteAdded)
+            } else {
+                appended.then_some(DepositChange::MailAdded)
+            },
         ))
     }
 
@@ -314,7 +328,7 @@ mod tests {
             public.deposit(&first, box_id, &invalid, Access::Scoped),
             Err(LogError::AdmissionRejected(_))
         ));
-        let (cursor, expires) = public
+        let (cursor, expires, _) = public
             .deposit(&first, box_id, &wire, Access::Scoped)
             .unwrap();
         assert_eq!(cursor, 1);
@@ -364,7 +378,7 @@ mod tests {
             public
                 .deposit(&first, box_id, &wire, Access::Scoped)
                 .unwrap(),
-            (cursor, expires)
+            (cursor, expires, None)
         );
         assert_eq!(
             public
