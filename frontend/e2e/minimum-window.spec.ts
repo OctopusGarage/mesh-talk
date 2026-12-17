@@ -454,6 +454,14 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         name: platform === "Macintosh" ? /translator\.example/ : /Google/,
       });
       await expect(reset).toContainText(/Preview draft translation On/);
+      if (platform !== "Macintosh") {
+        await provider.selectOption("relay");
+        await expect(reset).toContainText("including drafts");
+        await expect(
+          panel.getByText(/Settings → App behavior → Chat translation/),
+        ).toBeVisible();
+        await provider.selectOption("system");
+      }
       if (platform === "Macintosh") {
         await expect(reset).toContainText("including drafts");
         await expect(reset).toContainText("Auto-translate messages Off");
@@ -614,15 +622,23 @@ test("Custom Relay tests a fresh key before saving and fits General settings", a
   await secret.fill("old");
   await url.fill("https://second.example/v1");
   await expect(secret).toHaveValue("");
+  const toggle = panel.getByRole("button", { name: /Custom Relay/ });
+  await toggle.click();
+  await expect(url).toBeHidden();
+  await toggle.click();
+  await expect(url).toHaveValue("https://second.example/v1");
+  await expect(panel.getByPlaceholder("gpt-4o-mini")).toHaveValue("test-model");
   await secret.fill("bad");
   const submit = panel.getByRole("button", { name: "Test & save" });
   await submit.click();
   await expect(panel.getByRole("alert")).toContainText("API key rejected");
   await expect(secret).toHaveValue("");
-  await secret.fill("test-key");
+  await expect(secret).toBeFocused();
+  await expect(secret).toHaveAccessibleDescription(/API key rejected/);
+  await page.keyboard.type("test-key");
   await submit.click();
   await expect(panel.getByText(/second\.example receives/)).toBeVisible();
-  await expect(secret).toHaveCount(0);
+  await expect(secret).toBeHidden();
   await panel.getByRole("button", { name: /Custom Relay.*test-model/ }).click();
   await expect(secret).toHaveValue("");
   expect(

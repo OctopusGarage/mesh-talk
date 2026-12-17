@@ -331,7 +331,7 @@ function Options({
       </p>
       {defaults && state.configureRelay && (
         <RelaySettings
-          key={(state.relay?.revision ?? "new") + state.provider}
+          key={state.relay?.revision ?? "new"}
           config={state.relay}
           selected={relay}
           configure={state.configureRelay}
@@ -454,6 +454,9 @@ function Options({
           {(state.device_defaults?.provider === "google" ||
             state.device_defaults?.provider === "relay") && (
             <span className="block">
+              {state.device_defaults.provider === "google" && relay && (
+                <span className="block">{t("translation.onlineNotice")}</span>
+              )}
               {state.device_defaults.provider === "relay" && state.relay && (
                 <span className="block [overflow-wrap:anywhere]">
                   {t("translation.relayNotice", {
