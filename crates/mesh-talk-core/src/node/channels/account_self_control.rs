@@ -2751,7 +2751,7 @@ pub(in crate::node) mod tests {
             // Finish real signed setup and its comparison debt before arming.
             // A publication Wake may legitimately replace an older active read;
             // that paired replacement cannot witness our natural original.
-            let setup_key = observe_self_control_by_deadline(readiness_deadline, async {
+            let setup_key = Box::pin(observe_self_control_by_deadline(readiness_deadline, async {
                 use crate::node::account_sync_wire::{AccountHistoryFrame, AccountSyncVersion};
                 let key = crate::node::account_documents::sync::seed_legacy_control_page_for_test(
                     &reference,
@@ -2783,7 +2783,7 @@ pub(in crate::node) mod tests {
                     if received == epoch && received_revision == revision));
                 channel.recycle(&reference);
                 key
-            })
+            }))
             .await
             .expect("changed requester input must wake its executor before self-control admission");
             wait_self_control_noise_diagnosed(
