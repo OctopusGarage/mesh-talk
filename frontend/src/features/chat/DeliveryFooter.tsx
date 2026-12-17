@@ -1,4 +1,4 @@
-import { DeliveryDetails } from "./DeliveryDetails";
+import { DeliveryDetails, MessageTimes } from "./DeliveryDetails";
 import { useAuth } from "@/store/auth";
 import {
   Check,
@@ -156,9 +156,32 @@ export function DeliveryFooter({
           {t("conversation.delayedMessage")}
         </span>
       )}
-      {showTime && (
-        <span data-testid="message-time">{formatTime(message.wallClock)}</span>
-      )}
+      {showTime &&
+        (!message.id ||
+        message.pending ||
+        message.failed ||
+        message.recalled ||
+        isPersonal ? (
+          <span data-testid="message-time">
+            {formatTime(message.wallClock)}
+          </span>
+        ) : (
+          <MessageStatus
+            key={detailsKey + ":time"}
+            label={
+              t("message.delivery.info") + " · " + formatTime(message.wallClock)
+            }
+            heading={t("message.delivery.info")}
+            testId="message-info"
+            icon={
+              <span data-testid="message-time">
+                {formatTime(message.wallClock)}
+              </span>
+            }
+          >
+            {() => <MessageTimes message={message} />}
+          </MessageStatus>
+        ))}
       {message.pending && (
         <span role="status" aria-label={t("message.sending")}>
           <Clock className="h-3 w-3" aria-hidden="true" />
@@ -197,7 +220,12 @@ export function DeliveryFooter({
           delivery={delivery}
           icon={<Check className="h-3 w-3" aria-hidden="true" />}
         >
-          {() => <p>{detail}</p>}
+          {() => (
+            <>
+              <MessageTimes message={message} />
+              <p>{detail}</p>
+            </>
+          )}
         </MessageStatus>
       )}
       {custody !== undefined && (

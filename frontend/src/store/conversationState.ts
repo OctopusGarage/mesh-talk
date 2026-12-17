@@ -207,6 +207,7 @@ export function completeSendIntentState(
   const resolved = next
     ? {
         ...next,
+        deliveryTiming: existing?.deliveryTiming ?? next.deliveryTiming,
         ...(existing?.unlimitedRecall && { unlimitedRecall: true }),
         delivery:
           existing?.delivery === "delivered"
@@ -305,6 +306,7 @@ export function reconcileMessages(
         arrivalKind: old?.arrivalKind ?? m.arrivalKind,
         clientId: old?.clientId,
         delivery: old?.delivery,
+        deliveryTiming: old?.deliveryTiming ?? m.deliveryTiming,
         deliveryObservation:
           old?.delivery === "awaiting" ? old.deliveryObservation : undefined,
         deliveryCustody:
@@ -352,9 +354,11 @@ export function applyProjection(
   statuses: Map<string, "awaiting" | "delivered">,
   observations = new Map<string, ChatMessage["deliveryObservation"]>(),
   custody = new Map<string, ChatMessage["deliveryCustody"]>(),
+  timings = new Map<string, ChatMessage["deliveryTiming"]>(),
 ): ChatMessage {
   if (!message.fromMe || !message.id) return message;
   const projected = statuses.get(message.id);
+  const deliveryTiming = message.deliveryTiming ?? timings.get(message.id);
   const delivery = message.delivery === "delivered" ? "delivered" : projected;
   const deliveryObservation =
     message.delivery !== "delivered" &&
@@ -372,12 +376,19 @@ export function applyProjection(
       ? custody.get(message.id)
       : undefined;
   if (
+    message.deliveryTiming === deliveryTiming &&
     message.deliveryCustody === deliveryCustody &&
     message.delivery === delivery &&
     message.deliveryObservation === deliveryObservation
   )
     return message;
-  return { ...message, delivery, deliveryObservation, deliveryCustody };
+  return {
+    ...message,
+    delivery,
+    deliveryTiming,
+    deliveryObservation,
+    deliveryCustody,
+  };
 }
 
 /** Keep the active Conversation while bounding message and reaction caches. */

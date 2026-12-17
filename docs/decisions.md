@@ -10,6 +10,13 @@ to decide when participant work needs a new online event. Keep fresh evidence
 for authorization and delivery. A returning direct endpoint can repair recent
 messages independently. Preserve prompt post-office service recovery.
 
+## Keep delivery clocks separate
+
+Show message times on demand. Keep the sender clock, local reception, signed
+remote confirmation and local receipt verification distinct. The encrypted
+delivery journal owns outgoing evidence across restarts and WebView resets.
+Legacy rows have no inferred timestamps. See [delivery clocks](network-design-reference.md#delivery-clocks).
+
 ## Keep the public tour usable without loading every video
 
 Use a single muted player for the visible selection. Keep controls outside

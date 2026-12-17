@@ -2444,9 +2444,13 @@ impl Node {
         let first_delivery =
             store.status(authenticated.logical_id()) == Some(DeliveryStatus::Awaiting);
         if store
-            .mark_delivered_for(
+            .confirm_destination(
                 authenticated.logical_id(),
                 authenticated.original_event_id(),
+                Some(super::delivery_store::DeliveryTiming {
+                    confirmed_at: authenticated.confirmed_at(),
+                    receipt_received_at: super::node::now_millis(),
+                }),
             )
             .is_ok()
         {

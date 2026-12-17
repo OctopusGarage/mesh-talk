@@ -391,3 +391,28 @@ it("lets a pending file's transfer surface own its sending label", async () => {
   expect(pendingText).not.toContain("> · sending");
   expect(pendingText).toContain('role="status" aria-label="sending…"');
 });
+
+it("keeps times collapsed and separates the two clocks", async () => {
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const message = {
+    ...base,
+    delivery: "delivered" as const,
+    deliveryTiming: { confirmed_at: 2000, receipt_received_at: 3000 },
+  };
+  const closed = render(message);
+  expect(closed).toContain("message-info-trigger");
+  expect(closed).not.toContain(new Date(3000).toISOString());
+  const info = (m: ChatMessage) =>
+    renderToStaticMarkup(createElement(MessageTimes, { message: m }));
+  expect(info(message)).toContain(new Date(2000).toISOString());
+  expect(info(message)).toContain(new Date(3000).toISOString());
+  expect(info({ ...message, fromMe: false, receivedAt: 4000 })).toContain(
+    new Date(4000).toISOString(),
+  );
+  expect(info({ ...message, fromMe: false })).not.toContain(
+    new Date(3000).toISOString(),
+  );
+  expect(info({ ...base, receivedAt: 0, fromMe: false })).not.toContain(
+    new Date(0).toISOString(),
+  );
+});

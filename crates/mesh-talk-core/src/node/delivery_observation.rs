@@ -486,6 +486,25 @@ impl Node {
     /// Additive, bounded projection of local scheduling facts, authorized by the
     /// exact account conversation before any hint lookup. Missing means unknown.
     /// See docs/network-design-reference.md#runtime-delivery-observations.
+    pub fn account_delivery_timings(
+        &self,
+        peer: &str,
+        ids: &[EventId],
+    ) -> BTreeMap<EventId, super::DeliveryTiming> {
+        if peer == self.account_id() || self.runtime_work.is_closed() {
+            return BTreeMap::new();
+        }
+        let conv = super::conversation::account_conversation_id(&self.account_id(), peer);
+        let store = self.delivery.lock().expect("delivery lock");
+        ids.iter()
+            .take(CAPACITY)
+            .filter_map(|id| {
+                let m = store.completed_delivery(*id)?;
+                (m.conversation == conv).then_some((*id, m.timing?))
+            })
+            .collect()
+    }
+
     pub fn account_delivery_observations(
         &self,
         peer: &str,

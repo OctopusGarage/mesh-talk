@@ -509,6 +509,7 @@ export const chat = {
       Array<{
         id: string;
         status: "awaiting" | "delivered";
+        timing?: { confirmed_at: number; receipt_received_at: number };
         observation?: DeliveryObservation;
         custody?: DeliveryCustody;
         file_progress?: OutgoingFileStatus;

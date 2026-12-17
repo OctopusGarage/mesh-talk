@@ -35,6 +35,45 @@ function observationAge(
   );
 }
 
+export function MessageTimes({ message: m }: { message: ChatMessage }) {
+  const { t, i18n } = useTranslation();
+  const fmt = new Intl.DateTimeFormat(i18n.language, {
+    dateStyle: "medium",
+    timeStyle: "medium",
+  });
+  const rows = [
+    [t("message.delivery.sentTime"), m.wallClock],
+    [t("message.delivery.localTime"), !m.fromMe ? m.receivedAt : undefined],
+    [
+      t("message.delivery.confirmTime"),
+      m.fromMe ? m.deliveryTiming?.confirmed_at : undefined,
+    ],
+    [
+      t("message.delivery.replyTime"),
+      m.fromMe ? m.deliveryTiming?.receipt_received_at : undefined,
+    ],
+  ] as const;
+  return (
+    <dl className="grid gap-1.5">
+      {rows.map(([label, ms]) =>
+        typeof ms === "number" &&
+        Number.isSafeInteger(ms) &&
+        ms > 0 &&
+        ms <= 8640000000000000 ? (
+          <div key={label} className="flex flex-wrap justify-between gap-x-3">
+            <dt>{label}</dt>
+            <dd className="tabular-nums text-foreground">
+              <time dateTime={new Date(ms).toISOString()}>
+                {fmt.format(ms)}
+              </time>
+            </dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
+  );
+}
+
 export function DeliveryDetails({ message }: { message: ChatMessage }) {
   const { t, i18n } = useTranslation();
   const recover = useDeliveryRecovery();
@@ -77,6 +116,7 @@ export function DeliveryDetails({ message }: { message: ChatMessage }) {
                 : undefined;
         return (
           <>
+            <MessageTimes message={message} />
             <p>{label}</p>
             <p>
               {age

@@ -564,9 +564,25 @@ fn account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires() {
     assert!(store.ready_destinations.is_empty());
     assert!(store.mailbox_retry_deadline().is_none());
     assert!(store.contains_destination(id, original));
-    store.mark_delivered_for(id, original).unwrap();
+    store
+        .confirm_destination(
+            id,
+            original,
+            Some(DeliveryTiming {
+                confirmed_at: 45,
+                receipt_received_at: 60,
+            }),
+        )
+        .unwrap();
     drop(store);
     let store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    assert_eq!(
+        store.completed_delivery(id).unwrap().timing,
+        Some(DeliveryTiming {
+            confirmed_at: 45,
+            receipt_received_at: 60
+        })
+    );
     assert!(store.mailbox_retry_deadline().is_none());
 }
 
@@ -1121,13 +1137,20 @@ fn outbox_capacity_reserves_metadata_for_every_accepted_intent() {
     let first = outgoing(dir.path(), 7);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&first).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([7; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            logical_id: EventId::new([7; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =
@@ -1158,13 +1181,20 @@ fn tight_capacity_reserves_completion_and_cancel_and_reuses_freed_slot() {
     let first = outgoing(dir.path(), 7);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&first).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([7; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            logical_id: EventId::new([7; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =
@@ -2229,13 +2259,20 @@ fn pending_personal_message_does_not_reserve_remote_status_bytes() {
     let remote = outgoing(dir.path(), 8);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&remote).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([8; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            logical_id: EventId::new([8; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =

@@ -202,6 +202,7 @@ export async function refreshDeliveryStatuses(
     }
     const ids = [...requested];
     const projection = new Map<string, "awaiting" | "delivered">();
+    const timings = new Map<string, ChatMessage["deliveryTiming"]>();
     const observations = new Map<string, ChatMessage["deliveryObservation"]>();
     const custody = new Map<string, ChatMessage["deliveryCustody"]>();
     for (let i = 0; i < ids.length; i += 256) {
@@ -216,6 +217,8 @@ export async function refreshDeliveryStatuses(
       for (const row of rows) {
         if (!requestedBatch.has(row.id)) continue;
         projection.set(row.id, row.status);
+        if (row.status === "delivered" && row.timing)
+          timings.set(row.id, row.timing);
         if (
           row.status === "awaiting" &&
           (row.custody === "post_office" ||
@@ -267,6 +270,7 @@ export async function refreshDeliveryStatuses(
           projection,
           observations,
           custody,
+          timings,
         );
         if (next === message) continue;
         messages ??= currentMessages.slice();
@@ -280,6 +284,7 @@ export async function refreshDeliveryStatuses(
           projection,
           observations,
           custody,
+          timings,
         );
         if (message === intent.message) continue;
         intents ??= { ...state.intents };

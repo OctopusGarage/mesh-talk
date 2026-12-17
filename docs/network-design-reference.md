@@ -203,6 +203,18 @@ Sidebar contacts, group invite candidates and counts must use the shared person/
 
 When one machine runs both the app and a relay, their names, keys, TCP listeners and selected interface addresses can differ. A directory-introduced user's route may point at the mailbox relay; it must not be interpreted as that user's physical machine IP. New UI must consume route provenance and account/device identity explicitly, retaining this distinction for profiles and connection explanations.
 
+### Delivery clocks
+
+A signed confirmation records the recipient device clock at acceptance preparation.
+Only successful durable reception releases the receipt. Record local receipt
+verification alongside the first completed delivery in the encrypted outbox.
+Retain both clocks through compaction and retire them with the delivery.
+Legacy completion records stay readable. Older builds cannot read the new
+outbox variant. Replayed controls cannot advance the first confirmation.
+The message time disclosure uses existing account-authorized status batches
+of at most 256 identifiers and local reception metadata. Missing facts stay
+absent. Opening details creates no network requests or timer.
+
 ### Person presence contract
 
 **Online** is this client's presentation of eligible public availability, with

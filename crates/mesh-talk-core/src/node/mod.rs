@@ -206,7 +206,7 @@ pub use channel::{ChannelActivity, ReceivedChannelMessage};
 pub use delivery_observation::{
     DeliveryCustody, DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
 };
-pub use delivery_store::DeliveryStatus;
+pub use delivery_store::{DeliveryStatus, DeliveryTiming};
 pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;

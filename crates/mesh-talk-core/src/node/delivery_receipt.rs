@@ -231,7 +231,6 @@ impl ReceiptPayload {
 pub(crate) struct AuthenticatedReceipt {
     logical_id: EventId,
     original_event_id: EventId,
-    #[cfg(test)]
     confirmed_at: u64,
 }
 
@@ -244,7 +243,6 @@ impl AuthenticatedReceipt {
         self.original_event_id
     }
 
-    #[cfg(test)]
     pub(crate) fn confirmed_at(&self) -> u64 {
         self.confirmed_at
     }
@@ -320,7 +318,6 @@ impl OpenedReceipt {
         Some(AuthenticatedReceipt {
             logical_id: message.logical_id,
             original_event_id: payload.original_event_id,
-            #[cfg(test)]
             confirmed_at: payload.confirmed_at,
         })
     }
