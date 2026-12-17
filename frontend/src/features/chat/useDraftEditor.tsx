@@ -86,7 +86,8 @@ export function useDraftEditor({
     : "";
   const [intent, setIntent] = useState<Intent>();
   const [dismissed, dismiss] = useState<Snapshot>();
-  const [selection, select] = useState<Range>();
+  const [range, select] = useState<Range & { text: string }>();
+  const selection = range?.text === text ? range : undefined;
   const [invalid, reject] = useState(false);
   const [composing, compose] = useState(false);
   const undo = useRef<Undo | undefined>(undefined);
@@ -190,6 +191,7 @@ export function useDraftEditor({
         undo.current.revision !== revision.current)
     )
       undo.current = undefined;
+    if (range && !selection) select(undefined);
     if (dismissed && !suppressed) dismiss(undefined);
     if (intent && (!active || revision.current !== intent.revision)) {
       setIntent(undefined);
@@ -392,7 +394,7 @@ export function useDraftEditor({
       if (start === end) {
         if (selection) select(undefined);
       } else if (selection?.start !== start || selection.end !== end)
-        select({ start, end });
+        select({ start, end, text: el.value });
     },
     composition: compose,
     feedback: waiting ? (
