@@ -317,9 +317,15 @@ directly reachable device and keep the port, publication and upload shared.
 The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
 describes the corresponding office and member routes.
 
+## Stable maintenance releases
+
+Use a positive fourth public component for a fix on a released base. Keep native
+package versions three-part and approve the exact maintenance SHA on main.
+See [Stable hotfixes](updates.md#stable-hotfixes) for compatibility and review.
+
 ## Release preflight consumes main-push evidence
 
-Nightly and Stable verify the selected main commit through workspace CI, Gitleaks
+Nightly and ordinary Stable verify the selected main commit through workspace CI, Gitleaks
 and CodeQL. Protected PR checks own health, E2E, sanitizer and mutation coverage.
 Release verification separately owns the signed artifacts, their provenance and
 the final source recheck. See [release policy](updates.md#publish-nightly-builds).

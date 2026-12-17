@@ -6,9 +6,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [main]
+    branches: [main, "maintenance/v*"]
   pull_request:
-    branches: [main]
+    branches: [main, "maintenance/v*"]
 
 # Read-only: the scan only checks out history and runs the gitleaks CLI.
 permissions:

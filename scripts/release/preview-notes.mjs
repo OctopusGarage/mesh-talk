@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { releaseHighlights, renderReleaseNotes } from "./render-notes.mjs";
-import { readVersion } from "./version.mjs";
+import { readStableVersion } from "./version.mjs";
 
 const sections = [
   "Before you update",
@@ -78,11 +78,15 @@ export function previewNotes(template, changelog, version, historical = false) {
       tag: `v${version}`,
       ref: `refs/tags/v${version}`,
     }),
-    "nightly.md": renderReleaseNotes(template, nightly),
-    "nightly-empty.md": renderReleaseNotes(template, {
-      ...nightly,
-      changelog: "",
-    }),
+    ...(version.split(".").length === 4
+      ? {}
+      : {
+          "nightly.md": renderReleaseNotes(template, nightly),
+          "nightly-empty.md": renderReleaseNotes(template, {
+            ...nightly,
+            changelog: "",
+          }),
+        }),
   };
 }
 
@@ -95,7 +99,7 @@ if (
     !args.length || (args.length === 2 && args[0] === "--historical"),
     "Usage: node scripts/release/preview-notes.mjs [--historical VERSION]",
   );
-  const version = args[1] ?? readVersion();
+  const version = args[1] ?? readStableVersion();
   const previews = previewNotes(
     readFileSync(".github/release-notes.md", "utf8"),
     readFileSync("CHANGELOG.md", "utf8"),

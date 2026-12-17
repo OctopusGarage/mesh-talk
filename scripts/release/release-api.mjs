@@ -36,7 +36,7 @@ export function getPublishedNightly(repo, sha) {
 
 /** Highest numeric published Stable, independent of pagination/creation order. */
 export function getLatestPublishedStable(repo) {
-  const pattern = "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$";
+  const pattern = "^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:\\.[1-9][0-9]*)?$";
   const matches = filteredReleases(repo, `select(.draft == false and .prerelease == false and (.tag_name | test(${JSON.stringify(pattern)}))) | {tag_name}`);
   return matches.reduce((latest, release) => latest === null || compareVersions(release.tag_name.slice(1), latest.tag_name.slice(1)) > 0 ? release : latest, null);
 }

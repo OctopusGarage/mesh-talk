@@ -33,7 +33,7 @@ test("collects one native updater and signs its full Nightly identity without ex
 });
 
 
-test("the installed CLI produces a real signature bound to the logical Nightly identity", () => {
+test("the installed CLI produces a real signature bound to the logical Nightly and hotfix identities", () => {
   const root = mkdtempSync(join(tmpdir(), "mesh-update-sign-"));
   const cli = new URL("../../frontend/node_modules/@tauri-apps/cli/tauri.js", import.meta.url);
   try {
@@ -43,11 +43,13 @@ test("the installed CLI produces a real signature bound to the logical Nightly i
     mkdirSync(join(bundle, "appimage"), { recursive: true });
     writeFileSync(join(bundle, "appimage", "mesh-talk.AppImage"), "fixture");
     const output = join(root, "release");
-    const name = collectUpdater({ bundle, output, tag: "v0.4.4-nightly.42.2", target: "x86_64-unknown-linux-gnu", sign: (file, version) => {
-      execFileSync(process.execPath, [fileURLToPath(cli), "signer", "sign", "--app-version", version, file], { env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(key, "utf8"), TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" }, stdio: ["ignore", "pipe", "pipe"] });
-    } });
-    const signature = Buffer.from(readFileSync(join(output, name + ".sig"), "utf8"), "base64").toString("utf8");
-    assert.match(signature, /trusted comment:.*\tversion:0\.4\.4-nightly\.42\.2/);
+    for (const tag of ["v0.4.4-nightly.42.2", "v0.4.4.1"]) {
+      const name = collectUpdater({ bundle, output, tag, target: "x86_64-unknown-linux-gnu", sign: (file, version) => {
+        execFileSync(process.execPath, [fileURLToPath(cli), "signer", "sign", "--app-version", version, file], { env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(key, "utf8"), TAURI_SIGNING_PRIVATE_KEY_PASSWORD: "" }, stdio: ["ignore", "pipe", "pipe"] });
+      } });
+      const signature = Buffer.from(readFileSync(join(output, name + ".sig"), "utf8"), "base64").toString("utf8");
+      assert.ok(signature.split("\n").some(line => line.startsWith("trusted comment:") && line.endsWith("\tversion:" + tag.slice(1))));
+    }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

@@ -8,9 +8,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [main]
+    branches: [main, "maintenance/v*"]
   pull_request:
-    branches: [main]
+    branches: [main, "maintenance/v*"]
   schedule:
     - cron: "27 4 * * 1" # weekly, Monday
 

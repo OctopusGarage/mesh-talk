@@ -63,6 +63,13 @@ fn main() {
     let base_tag = format!("v{}", std::env::var("CARGO_PKG_VERSION").unwrap());
     let build_tag =
         std::env::var("MESH_TALK_BUILD_TAG").unwrap_or_else(|_| format!("{base_tag}-dev"));
+    let valid_hotfix = build_tag
+        .strip_prefix(&format!("{base_tag}."))
+        .is_some_and(|suffix| {
+            suffix
+                .parse::<u64>()
+                .is_ok_and(|n| n > 0 && n <= 9_007_199_254_740_991 && n.to_string() == suffix)
+        });
     let valid_nightly = build_tag
         .strip_prefix(&format!("{base_tag}-nightly."))
         .is_some_and(|suffix| {
@@ -77,7 +84,10 @@ fn main() {
     // Unlabelled local builds are development builds. Only the release workflow
     // supplies a stable or Nightly identity; native package versions stay numeric.
     assert!(
-        build_tag == base_tag || build_tag == format!("{base_tag}-dev") || valid_nightly,
+        build_tag == base_tag
+            || build_tag == format!("{base_tag}-dev")
+            || valid_nightly
+            || valid_hotfix,
         "invalid published build identity"
     );
     println!("cargo:rustc-env=MESH_TALK_BUILD_TAG={build_tag}");

@@ -22,7 +22,8 @@ function copyVersionInputs(root) {
     ...rustPackages.map((p) => `${p.directory}/Cargo.toml`),
   ]) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
-    writeFileSync(join(root, file), readFileSync(resolve(file)));
+    const source = readFileSync(resolve(file), "utf8");
+    writeFileSync(join(root, file), file === "Cargo.toml" ? source.replace(/\[workspace\.metadata\.hotfix\]\nrevision = "\d+"\n/, "") : source);
   }
 }
 
@@ -97,6 +98,8 @@ test("Nightly mode requires main, positive immutable run identity and separate p
 
 test("scheduled Nightly skips only a published Nightly at the exact source", { skip: process.platform === "win32" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "mesh-nightly-preflight-"));
+  copyVersionInputs(root);
+  writeFileSync(join(root, "CHANGELOG.md"), "# Changelog\n");
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "bin"));
   writeFileSync(join(root, "bin", "gh"), `#!${process.execPath}\nconst args = process.argv.slice(2); process.stdout.write(require('node:child_process').execFileSync('jq', ['-cr', args[args.indexOf('--jq') + 1]], {input:process.env.RELEASES,encoding:'utf8'}));\n`, { mode: 0o755 });
@@ -104,7 +107,7 @@ test("scheduled Nightly skips only a published Nightly at the exact source", { s
   const sha = "a".repeat(40);
   const published = { tag_name: "v0.1.6-nightly.122.1", draft: false, prerelease: true, target_commitish: sha };
   const run = (changes = {}, event = "schedule", stable = null) => {
-    const result = spawnSync(process.execPath, [resolve("scripts/release/preflight.mjs")], { cwd: resolve("."), encoding: "utf8", env: { ...process.env, PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}`, GITHUB_REF: "refs/heads/main", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: sha, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, RELEASE_NIGHTLY: "true", RELEASE_PUBLICATION: "false", RELEASES: JSON.stringify([{ ...published, ...changes }, ...(stable ? [{ tag_name: `v${stable}`, draft: false, prerelease: false }] : [])]) } });
+    const result = spawnSync(process.execPath, [resolve("scripts/release/preflight.mjs")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${join(root, "bin")}${delimiter}${process.env.PATH}`, GITHUB_REF: "refs/heads/main", GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "1", GITHUB_REPOSITORY: "owner/repo", GITHUB_SHA: sha, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, RELEASE_NIGHTLY: "true", RELEASE_PUBLICATION: "false", RELEASES: JSON.stringify([{ ...published, ...changes }, ...(stable ? [{ tag_name: `v${stable}`, draft: false, prerelease: false }] : [])]) } });
     if (stable) {
       assert.notEqual(result.status, 0, result.stdout);
       assert.equal(existsSync(output), false, "a rejected target must not emit build outputs");
@@ -318,11 +321,12 @@ test("successful failed-jobs-only reruns retain successful jobs in the selected 
 test("release CLI reads paginated workflow provenance and never accepts only PR checks", { skip: process.platform === "win32" }, (t) => {
   const root = mkdtempSync(join(tmpdir(), "mesh-source-provenance-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  copyVersionInputs(root);
   const gh = join(root, "gh");
   writeFileSync(gh, `#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);if(!args.includes('--paginate')||!args.includes('--slurp'))process.exit(2);const endpoint=args.at(-1);fs.appendFileSync(process.env.TRACE,endpoint+'\\n');let value;if(endpoint.includes('/check-runs?'))value=[{check_runs:JSON.parse(process.env.CHECKS),metadata:'x'.repeat(2**20)}];else if(endpoint.includes('/code-scanning/alerts?'))value=[[]];else if(endpoint.includes('/actions/runs?'))value=JSON.parse(process.env.RUN_PAGES);else process.exit(3);process.stdout.write(JSON.stringify(value));\n`, { mode: 0o755 });
   const trace = join(root, "trace");
   const run = runs => spawnSync(process.execPath, [resolve("scripts/release/check-source-checks.mjs"), provenance.repo, provenance.sha], {
-    encoding: "utf8", env: { ...process.env, PATH: `${root}${delimiter}${process.env.PATH}`, TRACE: trace,
+    cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${root}${delimiter}${process.env.PATH}`, TRACE: trace,
       CHECKS: JSON.stringify(checks), RUN_PAGES: JSON.stringify([{ workflow_runs: runs.slice(0, 2) }, { workflow_runs: runs.slice(2) }]) },
   });
   const healthy = run(provenance.runs);
@@ -334,4 +338,24 @@ test("release CLI reads paginated workflow provenance and never accepts only PR 
     assert.match(blocked.stderr, /required source check not successful/);
     assert.doesNotMatch(blocked.stdout, /checks passed/);
   }
+});
+
+test("hotfix tag, source approval and matching push suites are all required", async () => {
+  const { approvedHotfix, nextDevelopmentVersion } = await import("../release/maintenance.mjs");
+  const tag = "v0.1.6.1";
+  const request = { ...inputs, stableVersion: tag.slice(1), ref: "refs/tags/" + tag };
+  assert.deepEqual(releaseInputs(request), { version: "0.1.6", tag });
+  assert.throws(() => releaseInputs({ ...request, ref: inputs.ref }));
+  assert.throws(() => releaseInputs({ ...request, stableVersion: "0.1.7.1" }));
+  assert.throws(() => releaseInputs({ ...request, nightly: true, ref: "refs/heads/main" }));
+  assert.equal(nextDevelopmentVersion("0.1.7", tag), null);
+  assert.equal(nextDevelopmentVersion("0.1.6", tag), "0.1.7");
+  assert.equal(approvedHotfix(tag, { tag, sha: provenance.sha }), provenance.sha);
+  assert.throws(() => approvedHotfix(tag, { tag, sha: "main" }));
+  assert.throws(() => approvedHotfix(tag, { tag: "v0.1.6.2", sha: provenance.sha }));
+  const branch = "maintenance/" + tag;
+  const runs = provenance.runs.map(run => ({ ...run, head_branch: branch }));
+  requireSourceChecks(checks, [], { ...provenance, branch, runs });
+  assert.throws(() => requireSourceChecks(checks, [], { ...provenance, runs }));
+  assert.throws(() => requireSourceChecks(checks, [], { ...provenance, branch }));
 });
