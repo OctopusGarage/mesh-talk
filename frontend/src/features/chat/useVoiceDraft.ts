@@ -17,12 +17,23 @@ import type { SpeechScope } from "./attachments/voiceInput";
 
 export type VoicePanel = Pick<
   ComponentProps<typeof VoiceCaptureDialog>,
-  "initial" | "reserveDraft" | "retain" | "onCancel" | "onSend"
-> & { scope?: SpeechScope; current: () => boolean };
+  "initial" | "claimOpening" | "reserveDraft" | "retain" | "onCancel" | "onSend"
+> & {
+  scope?: SpeechScope;
+  current: () => boolean;
+  captureRevision?: (expected: string) => () => boolean;
+  restoreDetached?: (text: string) => void;
+};
 // The intake owner retains files only for this session. A weak marker lets a
 // restored recording show beside its existing draft without inserting text twice.
-const transcribed = new WeakSet<File>();
-type Snapshot = { before: string; after: string; revision: number; file: File };
+const transcribed = new WeakMap<File, Snapshot | null>();
+type Snapshot = {
+  before: string;
+  after: string;
+  revision: number;
+  file: File;
+  unchanged?: () => boolean;
+};
 
 export function insertSpeech(
   text: string,
@@ -48,8 +59,9 @@ export function useVoiceDraft(
   blocked: boolean,
 ) {
   const restored = panel?.initial?.clip;
+  const [confirming, setConfirming] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [review, setReview] = useState<File>();
+  const [review, setReview] = useState<File | null>();
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -58,9 +70,36 @@ export function useVoiceDraft(
     };
   }, []);
   const snapshot = useRef<Snapshot | undefined>(undefined);
+  const retained = panel?.initial?.previous ?? restored;
+  useLayoutEffect(() => {
+    const saved = retained && transcribed.get(retained);
+    if (saved && !snapshot.current && saved.after === text) {
+      snapshot.current = { ...saved, revision: revision.current };
+    }
+    const linked = snapshot.current;
+    if (
+      linked &&
+      (linked.after !== text || linked.revision !== revision.current)
+    ) {
+      transcribed.set(linked.file, null);
+      snapshot.current = undefined;
+    }
+  });
   const origin = useRef<
-    { revision: number; start: number; end: number } | undefined
+    | {
+        revision: number;
+        start: number;
+        end: number;
+        unchanged?: () => boolean;
+      }
+    | undefined
   >(undefined);
+  // The initial microphone gesture precedes mounting the conversation panel.
+  // Bind it once, before capture starts. Never rebase an in-flight recognition.
+  useLayoutEffect(() => {
+    if (panel && origin.current && !origin.current.unchanged)
+      origin.current.unchanged = panel.captureRevision?.(text);
+  }, [panel, text]);
   const hold = useRef<AbortController | undefined>(undefined);
   const caret = useRef<number | undefined>(undefined);
   const language = useSettings((s) => s.local.speechLanguage);
@@ -77,6 +116,7 @@ export function useVoiceDraft(
     if (!visible) {
       setSubmitting(false);
       setReview(undefined);
+      setConfirming(false);
       snapshot.current = undefined;
       hold.current?.abort();
       hold.current = undefined;
@@ -88,7 +128,16 @@ export function useVoiceDraft(
   useLayoutEffect(() => {
     if (caret.current === undefined || !editor.current) return;
     const el = editor.current;
-    el.focus({ preventScroll: true });
+    // WebKit can put focus on the non-interactive shell when a button disappears.
+    const focused = document.activeElement;
+    if (
+      focused === document.body ||
+      (focused instanceof HTMLElement &&
+        focused.tabIndex < 0 &&
+        focused.contains(el)) ||
+      document.activeElement?.hasAttribute("data-voice-record")
+    )
+      el.focus({ preventScroll: true });
     el.setSelectionRange(caret.current, caret.current);
     el.style.height = "auto";
     el.style.height = Math.min(160, el.scrollHeight) + "px";
@@ -97,7 +146,12 @@ export function useVoiceDraft(
   function start(event?: KeyboardEvent) {
     if (!open || panel || blocked) return false;
     if (event) {
-      if (!mac || !matchesShortcut(event, voiceKey)) return false;
+      if (
+        !mac ||
+        document.activeElement !== editor.current ||
+        !matchesShortcut(event, voiceKey)
+      )
+        return false;
       event.preventDefault();
       const controller = new AbortController();
       hold.current = controller;
@@ -114,34 +168,43 @@ export function useVoiceDraft(
       // Hiding the editor blurs the textarea. Only a window blur ends the hold.
       window.addEventListener("blur", release, { signal: controller.signal });
     } else hold.current = undefined;
+    snapshotSelection();
+    open();
+    return true;
+  }
+  function snapshotSelection() {
     const el = editor.current;
     origin.current = {
       revision: revision.current,
+      unchanged: panel?.captureRevision?.(text),
       start: el?.selectionStart ?? text.length,
       end: el?.selectionEnd ?? text.length,
     };
-    open();
-    return true;
   }
   function restore(file: File) {
     const saved = snapshot.current;
     if (
       saved?.file !== file ||
       saved.revision !== revision.current ||
+      saved.unchanged?.() === false ||
       saved.after !== text
     )
       return false;
+    transcribed.set(file, null);
     change(saved.before);
     snapshot.current = undefined;
     return true;
   }
   return {
     start,
+    confirming,
     shortcut: mac ? voiceKey : null,
+    audioOnly: language === "",
     review: submitting
       ? undefined
-      : (review ??
-        (restored && transcribed.has(restored) ? restored : undefined)),
+      : review === undefined && restored && transcribed.has(restored)
+        ? restored
+        : review,
     undo(event: KeyboardEvent) {
       return (
         mac &&
@@ -156,14 +219,34 @@ export function useVoiceDraft(
     },
     panel: panel && {
       ...panel,
+      onCancel() {
+        panel.onCancel();
+        if (panel.current() && !editor.current?.hidden)
+          editor.current?.focus({ preventScroll: true });
+      },
       speech:
         mac && panel.scope
           ? {
+              setConfirming,
               scope: panel.scope,
               language,
               blocked,
               restored: !!restored && transcribed.has(restored),
               release: hold.current?.signal,
+              snapshot: snapshotSelection,
+              reviewTake(file: File | null) {
+                const linked = file && transcribed.has(file) ? file : null;
+                setReview(linked);
+                if (
+                  file &&
+                  snapshot.current &&
+                  snapshot.current.file !== file
+                ) {
+                  restore(snapshot.current.file);
+                  snapshot.current = undefined;
+                }
+                return !!linked;
+              },
               onText(file: File, words: string) {
                 const source = origin.current;
                 if (
@@ -171,6 +254,7 @@ export function useVoiceDraft(
                   !panel.current() ||
                   !source ||
                   source.revision !== revision.current ||
+                  source.unchanged?.() === false ||
                   blocked
                 )
                   return false;
@@ -185,10 +269,11 @@ export function useVoiceDraft(
                 snapshot.current = {
                   before: text,
                   after: next.text,
+                  unchanged: panel.captureRevision?.(next.text),
                   revision: revision.current,
                   file,
                 };
-                transcribed.add(file);
+                transcribed.set(file, snapshot.current);
                 setReview(file);
                 return true;
               },
@@ -198,8 +283,13 @@ export function useVoiceDraft(
         if (blocked || submitting) return false;
         setSubmitting(true);
         try {
+          const saved = snapshot.current;
           const accepted = await panel.onSend(file);
-          if (mounted.current && accepted) restore(file);
+          if (accepted && mounted.current) restore(file);
+          else if (accepted && saved?.file === file && saved.unchanged?.()) {
+            panel.restoreDetached?.(saved.before);
+            transcribed.delete(file);
+          }
           return accepted;
         } finally {
           if (mounted.current) setSubmitting(false);

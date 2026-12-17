@@ -16,6 +16,7 @@ import { useAuth } from "@/store/auth";
 const heard = new Set<string>();
 
 export function VoiceMessage({
+  previewLabel,
   focusPreview = false,
   incoming = false,
   previewUrl,
@@ -26,6 +27,7 @@ export function VoiceMessage({
   waiting,
   unavailable,
 }: {
+  previewLabel?: string;
   focusPreview?: boolean;
   incoming?: boolean;
   previewUrl?: string;
@@ -163,7 +165,7 @@ export function VoiceMessage({
         autoFocus={focusPreview}
         ref={primary}
         data-testid="voice-message"
-        aria-label={`${showLoading ? t("common.loading") + " · " : ""}${label} · ${t("voiceCapture.title")} ${seconds}″${unheard ? " · " + t("voiceCapture.unplayed") : ""}${selected ? " · " + t("voiceCapture.remaining", { count: remaining }) : ""}`}
+        aria-label={`${previewLabel ? previewLabel + " · " : ""}${showLoading ? t("common.loading") + " · " : ""}${label} · ${t("voiceCapture.title")} ${seconds}″${unheard ? " · " + t("voiceCapture.unplayed") : ""}${selected ? " · " + t("voiceCapture.remaining", { count: remaining }) : ""}`}
         title={label}
         aria-disabled={blocked}
         onClick={toggle}

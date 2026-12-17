@@ -97,6 +97,8 @@ type Session = {
   controller: AbortController;
   recognizer?: Awaited<ReturnType<typeof prepareSpeech>>;
   stop?: () => void;
+  held?: boolean;
+  stopped?: boolean;
   settle?: (file: File | null) => void;
   discard?: boolean;
 };
@@ -125,6 +127,7 @@ function Take({
       <VoiceMessage
         key={preview.url}
         fileConv=""
+        previewLabel={label}
         focusPreview={focus}
         previewUrl={preview.url}
         seconds={Number(/^voice-note-(\d+)s/.exec(file.name)?.[1] || 1)}
@@ -139,6 +142,7 @@ function Take({
 
 export function VoiceCaptureDialog({
   onCancel,
+  claimOpening,
   onSend,
   initial,
   reserveDraft,
@@ -150,12 +154,16 @@ export function VoiceCaptureDialog({
     language?: string | null;
     release?: AbortSignal;
     blocked?: boolean;
+    setConfirming?: (confirming: boolean) => void;
     restored?: boolean;
+    reviewTake?: (file: File | null) => boolean;
+    snapshot?: () => void;
     onText: (file: File, words: string) => boolean;
   };
   initial?: import("./attachments/useAttachmentIntake").VoiceTake;
   reserveDraft?: () => ((file: File | null) => void) | undefined;
   retain?: (clip: File, previous: File | null) => void;
+  claimOpening?: () => boolean;
   onCancel: () => void;
   onSend: (file: File) => Promise<boolean>;
 }) {
@@ -163,6 +171,9 @@ export function VoiceCaptureDialog({
   const active = useRef<Session | null>(null);
   const [setup, setSetup] = useState(
     !!speech && speech.language == null && !initial,
+  );
+  const [waitingForRelease, setWaitingForRelease] = useState(
+    !!speech?.release && !speech.release.aborted,
   );
   const [saving, setSaving] = useState(false);
   const [partial, setPartial] = useState("");
@@ -176,24 +187,18 @@ export function VoiceCaptureDialog({
   async function choose(language: string) {
     setSaving(true);
     try {
-      if (!language && error) {
-        setSetup(false);
-        void record("");
-        return;
+      if (language || !error) {
+        await settingsApi.update({ speech_language: language });
+        if (!alive.current) return;
+        void useSettings.getState().load();
       }
-      await settingsApi.update({ speech_language: language });
-      if (!alive.current) return;
-      void useSettings.getState().load();
+      // Setup consumes the hold. A separate explicit click starts a normal take.
       setSetup(false);
-      if (speech?.release?.aborted) {
-        onCancel();
-        return;
-      }
       void record(language);
     } catch {
       if (alive.current) {
         setSaving(false);
-        setError("voiceCapture.failed");
+        setError("voiceCapture.saveFailed");
       }
     }
   }
@@ -202,11 +207,16 @@ export function VoiceCaptureDialog({
     "starting" | "recording" | "finishing" | "review" | "sending"
   >(initial ? "review" : "starting");
   const [clip, setClip] = useState<File | null>(initial?.clip ?? null);
+  const [speechIssue, setSpeechIssue] = useState("");
   const [error, setError] = useState("");
   const [previousTake, setPreviousTake] = useState<File | null>(
     initial?.previous ?? null,
   );
   const [confirm, setConfirm] = useState(!!initial?.previous);
+  const setConfirming = speech?.setConfirming;
+  useLayoutEffect(() => {
+    setConfirming?.(confirm && inline);
+  }, [confirm, inline, setConfirming]);
   // Only explicit Send can submit. Stop and the 60-second limit always enter review.
   const live = phase === "recording";
   const sending = phase === "sending";
@@ -215,16 +225,55 @@ export function VoiceCaptureDialog({
   useEffect(() => {
     if (confirm && previousTake) choice.current?.focus();
   }, [confirm, previousTake]);
+  const remove = useRef<HTMLButtonElement>(null);
+  const returnToRemove = useRef(false);
+  useLayoutEffect(() => {
+    if (!confirm && returnToRemove.current) {
+      returnToRemove.current = false;
+      remove.current?.focus();
+    }
+  }, [confirm, review, inline]);
+  function focusOnBackground() {
+    const focused = document.activeElement;
+    return (
+      focused === document.body ||
+      (focused instanceof HTMLElement &&
+        focused.tabIndex < 0 &&
+        focused.contains(remove.current))
+    );
+  }
+  const transcribe = useRef<HTMLButtonElement>(null);
+  const wasRecognizing = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      wasRecognizing.current &&
+      !recognizing &&
+      !inline &&
+      focusOnBackground()
+    )
+      (transcribe.current && !transcribe.current.disabled
+        ? transcribe.current
+        : remove.current
+      )?.focus();
+    wasRecognizing.current = recognizing;
+  }, [recognizing, inline]);
   const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (review && !clip && !confirm) retry.current?.focus();
   }, [review, clip, confirm]);
   const [stream, setStream] = useState<MediaStream>();
+  const followSpeech = useRef(true);
   const wordsEnd = useRef<HTMLParagraphElement>(null);
   useLayoutEffect(() => {
     const el = wordsEnd.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) followSpeech.current = true;
+    else if (followSpeech.current) el.scrollTop = el.scrollHeight;
   }, [partial]);
+  const sendAudio = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (review && error === "voiceCapture.sendFailed" && focusOnBackground())
+      sendAudio.current?.focus({ preventScroll: true });
+  }, [review, error]);
   async function submit(file: File) {
     active.current?.controller.abort();
     active.current = null;
@@ -239,6 +288,13 @@ export function VoiceCaptureDialog({
     }
     setPhase("review");
     setError("voiceCapture.sendFailed");
+  }
+  function speechError(error: unknown, retained: boolean) {
+    if (error instanceof Error && error.message === "!unsupported")
+      return "voiceCapture.unsupported";
+    if (error instanceof Error && error.message === "!permission")
+      return "voiceCapture.speechPermission";
+    return retained ? "voiceCapture.unavailable" : "voiceCapture.startFailed";
   }
   async function completeSpeech(session: Session, file: File, replay = false) {
     setRecognizing(true);
@@ -257,9 +313,9 @@ export function VoiceCaptureDialog({
       const words = await session.recognizer?.finish();
       if (active.current !== session) return;
       if (words && latestSpeech.current?.onText(file, words)) setInline(true);
-      else setError("voiceCapture.unavailable");
-    } catch {
-      if (active.current === session) setError("voiceCapture.unavailable");
+      else setSpeechIssue("voiceCapture.unavailable");
+    } catch (error) {
+      if (active.current === session) setSpeechIssue(speechError(error, true));
     } finally {
       session.recognizer?.cancel();
       if (active.current === session) {
@@ -270,19 +326,27 @@ export function VoiceCaptureDialog({
     }
   }
   function retrySpeech(file: File) {
-    if (active.current || sending) return;
+    if (active.current || sending || speech?.blocked) return;
     const session = { controller: new AbortController() };
     active.current = session;
     setError("");
+    setSpeechIssue("");
+    setPartial("");
+    speech?.snapshot?.();
     void completeSpeech(session, file, true);
   }
-  async function record(language = speech?.language) {
+  async function record(language = speech?.language, initialGesture = false) {
     if (active.current || sending) return;
     selectVoice();
-    const session: Session = { controller: new AbortController() };
+    if (clip) reviewTake(null);
+    const session: Session = {
+      controller: new AbortController(),
+      held: initialGesture && !!speech?.release,
+    };
     active.current = session;
     setPhase("starting");
     setError("");
+    setSpeechIssue("");
     setPartial("");
     if (speech && language && !clip) {
       try {
@@ -295,14 +359,7 @@ export function VoiceCaptureDialog({
           },
         );
       } catch (e) {
-        if (active.current === session)
-          setError(
-            e instanceof Error && e.message === "!unsupported"
-              ? "voiceCapture.unsupported"
-              : e instanceof Error && e.message === "!permission"
-                ? "voiceCapture.speechPermission"
-                : "voiceCapture.unavailable",
-          );
+        if (active.current === session) setSpeechIssue(speechError(e, false));
       }
       if (active.current !== session) return;
     }
@@ -318,16 +375,19 @@ export function VoiceCaptureDialog({
           setPhase("recording");
         },
         () => {
+          session.stopped = true;
           session.recognizer?.disconnect();
           if (active.current === session) setPhase("finishing");
         },
       );
+      session.stopped = true;
       session.settle?.(file);
       if (active.current !== session) return;
       setStream(undefined);
       if (!file) {
         session.recognizer?.cancel();
         active.current = null;
+        if (clip) reviewTake(clip);
         setError("voiceCapture.failed");
         setPhase("review");
         return;
@@ -352,6 +412,7 @@ export function VoiceCaptureDialog({
       if (active.current !== session) return;
       active.current = null;
       setStream(undefined);
+      if (clip) reviewTake(clip);
       setPhase("review");
       setError(
         e instanceof DOMException && e.name === "NotAllowedError"
@@ -365,15 +426,18 @@ export function VoiceCaptureDialog({
     let mounted = true;
     alive.current = true;
     const release = () => {
-      if (!active.current) return;
+      if (setup) setWaitingForRelease(false);
+      if (!active.current?.held || active.current.stopped) return;
       if (active.current.stop) stop();
       else abandonTake();
     };
     speech?.release?.addEventListener("abort", release, { once: true });
     void Promise.resolve().then(() => {
-      if (mounted && !initial && !setup) {
+      if (!mounted || (claimOpening && !claimOpening())) return;
+      if (setup && speech?.release?.aborted) setWaitingForRelease(false);
+      if (!initial && !setup) {
         if (speech?.release?.aborted) onCancel();
-        else void record();
+        else void record(speech?.language, true);
       }
     });
     return () => {
@@ -383,24 +447,34 @@ export function VoiceCaptureDialog({
       const session = active.current;
       active.current = null;
       session?.recognizer?.cancel();
-      if (session?.settle) session.stop?.();
-      else session?.controller.abort();
+      if (session?.settle) {
+        // Keep the reserved encoder alive until its final data arrives.
+        if (!session.stopped) session.stop?.();
+      } else session?.controller.abort();
     };
     // One initial take per explicit opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   function stop() {
     const session = active.current;
-    if (!session?.stop) return;
+    if (!session?.stop || session.stopped) return;
+    session.stopped = true;
     setPhase("finishing");
     session.stop();
+  }
+  function reviewTake(file: File | null) {
+    const linked = !!latestSpeech.current?.reviewTake?.(file);
+    if (linked) returnToRemove.current = true;
+    setInline(linked);
   }
   function abandonTake() {
     active.current?.controller.abort();
     active.current = null;
     setStream(undefined);
-    if (clip) setPhase("review");
-    else onCancel();
+    if (clip) {
+      reviewTake(clip);
+      setPhase("review");
+    } else onCancel();
   }
   function cancel() {
     if (sending) return;
@@ -409,22 +483,16 @@ export function VoiceCaptureDialog({
       return;
     }
     if (live) {
-      if (speech && speech.language !== "") {
-        abandonTake();
-        return;
-      }
       if (active.current) active.current.discard = true;
       stop();
       return;
     }
-    if (inline) {
-      onCancel();
-      return;
-    }
     if (recognizing) {
+      setPartial("");
       active.current?.controller.abort();
       active.current = null;
       setRecognizing(false);
+      return;
     }
     if (clip && !confirm) {
       setConfirm(true);
@@ -432,6 +500,7 @@ export function VoiceCaptureDialog({
     }
     if (confirm && previousTake) {
       retain?.(previousTake, null);
+      reviewTake(previousTake);
       setClip(previousTake);
       setPreviousTake(null);
       setConfirm(false);
@@ -441,6 +510,8 @@ export function VoiceCaptureDialog({
     onCancel();
   }
   function keepTake() {
+    returnToRemove.current = inline && !previousTake;
+    if (previousTake) reviewTake(clip);
     if (clip) retain?.(clip, null);
     setPreviousTake(null);
     setConfirm(false);
@@ -461,11 +532,13 @@ export function VoiceCaptureDialog({
         : phase === "finishing"
           ? t("voiceCapture.finishing")
           : t("voiceCapture.starting");
-  const discard = inline
-    ? t("voiceCapture.remove")
-    : clip && review
-      ? t("voiceCapture.discard")
-      : t("common.cancel");
+  const discard = recognizing
+    ? t("voiceCapture.stopSpeech")
+    : inline
+      ? t("voiceCapture.remove")
+      : clip && review
+        ? t("voiceCapture.discard")
+        : t("common.cancel");
   return (
     <section
       data-testid="voice-capture-dialog"
@@ -476,6 +549,10 @@ export function VoiceCaptureDialog({
         e.stopPropagation();
         e.preventDefault();
         if (sending) return;
+        if (inline && !confirm) {
+          selectVoice();
+          return;
+        }
         if (confirm && previousTake) {
           selectVoice();
           choice.current?.focus();
@@ -486,6 +563,11 @@ export function VoiceCaptureDialog({
       }}
     >
       <div className="mx-auto max-w-[820px]">
+        {speechIssue && (
+          <p role="alert" className="mb-2 text-sm text-destructive">
+            {t(speechIssue)}
+          </p>
+        )}
         {error && (
           <p role="alert" className="mb-2 text-sm text-destructive">
             {t(error)}
@@ -494,17 +576,25 @@ export function VoiceCaptureDialog({
         {setup ? (
           <div className="flex flex-wrap items-center justify-end gap-2">
             <p className="w-full text-sm">{t("voiceCapture.notice")}</p>
+            {speech?.release && (
+              <p role="status" className="w-full text-sm">
+                {t("voiceCapture.firstHold")}
+              </p>
+            )}
             <Button autoFocus variant="ghost" onClick={onCancel}>
               {t("common.cancel")}
             </Button>
             <Button
               variant="outline"
-              disabled={saving}
+              disabled={saving || waitingForRelease}
               onClick={() => void choose("")}
             >
               {t("voiceCapture.only")}
             </Button>
-            <Button disabled={saving} onClick={() => void choose("system")}>
+            <Button
+              disabled={saving || waitingForRelease}
+              onClick={() => void choose("system")}
+            >
               {t("voiceCapture.input")}
             </Button>
           </div>
@@ -513,6 +603,11 @@ export function VoiceCaptureDialog({
             {(live || recognizing) && partial && (
               <p
                 ref={wordsEnd}
+                tabIndex={0}
+                onScroll={({ currentTarget: el }) => {
+                  followSpeech.current =
+                    el.scrollHeight - el.clientHeight - el.scrollTop <= 8;
+                }}
                 className="mb-2 max-h-24 overflow-auto whitespace-pre-wrap break-words text-muted-foreground"
               >
                 {partial}
@@ -523,19 +618,23 @@ export function VoiceCaptureDialog({
                 {t("voiceCapture.transcribing")}
               </p>
             )}
+            {review && speech?.blocked && (
+              <p role="status">{t("voiceCapture.blocked")}</p>
+            )}
             {review &&
               !inline &&
               clip &&
               !confirm &&
               !recognizing &&
-              speech?.language &&
-              !initial && (
+              speech?.language && (
                 <Button
                   size="sm"
                   variant="ghost"
+                  ref={transcribe}
+                  disabled={speech.blocked}
                   onClick={() => retrySpeech(clip)}
                 >
-                  {t("voiceCapture.input")} · {t("common.retry")}
+                  {t("voiceCapture.transcribe")}
                 </Button>
               )}
             <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-background px-2 py-1.5">
@@ -547,19 +646,27 @@ export function VoiceCaptureDialog({
                     role="status"
                     className="w-full text-sm"
                   >
-                    {t("voiceCapture.choose")}
+                    {t("voiceCapture.choose")}{" "}
+                    {speech && t("voiceCapture.replaceText")}{" "}
+                    {speech?.language && t("voiceCapture.retakeHint")}
                   </span>
                   <div className="flex flex-wrap items-center gap-1">
+                    <span className="text-sm">
+                      {t("voiceCapture.previousAudio")}
+                    </span>
                     <Take
                       file={previousTake}
-                      label={t("voiceCapture.previous")}
+                      label={t("voiceCapture.previousAudio")}
                     />
                     <Button variant="outline" onClick={cancel}>
                       {t("voiceCapture.previous")}
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
-                    <Take file={clip} label={t("voiceCapture.newTake")} />
+                    <span className="text-sm">
+                      {t("voiceCapture.newAudio")}
+                    </span>
+                    <Take file={clip} label={t("voiceCapture.newAudio")} />
                     <Button variant="outline" onClick={keepTake}>
                       {t("voiceCapture.newTake")}
                     </Button>
@@ -585,13 +692,21 @@ export function VoiceCaptureDialog({
                 <>
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size={recognizing ? "sm" : "icon"}
+                    key={recognizing ? "stop-speech" : "remove-take"}
+                    ref={remove}
                     title={discard}
                     aria-label={discard}
                     disabled={sending || phase === "finishing"}
                     onClick={cancel}
                   >
-                    {review && clip && !inline ? <Trash2 /> : <X />}
+                    {recognizing ? (
+                      discard
+                    ) : review && clip && !inline ? (
+                      <Trash2 />
+                    ) : (
+                      <X />
+                    )}
                   </Button>
                   <span
                     role="status"
@@ -608,45 +723,51 @@ export function VoiceCaptureDialog({
                     <div className="flex min-w-28 flex-1 justify-center">
                       {clip && (
                         <Take
-                          focus={!inline}
+                          focus={!inline && !recognizing}
                           file={clip}
                           label={t("voiceCapture.preview")}
                         />
                       )}
                     </div>
                   )}
-                  {!inline && (
-                    <Button
-                      disabled={recognizing}
-                      ref={retry}
-                      autoFocus={!clip}
-                      size={live || review ? "sm" : "icon"}
-                      variant="ghost"
-                      aria-label={review || live ? action : status}
-                      title={review || live ? action : status}
-                      aria-disabled={!live && !review}
-                      onClick={() => {
-                        if (live) stop();
-                        else if (review) void record();
-                      }}
-                    >
-                      {live ? (
-                        <Square
-                          className="text-destructive"
-                          fill="currentColor"
-                        />
-                      ) : !review ? (
-                        <LoaderCircle className="motion-safe:animate-spin" />
-                      ) : clip ? (
-                        <RotateCcw />
-                      ) : (
-                        <Mic />
-                      )}
-                      {(live || review) && action}
-                    </Button>
-                  )}
+                  <Button
+                    disabled={recognizing || (review && speech?.blocked)}
+                    data-voice-record=""
+                    ref={retry}
+                    autoFocus={!clip}
+                    size={live || review ? "sm" : "icon"}
+                    variant="ghost"
+                    aria-label={review || live ? action : status}
+                    title={
+                      review && clip && speech?.language
+                        ? action + " · " + t("voiceCapture.retakeHint")
+                        : review || live
+                          ? action
+                          : status
+                    }
+                    aria-disabled={!live && !review}
+                    onClick={() => {
+                      if (live) stop();
+                      else if (review) void record();
+                    }}
+                  >
+                    {live ? (
+                      <Square
+                        className="text-destructive"
+                        fill="currentColor"
+                      />
+                    ) : !review ? (
+                      <LoaderCircle className="motion-safe:animate-spin" />
+                    ) : clip ? (
+                      <RotateCcw />
+                    ) : (
+                      <Mic />
+                    )}
+                    {(live || review) && action}
+                  </Button>
                   <Button
                     size="sm"
+                    ref={sendAudio}
                     variant={inline ? "outline" : "default"}
                     title={t(
                       inline ? "voiceCapture.original" : "voiceCapture.send",
@@ -654,7 +775,9 @@ export function VoiceCaptureDialog({
                     aria-label={t(
                       inline ? "voiceCapture.original" : "voiceCapture.send",
                     )}
-                    disabled={!review || !clip || speech?.blocked}
+                    disabled={
+                      !review || !clip || recognizing || speech?.blocked
+                    }
                     onClick={() => {
                       if (review && clip) void submit(clip);
                     }}

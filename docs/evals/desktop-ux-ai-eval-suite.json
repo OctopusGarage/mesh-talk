@@ -307,7 +307,11 @@
       ],
       "context_files": [
         "frontend/src/features/chat/VoiceMessage.tsx",
-        "frontend/src/features/chat/voicePlayback.ts"
+        "frontend/src/features/chat/voicePlayback.ts",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/useVoiceDraft.ts",
+        "frontend/src/lib/screenshotShortcuts.ts",
+        "frontend/e2e/voice-message.spec.ts"
       ]
     },
     {

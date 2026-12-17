@@ -571,3 +571,20 @@ it.each(["sync_status", "read_receipts"] as const)(
     }
   },
 );
+
+it("keeps deferred voice restoration scoped to the exact conversation revision", async () => {
+  const { store } = fixture();
+  await store.getState().start("alice", 1);
+  const scope = ["alice", 1, "account:a"] as const;
+  const drafts = store.getState();
+  drafts.edit(...scope, "saved speech");
+  const unchanged = drafts.captureRevision(...scope);
+  drafts.edit("alice", 1, "account:b", "other");
+  expect(unchanged()).toBe(true);
+  drafts.edit(...scope, "independent");
+  drafts.edit(...scope, "saved speech");
+  expect(unchanged()).toBe(false);
+  const previous = drafts.captureRevision(...scope);
+  drafts.reset();
+  expect(previous()).toBe(false);
+});

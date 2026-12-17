@@ -30,6 +30,7 @@ interface DraftState {
   setProtection: (
     ...args: [...Scope, protection: MessageProtection | undefined]
   ) => void;
+  captureRevision: (...args: Scope) => () => boolean;
   touch: (...args: Scope) => void;
   captureProtection: (...args: Scope) => {
     protection?: MessageProtection;
@@ -243,6 +244,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         set({ protections });
         changed(!protection);
       },
+      captureRevision,
       touch: (owner, generation, key) => {
         if (current(owner, generation)) touch(key);
       },

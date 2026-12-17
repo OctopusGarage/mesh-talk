@@ -478,7 +478,9 @@ A hold shortcut survives focus moving from its trigger to the active control.
 The input owner should observe key release and actual window deactivation.
 A capturing window blur listener also sees descendant focus changes and can
 cancel its own operation. Exercise the focus transfer, continued work and
-release in a real browser as in [voice input](../frontend/e2e/voice-message.spec.ts).
+release in a real browser. Retire the gesture when capture ends, including at
+a deadline. A delayed key release must never stop review, retries or a later
+take. See [voice input](../frontend/e2e/voice-message.spec.ts).
 
 For bridge cursor handoff, stop the subscription, local polls and retry
 chains together. Wait for the admitted storage and network work to retire

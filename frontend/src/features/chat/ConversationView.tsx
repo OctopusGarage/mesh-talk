@@ -1446,8 +1446,31 @@ export function ConversationView() {
                     owner && myAccountId
                       ? { owner, account: myAccountId }
                       : undefined,
+                  claimOpening: attachments.claimVoice,
                   initial: attachments.voiceTake,
                   current: attachments.voiceCurrent,
+                  captureRevision: (expected) => {
+                    const unchanged = useDrafts
+                      .getState()
+                      .captureRevision(...draftScope);
+                    return () =>
+                      unchanged() &&
+                      (useDrafts.getState().texts[key] ?? "") === expected;
+                  },
+                  restoreDetached(text) {
+                    const drafts = useDrafts.getState();
+                    drafts.edit(...draftScope, text);
+                    const active = useChat.getState().active;
+                    if (active && convKey(active) === key) {
+                      const applyIf = drafts.captureRevision(...draftScope);
+                      setPrefill((p) => ({
+                        key: draftKey,
+                        n: (p?.n ?? 0) + 1,
+                        text,
+                        applyIf,
+                      }));
+                    }
+                  },
                   reserveDraft: attachments.reserveVoiceDraft,
                   retain: attachments.retainVoice,
                   onCancel: attachments.cancelVoice,

@@ -32,8 +32,7 @@ private final class SpeechTake {
         done.signal()
     }
     func append(_ pcm: UnsafePointer<Int16>, _ count: Int) -> String {
-        guard !failed, !ending else { return "!failed" }
-        if final { return text }
+        guard !failed, !ending, !final else { return "!failed" }
         samples += count
         guard samples <= 16000 * 61,
               let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000,
@@ -45,10 +44,12 @@ private final class SpeechTake {
                 let words = result?.bestTranscription.formattedString
                 let complete = result?.isFinal == true
                 Self.queue.async { [weak self] in
-                    guard let take = self, Self.current === take, !take.final else { return }
+                    guard let take = self, Self.current === take, !take.final, !take.failed else { return }
                     if let words { take.text = words }
-                    take.final = complete
-                    take.failed = error != nil && !complete
+                    // Only endAudio establishes the boundary of the complete recording.
+                    // An early final result may omit buffered or later speech.
+                    take.final = complete && take.ending && error == nil
+                    take.failed = error != nil || (complete && !take.ending)
                     if complete || take.failed { take.done.signal() }
                 }
             }
@@ -83,7 +84,7 @@ private final class SpeechTake {
         if action == "finish" {
             let pending = queue.sync { () -> Bool in
                 guard current === take, !take.ending else { return false }
-                guard take.task != nil else {
+                guard take.task != nil, !take.failed else {
                     take.retire()
                     return false
                 }

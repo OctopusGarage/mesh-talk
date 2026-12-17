@@ -94,8 +94,8 @@ export function useAttachmentIntake(
   const [voice, setVoice] = useState<{
     key: string;
     initial?: VoiceTake;
+    claim: () => boolean;
     current: Current;
-    policy: AttachmentSendOptions;
   } | null>(null);
 
   const screenshotPolicies = useRef(new WeakMap<File, AttachmentSendOptions>());
@@ -134,7 +134,25 @@ export function useAttachmentIntake(
       useChat.getState().setError(t("voiceCapture.limit"));
       return;
     }
-    setVoice({ key: conversation, current, policy, initial });
+    // One explicit opening authorizes a single dialog mount. A remount must
+    // re-read the retained take, including an encoder still settling.
+    let claimed = false;
+    let retired = false;
+    setVoice({
+      key: conversation,
+      current: () => !retired && current(),
+      initial,
+      claim() {
+        if (!current() || retired) return false;
+        if (!claimed) {
+          claimed = true;
+          return true;
+        }
+        retired = true;
+        refreshDrafts((n) => n + 1);
+        return false;
+      },
+    });
   }
   useLayoutEffect(() => {
     if (!voice?.current()) openVoice(true);
@@ -613,6 +631,7 @@ export function useAttachmentIntake(
   return {
     voiceOpen: !!voice?.current(),
     voiceCurrent: () => !!voice?.current(),
+    claimVoice: voice?.claim,
     voiceTake: voice?.initial,
     reserveVoiceDraft: () => {
       if (!voice?.current()) return;
@@ -654,6 +673,9 @@ export function useAttachmentIntake(
         (take.clip !== file || take.previous || submitting.current.has(take))
       )
         return false;
+      // Match the expiration shown at explicit send, before reading the file.
+      const policy = snapshot();
+      if (policy.protection) return false;
       if (take) submitting.current.add(take);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -664,7 +686,7 @@ export function useAttachmentIntake(
           file.name,
           true,
           voice.current,
-          voice.policy,
+          policy,
         );
         if (!accepted) return false;
         if (take && drafts.current.get(voice.key) === take)

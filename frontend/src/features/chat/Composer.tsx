@@ -477,6 +477,12 @@ export function Composer({
     queueMicrotask(() => el.focus());
   };
 
+  const voiceBlocked = !!(
+    protection ||
+    pendingSend ||
+    admissionPending ||
+    codeBlock
+  );
   const voice = useVoiceDraft(
     voicePanel,
     onVoice,
@@ -489,8 +495,21 @@ export function Composer({
       setMentionQuery(null);
       setSendRejected(false);
     },
-    !!(protection || pendingSend || admissionPending || codeBlock),
+    voiceBlocked,
   );
+  const voiceHint =
+    voiceBlocked && !protection
+      ? t("voiceCapture.blocked")
+      : protection
+        ? t("protectedMessage.unsupported")
+        : voice.shortcut
+          ? [
+              t("voiceCapture.hold") + " " + formatShortcut(voice.shortcut),
+              voice.audioOnly && t("voiceCapture.only"),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined;
   const voiceOpen = !!voicePanel && !voice.review;
   const draft = useDraftEditor({
     editor: ref,
@@ -513,7 +532,7 @@ export function Composer({
   });
 
   const send = () => {
-    if (draft.waiting) return;
+    if (draft.waiting || voice.confirming) return;
     if (sendPendingRef.current || admissionPending) return;
     const epoch = sendEpoch.current;
     const active = () => sendEpoch.current === epoch;
@@ -526,7 +545,7 @@ export function Composer({
       sendPendingRef.current = false;
       setPendingSend(null);
     };
-    if (pendingFiles.length) {
+    if (pendingFiles.length && !voice.review) {
       if (!onPasteFiles) return;
       pending("files");
       const submitFiles = async () => onPasteFiles(pendingFiles);
@@ -615,6 +634,10 @@ export function Composer({
     const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
     if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
     if (codeBlock) return;
+    if ((nativeEvent.repeat || voice.confirming) && e.key === "Enter") {
+      e.preventDefault();
+      return;
+    }
     if (voice.start(nativeEvent)) return;
     if (draft.keyDown(e)) return;
     if (voice.undo(nativeEvent)) {
@@ -644,6 +667,9 @@ export function Composer({
     const keyboard = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        event.key !== "Enter" ||
+        event.shiftKey ||
+        voice.review ||
         event.target !== document.body ||
         document.querySelector(
           '[role="dialog"][aria-modal="true"], dialog[open]',
@@ -1400,7 +1426,12 @@ export function Composer({
             <span>{t("codeBlock.hint")}</span>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
+        <div
+          className={cn(
+            "flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20",
+            voice.review && "flex-wrap",
+          )}
+        >
           <Button
             variant="ghost"
             size="icon"
@@ -1452,6 +1483,7 @@ export function Composer({
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
               "min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-6 outline-none placeholder:text-muted-foreground",
+              voice.review && "basis-40",
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
@@ -1461,48 +1493,43 @@ export function Composer({
               size="icon"
               {...VoiceCaptureDialog.intent}
               data-testid="composer-voice"
-              aria-disabled={!!protection}
+              aria-disabled={voiceBlocked}
               className="h-9 w-9 shrink-0 text-muted-foreground aria-disabled:opacity-50"
               aria-label={t("voiceCapture.title")}
-              aria-description={
-                protection ? t("protectedMessage.unsupported") : undefined
-              }
+              aria-description={voiceHint}
               aria-keyshortcuts={
-                protection ? undefined : ariaShortcut(voice.shortcut)
+                voiceBlocked ? undefined : ariaShortcut(voice.shortcut)
               }
-              title={
-                protection
-                  ? t("protectedMessage.unsupported")
-                  : voice.shortcut
-                    ? t("voiceCapture.title") +
-                      " · " +
-                      t("voiceCapture.hold") +
-                      " " +
-                      formatShortcut(voice.shortcut)
-                    : t("voiceCapture.title")
-              }
-              disabled={!!codeBlock || !!pendingSend || admissionPending}
-              onClick={protection ? undefined : () => voice.start()}
+              title={[t("voiceCapture.title"), voiceHint]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={voiceBlocked ? undefined : () => voice.start()}
             >
               <Mic />
             </Button>
           )}
           {draft.button}
           <Button
-            size="icon"
+            size={voice.review ? "sm" : "icon"}
             data-testid="composer-send"
-            aria-label={t("composer.send")}
+            aria-label={t(
+              voice.review ? "voiceCapture.sendText" : "composer.send",
+            )}
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
-              "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
+              "h-9 shrink-0 rounded-md bg-signal text-primary-foreground",
+              voice.review
+                ? "ml-auto h-auto min-h-9 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+                : "w-9",
             )}
             disabled={
+              voice.confirming ||
               draft.waiting ||
               sendingFiles ||
               queuing ||
               admissionPending ||
               (!(codeBlock ? codeBlock.code.trim() : text.trim()) &&
-                pendingFiles.length === 0)
+                (!!voice.review || pendingFiles.length === 0))
             }
             onClick={() => {
               send();
@@ -1510,6 +1537,7 @@ export function Composer({
             }}
           >
             <SendHorizontal className="h-4 w-4" />
+            {voice.review && t("voiceCapture.sendText")}
           </Button>
         </div>
         {sendRejected ? (

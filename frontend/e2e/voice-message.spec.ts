@@ -159,8 +159,10 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await page.keyboard.press("Enter");
   const takes = voice.getByTestId("voice-message");
   await expect(takes).toHaveCount(2);
+  await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Play/);
+  await expect(takes.last()).toHaveAccessibleName(/New recording.*Play/);
   await takes.first().press("Enter");
-  await expect(takes.first()).toHaveAccessibleName(/Pause/);
+  await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Pause/);
   await takes.last().press("Enter");
   await expect(takes.last()).toHaveAccessibleName(/Pause/);
   await expect(voice.locator("audio")).toHaveCount(1);
@@ -248,7 +250,17 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
         args.pcm.length > 0
       )
         return "partial speech";
-      if (args.action === "finish") return "final speech";
+      if (args.action === "finish") {
+        if (document.documentElement.dataset.delaySpeech) {
+          await new Promise<void>((resolve) => {
+            window.addEventListener("resolve-speech", () => resolve(), {
+              once: true,
+            });
+            document.documentElement.dataset.delaySpeech = "waiting";
+          });
+        }
+        return "final speech";
+      }
       return "";
     };
   });
@@ -262,11 +274,23 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
   await voice.getByRole("button", { name: "Stop recording" }).click();
   await expect(input).toHaveValue("hello final speech");
   await expect(input).toBeFocused();
+  await input.dispatchEvent("keydown", {
+    key: "Enter",
+    code: "Enter",
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await expect(input).toHaveValue("hello final speech");
   await expect(page.locator("html")).toHaveAttribute("data-mic-requests", "1");
   await expect(page.locator("html")).toHaveAttribute(
     "data-voice-track",
     "ended",
   );
+  await page.getByTestId("conversation-row-acc_self_aaaa1111").click();
+  await expect(voice).toHaveCount(0);
+  await openBobDm(page);
+  await expect(input).toHaveValue("hello final speech");
   await voice.getByRole("button", { name: "Send original audio" }).click();
   await expect(input).toHaveValue("hello");
   await expect(voice).toHaveCount(0);
@@ -280,8 +304,26 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
   await page.keyboard.up("Shift");
   await page.keyboard.up("Meta");
   await expect(input).toHaveValue("hello final speech");
+  await input.evaluate((el) => {
+    const data = new DataTransfer();
+    data.items.add(new File(["staged"], "keep.txt", { type: "text/plain" }));
+    el.dispatchEvent(
+      new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: data,
+      }),
+    );
+  });
+  const pending = page.getByTestId("composer-pending-files");
+  await expect(pending).toContainText("keep.txt");
+  await expect(page.getByTestId("composer-send")).toHaveAccessibleName(
+    "Send text",
+  );
   await input.press("Enter");
   await expect(voice).toHaveCount(0);
+  await expect(pending).toContainText("keep.txt");
+  await pending.getByRole("button").click();
   await expect(input).toHaveValue("");
   await expect(
     page.getByText("hello final speech", { exact: true }).first(),
@@ -293,13 +335,33 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
   await expect(voice).toContainText("partial speech");
   await voice.getByRole("button", { name: "Stop recording" }).click();
   await expect(input).toHaveValue("before final speech after");
+  await voice
+    .getByRole("button", { name: "Send original audio" })
+    .press("Escape");
+  await expect(input).toHaveValue("before final speech after");
+  await expect(voice.getByTestId("voice-message")).toBeVisible();
+  const remove = voice.getByRole("button", { name: "Remove audio, keep text" });
+  await remove.click();
+  await expect(page.getByTestId("composer-send")).toBeDisabled();
+  await input.press("Enter");
+  await expect(input).toHaveValue("before final speech after");
+  await voice.getByRole("button", { name: "Cancel" }).press("Escape");
+  await expect(remove).toBeFocused();
+  await remove.click();
+  await voice.getByRole("button", { name: "Cancel" }).click();
+  await expect(remove).toBeFocused();
   await input.press("Meta+z");
   await expect(input).toHaveValue("before after");
   await voice.getByRole("button", { name: "Remove audio, keep text" }).click();
+  await expect(input).toHaveValue("before after");
+  await voice.getByRole("button", { name: "Remove audio, keep text" }).click();
   await expect(voice).toHaveCount(0);
+  await expect(input).toBeFocused();
   await page.getByTestId("composer-voice").click();
   await expect(voice).toContainText("partial speech");
+  await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
   await page.keyboard.press("Escape");
+  await voice.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(voice).toHaveCount(0);
   await expect(input).toHaveValue("before after");
   await page.evaluate(() => {
@@ -319,10 +381,70 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
   await page.evaluate(() => {
     delete document.documentElement.dataset.unsupported;
   });
-  await voice.getByRole("button", { name: /Voice input.*Retry/ }).click();
+  await voice.getByRole("button", { name: "Transcribe recording" }).click();
   await expect(input).toHaveValue("before after final speech");
   await expect(page.locator("html")).toHaveAttribute(
     "data-mic-requests",
     requests!,
   );
+
+  await input.fill("independent edit");
+  await voice.getByRole("button", { name: "Record again" }).click();
+  await expect(voice.getByRole("timer")).toBeVisible();
+  await expect(input).toBeHidden();
+  await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
+  await voice.getByRole("button", { name: "Stop recording" }).click();
+  await expect(voice.getByTestId("voice-message")).toHaveCount(2);
+  await voice
+    .getByRole("button", { name: "Restore previous", exact: true })
+    .press("Enter");
+  await expect(remove).toBeFocused();
+  await expect(input).toBeVisible();
+  await expect(input).toHaveValue("independent edit");
+  await voice.getByRole("button", { name: "Record again" }).click();
+  await expect(voice.getByRole("timer")).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
+  await voice.getByRole("button", { name: "Stop recording" }).click();
+  await expect(voice).toContainText("The other recording will be removed");
+  await voice
+    .getByRole("button", { name: "Keep new", exact: true })
+    .press("Enter");
+  await expect(voice.getByTestId("voice-message")).toBeFocused();
+  await page.evaluate(() => {
+    document.documentElement.dataset.delaySpeech = "1";
+  });
+  await voice.getByRole("button", { name: "Transcribe recording" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-delay-speech",
+    "waiting",
+  );
+  await expect(
+    voice.getByRole("button", { name: "Send voice message" }),
+  ).toBeDisabled();
+  const preview = voice.getByTestId("voice-message");
+  await preview.focus();
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("resolve-speech"));
+  });
+  await expect(input).toHaveValue("independent edit final speech");
+  await expect(preview).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview).toHaveAccessibleName(/Pause/);
+  await expect(input).toHaveValue("independent edit final speech");
+  await input.evaluate((el) => {
+    el.parentElement!.style.maxWidth = "320px";
+    document.documentElement.style.fontSize = "20px";
+  });
+  await expect(input).toBeVisible();
+  await expect(page.getByTestId("composer-send")).toBeInViewport();
+  expect(
+    await input.evaluate(
+      (el) =>
+        el.parentElement!.scrollWidth <= el.parentElement!.clientWidth &&
+        el.clientWidth >= 100,
+    ),
+  ).toBe(true);
+  await input.fill("edited after transcription");
+  await voice.getByRole("button", { name: "Send original audio" }).click();
+  await expect(input).toHaveValue("edited after transcription");
 });
