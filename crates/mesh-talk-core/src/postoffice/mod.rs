@@ -40,6 +40,7 @@ pub mod election;
 pub mod federation;
 pub mod gateway;
 pub mod network;
+pub mod office_ingress;
 pub mod opaque;
 pub(crate) mod plain_custody;
 pub mod public_custody;

@@ -1,0 +1,527 @@
+//! A dedicated relay can import one explicitly approved public mailbox.
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use bincode::Options;
+use futures_util::{SinkExt, StreamExt};
+use mesh_talk_core::{
+    browser_gateway::https_origin,
+    eventlog::{ConversationId, Event, sync::network::NetworkSyncStore},
+    identity::device::DeviceIdentity,
+    postoffice::{IndexedPostOffice, office_ingress::OfficeIngress},
+};
+use mesh_talk_protocol::mailbox::{
+    RelayMailbox,
+    browser::{
+        browser_mail_page_allows, browser_mail_page_max_rows, office_request_text, verify_envelope,
+    },
+};
+use rand_core::{OsRng, RngCore};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    net::TcpStream,
+    sync::watch,
+    time::{Instant, sleep_until, timeout},
+};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
+};
+
+const PROTOCOL: &str = "mt-mail-v2";
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CURSOR: i64 = (1 << 53) - 1;
+const MAX_RESPONSE: usize = 144 * 1024;
+const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
+
+type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    url: String,
+    key: String,
+    account: String,
+    mailbox: String,
+    ca_der: Option<PathBuf>,
+}
+
+pub(super) struct OfficeUpstream {
+    url: url::Url,
+    key: [u8; 32],
+    account: String,
+    mailbox: String,
+    mailbox_id: [u8; 32],
+    device: DeviceIdentity,
+    device_key: String,
+    store: IndexedPostOffice,
+    progress: OfficeIngress,
+    client: reqwest::Client,
+    socket_tls: Option<Connector>,
+}
+
+#[derive(Deserialize)]
+struct MailPage {
+    items: Vec<MailItem>,
+    more: bool,
+}
+
+#[derive(Deserialize)]
+struct MailItem {
+    id: String,
+    cursor: i64,
+    event: String,
+}
+
+async fn stopped(receiver: &mut watch::Receiver<bool>) {
+    let _ = receiver.wait_for(|stop| *stop).await;
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn fixed_hex<const N: usize>(value: &str) -> io::Result<[u8; N]> {
+    let mut result = [0; N];
+    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        return Err(invalid("expected a lowercase office identifier"));
+    }
+    hex::decode_to_slice(value, &mut result).map_err(|_| invalid("invalid office identifier"))?;
+    Ok(result)
+}
+
+fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+    if !path.symlink_metadata()?.is_file() {
+        return Err(invalid("office upstream settings require a regular file"));
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid("office upstream settings exceed limit"));
+    }
+    Ok(bytes)
+}
+
+impl OfficeUpstream {
+    pub(super) fn open(
+        path: &Path,
+        device: DeviceIdentity,
+        store: IndexedPostOffice,
+    ) -> io::Result<Self> {
+        let data = read_file(path, 4096)?;
+        let settings: Settings = serde_json::from_slice(&data)
+            .map_err(|_| invalid("invalid office upstream settings"))?;
+        let url =
+            https_origin(&settings.url).map_err(|_| invalid("invalid office upstream origin"))?;
+        let key = fixed_hex(&settings.key)?;
+        let account = fixed_hex(&settings.account)?;
+        let mailbox_id = fixed_hex(&settings.mailbox)?;
+        if !RelayMailbox::is_federated_id(&ConversationId::new(mailbox_id)) {
+            return Err(invalid("office upstream requires a federated mailbox"));
+        }
+        let device_key = hex::encode(device.public().ed25519_pub);
+        let mut client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .timeout(IO_TIMEOUT);
+        let socket_tls = if let Some(path) = settings.ca_der {
+            use tokio_rustls::rustls::{
+                ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer,
+            };
+
+            let bytes = read_file(&path, 16 * 1024)?;
+            let certificate = reqwest::Certificate::from_der(&bytes).map_err(io::Error::other)?;
+            client = client.tls_certs_only([certificate]);
+            let mut roots = RootCertStore::empty();
+            roots
+                .add(CertificateDer::from(bytes))
+                .map_err(io::Error::other)?;
+            let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+                .with_safe_default_protocol_versions()
+                .map_err(io::Error::other)?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Some(Connector::Rustls(Arc::new(config)))
+        } else {
+            None
+        };
+        let client = client.build().map_err(io::Error::other)?;
+        let progress = store
+            .office_ingress(key, account, mailbox_id)
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            url,
+            key,
+            account: settings.account,
+            mailbox: settings.mailbox,
+            mailbox_id,
+            device,
+            device_key,
+            store,
+            progress,
+            client,
+            socket_tls,
+        })
+    }
+
+    async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
+        let target = self
+            .url
+            .join(&format!("/v1/{action}"))
+            .map_err(io::Error::other)?;
+        let mut response = self
+            .client
+            .post(target)
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .await
+            .map_err(io::Error::other)?;
+        if response.status().as_u16() == 403 {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if !response.status().is_success() {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
+            if chunk.len() > MAX_RESPONSE - data.len() {
+                return Err(invalid("office reply exceeds limit"));
+            }
+            data.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&data).map_err(|_| invalid("invalid office reply"))
+    }
+
+    async fn verify_identity(&self) -> io::Result<()> {
+        let mut challenge = [0u8; 32];
+        OsRng.fill_bytes(&mut challenge);
+        let challenge = hex::encode(challenge);
+        let identity = self.post("identity", &json!({"client":challenge})).await?;
+        let signature = identity["signature"]
+            .as_str()
+            .ok_or(invalid("missing office identity proof"))?;
+        let text = format!("mesh-talk-public-office-identity-v1\n{challenge}");
+        if !DeviceIdentity::verify(&self.key, text.as_bytes(), &fixed_hex(signature)?) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    async fn proof(&self, action: &str, payload: &str) -> io::Result<Value> {
+        self.verify_identity().await?;
+        let mut body =
+            json!({"account":self.account,"device":self.device_key,"mailbox":self.mailbox});
+        let challenge = self.post("challenge", &body).await?;
+        let nonce = challenge["nonce"]
+            .as_str()
+            .ok_or(invalid("missing office nonce"))?;
+        fixed_hex::<32>(nonce)?;
+        body["nonce"] = json!(nonce);
+        let signed = office_request_text(
+            action,
+            &self.account,
+            &self.device_key,
+            &self.mailbox,
+            nonce,
+            payload,
+        );
+        body["signature"] = json!(hex::encode(self.device.sign(signed.as_bytes())));
+        Ok(body)
+    }
+
+    async fn subscribe(&self) -> io::Result<Socket> {
+        let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
+        let mut body = self.proof("presence-bridge", &payload).await?;
+        body["packet"] = json!(SUBSCRIBE);
+        let mut url = self.url.join("/v1/wake").map_err(io::Error::other)?;
+        url.set_scheme("wss")
+            .map_err(|_| invalid("invalid office socket origin"))?;
+        let mut request = url
+            .as_str()
+            .into_client_request()
+            .map_err(io::Error::other)?;
+        let protocols = format!("{PROTOCOL}, {}", URL_SAFE_NO_PAD.encode(body.to_string()));
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            protocols.parse().map_err(io::Error::other)?,
+        );
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(4096))
+            .max_frame_size(Some(4096));
+        let (socket, response) = timeout(
+            IO_TIMEOUT,
+            connect_async_tls_with_config(request, Some(config), true, self.socket_tls.clone()),
+        )
+        .await
+        .map_err(io::Error::other)?
+        .map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status().as_u16() == 403 =>
+            {
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            }
+            _ => io::Error::from(io::ErrorKind::ConnectionRefused),
+        })?;
+        if response
+            .headers()
+            .get("Sec-WebSocket-Protocol")
+            .and_then(|v| v.to_str().ok())
+            != Some(PROTOCOL)
+        {
+            return Err(invalid("office did not accept mailbox protocol"));
+        }
+        Ok(socket)
+    }
+
+    async fn page(&self, cursor: i64) -> io::Result<MailPage> {
+        let mut body = self.proof("read", &format!("page-v1:{cursor}")).await?;
+        body["after"] = json!(cursor);
+        let page: MailPage = serde_json::from_value(self.post("read", &body).await?)
+            .map_err(|_| invalid("invalid upstream page"))?;
+        if page.items.len() > browser_mail_page_max_rows() as usize
+            || (page.items.is_empty() && page.more)
+        {
+            return Err(invalid("invalid upstream page bounds"));
+        }
+        Ok(page)
+    }
+
+    fn import(
+        &self,
+        mut cursor: i64,
+        page: MailPage,
+        stop: watch::Receiver<bool>,
+    ) -> io::Result<i64> {
+        let mut store = self.store.clone();
+        let mut bytes = 0;
+        for (index, item) in page.items.into_iter().enumerate() {
+            if *stop.borrow() {
+                break;
+            }
+            if item.cursor <= cursor || item.cursor > MAX_CURSOR || item.event.len() > 131_038 {
+                return Err(invalid("invalid upstream mailbox item"));
+            }
+            let wire = hex::decode(item.event).map_err(|_| invalid("invalid upstream envelope"))?;
+            let size = wire.len() as u32;
+            if !browser_mail_page_allows(index as u32, bytes, size)
+                || wire.get(..32) != Some(fixed_hex::<32>(&item.id)?.as_slice())
+                || !verify_envelope(&wire, &self.mailbox_id)
+            {
+                return Err(invalid("invalid upstream mailbox envelope"));
+            }
+            let event: Event = bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .reject_trailing_bytes()
+                .deserialize(&wire)
+                .map_err(|_| invalid("invalid upstream event"))?;
+            let id = event.id;
+            let mailbox = event.conversation_id;
+            store.ingest(event).map_err(io::Error::other)?;
+            if store
+                .browser_mail_receipt(&mailbox, &id)
+                .map_err(io::Error::other)?
+                .is_none()
+            {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            self.progress
+                .advance(cursor, item.cursor)
+                .map_err(io::Error::other)?;
+            cursor = item.cursor;
+            bytes += size;
+        }
+        Ok(cursor)
+    }
+
+    async fn catch_up(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
+        let state = self.progress.clone();
+        let mut cursor = tokio::task::spawn_blocking(move || state.cursor())
+            .await
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)?;
+        loop {
+            let page = tokio::select! {
+                biased;
+                _ = stopped(stop) => return Ok(()),
+                page = self.page(cursor) => page?,
+            };
+            let more = page.more;
+            let upstream = Arc::clone(self);
+            let receiver = stop.clone();
+            // Join any admitted custody work before releasing the relay lease.
+            cursor = tokio::task::spawn_blocking(move || upstream.import(cursor, page, receiver))
+                .await
+                .map_err(io::Error::other)??;
+            if !more || *stop.borrow() {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn session(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
+        let mut socket = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(()),
+            socket = self.subscribe() => socket?,
+        };
+        self.catch_up(stop).await?;
+        let mut deadline = Instant::now() + Duration::from_secs(25);
+        let mut awaiting_reply = false;
+        let mut stopping = stop.clone();
+        loop {
+            tokio::select! {
+                biased;
+                _ = stopped(&mut stopping) => {
+                    let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
+                    return Ok(());
+                }
+                _ = sleep_until(deadline) => {
+                    if awaiting_reply {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    timeout(IO_TIMEOUT, socket.send(Message::Text("ping".into())))
+                        .await.map_err(io::Error::other)?.map_err(io::Error::other)?;
+                    awaiting_reply = true;
+                    deadline = Instant::now() + IO_TIMEOUT;
+                }
+                message = socket.next() => {
+                    match message {
+                        Some(Ok(Message::Text(message))) if message == "changed" => self.catch_up(stop).await?,
+                        Some(Ok(Message::Text(message))) if message == "heartbeat-v1" || message == "pong" => {}
+                        Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1008 => return Err(io::ErrorKind::PermissionDenied.into()),
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                        _ => return Err(io::ErrorKind::ConnectionReset.into()),
+                    }
+                    awaiting_reply = false;
+                    deadline = Instant::now() + Duration::from_secs(25);
+                }
+            }
+        }
+    }
+
+    pub(super) async fn run(self, mut stop: watch::Receiver<bool>) {
+        let upstream = Arc::new(self);
+        let mut delay = Duration::from_secs(1);
+        while !*stop.borrow() {
+            match upstream.session(&mut stop).await {
+                Ok(()) => return,
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                    stopped(&mut stop).await;
+                    return;
+                }
+                Err(_) => {}
+            }
+            tokio::select! {
+                _ = stopped(&mut stop) => return,
+                _ = tokio::time::sleep(delay + Duration::from_millis(u64::from(OsRng.next_u32() % 250))) => {}
+            }
+            delay = (delay * 2).min(Duration::from_secs(60));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mesh_talk_core::{eventlog::EventKind, storage::profile::ProfileStorageLease};
+
+    #[test]
+    fn import_only_advances_the_cursor_after_local_custody() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = root.path().join("upstream.json");
+        let sender = DeviceIdentity::generate();
+        let receiver = DeviceIdentity::generate();
+        let relay = DeviceIdentity::generate();
+        let (ed, x) = relay.secret_bytes();
+        let mailbox = RelayMailbox::federated(&sender, &receiver.public()).unwrap();
+        let packet = |seq| {
+            mailbox
+                .wrap(&Event::new(
+                    &sender,
+                    ConversationId::new([3; 32]),
+                    seq,
+                    vec![],
+                    seq,
+                    seq,
+                    EventKind::Message,
+                    vec![7; 128],
+                ))
+                .unwrap()
+        };
+        let first = packet(1);
+        let second = packet(2);
+        fs::write(
+            &settings,
+            json!({
+                "url": "https://office.example/",
+                "key": hex::encode([11; 32]),
+                "account": hex::encode([12; 32]),
+                "mailbox": hex::encode(first.conversation_id.as_bytes()),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let open = || {
+            let store = IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "loopback-test",
+                DeviceIdentity::from_secret_bytes(ed, x),
+            )
+            .unwrap();
+            OfficeUpstream::open(&settings, DeviceIdentity::from_secret_bytes(ed, x), store)
+                .unwrap()
+        };
+        let make_item = |cursor, event: &Event| MailItem {
+            cursor,
+            id: event.id.to_hex(),
+            event: hex::encode(bincode::serialize(event).unwrap()),
+        };
+        let (_stop, rx) = watch::channel(false);
+        let upstream = open();
+        assert_eq!(upstream.progress.cursor().unwrap(), 0);
+        let mut malformed = make_item(2, &second);
+        malformed.id = "00".repeat(32);
+        let first_page = MailPage {
+            items: vec![make_item(1, &first), malformed],
+            more: false,
+        };
+        assert!(upstream.import(0, first_page, rx.clone()).is_err());
+        assert_eq!(upstream.progress.cursor().unwrap(), 1);
+        assert_eq!(
+            upstream
+                .store
+                .browser_mail_page(&first.conversation_id, 0)
+                .unwrap()
+                .items
+                .len(),
+            1,
+        );
+        drop(upstream);
+
+        let upstream = open();
+        let saved = upstream.progress.cursor().unwrap();
+        assert_eq!(saved, 1);
+        let retry = MailPage {
+            items: vec![make_item(2, &second)],
+            more: false,
+        };
+        assert_eq!(upstream.import(saved, retry, rx).unwrap(), 2);
+        let retained = upstream
+            .store
+            .browser_mail_page(&first.conversation_id, 0)
+            .unwrap();
+        assert_eq!(retained.items.len(), 2);
+        assert_eq!(retained.items[1].id, *second.id.as_bytes());
+    }
+}

@@ -43,6 +43,8 @@ mod office_http;
 mod office_lan;
 #[path = "mesh-talk-node/office_snapshot.rs"]
 mod office_snapshot;
+#[path = "mesh-talk-node/office_upstream.rs"]
+mod office_upstream;
 #[path = "mesh-talk-node/reception.rs"]
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
@@ -76,6 +78,9 @@ struct Args {
     /// Use independently scoped custody for public browser accounts.
     #[arg(long, requires = "office_http_port")]
     office_http_public: bool,
+    /// Import opaque mail from one administrator-approved public mailbox.
+    #[arg(long, requires = "post_office")]
+    office_upstream: Option<std::path::PathBuf>,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -822,6 +827,15 @@ async fn run_post_office(
     // Install real service signals before announcing readiness or spawning work.
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
+    if let Some(path) = &args.office_upstream {
+        let connector = office_upstream::OfficeUpstream::open(
+            path,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            store.clone(),
+        )?;
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        background.office_upstream = Some((stop, tokio::spawn(connector.run(rx))));
+    }
 
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));

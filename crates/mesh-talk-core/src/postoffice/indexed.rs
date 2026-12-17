@@ -99,6 +99,21 @@ impl IndexedPostOffice {
         self.state.browser_mail_page(scope, after)
     }
 
+    /// Open the outbound connector's inbound checkpoint in the leased relay profile.
+    pub fn office_ingress(
+        &self,
+        peer: [u8; 32],
+        account: [u8; 32],
+        mailbox: [u8; 32],
+    ) -> Result<super::office_ingress::OfficeIngress, LogError> {
+        super::office_ingress::OfficeIngress::open(
+            self.state.profile().clone(),
+            peer,
+            account,
+            mailbox,
+        )
+    }
+
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }

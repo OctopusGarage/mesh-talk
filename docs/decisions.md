@@ -2021,4 +2021,7 @@ The opt-in native public profile owns account-keyed custody and per-envelope
 expiry inside the leased relay database. The relay maintenance owner reuses
 its existing deadline loop for public expiry. LAN mailbox ordinals and
 public account cursors have distinct owners.
+The dedicated relay owns public mailbox import checkpoints in its leased
+profile. Scope each checkpoint to the pinned office, account and mailbox.
+Advance after local custody and join admitted work before releasing the lease.
 See the [implementation plan](shared-client-office-architecture.md).

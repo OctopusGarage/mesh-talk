@@ -97,6 +97,8 @@ export async function prepareOffice(tls, listen) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (req.method === "POST" && req.url === "/v1/read" && endpoint.trackRead)
+        endpoint.trackRead(JSON.parse(body).after);
       if (
         !endpoint.worker &&
         (req.url !== "/v1/identity" ||

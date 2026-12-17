@@ -685,6 +685,35 @@ An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
 revocation. Removing an account rule does not revoke individual credentials.
 
+### Import custody from an approved public mailbox
+
+A dedicated LAN office can own public mailbox import in its native process.
+Supply `--office-upstream /private/path/upstream.json` with its current
+`--post-office` settings. The JSON file contains the upstream HTTPS `url`,
+the pinned office signing `key`, the `account` root public key and the
+exact federated `mailbox` ID. Keys and mailbox IDs are lowercase hex strings.
+Set `ca_der` to the path of a trusted private DER certificate when the
+origin uses a private CA. This scopes TLS trust for both HTTPS and WSS.
+The LAN office's signing public key requires a bridge grant for the selected
+account and mailbox on the upstream Worker.
+
+The native connector opens the authenticated outbound WSS session and reads
+signed pages on startup, reconnect and mail notifications. It imports only
+valid opaque envelopes into the leased LAN relay store. A native profile
+checkpoint records the last locally committed upstream cursor for the exact
+pinned office, account and mailbox. Interrupting a read or failing custody
+leaves the cursor available for retry. Revocation closes the session, and a
+denied connector parks until the relay restarts with operator-approved access.
+Local LAN service continues during the connector's bounded retry backoff.
+A configured scope keeps one socket and one page in flight. Idle traffic
+consists of an application heartbeat, with reconciliation driven by mail
+notifications and reconnects. The leased profile retains up to 64 scoped
+import checkpoints.
+
+Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
+with a current test binary and Worker bundle to verify WSS notification,
+restart and revocation against an empty native profile.
+
 ### Exchange custody with a native office
 
 The bridge initiates both HTTPS connections from a host able to reach the
