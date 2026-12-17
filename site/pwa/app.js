@@ -47,7 +47,12 @@ import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
 // A scan is untrusted input. Never enroll from navigation alone.
-// Reload restores the last chat, never a stale sheet above it.
+// Only an explicit reload of a chat retains its navigation context.
+const reloadChat =
+  performance.getEntriesByType("navigation")[0]?.type === "reload" &&
+  ["chat", "details"].includes(history.state?.view);
+if (!reloadChat && history.state?.view === "chat")
+  history.replaceState(null, "");
 if (history.state?.view === "details") history.replaceState(null, "");
 if (history.state?.sheet)
   history.replaceState({ view: history.state.view }, "");
@@ -802,8 +807,18 @@ $("return").onclick = () => {
   show("choose");
   loadContacts();
 };
+let unopenedRecent;
 $("recent").onclick = async () => {
+  if (sending) return;
   const target = recipient;
+  if (unopenedRecent === target && target) {
+    try {
+      await openChat(target, true);
+    } catch (error) {
+      $("recipient-status").textContent = describe(error);
+    }
+    return;
+  }
   show("chat");
   clearTimeout(timer);
   try {
@@ -1292,7 +1307,11 @@ async function loadContacts() {
       previewTime(row, peer);
       contactPeers.set(row, peer);
       row.onclick = () =>
-        cached ? openChat(peer) : selectRecipient(peer.device, peer);
+        sending
+          ? undefined
+          : cached
+            ? openChat(peer)
+            : selectRecipient(peer.device, peer);
       contactList.append(row);
     }
     showOnline();
@@ -1330,6 +1349,7 @@ async function loadContacts() {
   }
 }
 async function selectRecipient(id, expected) {
+  if (sending) return;
   const info = $("recipient-status");
   info.textContent = t("Opening chat…", "正在打开对话…");
   contactList.inert = true;
@@ -1652,9 +1672,9 @@ function previewFor(peer) {
 // Keep only the latest successful route. Explicit refresh, network recovery,
 // a changed route and queued sends bypass this short UI-only window.
 let lastRead;
-async function openChat(peer, restore = false) {
+async function openChat(peer, restore = false, home = false) {
   await loadRecents();
-  const rows = await openHistory(peer);
+  const rows = home ? null : await openHistory(peer);
 
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
     const choice = await localPreference(
@@ -1681,6 +1701,14 @@ async function openChat(peer, restore = false) {
   recipient = peer;
   await restoreRetry(peer);
   delay = 5000;
+  unopenedRecent = home ? peer : undefined;
+  if (home) {
+    show("choose");
+    previewTime($("recent"), peer);
+    void loadContacts();
+    void resumeHomeSend();
+    return;
+  }
   show("chat");
   if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
   paint(rows, true, true);
@@ -2795,7 +2823,8 @@ async function check(now = false) {
         last === $("reply-list").lastElementChild
           ? Math.min(30000, delay * 2)
           : 5000;
-      if (retry.hidden && !sending) status.textContent = "";
+      if (retry.hidden && !sending && status.textContent !== rejectedEdit)
+        status.textContent = "";
     }
   } catch (error) {
     if (error.name === "AbortError") return;
@@ -2813,7 +2842,28 @@ async function check(now = false) {
     schedule();
   }
 }
+// Keep the last conversation's pending send live without reading its transcript.
+async function resumeHomeSend() {
+  if (
+    !unopenedRecent ||
+    screen !== "choose" ||
+    sending ||
+    retry.hidden ||
+    recoveryStep !== 0 ||
+    !navigator.onLine ||
+    document.hidden ||
+    $("privacy-gate").open
+  )
+    return;
+  $("recent").disabled = true;
+  try {
+    await send(undefined, true);
+  } finally {
+    $("recent").disabled = false;
+  }
+}
 function resumeChat(now = false) {
+  if (screen === "choose") return void resumeHomeSend();
   if (!active() || sending || reading || !recipient) return;
   if (retry.hidden || recoveryStep === null) check(now);
   else {
@@ -3465,7 +3515,7 @@ async function restore() {
               avatar: current.avatar,
               avatarRevision: current.avatarRevision,
             });
-          await openChat(peer, true);
+          await openChat(peer, true, !notification && !reloadChat);
         } else await loadContacts();
       }
     }

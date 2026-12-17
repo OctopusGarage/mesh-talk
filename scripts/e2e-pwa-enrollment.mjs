@@ -1452,6 +1452,8 @@ try {
   const otherTab = await context.newPage();
   try {
     await otherTab.goto(origin + "/mesh-talk/pwa/");
+    await otherTab.locator("#choose:visible").waitFor();
+    await otherTab.locator("#recent").click();
     await otherTab.locator("#compose:visible").waitFor();
     await Promise.all([
       queue("Second signed message"),
@@ -1953,6 +1955,7 @@ try {
     await translated.emulateMedia({ colorScheme: "dark" });
     await translated.setViewportSize({ width: 320, height: 568 });
     await translated.goto(qr);
+    await translated.locator("#recent").click();
     await translated
       .getByRole("button", { name: "发送", exact: true })
       .waitFor();
@@ -2046,6 +2049,8 @@ try {
   const other = await context.newPage();
   try {
     await other.goto(origin + "/mesh-talk/pwa/");
+    await other.locator("#choose:visible").waitFor();
+    await other.locator("#recent").click();
     await other.locator("#message-text").waitFor();
     await page.locator("#return").click();
     await page.locator("#chats-tab").click();
@@ -2278,6 +2283,8 @@ try {
   );
   await context.setOffline(true);
   await page.locator("a").click();
+  await page.locator('#chats-tab[aria-current="page"]').waitFor();
+  await page.locator("#recent").click();
   await page.locator("#compose:visible").waitFor();
   assert.equal(await page.locator("#device-id").textContent(), linkedDevice);
   await context.setOffline(false);
@@ -2421,6 +2428,14 @@ try {
   await page.goto("about:blank");
   await context.setOffline(false);
   await page.goto(origin + "/mesh-talk/pwa/");
+  await page.locator('#chats-tab[aria-current="page"]').waitFor();
+  await page.waitForFunction(
+    () =>
+      !document.querySelector("#settings").disabled &&
+      !document.querySelector("#recent").hidden,
+  );
+  assert.equal(await page.locator("#chat").isVisible(), false);
+  await page.locator("#recent").click();
   await page
     .locator("li.own")
     .filter({ hasText: "Relaunch online" })

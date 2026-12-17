@@ -16,7 +16,7 @@
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
         "Guidance distinguishes Home Screen setup, one-use code expiry and saved access.",
-        "Scanning alone never submits enrollment. A returning saved chat can open without a new invitation.",
+        "Scanning alone never submits enrollment. Fresh launches show Chats without opening or marking the last conversation read. A saved chat opens on tap without a new invitation. Notifications can target their bound conversation.",
         "The ordinary contact path requires no device identifier entry."
       ],
       "captures": [

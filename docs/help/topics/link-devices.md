@@ -155,7 +155,7 @@ specific to the browser and site where you linked them.
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
 2. On your computer, choose **Link a device → Link a phone** and verify your identity. Keep the code private. Choosing a contact here is optional.
 3. On the phone, tap **Scan computer code**, allow camera access and point it at your computer. Confirm the address, then tap **Link this phone**. The code works once within two minutes. A lost confirmation or expired code needs a fresh invitation.
-4. **Chats** opens after pairing. Tap a name to chat. Reopen the same app or browser to resume the last conversation. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
+4. **Chats** opens after pairing. Tap a name to chat. A fresh launch opens Chats. Tap a conversation to continue. Expiring the code does not expire the binding. If you paired in Safari and open a separate Home Screen app, scan once inside that app. Clearing site storage removes its keys.
 
 ### First connection to a built-in LAN gateway
 
@@ -317,8 +317,7 @@ Find device IDs and the option to link again under **Devices and pairing**.
 Type a message and tap **Send**. **Sent to computer** means your paired
 computer accepted the message for delivery. **Delivered** confirms receipt.
 The other person replies in the usual conversation. Keep the chat open to
-check for replies. It shows up to 32 recent messages. Reopening the same
-installed app restores the last chat.
+check for replies. It shows up to 32 recent messages. A notification opens its conversation. Reloading an open chat keeps it visible.
 
 The phone keeps up to 256 pending messages. Open the original chat and keep
 it in the foreground after reconnecting. Mesh Talk retries saved messages
