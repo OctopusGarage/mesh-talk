@@ -1025,7 +1025,25 @@ export async function verifyNativeOffice({
     );
     // The interruption persisted an office route. Reopen it without a
     // manual override. Keep the desktop unavailable until the sheet opens.
-    await page.route("**/v1/account-chat", (route) => route.abort());
+    // Intercept before the service worker. Browser routing can miss requests
+    // handled by a controlling worker on the first read after reload.
+    await page.addInitScript(() => {
+      if (window !== top || !sessionStorage.removeDesktopOnce) return;
+      sessionStorage.removeItem("removeDesktopOnce");
+      const original = window.fetch;
+      window.fetch = (input, ...args) => {
+        if (
+          new URL(input.url ?? input, location.href).pathname ===
+          "/v1/account-chat"
+        )
+          return Promise.reject(new TypeError("Desktop offline during reload"));
+        return original.call(window, input, ...args);
+      };
+      window.restoreDesktopRead = () => {
+        window.fetch = original;
+        delete window.restoreDesktopRead;
+      };
+    });
     // Model a phone that saved the LAN list before a public office was added.
     await page.evaluate(async () => {
       const { savedBinding } = await import("./device.js");
@@ -1040,15 +1058,16 @@ export async function verifyNativeOffice({
       const hints = await localPreference(key);
       if (hints.length !== 2) throw Error("Expected two desktop hints");
       await localPreference(key, hints.slice(1));
+      sessionStorage.removeDesktopOnce = "1";
     });
     await page.reload();
     await page.locator("#compose:visible").waitFor();
     await page.locator("#forwarding").click();
-    await page.unroute("**/v1/account-chat");
     await page
       .locator("#nodes li.current")
       .getByText("Post office · Loopback")
       .waitFor();
+    await page.evaluate(() => window.restoreDesktopRead());
     await capturePhone(page, "use-office");
     const choices = page.locator("#office-options > button");
     assert.equal(await choices.count(), 1);
