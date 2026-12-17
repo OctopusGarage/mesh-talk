@@ -65,6 +65,28 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Maximum envelope count in a browser mailbox page.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn browser_mail_page_max_rows() -> u32 {
+    8
+}
+
+/// Bound opaque wire bytes before hex encoding. Leave the first excluded
+/// envelope readable from the last cursor the page actually returned.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn browser_mail_page_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool {
+    rows < browser_mail_page_max_rows()
+        && bytes
+            .checked_add(incoming_bytes)
+            .is_some_and(|size| size <= 64 * 1024)
+}
+
 /// Validate the untrusted outer event only. Admission still requires a grant.
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),

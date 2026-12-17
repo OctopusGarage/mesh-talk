@@ -304,7 +304,6 @@ export async function transfer(
             mailbox,
             "read",
             cursor,
-            true,
           );
         const items = page.items;
         if (!items.length) {

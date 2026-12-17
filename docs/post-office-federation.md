@@ -745,12 +745,10 @@ projection of signed account avatars. Skip known revisions, cap the avatar
 response at 256 KiB and omit images outside the encrypted replica budget.
 No office learns the contact list. No background contact polling is required.
 
-Phone reads negotiate a bounded page through the existing challenge.
-Only when the office advertises `readPage: 1` may the phone set `batch: true`
-and sign `page-v1:<after>` in place of the decimal cursor. Older clients and
-offices retain signed single-envelope reads. A page carries up to eight
-envelopes and 64 KiB of binary wire data before hex encoding. The server
-checks at most one extra row for `more`. A phone pass still processes at
+A mailbox read signs `page-v1:<after>` with a fresh challenge. Every office
+returns `items` and `more`. A page carries up to eight envelopes and
+64 KiB of binary wire data before hex encoding. The server checks at most nine
+rows, including the lookahead used for `more`. A phone pass still processes at
 most eight envelopes. Verify and checkpoint each item in order. If a later
 item fails, resume from the last committed cursor. Display the first saved
 reply before awaiting the receipt upload. The durable pending receipt
@@ -801,7 +799,7 @@ recheck grants and nonce consumption on every operation. Reject other
 operations, binary frames and cross-scope traffic. The native office serializes
 operations in the socket task. Worker and Node reject overlapping requests
 and retain the subscription scope in socket tags. The native office keeps
-its existing one-envelope read limit and shared four-slot admission budget.
+the shared four-slot admission budget.
 An idle matching session is optional. Use HTTPS for a busy or absent socket,
 a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late

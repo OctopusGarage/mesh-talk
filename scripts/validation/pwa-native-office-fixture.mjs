@@ -348,9 +348,10 @@ export async function verifyNativeOffice({
     await page.evaluate((office) => {
       const original = window.fetch;
       const send = WebSocket.prototype.send;
-      window.replyProbe = { original, send, batch: false, visible: false };
+      window.replyProbe = { original, send, read: false, visible: false };
       function observe(action, body) {
-        if (action === "read" && body.batch) window.replyProbe.batch = true;
+        if (action === "read" && Number.isSafeInteger(body.after) && !Object.hasOwn(body, "batch"))
+          window.replyProbe.read = true;
         if (
           action === "deposit" &&
           document
@@ -391,15 +392,15 @@ export async function verifyNativeOffice({
     });
     await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
     const observed = await page.evaluate(() => {
-      const { original, batch, visible } = window.replyProbe;
+      const { original, read, visible } = window.replyProbe;
       window.fetch = original;
       WebSocket.prototype.send = window.replyProbe.send;
       delete window.replyProbe;
-      return { batch, visible };
+      return { read, visible };
     });
-    assert.deepEqual(observed, { batch: true, visible: true });
+    assert.deepEqual(observed, { read: true, visible: true });
     console.log(
-      "Passed negotiated mailbox page and reply visible before receipt upload.",
+      "Passed signed mailbox page and reply visible before receipt upload.",
     );
     assert.equal(await federatedReply.count(), 1);
     await checkRepliesUntil(page, () => sawPeer, bridge);

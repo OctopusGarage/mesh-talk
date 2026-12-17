@@ -8,11 +8,15 @@ export function officeVerifier(binding, module) {
     typeof binding.office_request_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
-    typeof binding.public_custody_allows !== "function"
+    typeof binding.public_custody_allows !== "function" ||
+    typeof binding.browser_mail_page_max_rows !== "function" ||
+    typeof binding.browser_mail_page_allows !== "function"
   )
     throw Error("Incomplete office verifier");
   return {
     officeRequestText: binding.office_request_text,
+    mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
+    mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,
     publicCustodyAllows(rows, bytes, incomingBytes) {
       return (

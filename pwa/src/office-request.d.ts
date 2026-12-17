@@ -111,7 +111,6 @@ export function mailRequest(
   mailbox: string,
   action: "read",
   value: number,
-  readPage?: boolean,
 ): Promise<Page>;
 
 export function mailRequest(

@@ -10,7 +10,8 @@ use mesh_talk_core::{
     eventlog::{ConversationId, Event, LogError, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
     postoffice::{
-        IndexedPostOffice, federation::FederationDirectory, public_custody::PublicCustody,
+        IndexedPostOffice, browser_mail_page::BrowserMailPage, federation::FederationDirectory,
+        public_custody::PublicCustody,
     },
 };
 use mesh_talk_protocol::mailbox::{
@@ -549,6 +550,11 @@ async fn handler(
     };
     let payload = if matches!(action.as_str(), "presence" | "directory" | "events") {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
+    } else if action == "read" {
+        if body.get("batch").is_some() || after > 9_007_199_254_740_991 {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        format!("page-v1:{after}")
     } else {
         wire.as_ref()
             .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)))
@@ -821,17 +827,10 @@ impl Office {
                     })?;
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }
-        let item = custody
-            .read(&account, &mailbox, after)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .map(|mail| {
-                json!({
-                    "id": hex::encode(mail.id),
-                    "cursor": mail.cursor,
-                    "event": hex::encode(mail.wire),
-                })
-            });
-        Ok(Json(json!({"items": item.into_iter().collect::<Vec<_>>()})))
+        let page = custody
+            .read_page(&account, &mailbox, after)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(mail_page_response(page))
     }
 
     fn receipt(&self, scope: &Scope, id: &str, cursor: i64, expires: u64) -> Json<Value> {
@@ -871,26 +870,33 @@ impl Office {
             }
             let event_id = event.id;
             store.ingest(event).map_err(custody_rejection)?;
-            let (cursor, expires, _) = store
-                .browser_mail(&conversation, 0, Some(event_id))
+            let (cursor, expires) = store
+                .browser_mail_receipt(&conversation, &event_id)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                 .ok_or(StatusCode::INSUFFICIENT_STORAGE)?;
             Ok(self.receipt(&scope, &event_id.to_hex(), cursor, expires))
         } else {
-            let mut items = Vec::new();
-            if let Some((cursor, _, event)) = store
-                .browser_mail(&conversation, after, None)
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            {
-                let wire =
-                    bincode::serialize(&event).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                items.push(
-                    json!({"id": event.id.to_hex(), "cursor": cursor, "event": hex::encode(wire)}),
-                );
-            }
-            Ok(Json(json!({"items":items})))
+            let page = store
+                .browser_mail_page(&conversation, after)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            Ok(mail_page_response(page))
         }
     }
+}
+
+fn mail_page_response(page: BrowserMailPage) -> Json<Value> {
+    let items = page
+        .items
+        .into_iter()
+        .map(|item| {
+            json!({
+                "id": hex::encode(item.id),
+                "cursor": item.cursor,
+                "event": hex::encode(item.wire),
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({ "items": items, "more": page.more }))
 }
 
 fn custody_rejection(error: LogError) -> StatusCode {
@@ -1009,7 +1015,7 @@ mod tests {
                     wire_hash.as_str()
                 } else {
                     body["after"] = json!(0);
-                    "0"
+                    "page-v1:0"
                 };
                 body["nonce"] = json!(nonce);
                 let signature = sender.sign(
@@ -1067,11 +1073,12 @@ mod tests {
         assert_eq!(denied, StatusCode::OK);
         assert_eq!(revoked, StatusCode::FORBIDDEN);
         assert_eq!(permitted, StatusCode::OK);
-        assert_eq!(unrelated, json!({"items":[]}));
+        assert_eq!(unrelated, json!({"items":[],"more":false}));
         assert_eq!(retry, received);
         assert_eq!(received["cursor"], 1);
         assert_eq!(independent["cursor"], 1);
         assert_eq!(read["items"][0]["event"], wire_hex);
+        assert_eq!(read["more"], false);
         for (account, receipt) in [(first, received), (second, independent)] {
             let proof = custody_text(
                 &account,

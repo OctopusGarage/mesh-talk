@@ -191,6 +191,11 @@ Packing thresholds and installed-device resource checks still apply.
 
 ### Public custody boundaries
 
+The native LAN and public profiles and the Worker use one signed page read.
+The shared Rust page budget caps the reply at eight envelopes and 64 KiB of
+wire bytes. Advance from the last successfully committed item. The page's
+`more` field reports additional available mail and grants no cursor progress.
+
 Public custody is account-scoped. Verify that an unrelated account cannot
 read the same mailbox or consume its quota. A successful deposit returns a
 signed receipt after commit. An over-budget deposit returns no receipt.

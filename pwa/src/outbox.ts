@@ -1384,7 +1384,6 @@ export async function replies(
                   hex(box.id),
                   "read",
                   after,
-                  true,
                 );
               }
               if (page.items.length === 0) break;

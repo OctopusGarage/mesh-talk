@@ -83,14 +83,22 @@ impl IndexedPostOffice {
         self.public_custody = Some(custody.clone());
         Ok(custody)
     }
-    pub fn browser_mail(
+    pub fn browser_mail_receipt(
+        &self,
+        scope: &ConversationId,
+        id: &EventId,
+    ) -> Result<Option<(i64, u64)>, LogError> {
+        self.state.browser_mail_receipt(scope, id)
+    }
+
+    pub fn browser_mail_page(
         &self,
         scope: &ConversationId,
         after: i64,
-        exact: Option<EventId>,
-    ) -> Result<Option<(i64, u64, Event)>, LogError> {
-        self.state.browser_mail(scope, after, exact)
+    ) -> Result<super::browser_mail_page::BrowserMailPage, LogError> {
+        self.state.browser_mail_page(scope, after)
     }
+
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }

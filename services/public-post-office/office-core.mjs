@@ -618,7 +618,6 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
-            readPage: 1,
             events: 1,
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
@@ -680,8 +679,8 @@ export function accountClass(Base, checks) {
         payload = hex(await digest(wire));
       } else {
         if (!Number.isSafeInteger(b.after) || b.after < 0) return [400, {}];
-        if (b.batch !== undefined && b.batch !== true) return [400, {}];
-        payload = b.batch ? "page-v1:" + b.after : String(b.after);
+        if (b.batch !== undefined) return [400, {}];
+        payload = "page-v1:" + b.after;
       }
       if (
         !validId(b.nonce) ||
@@ -895,27 +894,26 @@ export function accountClass(Base, checks) {
             b.after,
           );
 
-          // Keep the legacy one-envelope response for bridges and older phones.
           // Read one extra row at most to avoid another empty authenticated poll.
           const rows = sql.exec(
             "SELECT cursor,id,wire FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT ?",
             b.mailbox,
             b.after,
-            b.batch ? 9 : 1,
+            checks.mailPageScanLimit,
           );
           const items = [];
           let size = 0;
           for (const row of rows) {
-            size += row.wire.byteLength;
-            if (items.length === 8 || size > 64 * 1024)
+            if (!checks.mailPageAllows(items.length, size, row.wire.byteLength))
               return [200, { items, more: true }];
+            size += row.wire.byteLength;
             items.push({
               cursor: row.cursor,
               id: row.id,
               event: hex(new Uint8Array(row.wire)),
             });
           }
-          return [200, b.batch ? { items, more: false } : { items }];
+          return [200, { items, more: false }];
         }
         const id = hex(wire.subarray(0, 32));
         const existing = sql

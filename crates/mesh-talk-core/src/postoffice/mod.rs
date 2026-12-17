@@ -35,6 +35,7 @@ pub use indexed::{
 pub(crate) mod conference;
 pub(crate) mod drive;
 pub use drive::Service as DriveService;
+pub mod browser_mail_page;
 pub mod election;
 pub mod federation;
 pub mod gateway;

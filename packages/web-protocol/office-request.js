@@ -142,7 +142,6 @@ export async function mailProof(
   mailbox,
   action,
   value,
-  readPage = false,
 ) {
   if (office.admit) await office.admit();
   const supportsAccounts = await checkOffice(office);
@@ -160,7 +159,6 @@ export async function mailProof(
     nonce,
     accountAccess,
     directory,
-    readPage: supported,
     events,
     multi,
     watch,
@@ -174,7 +172,6 @@ export async function mailProof(
     );
   if (action === "directory" && directory !== 1)
     throw Error("Directory unavailable");
-  const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
   const presence =
@@ -187,7 +184,7 @@ export async function mailProof(
     ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
     : deposit
       ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
-      : batch
+      : action === "read"
         ? "page-v1:" + value
         : String(value);
   const signature = hex(
@@ -216,9 +213,7 @@ export async function mailProof(
       ? { packet: value }
       : deposit
         ? { event: hex(value) }
-        : batch
-          ? { after: value, batch: true }
-          : { after: value }),
+        : { after: value }),
   };
 }
 export async function mailRequest(
@@ -228,7 +223,6 @@ export async function mailRequest(
   mailbox,
   action,
   value,
-  readPage = false,
 ) {
   const proof = await mailProof(
     office,
@@ -237,24 +231,19 @@ export async function mailRequest(
     mailbox,
     action,
     value,
-    readPage,
   );
   if (office.accountOnly && !proof) return;
   const result = await request(office, action, proof);
   if (office.accountOnly && !Array.isArray(result?.items))
     throw Error("Invalid post-office page");
-  if (action === "read" && readPage) {
-    if (
-      !Array.isArray(result.items) ||
-      result.items.length > (proof.batch ? 8 : 1) ||
-      (proof.batch &&
-        (typeof result.more !== "boolean" ||
-          (result.more && !result.items.length)))
-    ) {
-      throw Error("Invalid post-office page");
-    }
-    if (!proof.batch)
-      return { items: result.items, more: result.items.length > 0 };
+  if (
+    action === "read" &&
+    (!Array.isArray(result.items) ||
+      result.items.length > 8 ||
+      typeof result.more !== "boolean" ||
+      (result.more && !result.items.length))
+  ) {
+    throw Error("Invalid post-office page");
   }
   if (action === "deposit") {
     if (

@@ -1,4 +1,5 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
+use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
 use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
 use rusqlite::{OptionalExtension, params};
@@ -13,12 +14,6 @@ const EXPIRE_BATCH: i64 = 64;
 pub struct PublicCustody {
     profile: Arc<ProfileStorage>,
     changes: watch::Sender<u64>,
-}
-
-pub struct PublicMail {
-    pub id: [u8; 32],
-    pub cursor: i64,
-    pub wire: Vec<u8>,
 }
 
 impl PublicCustody {
@@ -150,20 +145,36 @@ impl PublicCustody {
         ))
     }
 
-    pub fn read(
+    pub fn read_page(
         &self,
         account: &[u8; 32],
         mailbox: &[u8; 32],
         after: i64,
-    ) -> Result<Option<PublicMail>, LogError> {
+    ) -> Result<BrowserMailPage, LogError> {
         let now = sql_timestamp(super::plain_custody::unix_ms())?;
         self.profile.database().read(|db| {
-            Ok(db.prepare_cached(
+            let mut statement = db.prepare_cached(
                 "SELECT id,cursor,wire FROM public_custody_mail
-                 WHERE account=?1 AND mailbox=?2 AND cursor>?3 AND expires>?4 ORDER BY cursor LIMIT 1",
-            )?.query_row(params![account.as_slice(), mailbox.as_slice(), after, now], |row| Ok(PublicMail {
-                id: row.get(0)?, cursor: row.get(1)?, wire: row.get(2)?,
-            })).optional()?)
+                 WHERE account=?1 AND mailbox=?2 AND cursor>?3 AND expires>?4
+                 ORDER BY cursor LIMIT ?5",
+            )?;
+            let mut rows = statement.query(params![
+                account.as_slice(),
+                mailbox.as_slice(),
+                after,
+                now,
+                BrowserMailPage::scan_limit(),
+            ])?;
+            let mut page = BrowserMailPage::default();
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                let cursor = row.get(1)?;
+                let wire: Vec<u8> = row.get(2)?;
+                if !page.append(id, cursor, wire) {
+                    break;
+                }
+            }
+            Ok(page)
         })
     }
 
@@ -299,18 +310,35 @@ mod tests {
                 sequence as i64
             );
         }
+        let page = public.read_page(&first, box_id, 0).unwrap();
+        assert_eq!(page.items.len(), 8);
+        assert_eq!(page.items[0].cursor, 1);
+        assert_eq!(page.items[7].cursor, 8);
+        assert!(page.more);
+        let tail = public.read_page(&first, box_id, 254).unwrap();
+        assert_eq!(tail.items.len(), 2);
+        assert_eq!(tail.items[0].cursor, 255);
+        assert_eq!(tail.items[1].cursor, 256);
+        assert!(!tail.more);
         let overflow = bincode::serialize(&envelope(257)).unwrap();
         assert!(matches!(
             public.deposit(&first, box_id, &overflow),
             Err(LogError::RelayCapacityUnavailable)
         ));
-        assert!(public.read(&second, box_id, 0).unwrap().is_none());
+        assert!(
+            public
+                .read_page(&second, box_id, 0)
+                .unwrap()
+                .items
+                .is_empty()
+        );
         assert_eq!(public.watch_cursors(&second, &[*box_id]).unwrap(), [None]);
         assert!(
             office
-                .browser_mail(&event.conversation_id, 0, None)
+                .browser_mail_page(&event.conversation_id, 0)
                 .unwrap()
-                .is_none()
+                .items
+                .is_empty()
         );
         assert_eq!(
             public.deposit(&first, box_id, &wire).unwrap(),
@@ -329,8 +357,17 @@ mod tests {
             })
             .unwrap();
         let now = super::super::plain_custody::unix_ms();
-        assert_eq!(public.read(&second, box_id, 0).unwrap().unwrap().wire, wire);
-        assert!(public.read(&first, box_id, 0).unwrap().is_none());
+        assert_eq!(
+            public.read_page(&second, box_id, 0).unwrap().items[0].wire,
+            wire
+        );
+        assert!(
+            public
+                .read_page(&first, box_id, 0)
+                .unwrap()
+                .items
+                .is_empty()
+        );
         assert!(public.maintain(now).unwrap().is_some());
         let remaining: u32 = public
             .profile

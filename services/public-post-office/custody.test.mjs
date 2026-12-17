@@ -246,9 +246,7 @@ test("custody survives process replacement, retries and account revocation", asy
     const { nonce } = await challenge.json();
     const payload =
       action === "read"
-        ? params.batch
-          ? "page-v1:" + params.after
-          : String(params.after)
+        ? "page-v1:" + params.after
         : params.packet
           ? hex(await digest(text(params.packet)))
           : hex(await digest(bytes(params.event, params.event.length / 2)));
@@ -335,7 +333,7 @@ test("custody survives process replacement, retries and account revocation", asy
       await signed("read", account, { after }),
     );
     assert.equal(read.status, 200);
-    assert.deepEqual(await read.json(), { items: [] });
+    assert.deepEqual(await read.json(), { items: [], more: false });
     return { firstReceipt, lastReceipt, rejected };
   }
 
@@ -578,7 +576,7 @@ test("custody survives process replacement, retries and account revocation", asy
         await call(
           "read",
           account,
-          await signed("read", account, { after: 0, batch: true }),
+          await signed("read", account, { after: 0 }),
         )
       ).json();
       assert.equal(page.items.length, 2);
@@ -616,7 +614,7 @@ test("custody survives process replacement, retries and account revocation", asy
             .status,
           200,
         );
-        const read = await signed("read", account, { after: 0, batch: true });
+        const read = await signed("read", account, { after: 0 });
         assert.deepEqual(
           await (await call("read", account, read)).json(),
           page,
@@ -1130,7 +1128,6 @@ test("custody survives process replacement, retries and account revocation", asy
                 mailbox,
                 "read",
                 0,
-                true,
               );
               assert.ok(!before.items.some((x) => x.event === answer));
               const reply = await makeEnvelope();
@@ -1150,7 +1147,6 @@ test("custody survives process replacement, retries and account revocation", asy
                 mailbox,
                 "read",
                 0,
-                true,
               );
               assert.equal(
                 after.items.filter((x) => x.event === reply).length,
@@ -1243,7 +1239,6 @@ test("custody survives process replacement, retries and account revocation", asy
                 secondBox,
                 "read",
                 0,
-                true,
               );
               assert.equal(recovered.items.filter((x) => x.event === lateEvent).length, 1);
               await call("revoke", owner, {}, true);
@@ -1659,7 +1654,6 @@ test("custody survives process replacement, retries and account revocation", asy
           mailbox,
           "read",
           0,
-          true,
         );
         assert.ok(rows.items.length);
         const receipt = await mailRequest(
@@ -1795,7 +1789,7 @@ test("custody survives process replacement, retries and account revocation", asy
     ]);
     assert.deepEqual((await read(roots[1])).items, []);
     const page = async (after) => {
-      const proof = await signed("read", roots[0], { after, batch: true });
+      const proof = await signed("read", roots[0], { after });
       return (await call("read", roots[0], proof)).json();
     };
     const ids = [receipt.id];
@@ -1809,7 +1803,6 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(added.status, 201);
       ids.push((await added.json()).id);
     }
-    assert.equal((await read(roots[0])).items.length, 1);
     const batch = await page(0);
     assert.deepEqual(
       batch.items.map((x) => x.id),
@@ -1822,11 +1815,17 @@ test("custody survives process replacement, retries and account revocation", asy
       ids.slice(8),
     );
     assert.equal(rest.more, false);
-    const forged = await signed("read", roots[0], { after: 0 });
-    assert.equal(
-      (await call("read", roots[0], { ...forged, batch: true })).status,
-      403,
-    );
+    {
+      const readProof = await signed("read", roots[0], { after: 0 });
+      assert.equal(
+        (await call("read", roots[0], { ...readProof, after: 1 })).status,
+        403,
+      );
+      assert.equal(
+        (await call("read", roots[0], { ...readProof, batch: true })).status,
+        400,
+      );
+    }
     const beforeLarge = rest.items.at(-1).cursor;
     for (let i = 0; i < 2; i++) {
       const event = await makeEnvelope(32768 + 28);
