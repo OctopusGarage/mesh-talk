@@ -178,7 +178,8 @@ projects. The worker has WebWorker globals only. The typed entries cover startup
 repair, the offline worker, device keys, enrollment, LAN certificate setup,
 connection status, route choice, mailbox listeners, mobile alerts, the
 double ratchet, signed direct messages, receipts, paired-device commands,
-contact verification, offline updates, local app lock and chat interactions.
+contact verification, directory synchronization, foreground presence leases,
+offline updates, local app lock and chat interactions.
 The native interoperability fixture loads the same TypeScript sources in Node.
 The site compiler rewrites relative TypeScript imports to installed JS URLs.
 Keep their installed URLs and the v4 device store layout stable.

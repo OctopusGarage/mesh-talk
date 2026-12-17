@@ -6,7 +6,6 @@ import {
   unprotect,
   checkpoint,
   restore,
-  localPreference,
 } from "./message-storage.js";
 export { localPreference, saveDraft } from "./message-storage.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
@@ -15,12 +14,14 @@ import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
 import { mailRequest } from "./office.js";
+import { GatewayError, accountChat } from "./recipient.js";
 import {
-  GatewayError,
-  accountChat,
-  phoneAnnouncement,
-  verifyRecipient,
-} from "./recipient.js";
+  profileKey,
+  rememberProfile,
+  presenceFor,
+  announceAtOffice,
+} from "./directory.js";
+export { renewPhone, directoryExchange } from "./directory.js";
 import {
   parseSignedMessage,
   signedMessage,
@@ -48,146 +49,6 @@ function inboxForPeer(current, peer) {
   inbox.messages = recentMessages(inbox.messages);
   inbox.binding = binding;
   return inbox;
-}
-
-// A device label is private. Only reuse the public profile received in a
-// verified desktop reply. Older gateways can omit it without blocking mail.
-function profileKey(binding) {
-  return (
-    "profile/" +
-    hex(binding.certificate.account_ed25519_pub) +
-    "/" +
-    hex(binding.source.ed25519_pub)
-  );
-}
-
-async function rememberProfile(binding, name) {
-  if (typeof name !== "string" || !name.trim() || utf8(name).length > 256)
-    return;
-  const key = profileKey(binding);
-  if ((await localPreference(key)) !== name) await localPreference(key, name);
-}
-
-// A restored office route can predate the account-name cache. Backfill it
-// once per launch from the paired PC, without blocking delivery or submitting
-// any text. A later foreground lease picks up the authenticated name.
-let profileLookup;
-async function officeName(binding, peer, guard) {
-  const key = profileKey(binding);
-  const name = await localPreference(key).catch(() => undefined);
-  if (
-    !name &&
-    profileLookup !== key &&
-    navigator.onLine &&
-    binding.source.x25519_pub &&
-    document.visibilityState === "visible"
-  ) {
-    guard?.();
-    profileLookup = key;
-    void accountChat(
-      peer,
-      undefined,
-      undefined,
-      binding,
-      undefined,
-      undefined,
-      guard,
-    )
-      .then((answer) => rememberProfile(binding, answer.displayName))
-      .catch((error) => {
-        if (error.name === "AbortError" && profileLookup === key)
-          profileLookup = undefined;
-      });
-  }
-  return name;
-}
-
-// The active route and approved fallback offices share short-lived introductions.
-// Its HTTPS port describes the ingress. No LAN address is published for a phone.
-const introductions = new Map();
-function presenceFor(office, device, binding, peer, box) {
-  const key = JSON.stringify([
-    office.url,
-    office.key,
-    hex(box.id),
-    hex(binding.certificate.signature),
-  ]);
-  const introduction = introductions.get(key);
-  if (
-    office.beforeRequest &&
-    office.presence &&
-    introduction?.key === key &&
-    performance.now() < introduction.until
-  )
-    return introduction.pending;
-  const pending = announceAtOffice(office, device, binding, peer, box).catch(
-    () => undefined,
-  );
-  if (office.presence) {
-    if (introductions.size >= 8)
-      introductions.delete(introductions.keys().next().value);
-    introductions.set(key, { key, pending, until: performance.now() + 5000 });
-  }
-  return pending;
-}
-async function announceAtOffice(office, device, binding, peer, box) {
-  if (!office.presence) return;
-  const account = hex(binding.certificate.account_ed25519_pub),
-    mailbox = hex(box.id);
-  const announce = await phoneAnnouncement(
-    device,
-    binding.certificate,
-    Number(new URL(office.url).port || 443),
-    await officeName(binding, peer, office.beforeRequest),
-  );
-  const lease = JSON.stringify({
-    account,
-    device: hex(announce.ed25519_pub),
-    mailbox,
-    announce,
-    target: peer.device,
-    expires: Math.floor(Date.now() / 1000) + 15,
-  });
-  const signature = hex(
-    new Uint8Array(
-      await crypto.subtle.sign(
-        "Ed25519",
-        device.signing.privateKey,
-        utf8("mesh-talk-office-presence-v1\n" + lease),
-      ),
-    ),
-  );
-  const result = await mailRequest(
-    office,
-    device,
-    account,
-    mailbox,
-    "presence",
-    JSON.stringify({ lease, signature, targetAccount: peer.account }),
-  );
-  const now = Date.now() / 1000;
-  if (
-    !Number.isSafeInteger(result.expires) ||
-    result.expires <= now ||
-    result.expires > now + 16
-  )
-    return;
-  if (!result.peer) return false;
-  const checked = await verifyRecipient(
-    result.peer.announce,
-    result.peer.announce.user_id,
-  );
-  if (
-    checked.account !== peer.account ||
-    (checked.device === peer.device &&
-      hex(checked.public.x25519_pub) !== hex(peer.public.x25519_pub)) ||
-    !Number.isSafeInteger(result.peer.expires_at_secs) ||
-    result.peer.expires_at_secs > now + 16
-  )
-    return;
-  return result.peer.expires_at_secs > now
-    ? Math.min(result.peer.expires_at_secs, result.expires) * 1000
-    : false;
 }
 
 // Early builds advanced the phone chain before an old pending draft was
@@ -1578,121 +1439,4 @@ export async function replies(
     return updated;
   }
   return history;
-}
-
-// Each office gets only the paired phone's authenticated ciphertext. The
-// local key stays inside the same privacy boundary as history and drafts.
-export async function directoryExchange(offices, peer, local, guard) {
-  if (!peer || !offices.length || !navigator.onLine) return;
-  const binding = await savedBinding();
-  const device = { ...(await loadDevice()), certificate: binding.certificate };
-  const box = await federatedMailbox(device, peer);
-  const account = hex(binding.certificate.account_ed25519_pub);
-  const scope =
-    "contacts-v1/" + account + "/" + hex(binding.certificate.signature);
-  const db = await openDatabase();
-  let key;
-  try {
-    key = await storageKey(db);
-  } finally {
-    db.close();
-  }
-  const version = local?.revision ?? 0;
-  let sealed;
-  async function seal() {
-    const contacts = local.contacts.map(({ avatar, ...peer }) => peer);
-    let remaining = 91000 - utf8(JSON.stringify(contacts)).length;
-    if (remaining < 0) throw Error("Directory too large");
-    for (const [i, p] of local.contacts.entries()) {
-      if (!p.avatar) continue;
-      if (p.avatar.length + 16 > remaining) {
-        delete contacts[i].avatarRevision;
-        continue;
-      }
-      contacts[i].avatar = p.avatar;
-      remaining -= p.avatar.length + 16;
-    }
-    const { iv, encrypted } = await protect(
-      key,
-      scope + "/" + version,
-      contacts,
-    );
-    const data = new Uint8Array(encrypted);
-    let binary = "";
-    for (let i = 0; i < data.length; i += 8192)
-      binary += String.fromCharCode(...data.subarray(i, i + 8192));
-    return hex(iv) + btoa(binary);
-  }
-  const rows = await Promise.allSettled(
-    offices.map(async (office) => {
-      const send = (body) =>
-        mailRequest(
-          {
-            ...office,
-            beforeRequest: guard,
-            signal: AbortSignal.timeout(4500),
-          },
-          device,
-          account,
-          hex(box.id),
-          "directory",
-          JSON.stringify(body),
-        );
-      const reply = await send({ revision: version });
-      if (!Number.isSafeInteger(reply.revision) || reply.revision < 0) return;
-      if (reply.revision < version) {
-        sealed ??= seal();
-        await send({ revision: version, data: await sealed });
-      } else if (
-        reply.revision > version &&
-        typeof reply.data === "string" &&
-        reply.data.length <= 120 * 1024
-      ) {
-        const contacts = await unprotect(key, scope + "/" + reply.revision, {
-          iv: unhex(reply.data.slice(0, 24), 12),
-          encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
-            c.charCodeAt(0),
-          ),
-        });
-        if (Array.isArray(contacts) && contacts.length <= 64)
-          return { revision: reply.revision, contacts };
-      }
-    }),
-  );
-  return rows
-    .flatMap((r) => (r.value ? [r.value] : []))
-    .sort((a, b) => b.revision - a.revision)[0];
-}
-
-export async function renewPhone(offices, peer, guard) {
-  const binding = await savedBinding();
-  const device = { ...(await loadDevice()), certificate: binding.certificate };
-  const box = await federatedMailbox(device, peer);
-  const results = await Promise.allSettled(
-    offices.map((office) =>
-      navigator.locks.request(
-        "phone-lease/" + office.key,
-        { ifAvailable: true },
-        async (lock) => {
-          if (!lock) return;
-          guard();
-          return presenceFor(
-            {
-              ...office,
-              beforeRequest: guard,
-              signal: AbortSignal.timeout(5000),
-            },
-            device,
-            binding,
-            peer,
-            box,
-          );
-        },
-      ),
-    ),
-  );
-  return Math.max(
-    0,
-    ...results.map((r) => (typeof r.value === "number" ? r.value : 0)),
-  );
 }

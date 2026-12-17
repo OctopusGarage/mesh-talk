@@ -1,7 +1,9 @@
+import type { Announcement } from "./recipient.js";
 // The browser-facing portion of the shared JS request adapter.
 export interface Office {
   key: string;
   url: string;
+  presence?: boolean;
   signal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
@@ -65,3 +67,23 @@ export function mailRequest(
   action: "mobile",
   packet: string,
 ): Promise<MobileReply>;
+
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "presence",
+  packet: string,
+): Promise<{
+  expires: number;
+  peer?: { announce: Announcement; expires_at_secs: number };
+}>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "directory",
+  packet: string,
+): Promise<{ revision: number; data?: string }>;

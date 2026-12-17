@@ -144,6 +144,7 @@
       "name": "Forwarding and delivery language",
       "subject_file": "pwa/src/routes.ts",
       "context_files": [
+        "pwa/src/directory.ts",
         "site/pwa/app.js",
         "site/pwa/index.html"
       ],
@@ -307,6 +308,7 @@
       "name": "Directory loading and empty states",
       "subject_file": "site/pwa/app.js",
       "context_files": [
+        "pwa/src/directory.ts",
         "site/pwa/index.html",
         "pwa/src/chat-tools.ts",
         "pwa/src/recipient.ts",
@@ -399,6 +401,7 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/routes.ts",
+        "pwa/src/directory.ts",
         "pwa/src/office.ts",
         "pwa/src/connection.ts",
         "pwa/src/message-storage.ts",

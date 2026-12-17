@@ -8,7 +8,7 @@ import type { DeviceKeys, Peer } from "./message.js";
 import type { Bytes } from "./wire.js";
 
 type Gateway = Pick<Binding, "gateway" | "source">;
-interface Announcement extends PublicDevice {
+export interface Announcement extends PublicDevice {
   user_id: string;
   name: string;
   tcp_port: number;
@@ -20,7 +20,7 @@ interface Announcement extends PublicDevice {
   avatarRevision?: unknown;
   avatar?: unknown;
 }
-interface Contact extends Peer {
+export interface Contact extends Peer {
   name: string;
   device: string;
   avatarRevision?: string;
