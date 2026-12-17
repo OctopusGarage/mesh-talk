@@ -1105,8 +1105,14 @@ its own. Revoke a lost phone through office administration.
 For an independent host, run `npm ci --omit=dev` in
 `services/public-post-office` with Node 24. Run
 `node server.mjs /private/bindings.json /private/mail 8787` under a dedicated
-unprivileged account. Use a private persistent directory for exactly one
-process. The JSON object uses the same settings as the Worker. Front the
+unprivileged account. Use a private persistent directory on a local filesystem.
+Updated Node offices acquire a writer lock before opening any account or
+starting its alarms. A second updated process using the same directory exits
+before accepting requests. The lock is released on process exit, including
+forced termination. Leave the control file `.office-writer.sqlite` in place.
+During rollback to an older program, stop the updated process first because
+the older program does not acquire this lock. The JSON object uses the same
+settings as the Worker. Front the
 loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
 WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
 and disable sensitive header logging. Stop the service before copying its

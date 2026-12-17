@@ -32,6 +32,17 @@ if (verifier === "wasm") {
   );
 }
 mkdirSync(dir, { recursive: true, mode: 0o700 });
+// Reserve this directory for the lifetime of the process, before opening
+// any mailbox or starting its alarm. The transaction contains no user data.
+const writerLease = new DatabaseSync(join(dir, ".office-writer.sqlite"));
+try {
+  writerLease.exec("BEGIN IMMEDIATE");
+} catch {
+  writerLease.close();
+  throw Error("Could not acquire the post-office directory writer lock");
+}
+process.once("exit", () => writerLease.close());
+
 const Account = accountClass(
   class {
     constructor(ctx) {

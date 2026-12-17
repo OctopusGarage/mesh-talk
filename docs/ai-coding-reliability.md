@@ -106,6 +106,14 @@ parsing, before opening a keystore or binding a port. Exercise each valid role,
 the conflicting combinations and supported co-hosting in
 `cli_browser_gateway_requires_an_interactive_node`.
 
+Enforce one writer before opening stateful mailbox owners and arming their
+alarms. The startup owner holds the lock through process retirement and
+leaves its file in place. Test replacement against the real executable:
+reject a concurrent process, terminate the writer, then reopen the same
+directory and verify acknowledged custody. The
+[Node office fixture](../services/public-post-office/custody.test.mjs)
+exercises this boundary for self-hosted offices.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,

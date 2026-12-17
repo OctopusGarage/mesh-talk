@@ -66,6 +66,10 @@ async function withNodeOffice(dir, verifier, run) {
     },
   );
   const exited = once(child, "exit");
+  async function stop(signal) {
+    child.kill(signal);
+    await exited;
+  }
   try {
     const [port] = await Promise.race([
       once(child, "message", { signal: AbortSignal.timeout(10000) }),
@@ -76,13 +80,13 @@ async function withNodeOffice(dir, verifier, run) {
     assert.ok(Number.isInteger(port) && port > 0);
     await run({
       socketOrigin: "ws://127.0.0.1:" + port,
+      stop,
       dispatchFetch(url, init) {
         return fetch("http://127.0.0.1:" + port + new URL(url).pathname, init);
       },
     });
   } finally {
-    child.kill();
-    await exited;
+    await stop();
   }
 }
 
@@ -1546,6 +1550,12 @@ test("custody survives process replacement, retries and account revocation", asy
         runtime = node;
         await checkQuota(rowAccount, 540, 256);
         byteQuota = await checkQuota(byteAccount, largeSize, largeCount);
+        await assert.rejects(
+          withNodeOffice(nodeDir, "js", async () => {
+            assert.fail("A second process opened the active office directory");
+          }),
+          /Node office exited before listening/,
+        );
         const { WebSocket } = await import("ws");
         const receive = async (socket) =>
           String((await once(socket, "message", {
@@ -1589,6 +1599,7 @@ test("custody survives process replacement, retries and account revocation", asy
             await closed;
           }
         }
+        await node.stop("SIGKILL");
       });
 
       // Move one real stored envelope past its expiry while the only
