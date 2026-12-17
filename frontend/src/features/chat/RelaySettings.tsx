@@ -93,6 +93,8 @@ export function RelaySettings({
             "limited",
             "model",
             "endpoint",
+            "storage",
+            "session",
           ].includes(e)
           ? e
           : "network",

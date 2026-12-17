@@ -1,8 +1,10 @@
 import { isTauri } from "@/lib/platform";
+import { SettingsDialog } from "./SettingsDialog";
 import { RelaySettings } from "./RelaySettings";
 import { useTranslationSession, type Policy } from "./translationSession";
 import { languageName } from "./translationQueue";
 import {
+  createContext,
   useState,
   useLayoutEffect,
   useId,
@@ -13,6 +15,8 @@ import {
   useEffectEvent,
 } from "react";
 import {
+  RotateCcw,
+  Settings2,
   TriangleAlert,
   ChevronDown,
   Ellipsis,
@@ -83,15 +87,20 @@ function Choice({
     </span>
   );
 }
+const OpenRelayEditor = createContext(false);
 function Options({
+  onSetup,
   state,
   defaults = false,
 }: {
   state: State;
   defaults?: boolean;
+  onSetup?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const visibilityId = useId();
+  const defaultsId = useId();
+  const openRelayEditor = useContext(OpenRelayEditor);
   const restoreProviderFocus = useRef(false);
   const provider = useRef<HTMLSelectElement | null>(null);
   const lastControl = useRef<HTMLElement | null>(null);
@@ -325,18 +334,25 @@ function Options({
             ? t("translation.relayNotice", {
                 host: new URL(state.relay.endpoint).host,
               })
-            : !defaults &&
-              t("translation.relaySetup", {
-                category: t("settings.categories.appearance"),
-                section: t("translation.title"),
-              })
+            : null
           : t("translation.onlineNotice")}
       </p>
+      {relay && !state.relay && !defaults && onSetup && (
+        <Button
+          type="button"
+          size="sm"
+          className="w-full min-h-9 h-auto py-2 whitespace-normal leading-snug"
+          onClick={onSetup}
+        >
+          <Settings2 aria-hidden />
+          {t("translation.relaySetup")}
+        </Button>
+      )}
       {defaults && state.configureRelay && (
         <RelaySettings
           key={state.relay?.revision ?? "new"}
           config={state.relay}
-          selected={relay}
+          selected={relay || openRelayEditor}
           configure={state.configureRelay}
         />
       )}
@@ -444,47 +460,31 @@ function Options({
         </p>
       )}
       {!defaults && !state.inherited && (
-        <Button
-          size="sm"
-          variant="ghost"
-          className="block h-auto max-w-full text-left px-0 py-1.5 text-xs text-muted-foreground whitespace-normal hover:bg-transparent hover:text-foreground"
-          onClick={() => {
-            restoreProviderFocus.current = true;
-            void update(null);
-          }}
-        >
-          {t("translation.reset")}
-          {(state.device_defaults?.provider === "google" ||
-            state.device_defaults?.provider === "relay") && (
-            <span className="block">
-              {state.device_defaults.provider === "google" && relay && (
-                <span className="block">{t("translation.onlineNotice")}</span>
-              )}
-              {state.device_defaults.provider === "relay" && state.relay && (
-                <span className="block [overflow-wrap:anywhere]">
-                  {t("translation.relayNotice", {
-                    host: new URL(state.relay.endpoint).host,
-                  })}
-                </span>
-              )}
-              {state.device_defaults.provider === "relay"
-                ? t("translation.relay")
-                : "Google"}{" "}
-              · {t("translation.auto")}{" "}
-              {t(
-                state.device_defaults.enabled
-                  ? "translation.on"
-                  : "translation.off",
-              )}{" "}
-              · {t("translation.preview")}{" "}
-              {t(
-                state.device_defaults.preview
-                  ? "translation.on"
-                  : "translation.off",
-              )}
-            </span>
+        <div className="mt-3 space-y-2 border-t pt-3">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-auto min-h-9 w-full whitespace-normal py-2 leading-snug focus-visible:ring-2 focus-visible:ring-ring"
+            aria-describedby={state.device_defaults ? defaultsId : undefined}
+            onClick={() => {
+              restoreProviderFocus.current = true;
+              void update(null);
+            }}
+          >
+            <RotateCcw aria-hidden />
+            {t("translation.reset")}
+          </Button>
+          {state.device_defaults && (
+            <DefaultSummary
+              id={defaultsId}
+              policy={state.device_defaults}
+              native={native}
+              host={state.relay && new URL(state.relay.endpoint).host}
+              current={state.provider}
+            />
           )}
-        </Button>
+        </div>
       )}
       {(state.failed || error !== null) && (
         <p role="alert" className="text-xs text-destructive">
@@ -551,6 +551,57 @@ function Options({
     </fieldset>
   );
 }
+function DefaultSummary({
+  id,
+  policy,
+  native,
+  host,
+  current,
+}: {
+  id: string;
+  policy: Policy;
+  native: boolean;
+  host?: string | null;
+  current: Policy["provider"];
+}) {
+  const { t, i18n } = useTranslation();
+  const relay = policy.provider === "relay";
+  const google = policy.provider === "google";
+  const active = policy.enabled || policy.preview;
+  const service = relay
+    ? t("translation.relay")
+    : google
+      ? "Google"
+      : native
+        ? t("translation.apple")
+        : null;
+  return (
+    <div
+      id={id}
+      className="space-y-1 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]"
+    >
+      <p>
+        {service && service + " · "}
+        {active
+          ? languageName(policy.target, i18n.language)
+          : t("translation.off")}
+      </p>
+      {active && (
+        <p>
+          {t("translation.auto")}{" "}
+          {t(policy.enabled ? "translation.on" : "translation.off")} ·{" "}
+          {t("translation.preview")}{" "}
+          {t(policy.preview ? "translation.on" : "translation.off")}
+        </p>
+      )}
+      {google && current === "relay" && <p>{t("translation.onlineNotice")}</p>}
+      {relay && host && current !== "relay" && (
+        <p>{t("translation.relayNotice", { host })}</p>
+      )}
+    </div>
+  );
+}
+
 export function TranslationDefaults() {
   const { t } = useTranslation();
   const owner = useAuth((s) => s.user?.id);
@@ -593,7 +644,7 @@ function preserveMovedFocus(event: Event) {
   )
     event.preventDefault();
 }
-function TranslationMenuItem() {
+function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
   const state = useContext(TranslationContext);
   const { t, i18n } = useTranslation();
   const loading = useContext(TranslationRestoreContext);
@@ -664,7 +715,7 @@ function TranslationMenuItem() {
             >
               {state.missing && <Download className="size-3" />}
               {state.preview && <PencilLine className="size-3.5" />}
-              {state.enabled && state.target.toUpperCase()}
+              {active && state.target.toUpperCase()}
             </span>
           )}
         </Button>
@@ -675,7 +726,7 @@ function TranslationMenuItem() {
         data-testid="translation-options"
         className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
       >
-        <Options key={state.scope} state={state} />
+        <Options key={state.scope} state={state} onSetup={onSetup} />
       </PopoverContent>
     </Popover>
   );
@@ -685,7 +736,7 @@ export function ConversationMore({
   triggerRef,
 }: {
   children: React.ReactNode;
-  triggerRef?: React.Ref<HTMLButtonElement>;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const state = useContext(TranslationContext);
   const { t } = useTranslation();
@@ -700,64 +751,92 @@ export function ConversationMore({
     }
   }
   const [open, setOpen] = useState(false);
+  const [setup, showSetup] = useState(false);
+  function onSetup() {
+    setOpen(false);
+    if (state?.picking) state.pickTarget(false);
+    showSetup(true);
+  }
   return (
-    <Popover
-      open={open || !!state?.picking}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next && state?.picking) state.pickTarget(false);
-      }}
-    >
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          ref={triggerRef}
-          data-testid="conversation-more"
-          aria-description={
-            state?.missing
-              ? t("translation.pairHelp", { action: t("translation.download") })
-              : undefined
-          }
-          aria-label={t("sidebar.moreActions")}
-          title={t("sidebar.moreActions")}
-        >
-          <Ellipsis className="size-5" />
-        </Button>
-      </PopoverTrigger>
-      {state?.picking ? (
-        <PopoverContent
-          align="end"
-          onCloseAutoFocus={closePicker}
-          data-testid="translation-options"
-          onOpenAutoFocus={(event) => {
-            const panel = event.target as HTMLElement;
-            const first =
-              panel.querySelector<HTMLElement>(
-                "[data-translation-target]:enabled",
-              ) ??
-              panel.querySelector<HTMLElement>("select:enabled,button:enabled");
-            if (first) {
-              event.preventDefault();
-              first.focus();
+    <>
+      <Popover
+        open={open || !!state?.picking}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next && state?.picking) state.pickTarget(false);
+        }}
+      >
+        <PopoverTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            ref={triggerRef}
+            data-testid="conversation-more"
+            aria-description={
+              state?.missing
+                ? t("translation.pairHelp", {
+                    action: t("translation.download"),
+                  })
+                : undefined
             }
-          }}
-          className="w-80 max-w-[calc(100vw-1rem)] p-4"
-        >
-          <Options key={state.scope} state={state} />
-        </PopoverContent>
-      ) : (
-        <PopoverContent
-          align="end"
-          onCloseAutoFocus={closePicker}
-          data-testid="conversation-actions"
-          className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
-        >
-          <TranslationMenuItem />
-          {children}
-        </PopoverContent>
+            aria-label={t("sidebar.moreActions")}
+            title={t("sidebar.moreActions")}
+          >
+            <Ellipsis className="size-5" />
+          </Button>
+        </PopoverTrigger>
+        {state?.picking ? (
+          <PopoverContent
+            align="end"
+            onCloseAutoFocus={closePicker}
+            data-testid="translation-options"
+            onOpenAutoFocus={(event) => {
+              const panel = event.target as HTMLElement;
+              const first =
+                panel.querySelector<HTMLElement>(
+                  "[data-translation-target]:enabled",
+                ) ??
+                panel.querySelector<HTMLElement>(
+                  "select:enabled,button:enabled",
+                );
+              if (first) {
+                event.preventDefault();
+                first.focus();
+              }
+            }}
+            className="w-80 max-w-[calc(100vw-1rem)] p-4"
+          >
+            <Options key={state.scope} state={state} onSetup={onSetup} />
+          </PopoverContent>
+        ) : (
+          <PopoverContent
+            align="end"
+            onCloseAutoFocus={closePicker}
+            data-testid="conversation-actions"
+            className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
+          >
+            <TranslationMenuItem onSetup={onSetup} />
+            {children}
+          </PopoverContent>
+        )}
+      </Popover>
+      {setup && (
+        <OpenRelayEditor.Provider value={true}>
+          <SettingsDialog
+            open
+            onOpenChange={showSetup}
+            initialTarget={{
+              category: "appearance",
+              controlId: "setting-chat-translation",
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              triggerRef?.current?.focus({ preventScroll: true });
+            }}
+          />
+        </OpenRelayEditor.Provider>
       )}
-    </Popover>
+    </>
   );
 }
 export function DraftTranslation({

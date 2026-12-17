@@ -614,7 +614,10 @@ Open **Settings → Appearance & language → Chat translation** for
 defaults on this device. In an ordinary direct chat or group, open **More →
 Chat translation** to override those defaults. Choose both sides, received
 messages or sent messages. The More menu shows the active target.
-**Use device defaults** removes the conversation override.
+**Use device defaults** removes the conversation override. The summary below
+the button shows which service and settings will apply. If Custom Relay is
+not configured, **Set up Custom Relay** opens its editor without changing
+the service used by other chats.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
 

@@ -385,6 +385,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         ).__TAURI_INTERNALS__;
         const invoke = api.invoke.bind(api);
         let japaneseAttempts = 0;
+        let inherited = false;
         let policy = {
           provider: "system",
           enabled: native,
@@ -394,6 +395,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         };
         api.invoke = async (cmd, args) => {
           const input = args as {
+            reset?: boolean;
             policy?: typeof policy;
             online?: { purpose: string };
             target: string;
@@ -401,10 +403,19 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           };
           if (cmd === "conversation_translation") {
             if (input.policy) policy = input.policy;
+            if (input.reset) {
+              inherited = true;
+              policy = {
+                ...policy,
+                provider: native ? "relay" : "google",
+                enabled: false,
+                preview: true,
+              };
+            }
             return {
               ...policy,
               native_available: native,
-              inherited: false,
+              inherited,
               relay: native
                 ? {
                     endpoint: "https://translator.example/v1",
@@ -450,25 +461,47 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         platform === "Macintosh" ? 2 : 0,
       );
       const reset = panel.getByRole("button", {
-        name: platform === "Macintosh" ? /translator\.example/ : /Google/,
+        name: "Use device defaults",
+        exact: true,
       });
-      await expect(reset).toContainText(/Preview draft translation On/);
+      await expect(reset).toHaveAccessibleDescription(
+        /Preview draft translation On/,
+      );
+      expect(
+        await reset.evaluate((el) => {
+          const css = getComputedStyle(el);
+          return (
+            parseFloat(css.borderTopWidth) >= 1 &&
+            el.clientHeight >= 32 &&
+            el.scrollWidth <= el.clientWidth + 1 &&
+            !!el.querySelector("svg")
+          );
+        }),
+      ).toBe(true);
       if (platform !== "Macintosh") {
         await provider.selectOption("relay");
-        await expect(reset).toContainText("including drafts");
-        await expect(
-          panel.getByText(
-            /Settings → Appearance & language → Chat translation/,
-          ),
-        ).toBeVisible();
+        await expect(reset).toHaveAccessibleDescription(/including drafts/);
+        const setup = panel.getByRole("button", {
+          name: "Set up Custom Relay",
+        });
+        await setup.focus();
+        await setup.press("Enter");
+        const dialog = page.getByTestId("settings-dialog");
+        await expect(dialog.getByLabel("API URL")).toBeVisible();
+        await expect(panel).toBeHidden();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await expect(page.getByTestId("conversation-more")).toBeFocused();
+        await page.getByTestId("conversation-more").click();
+        await page.getByTestId("translation-menu").click();
         await provider.selectOption("system");
-      }
-      if (platform === "Macintosh") {
-        await expect(reset).toContainText("including drafts");
-        await expect(reset).toContainText("Auto-translate messages Off");
-        expect(
-          await reset.evaluate((el) => el.scrollWidth - el.clientWidth),
-        ).toBeLessThanOrEqual(1);
+      } else {
+        await expect(reset).toHaveAccessibleDescription(
+          /translator\.example.*including drafts/,
+        );
+        await expect(reset).toHaveAccessibleDescription(
+          /Auto-translate messages Off/,
+        );
       }
       if (platform === "Macintosh") {
         const language = panel.getByRole("combobox").nth(1);
@@ -534,6 +567,12 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         "aria-description",
         /messages · Off.*translation · On/,
       );
+      await expect(translationEntry).toContainText("JA");
+      expect(
+        await translationEntry.evaluate(
+          (el) => el.scrollWidth - el.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
       await provider.selectOption("system");
       await expect(translationEntry).toHaveAttribute(
         "aria-description",
@@ -577,6 +616,16 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await page.keyboard.press("Escape");
       await expect(editor).toBeFocused();
       await expect(editor).toHaveValue("keep this draft");
+      await page.getByTestId("conversation-more").click();
+      await translationEntry.click();
+      await reset.focus();
+      await reset.press("Enter");
+      await expect(reset).toHaveCount(0);
+      await expect(provider).toBeFocused();
+      await expect(provider).toHaveValue(
+        platform === "Macintosh" ? "relay" : "google",
+      );
+      await expect(editor).toHaveValue("keep this draft");
     });
   });
 }
@@ -614,6 +663,7 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
       };
       if (cmd === "configure_translation_relay") {
         const { key, model, endpoint, action } = input.change;
+        if (key === "session" || key === "storage") throw key;
         if (action === "save" && key === "needs-model" && !model) throw "model";
         if (action === "save" && key !== "test-key") throw "denied";
         relay = action === "save" ? { endpoint, model, revision: "r1" } : null;
@@ -692,6 +742,15 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(
     panel.getByText("Test destination · next.example"),
   ).toBeVisible();
+  for (const [failure, hint] of [
+    ["storage", "disk space"],
+    ["session", "Reopen settings"],
+  ]) {
+    await secret.fill(failure);
+    await submit.click();
+    await expect(panel.getByRole("alert")).toContainText(hint);
+    await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
+  }
   expect(
     await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);
