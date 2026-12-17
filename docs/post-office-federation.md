@@ -400,6 +400,13 @@ checks the signed outer envelope, deduplicates by outer event ID, and returns
 a signed custody receipt. Recipient delivery requires a separate proof from
 the destination device. Public forwarding is explicit in the mobile UI.
 
+When a valid new deposit exceeds the current custody budget, the office
+returns HTTP 507 without a receipt. The same status is carried inside a duplex
+mailbox reply. A retry of a still-retained event keeps its original receipt
+even when the office has no room for another envelope. The indexed native
+store and public account stores enforce their own
+[custody limits](shared-client-office-architecture.md#custody-and-migration-boundaries).
+
 ### Serve a local office over HTTPS
 
 A dedicated post office can serve the phone on a private IPv4 interface.

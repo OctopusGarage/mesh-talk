@@ -7,7 +7,7 @@ use axum::{
 };
 use bincode::Options;
 use mesh_talk_core::{
-    eventlog::{ConversationId, Event, sync::network::NetworkSyncStore},
+    eventlog::{ConversationId, Event, LogError, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
     postoffice::{IndexedPostOffice, federation::FederationDirectory},
 };
@@ -774,9 +774,7 @@ impl Office {
                 return Err(StatusCode::FORBIDDEN);
             }
             let event_id = event.id;
-            store
-                .ingest(event)
-                .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+            store.ingest(event).map_err(custody_rejection)?;
             let (cursor, expires, _) = store
                 .browser_mail(&conversation, 0, Some(event_id))
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
@@ -810,9 +808,28 @@ impl Office {
     }
 }
 
+fn custody_rejection(error: LogError) -> StatusCode {
+    match error {
+        LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
+        _ => StatusCode::UNPROCESSABLE_ENTITY,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quota_pressure_is_distinct_from_an_invalid_envelope() {
+        assert_eq!(
+            custody_rejection(LogError::RelayCapacityUnavailable),
+            StatusCode::INSUFFICIENT_STORAGE
+        );
+        assert_eq!(
+            custody_rejection(LogError::BadSignature),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
 
     #[test]
     fn account_policy_covers_new_mailboxes_and_revocation_beats_admission() {

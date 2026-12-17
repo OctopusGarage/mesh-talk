@@ -2041,6 +2041,13 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+When a storage rejection controls a client's next action, preserve its
+typed meaning at the responding boundary. The native browser-office adapter
+maps relay pressure to the [custody quota response](post-office-federation.md#browser-access-and-public-post-office).
+Cover the mapping and the storage decision separately. Verify that valid
+growth receives no receipt under pressure and that a duplicate retains its
+previous receipt while the event remains eligible.
+
 Separate refresh failure from loss of already published content. The
 [history owner](../frontend/src/store/conversationHistory.ts) retries only
 typed checkpoint conflicts within the original deadline and rechecks session,

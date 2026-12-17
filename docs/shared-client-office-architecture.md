@@ -299,6 +299,15 @@ event ID, and verify authorized reads before and after expiry. Include an
 unrelated account so the native public profile can prove account isolation
 before accepting public traffic.
 
+The [public custody suite](../services/public-post-office/custody.test.mjs)
+fills the Node and Worker limits with signed deposits. It checks exact
+duplicate receipts, rejected growth and separate account budgets on both
+hosts. On Node it reopens the stopped store with one envelope past expiry
+and checks that an authorized read skips it before a formerly rejected
+deposit can claim the released capacity. Native capacity semantics are
+checked in the [indexed policy tests](../crates/mesh-talk-core/src/postoffice/storage/role_tests/policy_tests.rs)
+and the [office adapter tests](../crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs).
+
 A cross-provider move needs a portable snapshot that accounts for active
 grants, revocations, retained envelope IDs, cursor order, original expiry and
 office identity. Verify existing signed receipts with the original pinned

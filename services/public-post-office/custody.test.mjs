@@ -100,7 +100,7 @@ test("custody survives process replacement, retries and account revocation", asy
   let pub = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
   );
-  const roots = [1, 2].map((n) => n.toString().padStart(64, "0"));
+  const roots = [1, 2, 3, 4].map((n) => n.toString().padStart(64, "0"));
   const owner = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", nodeKeys.publicKey)),
   );
@@ -212,6 +212,56 @@ test("custody survives process replacement, retries and account revocation", asy
     return hex(join(id, fields, Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0), sig));
   }
   const event = await makeEnvelope();
+
+  async function deposit(account, event, status) {
+    const response = await call(
+      "deposit",
+      account,
+      await signed("deposit", account, { event }),
+    );
+    assert.equal(response.status, status);
+    return response.json();
+  }
+
+  async function checkQuota(account, size, count) {
+    let firstEvent, firstReceipt, lastReceipt;
+    for (let i = 0; i < count; i++) {
+      // Keep each device below the normal per-minute challenge limit while
+      // filling the account with real authenticated submissions.
+      if (i % 50 === 0) {
+        device = await crypto.subtle.generateKey("Ed25519", false, [
+          "sign",
+          "verify",
+        ]);
+        pub = hex(
+          new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+        );
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+      }
+      const event = await makeEnvelope(size);
+      lastReceipt = await deposit(account, event, 201);
+      if (i === 0) {
+        firstEvent = event;
+        firstReceipt = lastReceipt;
+      }
+    }
+    const rejected = await makeEnvelope(size);
+    assert.deepEqual(await deposit(account, rejected, 507), {});
+    assert.deepEqual(await deposit(account, firstEvent, 200), firstReceipt);
+    const after = lastReceipt.cursor;
+    const read = await call(
+      "read",
+      account,
+      await signed("read", account, { after }),
+    );
+    assert.equal(read.status, 200);
+    assert.deepEqual(await read.json(), { items: [] });
+    return { firstReceipt, lastReceipt, rejected };
+  }
+
   try {
     for (const origin of ["https://example.org", "https://untrusted.invalid"]) {
       const denied = await runtime.dispatchFetch(
@@ -234,7 +284,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(denied.headers.get("Cache-Control"), "no-store");
     }
     assert.equal((await call("grant", roots[0])).status, 403);
-    for (const account of roots)
+    for (const account of roots.slice(0, 2))
       assert.equal(
         (await call("grant", account, { role: "bridge" }, true)).status,
         200,
@@ -885,7 +935,7 @@ test("custody survives process replacement, retries and account revocation", asy
       await rm(dir, { recursive: true, force: true });
       runtime = start();
       assert.equal((await call("grant", owner, accountRule, true)).status, 200);
-      for (const account of roots)
+      for (const account of roots.slice(0, 2))
         assert.equal(
           (await call("grant", account, { role: "bridge" }, true)).status,
           200,
@@ -1466,40 +1516,72 @@ test("custody survives process replacement, retries and account revocation", asy
       ).status,
       201,
     );
-    let stored = 0;
-    for (let i = 0; i < 70; i++) {
-      if (i === 34) {
-        device = await crypto.subtle.generateKey("Ed25519", false, [
-          "sign",
-          "verify",
-        ]);
-        pub = hex(
-          new Uint8Array(
-            await crypto.subtle.exportKey("raw", device.publicKey),
-          ),
-        );
-        assert.equal(
-          (await call("grant", roots[1], { role: "bridge" }, true)).status,
-          200,
-        );
-      }
-      const large = await makeEnvelope(61440 + 28);
-      const res = await call(
-        "deposit",
-        roots[1],
-        await signed("deposit", roots[1], { event: large }),
-      );
-      if (res.status === 507) break;
-      assert.equal(res.status, 201);
-      stored++;
-    }
-    assert.equal(
-      stored,
-      Math.floor((4 * 1024 * 1024 - event.length / 2) / (61440 + 28 + 212)),
-    );
     const stale = await signed("read", roots[1], { after: 0 });
     assert.equal((await call("revoke", roots[1], {}, true)).status, 200);
     assert.equal((await call("read", roots[1], stale)).status, 403);
+
+    const [rowAccount, byteAccount] = roots.slice(2);
+    const largeSize = 61440 + 28;
+    const largeCount = Math.floor((4 * 1024 * 1024) / (largeSize + 212));
+    await checkQuota(rowAccount, 540, 256);
+    await checkQuota(byteAccount, largeSize, largeCount);
+
+    const nodeDir = await mkdtemp(pathJoin(dir, "quota-"));
+    await writeFile(
+      pathJoin(nodeDir, "settings.json"),
+      JSON.stringify({
+        ADMIN_TOKEN_HASH: hash,
+        NODE_SIGNING_PKCS8: nodePkcs8,
+        ACCOUNT_KEYS: [rowAccount, byteAccount].join(","),
+        PWA_ORIGIN: "https://example.org",
+      }),
+      { mode: 0o600 },
+    );
+    const worker = runtime;
+    try {
+      let byteQuota;
+      await withNodeOffice(nodeDir, "js", async (node) => {
+        runtime = node;
+        await checkQuota(rowAccount, 540, 256);
+        byteQuota = await checkQuota(byteAccount, largeSize, largeCount);
+      });
+
+      // Move one real stored envelope past its expiry while the only
+      // writer is stopped. Reopen through the ordinary request path.
+      const { DatabaseSync } = await import("node:sqlite");
+      const database = new DatabaseSync(
+        pathJoin(nodeDir, "host", byteAccount + ".sqlite"),
+      );
+      try {
+        const { changes } = database
+          .prepare("UPDATE mail SET expires=? WHERE id=?")
+          .run(Date.now() - 1, byteQuota.firstReceipt.id);
+        assert.equal(changes, 1);
+      } finally {
+        database.close();
+      }
+      await withNodeOffice(nodeDir, "js", async (node) => {
+        runtime = node;
+        const read = await call(
+          "read",
+          byteAccount,
+          await signed("read", byteAccount, { after: 0 }),
+        );
+        assert.equal(read.status, 200);
+        const { items } = await read.json();
+        assert.equal(items.length, 1);
+        assert.ok(items[0].cursor > byteQuota.firstReceipt.cursor);
+        const accepted = await deposit(
+          byteAccount,
+          byteQuota.rejected,
+          201,
+        );
+        assert.ok(accepted.cursor > byteQuota.lastReceipt.cursor);
+        assert.equal(accepted.id, byteQuota.rejected.slice(0, 64));
+      });
+    } finally {
+      runtime = worker;
+    }
   } finally {
     await runtime.dispose();
     await rm(dir, { recursive: true, force: true });
