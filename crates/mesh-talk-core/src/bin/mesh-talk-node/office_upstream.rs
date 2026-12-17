@@ -1,4 +1,8 @@
 //! Exchange custody with one explicitly approved public mailbox.
+#[path = "office_upstream/socket.rs"]
+mod socket;
+
+use self::socket::MailSocket;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
 use futures_util::{SinkExt, StreamExt};
@@ -91,6 +95,14 @@ async fn stopped(receiver: &mut watch::Receiver<bool>) {
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn reply_status(status: u16) -> io::Result<()> {
+    match status {
+        200..=299 => Ok(()),
+        403 => Err(io::ErrorKind::PermissionDenied.into()),
+        _ => Err(io::ErrorKind::ConnectionRefused.into()),
+    }
 }
 
 fn fixed_hex<const N: usize>(value: &str) -> io::Result<[u8; N]> {
@@ -192,12 +204,7 @@ impl OfficeUpstream {
             .send()
             .await
             .map_err(io::Error::other)?;
-        if response.status().as_u16() == 403 {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        if !response.status().is_success() {
-            return Err(io::ErrorKind::ConnectionRefused.into());
-        }
+        reply_status(response.status().as_u16())?;
         let mut data = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
             if chunk.len() > MAX_RESPONSE - data.len() {
@@ -262,8 +269,8 @@ impl OfficeUpstream {
             protocols.parse().map_err(io::Error::other)?,
         );
         let config = WebSocketConfig::default()
-            .max_message_size(Some(4096))
-            .max_frame_size(Some(4096));
+            .max_message_size(Some(MAX_RESPONSE))
+            .max_frame_size(Some(MAX_RESPONSE));
         let (socket, response) = timeout(
             IO_TIMEOUT,
             connect_async_tls_with_config(
@@ -294,11 +301,55 @@ impl OfficeUpstream {
         Ok(socket)
     }
 
-    async fn page(&self, cursor: i64) -> io::Result<MailPage> {
-        let mut body = self.proof("read", &format!("page-v1:{cursor}")).await?;
-        body["after"] = json!(cursor);
-        let page: MailPage = serde_json::from_value(self.post("read", &body).await?)
-            .map_err(|_| invalid("invalid upstream page"))?;
+    async fn send_mail(
+        &self,
+        active: &mut Option<MailSocket>,
+        action: &'static str,
+        payload: &str,
+        field: &str,
+        value: Value,
+    ) -> io::Result<Value> {
+        let mut body = self.proof(action, payload).await?;
+        body[field] = value.clone();
+        if let Some(socket) = active {
+            match socket.request(action, &body).await {
+                Ok(Some(reply)) => return Ok(reply),
+                Ok(None) => {} // The proof has not been submitted.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionReset | io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    *active = None;
+                    // The office may have consumed the proof and committed the
+                    // original ID. Request a fresh nonce before retrying.
+                    body = self.proof(action, payload).await?;
+                    body[field] = value;
+                }
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::InvalidData {
+                        *active = None;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        self.post(action, &body).await
+    }
+
+    async fn page(&self, cursor: i64, socket: &mut Option<MailSocket>) -> io::Result<MailPage> {
+        let page: MailPage = serde_json::from_value(
+            self.send_mail(
+                socket,
+                "read",
+                &format!("page-v1:{cursor}"),
+                "after",
+                json!(cursor),
+            )
+            .await?,
+        )
+        .map_err(|_| invalid("invalid upstream page"))?;
         if page.items.len() > browser_mail_page_max_rows() as usize
             || (page.items.is_empty() && page.more)
         {
@@ -343,7 +394,11 @@ impl OfficeUpstream {
         Ok(cursor)
     }
 
-    async fn catch_up(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
+    async fn catch_up(
+        self: &Arc<Self>,
+        stop: &mut watch::Receiver<bool>,
+        socket: &mut Option<MailSocket>,
+    ) -> io::Result<()> {
         let state = self.progress.clone();
         let mut cursor = tokio::task::spawn_blocking(move || state.cursor())
             .await
@@ -353,7 +408,7 @@ impl OfficeUpstream {
             let page = tokio::select! {
                 biased;
                 _ = stopped(stop) => return Ok(()),
-                page = self.page(cursor) => page?,
+                page = self.page(cursor, socket) => page?,
             };
             let more = page.more;
             let upstream = Arc::clone(self);
@@ -368,12 +423,21 @@ impl OfficeUpstream {
         }
     }
 
-    async fn deposit(&self, id: &[u8; 32], wire: &[u8]) -> io::Result<()> {
-        let mut body = self
-            .proof("deposit", &hex::encode(Sha256::digest(wire)))
+    async fn deposit(
+        &self,
+        id: &[u8; 32],
+        wire: &[u8],
+        socket: &mut Option<MailSocket>,
+    ) -> io::Result<()> {
+        let receipt = self
+            .send_mail(
+                socket,
+                "deposit",
+                &hex::encode(Sha256::digest(wire)),
+                "event",
+                json!(hex::encode(wire)),
+            )
             .await?;
-        body["event"] = json!(hex::encode(wire));
-        let receipt = self.post("deposit", &body).await?;
         let receipt_id = receipt["id"]
             .as_str()
             .ok_or(invalid("missing custody id"))?;
@@ -407,7 +471,11 @@ impl OfficeUpstream {
         Ok(())
     }
 
-    async fn export_page(&self, stop: &mut watch::Receiver<bool>) -> io::Result<bool> {
+    async fn export_page(
+        &self,
+        stop: &mut watch::Receiver<bool>,
+        socket: &mut Option<MailSocket>,
+    ) -> io::Result<bool> {
         let store = self.store.clone();
         let checkpoint = self.progress.clone();
         let mailbox = ConversationId::new(self.mailbox_id);
@@ -435,7 +503,7 @@ impl OfficeUpstream {
                 tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
-                    result = self.deposit(&item.id, &item.wire) => result?,
+                    result = self.deposit(&item.id, &item.wire, socket) => result?,
                 }
             }
             let checkpoint = self.progress.clone();
@@ -457,7 +525,7 @@ impl OfficeUpstream {
             result = self.subscribe() => result,
         };
         let mut socket = match subscription {
-            Ok(socket) => socket,
+            Ok(socket) => Some(MailSocket::new(socket)),
             Err(error)
                 if matches!(
                     error.kind(),
@@ -465,39 +533,54 @@ impl OfficeUpstream {
                 ) =>
             {
                 // A proxy can drop WSS while signed HTTPS reads still succeed.
-                self.catch_up(stop).await?;
+                self.catch_up(stop, &mut None).await?;
                 if self.publish {
-                    while self.export_page(stop).await? {}
+                    while self.export_page(stop, &mut None).await? {}
                 }
                 return Err(error);
             }
             Err(error) => return Err(error),
         };
-        self.catch_up(stop).await?;
+        self.catch_up(stop, &mut socket).await?;
         let mut deadline = Instant::now() + Duration::from_secs(25);
         let mut awaiting_reply = false;
         let mut stopping = stop.clone();
         let mut export_pending = self.publish;
         let mut export_retry = Instant::now();
         loop {
+            let Some(active) = socket.as_mut() else {
+                return Err(io::ErrorKind::ConnectionReset.into());
+            };
+            if active.take_activity() {
+                deadline = Instant::now() + Duration::from_secs(25);
+                awaiting_reply = false;
+            }
+            if active.take_changed() {
+                self.catch_up(stop, &mut socket).await?;
+                deadline = Instant::now() + Duration::from_secs(25);
+                awaiting_reply = false;
+                continue;
+            }
             tokio::select! {
                 biased;
                 _ = stopped(&mut stopping) => {
-                    let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
+                    let _ = timeout(Duration::from_secs(1), active.stream.close(None)).await;
                     return Ok(());
                 }
                 _ = sleep_until(deadline) => {
                     if awaiting_reply {
                         return Err(io::ErrorKind::TimedOut.into());
                     }
-                    timeout(IO_TIMEOUT, socket.send(Message::Text("ping".into())))
+                    timeout(IO_TIMEOUT, active.stream.send(Message::Text("ping".into())))
                         .await.map_err(io::Error::other)?.map_err(io::Error::other)?;
                     awaiting_reply = true;
                     deadline = Instant::now() + IO_TIMEOUT;
                 }
-                message = socket.next() => {
+                message = active.stream.next() => {
                     match message {
-                        Some(Ok(Message::Text(message))) if message == "changed" => self.catch_up(stop).await?,
+                        Some(Ok(Message::Text(message))) if message == "changed" => {
+                            self.catch_up(stop, &mut socket).await?;
+                        }
                         Some(Ok(Message::Text(message))) if message == "heartbeat-v1" || message == "pong" => {}
                         Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1008 => return Err(io::ErrorKind::PermissionDenied.into()),
                         Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
@@ -509,8 +592,8 @@ impl OfficeUpstream {
                 _ = changes.changed(), if self.publish => {
                     export_pending = true;
                 }
-                _ = sleep_until(export_retry), if export_pending => {
-                    match self.export_page(stop).await {
+                _ = sleep_until(export_retry), if export_pending && !awaiting_reply => {
+                    match self.export_page(stop, &mut socket).await {
                         Ok(more) => export_pending = more,
                         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
                         Err(_) => export_retry = Instant::now() + Duration::from_secs(5),

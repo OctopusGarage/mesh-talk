@@ -169,12 +169,19 @@ export async function prepareOffice(tls, listen) {
       if (!response.webSocket) return socket.destroy();
       ws.handleUpgrade(req, socket, head, (client) => {
         const remote = response.webSocket;
+        let dropReceipt;
         client.on("message", (data) => {
           const message = data.toString();
           if (message.startsWith("{")) {
             const frame = JSON.parse(message);
+            if (frame.action === "read")
+              endpoint.trackSocketRead?.(frame.body.after);
             if (frame.action === "deposit") {
               endpoint.trackDeposit?.(frame.body);
+              if (endpoint.dropNextSocketReceipt) {
+                endpoint.dropNextSocketReceipt = false;
+                dropReceipt = frame.id;
+              }
               endpoint.deposits++;
               endpoint.depositIds.push(frame.body.event.slice(0, 64));
             }
@@ -186,6 +193,17 @@ export async function prepareOffice(tls, listen) {
         remote.addEventListener("close", () => client.close());
         remote.addEventListener("message", ({ data }) => {
           if (data === "heartbeat-v1") endpoint.subscribed = true;
+          if (
+            dropReceipt !== undefined &&
+            typeof data === "string" &&
+            data.startsWith("{")
+          ) {
+            const reply = JSON.parse(data);
+            if (reply.id === dropReceipt && [200, 201].includes(reply.status)) {
+              client.terminate();
+              return;
+            }
+          }
           client.send(data);
         });
         remote.accept();

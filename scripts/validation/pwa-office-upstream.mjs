@@ -334,6 +334,11 @@ try {
   await stop(wrongPin);
 
   await writeFile(settings, JSON.stringify(upstream));
+  const socketReads = [];
+  endpoint.trackSocketRead = (cursor) => socketReads.push(cursor);
+  const socketDeposits = [];
+  endpoint.trackDeposit = (body) =>
+    socketDeposits.push(body.event.slice(0, 64));
   const connector = await start(["--office-upstream", settings]);
   await awaitValue(async () => {
     const page = await read();
@@ -354,6 +359,28 @@ try {
     0,
     "Historical and imported mail stayed local",
   );
+  assert.ok(socketReads.includes(0) && socketReads.includes(1));
+  const live = await deposit(localPost);
+  await awaitValue(async () => {
+    const page = await read(call);
+    return page.items.some((item) => item.id === live);
+  }, "Outbound custody over WSS");
+  assert.deepEqual(socketDeposits, [live]);
+
+  endpoint.dropNextSocketReceipt = true;
+  const disconnected = await deposit(localPost);
+  await awaitValue(
+    () => endpoint.depositIds.filter((id) => id === disconnected).length === 2,
+    "Retry over HTTPS after loss of the WSS custody reply",
+  );
+  assert.deepEqual(socketDeposits, [live, disconnected]);
+  assert.equal(
+    (await read(call)).items.filter((item) => item.id === disconnected).length,
+    1,
+  );
+  await stop(connector);
+  endpoint.blockUpgrade = true;
+  const offlineSocket = await start(["--office-upstream", settings]);
   // Lose the reply after the Worker commits custody. The connector must
   // resubmit the same envelope ID before advancing from durable local state.
   endpoint.historyMailbox = mailbox;
@@ -363,13 +390,13 @@ try {
     () => endpoint.historyWires.length === 1,
     "Upstream commit with its reply lost",
   );
-  await stop(connector);
+  await stop(offlineSocket);
   const resumedCursors = [];
   endpoint.trackRead = (cursor) => resumedCursors.push(cursor);
   endpoint.blockUpgrade = true;
   const reopened = await start(["--office-upstream", settings]);
   await awaitValue(() => resumedCursors.length, "Persisted upstream cursor");
-  assert.ok([2, 3].includes(resumedCursors[0]));
+  assert.ok([4, 5].includes(resumedCursors[0]));
   await awaitValue(
     () => endpoint.historyWires.length === 2,
     "Retry after restart with a lost upstream custody receipt",
@@ -377,7 +404,7 @@ try {
   assert.equal(endpoint.historyWires[0], endpoint.historyWires[1]);
   assert.deepEqual(
     (await read(call)).items.map((row) => row.id),
-    [first, second, forwarded],
+    [first, second, live, disconnected, forwarded],
   );
   const third = await deposit();
   await awaitValue(async () => {
@@ -393,11 +420,11 @@ try {
   await deposit();
   assert.deepEqual(
     (await read()).items.map((item) => item.id),
-    [prior, first, second, forwarded, third],
+    [prior, first, second, live, disconnected, forwarded, third],
   );
   await stop(reopened);
   console.log(
-    "Native upstream exchanged opaque custody, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
+    "Native upstream exchanged opaque custody over WSS, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
   );
 } finally {
   try {

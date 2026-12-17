@@ -697,7 +697,7 @@ origin uses a private CA. This scopes TLS trust for both HTTPS and WSS.
 The LAN office's signing public key requires a bridge grant for the selected
 account and mailbox on the upstream Worker.
 
-The native connector opens the authenticated outbound WSS session and reads
+The native connector opens an authenticated outbound WSS session and reads
 signed pages on startup, reconnect and mail notifications. It imports only
 valid opaque envelopes into the leased LAN relay store. A native profile
 checkpoint records the last locally committed upstream cursor for the exact
@@ -716,8 +716,9 @@ On first enablement the relay records its local cursor and the retained
 envelope IDs in one transaction. These historical IDs stay local even if
 they receive a later ordinal. Imports and their echo exclusions commit
 with the inbound cursor. For new local mail, one bounded page at a time
-is driven by local commits and retries over signed HTTPS, including when
-the WSS upgrade fails. The outbound cursor advances after a receipt
+is driven by local commits. Mail requests use one authenticated WSS
+exchange at a time. Signed HTTPS handles oversized requests, blocked
+upgrades, and retry after socket loss. The outbound cursor advances after a receipt
 signed by the pinned office or after skipping an excluded envelope.
 A lost receipt results in resubmission of the same sealed envelope.
 The leased profile caps outbound checkpoints at 64 scopes and retained
