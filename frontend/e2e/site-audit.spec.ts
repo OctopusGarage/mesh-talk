@@ -306,6 +306,8 @@ for (const density of [2, 3]) {
       );
       await page.goto(site);
       const image = page.locator("#preview-image");
+      // Let the browser select a resource for this lazy image on viewport entry.
+      await image.scrollIntoViewIfNeeded();
       await expect
         .poll(() =>
           image.evaluate((element: HTMLImageElement) => element.currentSrc),
@@ -365,6 +367,7 @@ test("mobile previews avoid unnecessarily fetching desktop-size images", async (
       route.fulfill({ status: 503, body: "Fixture" }),
     );
     await page.goto(site);
+    await page.locator("#preview-image").scrollIntoViewIfNeeded();
     await expect
       .poll(() =>
         page

@@ -179,6 +179,18 @@ test("Windows offers the published standalone EXE alongside the archive", async 
     "href",
     `${root}/download/v9.8.7/${filename}`,
   );
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-download-again]")).toHaveAttribute(
+    "href",
+    `${root}/download/v9.8.7/${filename}`,
+  );
+  await expect(dialog.locator('[data-format="EXE"]')).toBeVisible();
+  await expect(dialog.locator("[data-archive-only]:visible")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator("[data-platform-guide]").click();
+  await expect(dialog.locator('[data-install-guide="windows"]')).toBeVisible();
+  await expect(dialog.locator("[data-format]:visible")).toHaveCount(0);
   fixture.assets.pop(); // A missing signature must restore the archive fallback.
   await page.reload();
   await expect(page.locator("[data-download-primary]")).toHaveAttribute(
@@ -238,6 +250,19 @@ for (const signedUpdater of [true, false]) {
       const download = observePackageRequest(page);
       await link.click();
       expect(await download).toBe(`${root}/download/v9.8.7/${name}`);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator("[data-download-again]")).toHaveAttribute(
+        "href",
+        `${root}/download/v9.8.7/${name}`,
+      );
+      await expect(dialog.locator("[data-download-info]")).toContainText(
+        format,
+      );
+      await expect(dialog.locator("[data-archive-only]:visible")).toHaveCount(
+        0,
+      );
+      await expect(dialog.locator("[data-format]:visible")).toHaveCount(1);
+      await page.keyboard.press("Escape");
     }
   });
 }

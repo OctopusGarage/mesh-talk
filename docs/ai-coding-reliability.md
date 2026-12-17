@@ -3169,6 +3169,11 @@ a full-page accessibility snapshot on each missing match. The
 players in the reel, requires exactly one with the expected source, then checks
 playback and visibility after rapid seeks and a switch.
 
+For native lazy images, bring the image into the viewport before asserting the
+selected resource. Offscreen prefetch distance varies by browser. Keep the
+[responsive preview checks](../frontend/e2e/site-audit.spec.ts) on real
+candidate URLs and decoded sizes without forcing eager loading.
+
 For staged media, matching final frame sizes can hide a discarded loading
 surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
 holds the read and decode separately. Check continuity across both boundaries,

@@ -111,6 +111,7 @@
     summary.hidden = true;
     primary.removeAttribute("data-requested");
     primary.removeAttribute("data-package");
+    primary.removeAttribute("data-installer");
     primary.href = "#download";
     put(
       primary,
@@ -134,7 +135,8 @@
         size: ((installer?.size ?? asset.size) / 1_000_000).toFixed(1),
       });
       primary.href = installer?.browser_download_url ?? asset.url;
-      if (!installer) primary.dataset.package = key;
+      if (installer) primary.dataset.installer = key;
+      else primary.dataset.package = key;
       putAttribute(primary, "aria-label", "Download for {platform}", {
         platform: platforms[selectedPlatform].name,
       });
@@ -246,7 +248,8 @@
     const link = document.createElement("a");
     link.className = "package-link";
     link.href = standalone?.browser_download_url ?? asset.url;
-    if (!standalone) link.dataset.package = key;
+    if (standalone) link.dataset.installer = key;
+    else link.dataset.package = key;
     const label = document.createElement("strong");
     put(label, "Download for {label}", { label: asset.label });
     const detail = document.createElement("span");
@@ -328,11 +331,16 @@
     requested = false,
     choose = false,
     asset = null,
+    installer = null,
   ) {
     if (!canShowDialog) return;
     document.querySelectorAll("[data-install-guide]").forEach((guide) => {
       guide.hidden = guide.dataset.installGuide !== os;
     });
+    for (const step of dialog.querySelectorAll("[data-archive-only]"))
+      step.hidden = !!installer;
+    for (const step of dialog.querySelectorAll("[data-format]"))
+      step.hidden = !step.dataset.format.split(" ").includes(installer?.format);
     put(dialog.querySelector("#install-title"), platforms[os].title);
     put(
       dialog.querySelector("#install-download-status"),
@@ -360,7 +368,14 @@
         );
     const info = dialog.querySelector("[data-download-info]");
     info.hidden = !asset;
-    if (asset)
+    if (installer)
+      put(info, "Stable {version} · {label} · {format} · {size} MB", {
+        version: releaseTag.slice(1),
+        label: asset.label,
+        format: installer.format,
+        size: (installer.size / 1_000_000).toFixed(1),
+      });
+    else if (asset)
       put(info, "Stable {version} · {platform} · {label} · {size} MB ZIP", {
         version: releaseTag.slice(1),
         platform: platforms[os].name,
@@ -370,8 +385,11 @@
     const again = dialog.querySelector("[data-download-again]");
     again.hidden = !asset;
     if (asset) {
-      again.href = asset.url;
-      again.dataset.package = `${asset.os}_${choices[asset.os]}`;
+      again.href = installer?.browser_download_url ?? asset.url;
+      delete again.dataset.package;
+      delete again.dataset.installer;
+      again.dataset[installer ? "installer" : "package"] =
+        `${asset.os}_${choices[asset.os]}`;
     }
     if (!dialog.open) {
       opener = source;
@@ -382,6 +400,12 @@
     }
   }
 
+  if (detected && canShowDialog) {
+    const guide = document.querySelector("[data-platform-guide]");
+    put(guide, platforms[detected].title);
+    guide.hidden = false;
+    guide.onclick = () => showGuide(detected, guide);
+  }
   document.querySelectorAll("[data-install]").forEach((button) => {
     button.hidden = !canShowDialog;
     button.addEventListener("click", () =>
@@ -389,7 +413,7 @@
     );
   });
   document.addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-package]");
+    const link = event.target.closest("a[data-package], a[data-installer]");
     if (
       !link ||
       event.button !== 0 ||
@@ -399,12 +423,19 @@
       event.altKey
     )
       return;
-    const asset = packages.get(link.dataset.package);
+    const key = link.dataset.package ?? link.dataset.installer;
+    const asset = packages.get(key);
     if (asset) {
-      remember(link.dataset.package, asset);
-      showGuide(asset.os, link, true, false, asset);
+      const installer = asset.individual.find((item) => item.browser_download_url === link.href);
+      if (!installer && asset.url !== link.href) return;
+      remember(key, asset);
+      showGuide(asset.os, link, true, false, asset, installer);
+      if (installer && link.matches(".package-action a")) {
+        put(link.parentElement.querySelector(".package-summary"), "Download requested");
+        link.setAttribute("data-requested", "");
+      }
     }
-    // Keep the native link action: GitHub serves the ZIP as an attachment. The
+    // Preserve the native attachment request for archives and individual packages. The
     // page never buffers the archive or claims download/verification completed.
   });
   for (const primary of actions) {
@@ -417,14 +448,7 @@
   function handleDownload(event) {
     const primary = event.currentTarget;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (primary.getAttribute("href") !== "#download") {
-      // Native installer downloads have no archive instructions dialog.
-      if (!primary.dataset.package) {
-        put(primary.parentElement.querySelector(".package-summary"), "Download requested");
-        primary.setAttribute("data-requested", "");
-      }
-      return;
-    }
+    if (primary.getAttribute("href") !== "#download") return;
     if (!selectedPlatform || !canShowDialog) return;
     if (
       [...packages.values()].some(
@@ -437,7 +461,10 @@
     event.preventDefault();
     showGuide(selectedPlatform, primary, false, true);
   }
-  dialog.addEventListener("close", () => opener?.focus());
+  dialog.addEventListener("close", () => {
+    if (opener?.hasAttribute("data-requested")) renderAction(opener);
+    opener?.focus({ preventScroll: true });
+  });
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();

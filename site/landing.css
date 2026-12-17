@@ -105,7 +105,7 @@ a {
   position: relative;
   overflow: clip;
   text-align: center;
-  padding: clamp(56px, 5vw, 80px) 0 32px;
+  padding: clamp(40px, 4vw, 64px) 0 18px;
 }
 .hero::before {
   content: "";
@@ -276,16 +276,23 @@ h1 span {
   color: var(--line-2);
 }
 .section {
-  padding-block: clamp(34px, 4vw, 62px);
+  padding-block: clamp(30px, 3vw, 46px);
 }
 .section__head {
   max-width: 670px;
   margin-bottom: 26px;
 }
 h2 {
-  font-size: clamp(2rem, 4vw, 3.6rem);
+  font-size: clamp(2rem, 2.85vw, 2.5rem);
+  text-wrap: balance;
   line-height: 1.12;
-  margin: 0 0 22px;
+  margin: 0 0 16px;
+}
+:is(.features-section, .introduction, .marketplace-section, .download) h2 {
+  font-size: clamp(2.1rem, 3.3vw, 3rem);
+}
+:is(.sandbox, #security) h2 {
+  font-size: clamp(1.9rem, 2.5vw, 2.25rem);
 }
 h3 {
   font-size: 1.2rem;
@@ -1825,7 +1832,7 @@ button:disabled {
   aspect-ratio: 26/33;
   overflow: hidden;
   border-radius: 3cqw;
-  font-size: 2.15cqw;
+  font-size: 2.25cqw;
   line-height: 1.4;
   text-align: left;
   background: linear-gradient(#a7d5e4, #ffe5bf 37%, #b6dcda 68%);
@@ -1884,16 +1891,18 @@ button:disabled {
 @media (min-width: 960px) {
   .hero__in {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 52fr) minmax(0, 46fr);
     align-items: center;
-    gap: 3%;
+    gap: 2%;
     text-align: left;
-    padding-block: 20px 48px;
+    padding-block: 16px 26px;
   }
-  .hero h1 { font-size: clamp(2.7rem, 4vw, 3.65rem); text-wrap: balance; }
+  .hero h1 { font-size: clamp(2.7rem, 4.2vw, 3.8rem); text-wrap: balance; }
   .hero__sub { text-wrap: pretty; }
   .hero__cta { justify-content: start; }
-  .duet { margin: 0 auto; width: 100%; }
+  .duet { margin: 0 auto; width: 111%; }
+  .sandbox { padding-block: 32px; }
+  #security.section { padding-block: 34px; }
 }
 
 /* The selected clip owns the accent, including its place in the filmstrip. */
@@ -2222,6 +2231,56 @@ button:disabled {
   text-underline-offset:4px;
 }
 .reel-tools button:hover { color:var(--signal); }
+.panel-focus { display:none; }
+.window-caption:not(:empty) {
+  position:absolute;
+  inset:18% 8px auto;
+  margin:auto;
+  width:fit-content;
+  border-radius:6px;
+  padding:4px 8px;
+  background:#071317e8;
+  color:white;
+  text-align:center;
+  text-wrap:balance;
+  font:500 .875rem/1.4 system-ui,sans-serif;
+  pointer-events:none;
+}
+@media (max-width:720px) {
+  .reel:not(:fullscreen) .panel-focus:not([hidden]) {
+    display:flex;
+    justify-content:center;
+    gap:4px;
+    margin:0 auto 14px;
+  }
+  /* Reserve the same frame origin when swiping to a single-window recording. */
+  .reel.is-ready .reel-bar:has(+ .panel-focus[hidden]) { padding-block:29px; }
+  .panel-focus button {
+    min-width:44px;
+    min-height:44px;
+    padding:0 12px;
+    font-size:.86rem;
+    border-radius:14px;
+  }
+  .reel .panel-focus button[aria-pressed=true] {
+    background:var(--signal);
+    color:var(--ink);
+  }
+  .reel:not(:fullscreen) .focused-view [data-position="0"] :is(img,video) {
+    width:100%;
+    height:calc(var(--frame) * .625 * var(--views));
+    object-fit:cover;
+    object-position:var(--view-x) center;
+  }
+  .reel-note .reel-tools .expand-clip {
+    padding:0 12px;
+    color:var(--paper);
+    background:var(--ink-3);
+    border:1px solid var(--line-2);
+    border-radius:12px;
+    text-decoration:none;
+  }
+}
 .reel.is-ready:fullscreen {
   --frame:min(95vw, calc((100dvh - 68px) * 1.6));
   display:grid;
@@ -2487,6 +2546,9 @@ button:disabled {
 .workflows img { grid-column:1/-1; width:100%; height:auto; border-radius:10px; }
 .workflows span { padding-inline:4px; }
 .workflows span:last-child,.workflows a:hover { color:var(--signal); }
+.scene-links { display:flex; flex-wrap:wrap; gap:6px 20px; padding-bottom:16px; }
+.scene-links a { color:var(--signal); padding-block:8px; text-underline-offset:4px; }
+.faq-layout .install-help { display:block; text-align:start; margin-top:4px; min-height:44px; }
 .feature-guides summary { cursor:pointer; padding-block:16px; font-weight:500; }
 .feature-guides { margin-top:18px; border-block:1px solid var(--line); }
 .feature-guides .caps { margin:0 0 18px; }
@@ -2509,7 +2571,7 @@ button:disabled {
 }
 .download .source-install { padding:14px 18px; margin-top:16px; }
 .download .note { margin-block:14px; }
-.faq-list summary { padding-block:18px; }
+.faq-list summary { padding-block:15px; }
 .foot { padding-block:32px; }
 .closing { margin-bottom:36px; }
 @media(max-width:850px) {

@@ -411,5 +411,13 @@
   "No": "いいえ",
   "Desktop features": "デスクトップ機能",
   "Nightly builds": "Nightly ビルド",
-  "Download requested": "ダウンロードをリクエストしました"
+  "Download requested": "ダウンロードをリクエストしました",
+  "All views": "全画面を表示",
+  "Focus on window {number}": "ウィンドウ {number} を拡大",
+  "Group voice meeting": "グループ音声会議",
+  "Protected messages": "保護されたメッセージ",
+  "Disappearing messages": "既読後に消えるメッセージ",
+  "Allow the AppImage to run as a program in file permissions, then open it.": "ファイルの権限で AppImage の実行を許可してから開きます。",
+  "Open the package with your distribution’s package manager.": "ディストリビューションのパッケージマネージャーで開きます。",
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk を終了し、ダウンロードした EXE インストーラーを実行します。"
 }

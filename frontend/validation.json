@@ -2399,7 +2399,7 @@
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
-            "name": "Direct downloads use current published Stable metadata and exact desktop asset URLs; browser OS detection never silently substitutes an uncertain architecture. Download help does not claim transfer or signature verification completed.",
+            "name": "Direct downloads use current published Stable metadata and exact desktop asset URLs; browser OS detection never silently substitutes an uncertain architecture. Download help matches the exact installer format and repeat URL without claiming transfer or verification completed. The public release history uses CHANGELOG.md.",
             "reference": "docs/updates.md#public-website-downloads"
           },
           {
@@ -2419,7 +2419,7 @@
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
-            "name": "The visible tour keeps controls and timestamps off the artwork in every playback state, loads one muted clip after selection settles, advances on completion and respects pause, dismissal, reduced motion and data saving. Only the active player shows English explanations. Switching clips preserves page position, scene jumps reuse the player and track its media clock, and only visibility-suspended autoplay resumes on return. Each route shows its own topology and packet path. The offline simulation distinguishes an encrypted copy from each recipient's transfer and resets in-flight visuals. Capture the sticker picker only after its pack images decode. Theme comparison remains operable by keyboard.",
+            "name": "The visible tour keeps controls and timestamps off the artwork in every playback state, loads one muted clip after selection settles, advances on completion and respects pause, dismissal, reduced motion and data saving. Only the active player shows English explanations. Switching clips preserves page position, chapter links preserve manual mode, narrow-screen window selection reuses the player and wraps active cues, scene jumps track the media clock, and only visibility-suspended autoplay resumes on return. Each route shows its own topology and packet path. The offline simulation distinguishes an encrypted copy from each recipient's transfer and resets in-flight visuals. Capture the sticker picker only after its pack images decode. Theme comparison remains operable by keyboard.",
             "reference": "docs/screenshots/README.md#landing-page-clips"
           },
           {

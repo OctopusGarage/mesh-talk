@@ -370,7 +370,11 @@ visitors choose a desktop package explicitly. A missing package is reported,
 never silently replaced with another architecture or an older release.
 
 A download click uses GitHub's ordinary asset link and shows platform-specific
-unzip, install and first-run guidance. The Mac guide includes the release-owned
+install and first-run guidance. Show extraction steps only for ZIP archives.
+For individual EXE, DEB, RPM and AppImage downloads, match the instructions
+and repeat link to the actual file. The FAQ links to the detected desktop
+platform's guide. The site's release history is generated from `CHANGELOG.md`;
+only published Stable metadata selects the current download. The Mac guide includes the release-owned
 app-specific quarantine command with copy feedback; it does not run commands or
 request system privileges. Opening the guide separately does not start a download. The guide offers the
 exact selected asset as **Download again**, and keeps focus on a visible control

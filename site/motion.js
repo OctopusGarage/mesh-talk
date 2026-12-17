@@ -86,7 +86,9 @@
       for (const entry of entries) {
         if (!entry.isIntersecting) continue;
         reveal.unobserve(entry.target);
-        play(entry.target, [{ opacity: 0.68, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], 360);
+        // A scroll-to-click must not move a link out from under the pointer.
+        const heading = entry.target.querySelector("h2");
+        if (heading) play(heading, [{ opacity: 0.68, transform: "translateY(14px)" }, { opacity: 1, transform: "none" }], 420);
       }
     });
     document.querySelectorAll(".section__head").forEach((el) => reveal.observe(el));
@@ -95,20 +97,22 @@
   // One finite sequence. The resting UI is also the reduced-motion and no-JS view.
   const bubbles = [...duet.querySelectorAll(".bubble")];
   function exchange() {
+    // Show the receipt after the outgoing file has finished transferring.
+    const arrivals = [100, 620, 1060, 1720, 2160, 2690];
     bubbles.forEach((bubble, i) => {
       const side = bubble.classList.contains("outgoing") ? 1 : -1;
       play(bubble, [
         { opacity: 0, transform: `translate(${side * 10}px, 8px) scale(.92)` },
         { opacity: 1, transform: "none" },
-      ], 380, 120 + i * 450);
+      ], 340, arrivals[i]);
     });
     play(duet.querySelector(".typing"), [{ opacity: 0 }, { opacity: 1, offset: .3 }, { opacity: 1, offset: .8 }, { opacity: 0 }], 470, 170);
-    play(duet.querySelector(".transfer"), [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 480, 1210);
+    play(duet.querySelector(".transfer"), [{ transform: "scaleX(0)" }, { transform: "scaleX(1)" }], 450, 1240);
     const waveform = duet.querySelector(".audio-note svg");
     play(waveform, [
       { clipPath: "inset(0 100% 0 0)" },
       { clipPath: "inset(0 0 0 0)" },
-    ], 750, 1960);
+    ], 580, 2240);
   }
   if (!location.hash && scrollY < 100) exchange();
   duet.addEventListener("pointerenter", () => {

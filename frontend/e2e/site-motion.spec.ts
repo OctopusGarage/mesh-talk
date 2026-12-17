@@ -730,18 +730,78 @@ test("blocked autoplay keeps the poster clean and allows a manual retry", async 
   await expect(toggle).toHaveText("Pause");
 });
 
+test("chapter fragments survive manual mode and localized pages without preloading", async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(new URL("zh-hans/#tour-offline/reconnect", hosted.url).href);
+  const player = page.locator(".reel video");
+  const current = page.locator(".scenes button[aria-current]");
+  await expect(current).toHaveCount(1);
+  await expect(page.locator(".scenes button").nth(1)).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(player).toHaveCount(0);
+  await page.locator(".motion-toggle").click();
+  await expectClip(player, "offline");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThanOrEqual(9);
+  await page.locator(".scenes button").first().click();
+  await expect(page).toHaveURL(/#tour-offline\/offline$/);
+  await page.goto(new URL("zh-hans/#tour-calls/unknown", hosted.url).href);
+  await expect(page.locator(".scenes button").first()).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(player).toHaveCount(0);
+});
+
 test("workflows open the requested tour and the comparison stays usable on phones", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto(hosted.url + "#features");
-  await page.locator('.workflows a[href="#tour-files"]').click();
+  await page.locator('.workflows a[href="#tour-files/group"]').click();
   await expect(page.locator(".reel-strip [aria-pressed=true]")).toHaveAttribute(
     "data-clip",
     "files",
   );
-  await page.locator('.workflows a[href="#tour-files"]').click();
+  await page.locator('.workflows a[href="#tour-files/group"]').click();
   await expect(page.locator(".tour-clips")).toBeInViewport();
+  const player = page.locator(".reel video");
+  await expectClip(player, "files");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThanOrEqual(8.2);
+  const focus = page.locator(".panel-focus button");
+  await focus.nth(3).click();
+  await expect(player).toHaveCSS("object-position", "100% 50%");
+  await expect(player).toHaveJSProperty("paused", false);
+  await expect(page.locator(".reel video")).toHaveCount(1);
+  await player.evaluate((video: HTMLVideoElement) => {
+    video.pause();
+    video.currentTime = 10;
+  });
+  const note = page.locator(".window-caption");
+  await expect(note).toHaveText("Each group member receives a separate copy.");
+  expect(await note.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await focus.first().click();
+  await expect(note).toBeEmpty();
+  await page.locator(".scenes button").first().click();
+  await expect(focus.nth(3)).toBeHidden();
+  await expect(page).toHaveURL(/#tour-files\/direct$/);
+  await expect(page.locator(".workflows [data-tour^=devices]")).toHaveAttribute(
+    "href",
+    "#tour-devices/reconnect",
+  );
+  await expect(page.locator(".workflows [data-tour^=offline]")).toHaveAttribute(
+    "href",
+    "#tour-offline/reconnect",
+  );
   await page.locator(".feature-guides summary").click();
   await expect(page.locator(".cap").last()).toBeVisible();
   await page.locator(".route-compare summary").click();

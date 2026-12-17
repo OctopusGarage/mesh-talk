@@ -411,5 +411,13 @@
   "No": "Não",
   "Desktop features": "Recursos para desktop",
   "Nightly builds": "Versões Nightly",
-  "Download requested": "Download solicitado"
+  "Download requested": "Download solicitado",
+  "All views": "Todas as janelas",
+  "Focus on window {number}": "Ampliar janela {number}",
+  "Group voice meeting": "Reunião de voz em grupo",
+  "Protected messages": "Mensagens protegidas",
+  "Disappearing messages": "Mensagens que desaparecem",
+  "Allow the AppImage to run as a program in file permissions, then open it.": "Nas permissões do arquivo, permita a execução do AppImage como programa e abra-o.",
+  "Open the package with your distribution’s package manager.": "Abra o pacote com o gerenciador de pacotes da sua distribuição.",
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Feche o Mesh-Talk e execute o instalador EXE baixado."
 }

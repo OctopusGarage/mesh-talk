@@ -125,7 +125,7 @@
               <a href="help/index.html">User guide</a>
               <a href="architecture/index.html">Architecture</a>
               <a hreflang="en" href="blog/">Blog</a>
-              <a href="#release-notes">Release notes &amp; verification</a>
+              <a href="reference/changelog.html">Releases</a>
             </div>
           </details>
           <a
@@ -243,6 +243,12 @@
             </div>
             <button type="button" aria-label="Next video">→</button>
           </div>
+          <div class="panel-focus" hidden>
+            <button type="button" aria-pressed="true">All views</button>
+            <button type="button">1</button>
+            <button type="button">2</button>
+            <button type="button">3</button>
+          </div>
           <div class="tour-clips">
             <div class="reel-slide">
               <a href="screenshots/tour-overview.mp4">
@@ -330,9 +336,9 @@
           </div>
           <div class="workflows">
             <a href="screenshots/tour-overview.mp4" data-tour="overview"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-overview.webp" /><span>Chat without internet</span><span aria-hidden="true">↗</span></a>
-            <a href="screenshots/tour-files.mp4" data-tour="files"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-files.webp" /><span>Share a folder with your team</span><span aria-hidden="true">↗</span></a>
-            <a href="screenshots/tour-devices.mp4" data-tour="devices"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-devices.webp" /><span>Continue on another device</span><span aria-hidden="true">↗</span></a>
-            <a href="screenshots/tour-offline.mp4" data-tour="offline"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-offline.webp" /><span>Catch up after reconnecting</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-files.mp4" data-tour="files/group"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-files.webp" /><span>Share a folder with your team</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-devices.mp4" data-tour="devices/reconnect"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-devices.webp" /><span>Continue on another device</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-offline.mp4" data-tour="offline/reconnect"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-offline.webp" /><span>Catch up after reconnecting</span><span aria-hidden="true">↗</span></a>
           </div>
           <details class="feature-guides">
             <summary>Desktop features</summary>
@@ -404,6 +410,12 @@
                   >Connect an assistant <span aria-hidden="true">↗</span></a
                 >
               </div>
+            </div>
+            <div class="scene-links">
+              <a href="screenshots/tour-calls.mp4" data-tour="calls/group">Group voice meeting</a>
+              <a href="screenshots/tour-privacy.mp4" data-tour="privacy/protected">Protected messages</a>
+              <a href="screenshots/tour-privacy.mp4" data-tour="privacy/expiry">Disappearing messages</a>
+              <a href="screenshots/tour-temporary.mp4" data-tour="temporary/new-message">Temporary chats</a>
             </div>
           </details>
           <p>
@@ -915,7 +927,7 @@
             <h2>Message yourself across devices</h2>
             <p>Link certified devices to one account. Choose which history, file cards and attachment contents synchronize over reachable device-to-device paths.</p>
           </div>
-          <a class="device-demo" href="#tour-devices">
+          <a class="device-demo" data-tour="devices/reconnect" href="screenshots/tour-devices.mp4">
             <img width="1280" height="800" loading="lazy" src="screenshots/tour-devices.webp" alt="" />
             <span>Watch the tour</span> ↗
           </a>
@@ -1196,6 +1208,7 @@
             <p id="release-status" role="status">
               Find the latest Stable packages on GitHub Releases.
             </p>
+            <a href="reference/changelog.html">Releases</a>
             <button id="release-retry" type="button" hidden>Try again</button>
             <a
               id="release-notes"
@@ -1362,6 +1375,7 @@ make tauri-dev</code></pre>
             <a class="text-link" href="help/index.html"
               >Open the user guide <span aria-hidden="true">↗</span></a
             >
+            <button type="button" class="install-help" data-platform-guide hidden></button>
           </div>
           <div class="faq-list">
             <details id="faq-offline">
@@ -1552,10 +1566,11 @@ make tauri-dev</code></pre>
       </div>
       <div data-install-guide="windows" hidden>
         <ol class="install-steps">
-          <li>
+          <li data-archive-only>
             <p>Unzip the download. Quit Mesh-Talk if it is already running.</p>
           </li>
-          <li>
+          <li data-format="EXE" hidden>Quit Mesh-Talk, then run the downloaded EXE installer.</li>
+          <li data-archive-only>
             <p>
               Run the <strong>EXE installer</strong>. Use the MSI for a managed
               installation.
@@ -1577,14 +1592,16 @@ make tauri-dev</code></pre>
       </div>
       <div data-install-guide="linux" hidden>
         <ol class="install-steps">
-          <li>
+          <li data-archive-only>
             <p>
               Unzip the download. Choose the <strong>DEB</strong> or
               <strong>RPM</strong> for your distribution, or use the
               <strong>AppImage</strong>.
             </p>
           </li>
-          <li>
+          <li data-format="AppImage" hidden>Allow the AppImage to run as a program in file permissions, then open it.</li>
+          <li data-format="deb rpm" hidden>Open the package with your distribution’s package manager.</li>
+          <li data-archive-only>
             <p>
               For AppImage, mark the extracted file as executable in your file
               manager’s permissions, then open it. Install DEB or RPM files with
@@ -1662,7 +1679,7 @@ make tauri-dev</code></pre>
             href="reference/index.html"
             >Docs</a
           >
-          <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"
+          <a href="reference/changelog.html"
             >Releases</a
           >
         </nav>

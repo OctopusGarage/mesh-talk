@@ -134,6 +134,22 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   );
 });
 
+test("localized release links reach the published changelog without scripts", async ({
+  page,
+}) => {
+  await page.goto(new URL("zh-hans/", hosted.url).href);
+  await page
+    .locator('.release-summary a[href$="reference/changelog.html"]')
+    .click();
+  await expect(page).toHaveURL(/\/mesh-talk\/reference\/changelog\.html$/);
+  await expect(page.locator("h1")).toHaveText("Changelog");
+  await expect(page.locator("h2").first()).toContainText(/\d+\.\d+\.\d+/);
+  await expect(page.locator('a[href="../#download"]')).toBeVisible();
+  await expect(
+    page.locator('a[href*="/commit/"],a[href*="/blob/"]'),
+  ).toHaveCount(0);
+});
+
 test("language links open translated HTML without scripts", async ({
   page,
 }) => {

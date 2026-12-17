@@ -45,6 +45,12 @@ Use a light sender and a dark recipient for the illustrated hero exchange.
 Keep its final conversation readable with motion disabled. Link the light window to
 messaging and the dark window to file transfers. Workflow cards reuse the
 same posters and MP4 files. Keep direct file links without JavaScript. A `#tour-<clip>` link selects a clip.
+Append a lowercase English scene slug to start at a specific chapter, such
+as `#tour-files/group` or `#tour-devices/reconnect`. Unknown chapters start
+at the beginning. A manual visit highlights the chapter without fetching
+media until playback. On narrow screens the numbered window selector crops
+the same recording and wraps its active English cue within the selected
+window. Return to the full composition when the recording changes layout.
 Request only the active MP4 after the stage becomes visible and selection settles.
 Present the tour as silent moving images. Keep playback chrome, duration,
 progress and close controls off the artwork. Fade from cover to first frame.

@@ -411,5 +411,13 @@
   "No": "否",
   "Desktop features": "桌面功能",
   "Nightly builds": "每夜构建版",
-  "Download requested": "已请求下载"
+  "Download requested": "已请求下载",
+  "All views": "全部窗口",
+  "Focus on window {number}": "放大窗口 {number}",
+  "Group voice meeting": "群语音会议",
+  "Protected messages": "受保护消息",
+  "Disappearing messages": "阅后即焚",
+  "Allow the AppImage to run as a program in file permissions, then open it.": "在文件权限中允许 AppImage 作为程序运行，然后打开它。",
+  "Open the package with your distribution’s package manager.": "使用发行版的软件包管理器打开安装包。",
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "退出 Mesh-Talk，然后运行下载的 EXE 安装程序。"
 }

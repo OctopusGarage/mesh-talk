@@ -530,7 +530,8 @@
     );
     sectionLinks.forEach((link) => {
       const section = document.getElementById(link.hash.slice(1));
-      if (section) sections.observe(section);
+      // Inline links inside a section must not take over its navigation state.
+      if (section?.matches("section")) sections.observe(section);
     });
   }
 
@@ -618,18 +619,39 @@
         [11.84, 18.3, expiryNote],
       ],
     };
+    // Native captions are laid out against the uncropped video in some engines.
+    // Keep the same track clock and wrap its active cue inside the focused view.
+    const narrow = matchMedia("(max-width: 720px)");
+    const note = document.createElement("div");
+    note.className = "window-caption";
+    note.lang = "en";
+    note.translate = false;
     let track;
+    function renderNote() {
+      note.textContent = track.mode === "hidden" ? track.activeCues?.[0]?.text ?? "" : "";
+    }
+    function updateTrack() {
+      if (!track) return;
+      const cropped = narrow.matches && stage.classList.contains("focused-view") &&
+        document.fullscreenElement !== reel;
+      track.mode = cropped ? "hidden" : "showing";
+      renderNote();
+    }
+    narrow.addEventListener("change", updateTrack);
     const cues = [];
     function clearCues() {
       for (const cue of cues) track.removeCue(cue);
       cues.length = 0;
+      note.remove();
     }
     function showCues(id) {
       if (!subtitles[id] || !window.VTTCue || !video.addTextTrack) return;
       if (!track) {
         track = video.addTextTrack("subtitles", "English", "en");
-        track.mode = "showing";
+        track.oncuechange = renderNote;
       }
+      video.after(note);
+      updateTrack();
       for (const [start, end, source] of subtitles[id]) {
         const cue = new VTTCue(start, end, source);
         cue.snapToLines = false;
@@ -696,7 +718,7 @@
       };
       return button;
     });
-    let playback = 0, resumePending = false;
+    let playback = 0, resumePending = false, initialTime = 0;
     function suspend() {
       clearTimeout(pending);
       if (!video.isConnected || video.paused || video.ended) return;
@@ -745,6 +767,7 @@
         slide.append(video);
         video.src = link.href;
         showCues(id);
+        if (initialTime) start ??= initialTime;
       }
       if (start !== undefined) {
         // Before loadedmetadata this sets the initial playback position.
@@ -800,6 +823,7 @@
       change.catch(() => { expand.hidden = true; });
     };
     document.addEventListener("fullscreenchange", () => {
+      updateTrack();
       put(expand, document.fullscreenElement === reel ? "Exit full screen" : "Full screen");
     });
     reduced.addEventListener("change", () => {
@@ -832,14 +856,48 @@
     // Keep the controls mounted during rapid seeks and clip transitions.
     const sceneButtons = Array.from({ length: Math.max(...Object.values(scenes).map(list => list.length)) }, (_, i) => {
       const button = document.createElement("button");
-      button.onclick = () => play(scenes[tabs[index].dataset.clip][i][1]);
+      button.onclick = () => {
+        const key = tabs[index].dataset.clip;
+        const [name, start] = scenes[key][i];
+        history.replaceState(history.state, "", "#tour-" + key + "/" + sceneId(name));
+        initialTime = start;
+        play(start);
+      };
       jumps.append(button);
       return button;
     });
+    // Scene names are the English recording labels, independent of display locale.
+    const sceneId = (name) => name.toLowerCase().replaceAll(" ", "-");
+    const focus = reel.querySelector(".panel-focus");
+    const views = [...focus.querySelectorAll("button")];
+    let columns = 0;
+    function focusView(view) {
+      views.forEach((button, i) => button.setAttribute("aria-pressed", String(view === i)));
+      stage.classList.toggle("focused-view", view > 0);
+      updateTrack();
+      stage.style.setProperty("--view-x", view === 1 ? "0%" : view === columns ? "100%" : "50%");
+    }
+    views.forEach((button, i) => { button.onclick = () => focusView(i); });
+    function setColumns(count) {
+      if (columns === count) return;
+      columns = count;
+      focus.hidden = !count;
+      stage.style.setProperty("--views", count);
+      views.forEach((button, i) => {
+        button.hidden = i > count;
+        if (i) putAttribute(button, "aria-label", "Focus on window {number}", { number: i });
+      });
+      focusView(0);
+    }
     function syncScene() {
-      const options = scenes[tabs[index].dataset.clip];
-      if (!options || video.seeking) return;
-      const time = video.isConnected ? video.currentTime : 0;
+      const key = tabs[index].dataset.clip;
+      const options = scenes[key];
+      if (video.isConnected && video.seeking) return;
+      const time = video.isConnected ? video.currentTime : initialTime;
+      const group = (key === "calls" || key === "files") && time >= options.at(-1)[1];
+      setColumns(group || key === "offline" ? 3 :
+        ["calls", "files", "devices", "privacy"].includes(key) ? 2 : 0);
+      if (!options) return;
       const current = options.findLastIndex(([, start]) => time >= start);
       if (sceneButtons[current]?.hasAttribute("aria-current")) return;
       jumps.querySelector("[aria-current]")?.removeAttribute("aria-current");
@@ -866,10 +924,12 @@
         button.title = slides[i].querySelector("span").textContent;
       });
     }
-    function select(n, updateAddress = true) {
+    function select(n, updateAddress = true, start = 0) {
       const focusSlide = stage.contains(document.activeElement);
       stop();
       attempted = false;
+      initialTime = start;
+      focusView(0);
       index = (n + slides.length) % slides.length;
       const key = tabs[index].dataset.clip;
       reel.style.setProperty("--accent", styles[key][1]);
@@ -983,9 +1043,17 @@
       swiped = false;
     }, true);
     function followClip() {
-      const i = tabs.findIndex((button) => location.hash === "#tour-" + button.dataset.clip);
+      const match = /^#tour-([a-z]+)(?:\/([a-z-]+))?$/.exec(location.hash);
+      if (!match) return;
+      const [, key, chapter] = match;
+      const i = tabs.findIndex((button) => button.dataset.clip === key);
       if (i < 0) return;
-      select(i, false);
+      const scene = scenes[key]?.find(([name]) => sceneId(name) === chapter);
+      if (i === index && video.isConnected && scene) {
+        initialTime = scene[1];
+        if (video.paused) video.currentTime = scene[1];
+        else play(scene[1]);
+      } else select(i, false, scene?.[1] ?? 0);
       reel.scrollIntoView({ block: "start", behavior: "instant" });
     }
     // Native file links remain usable without scripting. A repeated fragment
@@ -996,6 +1064,7 @@
         if (link.hash !== location.hash || event.button || event.metaKey ||
             event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
+        if (link.dataset.tour.includes("/")) return followClip();
         reel.scrollIntoView({ block: "start", behavior: "instant" });
       });
     }

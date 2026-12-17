@@ -411,5 +411,13 @@
   "No": "No",
   "Desktop features": "Desktop features",
   "Nightly builds": "Nightly builds",
-  "Download requested": "Download requested"
+  "Download requested": "Download requested",
+  "All views": "All views",
+  "Focus on window {number}": "Focus on window {number}",
+  "Group voice meeting": "Group voice meeting",
+  "Protected messages": "Protected messages",
+  "Disappearing messages": "Disappearing messages",
+  "Allow the AppImage to run as a program in file permissions, then open it.": "Allow the AppImage to run as a program in file permissions, then open it.",
+  "Open the package with your distribution’s package manager.": "Open the package with your distribution’s package manager.",
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Quit Mesh-Talk, then run the downloaded EXE installer."
 }

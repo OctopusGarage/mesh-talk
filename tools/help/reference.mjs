@@ -24,6 +24,7 @@ const groups = {
   "Using Mesh-Talk": [
     "docs/settings.md",
     "docs/backup-recovery.md",
+    "CHANGELOG.md",
     "docs/updates.md",
     "docs/CUSTOMIZATION_PACKS.md",
     "docs/message-forwarding.md",
@@ -149,7 +150,16 @@ export async function publishReferences(root, out, base, data) {
   const topics = new Set(data.topics.map((t) => t.id));
   const pages = new Map();
   for (const file of files) {
-    const source = await readFile(join(root, file), "utf8");
+    let source = await readFile(join(root, file), "utf8");
+    if (file === "CHANGELOG.md") {
+      // Older generated entries include raw commit and comparison links.
+      source = source
+        .replace(/ \(\[[0-9a-f]+\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/commit\/[0-9a-f]+\)\)/g, "")
+        .replace(/^(## )\[([\d.]+)\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/compare\/[^)]+\)/gm, "$1$2")
+        .replace(/^# Changelog$/m, `# Changelog
+
+[Stable downloads](https://octopusgarage.github.io/mesh-talk/#download) · [Installation and verification](https://github.com/OctopusGarage/mesh-talk/releases/latest) · [Update guide](docs/updates.md)`);
+    }
     pages.set(file, render(source, file, topics));
   }
   const sections = Object.entries(groups).map(

@@ -411,5 +411,13 @@
   "No": "아니요",
   "Desktop features": "데스크톱 기능",
   "Nightly builds": "Nightly 빌드",
-  "Download requested": "다운로드 요청됨"
+  "Download requested": "다운로드 요청됨",
+  "All views": "모든 창",
+  "Focus on window {number}": "창 {number} 확대",
+  "Group voice meeting": "그룹 음성 회의",
+  "Protected messages": "보호된 메시지",
+  "Disappearing messages": "읽으면 사라지는 메시지",
+  "Allow the AppImage to run as a program in file permissions, then open it.": "파일 권한에서 AppImage 실행을 허용한 후 엽니다.",
+  "Open the package with your distribution’s package manager.": "배포판의 패키지 관리자로 패키지를 엽니다.",
+  "Quit Mesh-Talk, then run the downloaded EXE installer.": "Mesh-Talk을 종료하고 다운로드한 EXE 설치 프로그램을 실행합니다."
 }
