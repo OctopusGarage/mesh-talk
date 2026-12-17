@@ -11,7 +11,7 @@
         "pwa/src/enroll.ts",
         "pwa/src/device.ts",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js"
+        "pwa/src/outbox.ts"
       ],
       "min_score": 0.85,
       "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -33,7 +33,7 @@
         "site/pwa/app.js",
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "pwa/src/device.ts"
       ],
       "min_score": 0.85,
@@ -103,7 +103,7 @@
       "context_files": [
         "site/pwa/app.js",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js"
+        "pwa/src/outbox.ts"
       ],
       "min_score": 0.85,
       "scenario": "Quote into a draft, encounter a queue error, then retry a queued send. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -352,7 +352,7 @@
         "site/pwa/app.js",
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js"
+        "pwa/src/outbox.ts"
       ],
       "min_score": 0.85,
       "scenario": "Switch recipients while composing a multiline message. Review the supplied client source only. Describe runtime checks separately.",
@@ -374,7 +374,7 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "pwa/src/connection.ts",
         "pwa/src/recipient.ts",
         "pwa/src/office.ts",
@@ -405,7 +405,7 @@
         "pwa/src/office.ts",
         "pwa/src/connection.ts",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "pwa/src/envelope.js",
         "pwa/src/wire.js",
         "site/pwa/mailbox.js"
@@ -457,7 +457,7 @@
         "pwa/src/connection.ts",
         "pwa/src/recipient.ts",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "pwa/src/device.ts",
         "pwa/src/office.ts"
       ],
@@ -686,7 +686,7 @@
       "context_files": [
         "pwa/worker/sw.ts",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "pwa/src/offline.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
@@ -710,7 +710,7 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
-        "site/pwa/outbox.js",
+        "pwa/src/outbox.ts",
         "site/pwa/app.js",
         "site/pwa/chat.css",
         "site/pwa/shell.css"

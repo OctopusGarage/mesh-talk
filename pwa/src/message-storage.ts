@@ -7,7 +7,7 @@ import type { WrappedExchange, Bytes } from "./wire.js";
 import type { Ratchet } from "./ratchet.js";
 import type { Chain } from "./message.js";
 
-interface Sealed {
+export interface Sealed {
   iv: Bytes;
   encrypted: ArrayBuffer;
 }
@@ -37,7 +37,15 @@ export interface Inbox {
   cursors?: Record<string, number>;
   ahead?: number[];
 }
-interface EncodedSession extends Pick<
+export interface HistoryEntry {
+  id: string;
+  office: string;
+  wire: string;
+}
+export type HistoryCheckpoint =
+  | { pending: HistoryEntry; last?: never; office?: never }
+  | { pending?: never; last: string; office: string };
+interface EncodedSession<T> extends Pick<
   Ratchet,
   "sent" | "received" | "remote" | "previous"
 > {
@@ -45,8 +53,8 @@ interface EncodedSession extends Pick<
   outgoing: string | null;
   incoming: string | null;
   skipped: [string, string][];
-  next?: Chain;
-  inbox?: Inbox;
+  next?: Chain | null;
+  inbox?: T;
 }
 export function result<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -107,12 +115,12 @@ export async function unprotect<T = unknown>(
   );
   return JSON.parse(new TextDecoder().decode(plain));
 }
-export async function checkpoint(
+export async function checkpoint<T extends HistoryCheckpoint | Inbox = Inbox>(
   key: CryptoKey,
   scope: string,
   state: Ratchet,
-  next?: Chain,
-  inbox?: Inbox,
+  next?: Chain | null,
+  inbox?: T,
 ): Promise<SessionRecord> {
   const { local, root, outgoing, incoming, skipped, ...counters } = state;
   const sealed = await protect(key, scope, {
@@ -123,16 +131,16 @@ export async function checkpoint(
     skipped: Array.from(skipped, ([id, mk]) => [id, hex(mk)]),
     next,
     inbox,
-  } satisfies EncodedSession);
+  } satisfies EncodedSession<T>);
   return { local: local.storage ?? local, ...sealed };
 }
-export async function restore(
+export async function restore<T extends HistoryCheckpoint | Inbox = Inbox>(
   key: CryptoKey,
   scope: string,
   record: SessionRecord,
 ) {
   const { root, outgoing, incoming, skipped, next, inbox, ...counters } =
-    await unprotect<EncodedSession>(key, scope, record);
+    await unprotect<EncodedSession<T>>(key, scope, record);
   const local = await restoreExchangePair(record.local);
   if (!local) throw Error("Missing ratchet key");
   return {

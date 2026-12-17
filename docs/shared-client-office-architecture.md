@@ -189,9 +189,9 @@ Hash the emitted bytes before substituting the revision and shell manifest.
 Keep the repair page and its script outside the cache so they can recover
 a corrupted install. Use Node 22+ with the locked tools/help dependencies.
 Keep classic entry points free of module imports.
-The application entry and queue orchestration still live under site/pwa.
+The remaining JS application entry lives under site/pwa.
 [Message storage](../pwa/src/message-storage.ts) owns encrypted records,
-draft revision checks and standalone preference writes. The outbox retains
+draft revision checks and standalone preference writes. The [typed outbox](../pwa/src/outbox.ts) retains
 the single IndexedDB commit for queued ciphertext and ratchet advancement.
 Declarations next to the typed consumers expose
 only the JS operations they use. Remove each temporary declaration as its

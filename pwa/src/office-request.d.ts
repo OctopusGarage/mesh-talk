@@ -87,3 +87,30 @@ export function mailRequest(
   action: "directory",
   packet: string,
 ): Promise<{ revision: number; data?: string }>;
+export interface CustodyReceipt {
+  id: string;
+  cursor: number;
+  expires: number;
+  signature: string;
+}
+export interface Page {
+  items: { id: string; event: string; cursor: number }[];
+  more: boolean;
+}
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "deposit",
+  value: Uint8Array,
+): Promise<CustodyReceipt>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "read",
+  value: number,
+  readPage?: boolean,
+): Promise<Page>;

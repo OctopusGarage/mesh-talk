@@ -271,13 +271,14 @@ export async function isReplyConversation(
   );
 }
 
-export async function parseSignedMessage(wire: Bytes, peer: Peer) {
+type Author = { public: { ed25519_pub: number[] | Bytes } };
+export async function parseSignedMessage(wire: Bytes, peer: Author) {
   const event = await parsePeerEvent(wire, peer);
   if (event.kind !== 0) throw Error("Expected a signed message");
   return event;
 }
 
-async function parsePeerEvent(wire: Bytes, peer: Peer) {
+async function parsePeerEvent(wire: Bytes, peer: Author) {
   const r = reader(wire),
     id = r.take(32),
     conversation = r.take(32),
