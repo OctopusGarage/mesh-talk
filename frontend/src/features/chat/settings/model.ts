@@ -53,6 +53,7 @@ export const SETTINGS_CONTROLS: Record<
     "setting-media-device-check": "mediaCheck.title",
   },
   shortcuts: {
+    "setting-draft-translation": "translation.draftAction",
     "setting-screenshot-capture": "screenshot.now",
     "setting-screenshot-hidden": "screenshot.hidden",
     "setting-screenshot-global": "screenshot.shortcuts.globalTitle",

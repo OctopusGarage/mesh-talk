@@ -2007,6 +2007,12 @@ The unlocked account session owns bounded results above page navigation.
 Unmounting any chat view must preserve them. Restore exact automatic results
 during policy reads, but require current approval for new work. Never cache authorization,
 drafts or expiring messages. Drop results on lock and account changes.
+Keep draft language optional and inherit the message target by default.
+A composer shortcut or icon authorizes one translation of the selection or
+draft using the primary service. Automatic preview remains a separate grant.
+Tab accepts a ready preview. Neither action sends a message. Reuse a matching
+preview, invalidate delayed replacements on edits, and retain at most one
+undo step in the mounted editor. Store the shortcut in device account settings.
 Keep chat translation in More for direct and group chats, even when enabled.
 Show the target there and keep identity-change warnings visible in the header.
 See [chat translation](settings.md#desktop-chat-translation).

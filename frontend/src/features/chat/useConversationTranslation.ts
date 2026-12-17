@@ -97,6 +97,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const [relayEditor, editRelay] = useState("");
   const [editorSlot, setEditorSlot] = useState<RelaySlot>("relay");
   const [picker, setPicker] = useState("");
+  const [draftPicker, setDraftPicker] = useState(false);
   const [preferred, setPreferred] = useState<Service[]>();
   const [loadError, setLoadError] = useState("");
   const [saving, save] = useState(false);
@@ -181,6 +182,7 @@ export function useConversationTranslation(scope: Scope | null) {
               policy: {
                 enabled,
                 target,
+                draft_target: setting.draft_target,
                 direction,
                 preview,
                 provider,
@@ -267,6 +269,7 @@ export function useConversationTranslation(scope: Scope | null) {
         installation,
         prepared,
         picking: picker === key,
+        pickingDraft: picker === key && draftPicker,
         editingRelay: relayEditor === key,
         editorSlot,
         relayReturn,
@@ -281,10 +284,16 @@ export function useConversationTranslation(scope: Scope | null) {
         preferred: picker === key ? preferred : undefined,
         pickPreferred: (options: Service[], returnFocus: () => void) => {
           pickerReturn.current = returnFocus;
+          setDraftPicker(false);
           setPreferred(options);
           setPicker(key);
         },
-        pickTarget: (open: boolean, returnFocus?: () => void) => {
+        pickTarget: (
+          open: boolean,
+          returnFocus?: () => void,
+          draft = false,
+        ) => {
+          setDraftPicker(open && draft);
           if (open) pickerReturn.current = returnFocus;
           setPreferred(undefined);
           setPicker(open ? key : "");
@@ -321,6 +330,7 @@ export function nativeRequest(
     | ComparisonPurpose
     | "draft"
     | "draft_retry"
+    | "draft_once"
     | "manual"
     | "incoming"
     | "outgoing",
@@ -384,14 +394,15 @@ export function useMessageTranslation(
   id: string,
   text: string,
   mine = false,
-  kind: "message" | "expiring" | "draft" = "message",
+  kind: "message" | "expiring" | "draft" | "draft_once" = "message",
   comparison?: {
     service: Service;
     once: boolean;
     visible: boolean;
   },
 ) {
-  const draft = kind === "draft";
+  const explicitDraft = kind === "draft_once";
+  const draft = kind === "draft" || explicitDraft;
   const context = useContext(TranslationContext);
   const restore = useContext(TranslationRestoreContext);
   const ref = useRef<HTMLSpanElement>(null);
@@ -408,12 +419,13 @@ export function useMessageTranslation(
   const display =
     !context && kind === "message" && id ? restore?.display : undefined;
   const scope = context?.scope ?? (display && restore?.scope),
-    target = context?.target ?? display?.target;
+    target =
+      (draft && context?.draft_target) || (context?.target ?? display?.target);
   const source = context ?? display;
   const enabled =
     comparison?.once ||
     (draft
-      ? context?.preview
+      ? explicitDraft || context?.preview
       : source &&
         (context?.enabled ?? true) &&
         (source.direction === "both" ||
@@ -592,22 +604,24 @@ export function useMessageTranslation(
                     outgoing: mine,
                   },
                 }
-            : draft
-              ? manual && relayRevision
-                ? "draft_retry"
-                : "draft"
-              : manual
-                ? "manual"
-                : mine
-                  ? "outgoing"
-                  : "incoming"
+            : explicitDraft
+              ? "draft_once"
+              : draft
+                ? manual && relayRevision
+                  ? "draft_retry"
+                  : "draft"
+                : manual
+                  ? "manual"
+                  : mine
+                    ? "outgoing"
+                    : "incoming"
           : undefined,
         cache ? { cache, key, row: identity } : undefined,
         relayRevision,
         relay ? provider : undefined,
       );
     };
-    if (!draft) return run();
+    if (!draft || explicitDraft) return run();
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
       setPendingDraft(key);
@@ -640,6 +654,7 @@ export function useMessageTranslation(
     installation,
     prepared,
     draft,
+    explicitDraft,
   ]);
   return {
     ref,

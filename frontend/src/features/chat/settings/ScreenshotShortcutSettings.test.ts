@@ -180,3 +180,23 @@ it("reconciles bindings after an abandoned native pause completes late", async (
   await act(async () => release());
   expect(sync).toHaveBeenCalledOnce();
 });
+
+it("records and clears a composer-only shortcut, rejecting capture conflicts", async () => {
+  await render();
+  await click("#setting-draft-translation");
+  await record("KeyX");
+  expect(update).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "different shortcut",
+  );
+  await record("KeyB");
+  expect(update).toHaveBeenCalledWith(
+    { draft_translation_shortcut: "CommandOrControl+Shift+KeyB" },
+    "shortcuts",
+  );
+  await click('[data-testid="clear-draft-translation"]');
+  expect(update).toHaveBeenLastCalledWith(
+    { draft_translation_shortcut: "" },
+    "shortcuts",
+  );
+});

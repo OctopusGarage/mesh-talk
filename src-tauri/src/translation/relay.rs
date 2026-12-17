@@ -159,7 +159,10 @@ impl Config {
     pub(super) fn paused(&self, slot: Provider, purpose: online::Purpose) -> bool {
         !matches!(
             purpose,
-            online::Purpose::Manual | online::Purpose::DraftRetry | online::Purpose::Compare { .. }
+            online::Purpose::Manual
+                | online::Purpose::DraftOnce
+                | online::Purpose::DraftRetry
+                | online::Purpose::Compare { .. }
         ) && PAUSED[slot.relay_index().unwrap()]
             .lock()
             .is_ok_and(|rev| rev.as_ref() == Some(&self.revision))

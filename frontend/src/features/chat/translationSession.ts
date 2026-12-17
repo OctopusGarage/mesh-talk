@@ -23,6 +23,7 @@ export type Policy = {
   compare?: Partial<Record<Service, number>>;
   enabled: boolean;
   target: string;
+  draft_target?: string | null;
   direction: "both" | "incoming" | "outgoing";
   preview: boolean;
 };

@@ -35,6 +35,8 @@ pub(crate) enum Purpose {
     Incoming,
     Outgoing,
     Draft,
+    #[serde(rename = "draft_once")]
+    DraftOnce,
     #[serde(rename = "draft_retry")]
     DraftRetry,
 }
@@ -45,7 +47,13 @@ pub(super) fn authorized(
     code: &str,
     purpose: Purpose,
 ) -> bool {
-    if provider == Provider::System || policy.target != code {
+    let target = match purpose {
+        Purpose::Draft | Purpose::DraftRetry | Purpose::DraftOnce => {
+            policy.draft_target.as_ref().unwrap_or(&policy.target)
+        }
+        _ => &policy.target,
+    };
+    if provider == Provider::System || target != code {
         return false;
     }
     match purpose {
@@ -66,7 +74,7 @@ pub(super) fn authorized(
                 )
         }
         _ if policy.provider != provider => false,
-        Purpose::Manual => true,
+        Purpose::Manual | Purpose::DraftOnce => true,
         Purpose::Draft => policy.preview,
         Purpose::DraftRetry => provider.relay_index().is_some() && policy.preview,
         Purpose::Incoming => policy.enabled && !matches!(policy.direction, Direction::Outgoing),

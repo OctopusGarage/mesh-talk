@@ -68,8 +68,15 @@ pub(crate) struct Policy {
     compare: BTreeMap<Provider, u64>,
     enabled: bool,
     target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft_target: Option<String>,
     direction: Direction,
     preview: bool,
+}
+impl Policy {
+    fn valid_targets(&self) -> bool {
+        valid_target(&self.target) && self.draft_target.as_deref().is_none_or(valid_target)
+    }
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -78,6 +85,7 @@ impl Default for Policy {
             compare: BTreeMap::new(),
             enabled: false,
             target: "en".into(),
+            draft_target: None,
             direction: Direction::Both,
             preview: false,
         }
@@ -158,15 +166,15 @@ fn update(
         || !settings
             .overrides
             .iter()
-            .all(|(id, p)| valid_peer(id) && valid_target(&p.target) && p.compare.len() <= 2)
+            .all(|(id, p)| valid_peer(id) && p.valid_targets() && p.compare.len() <= 2)
         || !settings.defaults.compare.is_empty()
-        || !valid_target(&settings.defaults.target)
+        || !settings.defaults.valid_targets()
         || settings.relay.as_ref().is_some_and(|c| !c.valid())
         || settings
             .relays
             .iter()
             .any(|(slot, c)| slot.relay_index().is_none() || *slot == Provider::Relay || !c.valid())
-        || policy.as_ref().is_some_and(|p| !valid_target(&p.target))
+        || policy.as_ref().is_some_and(|p| !p.valid_targets())
         || (reset && policy.is_some())
     {
         return Err(invalid());
@@ -208,6 +216,13 @@ fn update(
             return Err(invalid());
         }
         if next.provider != Provider::System {
+            if let Some(code) = &next.draft_target {
+                next.draft_target = match online::target(code) {
+                    Some(code) => Some(code.into()),
+                    None if previous.provider != next.provider => None,
+                    None => return Err(invalid()),
+                };
+            }
             next.target = match online::target(&next.target) {
                 Some(code) => code.into(),
                 None if previous.provider != next.provider => "en".into(),
@@ -576,12 +591,70 @@ mod tests {
         assert!(!allowed(&off, parallel(false)));
     }
     #[test]
+    fn explicit_draft_is_scoped_to_the_primary_and_its_input_language() {
+        use online::Purpose::*;
+        let mut prefs = Preferences::default();
+        let mut policy = Policy {
+            provider: Provider::Google,
+            target: "zh".into(),
+            draft_target: Some("en".into()),
+            ..Default::default()
+        };
+        let peer = "b".repeat(32);
+        update(&mut prefs, peer.clone(), Some(policy.clone()), false).unwrap();
+        let mut saved: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        let current = update(&mut saved, peer.clone(), None, false)
+            .unwrap()
+            .policy;
+        assert!(online::authorized(
+            &current,
+            Provider::Google,
+            "en",
+            DraftOnce
+        ));
+        assert!(!online::authorized(&current, Provider::Google, "en", Draft));
+        assert!(!online::authorized(
+            &current,
+            Provider::Google,
+            "zh-CN",
+            DraftOnce
+        ));
+        assert!(!online::authorized(
+            &current,
+            Provider::Google,
+            "en",
+            Manual
+        ));
+        assert!(!online::authorized(
+            &current,
+            Provider::Relay,
+            "en",
+            DraftOnce
+        ));
+        policy.draft_target = Some("bad".into());
+        assert!(update(&mut saved, peer.clone(), Some(policy.clone()), false).is_err());
+        policy.draft_target = None;
+        policy.preview = true;
+        let following = update(&mut saved, peer, Some(policy), false)
+            .unwrap()
+            .policy;
+        assert!(online::authorized(
+            &following,
+            Provider::Google,
+            "zh-CN",
+            Draft
+        ));
+    }
+
+    #[test]
     fn full_comparison_preferences_fit_the_read_budget() {
         let mut prefs = Preferences::default();
         for id in 0..2048 {
             let mut policy = Policy {
                 enabled: true,
                 target: "a".repeat(32),
+                draft_target: Some("b".repeat(32)),
                 ..Default::default()
             };
             policy.provider = Provider::Relay8;

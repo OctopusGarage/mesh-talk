@@ -1,0 +1,318 @@
+import {
+  useContext,
+  useLayoutEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type RefObject,
+  type KeyboardEvent,
+} from "react";
+import { useTranslation } from "react-i18next";
+import { Languages, LoaderCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useSettings } from "@/store/settings";
+import {
+  ariaShortcut,
+  draftShortcut,
+  formatShortcut,
+  matchesShortcut,
+  shortcutPlatformIsMac,
+} from "@/lib/screenshotShortcuts";
+import { DraftTranslation } from "./ConversationTranslation";
+import {
+  TranslationContext,
+  useMessageTranslation,
+} from "./useConversationTranslation";
+import { eligibleText, languageName } from "./translationQueue";
+import { isRelay, profile, profileLabel } from "./translationSession";
+
+type Range = { start: number; end: number };
+type Snapshot = { scope: string; text: string };
+type Intent = Snapshot &
+  Range & { revision: number; follow: boolean; serial: number };
+type Undo = Snapshot & Range & { original: string; revision: number };
+
+// Preserve surrounding whitespace and never silently alter a pasted link, a
+// mention, or the paragraph structure of the original draft.
+function intact(original: string, translation: string) {
+  const tokens = (s: string) =>
+    s.match(/(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_-]+|\n/giu) ?? [];
+  const a = tokens(original),
+    b = tokens(translation);
+  return a.length === b.length && a.every((token, i) => token === b[i]);
+}
+
+export function useDraftEditor({
+  editor,
+  revision,
+  text,
+  enabled,
+  change,
+}: {
+  editor: RefObject<HTMLTextAreaElement | null>;
+  revision: RefObject<number>;
+  text: string;
+  enabled: boolean;
+  change: (next: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  const context = useContext(TranslationContext);
+  const capture = useSettings((s) => s.screenshotShortcuts);
+  const saved = useSettings((s) => s.local?.draftShortcut);
+  const shortcut = draftShortcut(saved, capture);
+  const provider = context?.provider ?? "system";
+  const config = profile(context ?? undefined, provider);
+  const target = context?.draft_target || context?.target;
+  const allowed =
+    enabled &&
+    context?.visible &&
+    !context.retryLoad &&
+    !context.saving &&
+    (isRelay(provider)
+      ? !!config
+      : provider === "google" || context.native_available !== false);
+  const scope = allowed
+    ? JSON.stringify([
+        context.scope,
+        provider,
+        config?.revision,
+        target,
+        context.preview,
+      ])
+    : "";
+  const [intent, setIntent] = useState<Intent>();
+  const [dismissed, dismiss] = useState<Snapshot>();
+  const [composing, compose] = useState(false);
+  const undo = useRef<Undo | undefined>(undefined);
+  const serial = useRef(0);
+  const caret = useRef<Range | undefined>(undefined);
+  const current = (value?: Snapshot) =>
+    !!scope && value?.scope === scope && value.text === text;
+  const active = current(intent) && !composing ? intent : undefined;
+  const suppressed = current(dismissed);
+  const input =
+    !scope || composing || suppressed || (!active && !context?.preview)
+      ? ""
+      : active
+        ? text.slice(active.start, active.end)
+        : text;
+  const explicit = active && !active.follow;
+  const tx = useMessageTranslation(
+    explicit ? "draft-" + active.serial : "draft",
+    input,
+    true,
+    explicit ? "draft_once" : "draft",
+  );
+  const result = tx.result;
+  const value =
+    result?.status === 0 ? result.text.replace(/\r\n?/g, "\n").trim() : "";
+  const safe = !!value && intact(input.trim(), value);
+  const ready = safe && value !== input.trim();
+  const waiting = !!active && !result;
+  const focus = () => editor.current?.focus({ preventScroll: true });
+  const cancel = () => {
+    setIntent(undefined);
+    dismiss({ scope, text });
+  };
+  function replace(range: Range, translated: string) {
+    const el = editor.current;
+    if (!el || el.value !== text || !scope || document.hidden) return;
+    const original = text.slice(range.start, range.end);
+    if (!translated || !intact(original.trim(), translated)) return;
+    const insert =
+      original.slice(0, original.length - original.trimStart().length) +
+      translated +
+      original.slice(original.trimEnd().length);
+    const next = text.slice(0, range.start) + insert + text.slice(range.end);
+    if (next === text || !intact(text, next)) return;
+    const pos = range.start + insert.length;
+    caret.current = { start: pos, end: pos };
+    change(next);
+    undo.current = {
+      scope,
+      text: next,
+      original: text,
+      revision: revision.current,
+      start: el.selectionStart,
+      end: el.selectionEnd,
+    };
+    dismiss({ scope, text: next });
+    setIntent(undefined);
+  }
+  const reconcile = useEffectEvent(() => {
+    const el = editor.current;
+    if (el && caret.current) {
+      const { start, end } = caret.current;
+      caret.current = undefined;
+      focus();
+      el.setSelectionRange(start, end);
+      el.style.height = "auto";
+      el.style.height = Math.min(160, el.scrollHeight) + "px";
+    }
+    if (
+      undo.current &&
+      (!current(undo.current) || undo.current.revision !== revision.current)
+    )
+      undo.current = undefined;
+    if (dismissed && !suppressed) dismiss(undefined);
+    if (intent && (!active || revision.current !== intent.revision)) {
+      setIntent(undefined);
+      return;
+    }
+    if (active && ready && el === document.activeElement && document.hasFocus())
+      replace(active, value);
+  });
+  useLayoutEffect(() => {
+    reconcile();
+  });
+  function translate() {
+    const el = editor.current;
+    if (!scope || !el || composing || waiting || el.value !== text) return;
+    const selected = el.selectionStart !== el.selectionEnd;
+    const start = selected ? el.selectionStart : 0,
+      end = selected ? el.selectionEnd : text.length;
+    if (!eligibleText(text.slice(start, end))) return;
+    // Never send a fragment of an address, mention or surrogate pair.
+    if (selected && (start > 0 || end < text.length)) {
+      for (const match of text.matchAll(
+        /(?:https?:\/\/|www\.)\S+|@[\p{L}\p{N}_-]+|[\u{10000}-\u{10ffff}]/giu,
+      )) {
+        const inside = (pos: number) =>
+          pos > match.index && pos < match.index + match[0].length;
+        if (inside(start) || inside(end)) return;
+      }
+    }
+    focus();
+    const full = start === 0 && end === text.length;
+    if (full && !active && ready) {
+      replace({ start, end }, value);
+      return;
+    }
+    dismiss(undefined);
+    setIntent({
+      scope,
+      text,
+      start,
+      end,
+      revision: revision.current,
+      follow: full && !active && !!tx.pending,
+      serial: ++serial.current,
+    });
+  }
+  function keyDown(event: KeyboardEvent | globalThis.KeyboardEvent) {
+    const e = "nativeEvent" in event ? event.nativeEvent : event;
+    if (
+      !scope ||
+      composing ||
+      e.target !== editor.current ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.keyCode === 229
+    )
+      return false;
+    const plain = !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
+    const previous = undo.current;
+    if (
+      previous &&
+      current(previous) &&
+      previous.revision === revision.current &&
+      e.code === "KeyZ" &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (shortcutPlatformIsMac()
+        ? e.metaKey && !e.ctrlKey
+        : e.ctrlKey && !e.metaKey)
+    ) {
+      event.preventDefault();
+      undo.current = undefined;
+      caret.current = previous;
+      change(previous.original);
+      dismiss({ scope, text: previous.original });
+      setIntent(undefined);
+      return true;
+    }
+    if (plain && e.key === "Escape" && (active || result || tx.pending)) {
+      event.preventDefault();
+      event.stopPropagation();
+      cancel();
+      return true;
+    }
+    if (waiting && e.key === "Enter" && !e.shiftKey) {
+      event.preventDefault();
+      return true;
+    }
+    if (plain && e.key === "Tab" && ready && !active) {
+      event.preventDefault();
+      replace({ start: 0, end: text.length }, value);
+      return true;
+    }
+    if (matchesShortcut(e, shortcut)) {
+      event.preventDefault();
+      translate();
+      return true;
+    }
+    return false;
+  }
+  const service =
+    isRelay(provider) && context
+      ? profileLabel(context, provider, t)
+      : t(provider === "google" ? "translation.google" : "translation.apple");
+  const label =
+    scope && target
+      ? [
+          t("translation.translate", {
+            language: languageName(target, i18n.language),
+          }),
+          service,
+          config && new URL(config.endpoint).host,
+          formatShortcut(shortcut),
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
+  const button =
+    scope && !composing && !ready && (waiting || eligibleText(text)) ? (
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="size-9 shrink-0 text-muted-foreground"
+        data-testid="draft-translate"
+        aria-label={waiting ? t("common.cancel") : label}
+        title={waiting ? t("common.cancel") : label}
+        aria-keyshortcuts={ariaShortcut(shortcut)}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          if (waiting) {
+            cancel();
+            focus();
+          } else translate();
+        }}
+      >
+        {waiting ? (
+          <LoaderCircle className="motion-safe:animate-spin" />
+        ) : (
+          <Languages />
+        )}
+      </Button>
+    ) : null;
+  return {
+    button,
+    waiting,
+    keyDown,
+    blur: () => {
+      if (waiting) cancel();
+    },
+    composition: compose,
+    feedback:
+      scope && !suppressed && !composing && !waiting ? (
+        <DraftTranslation
+          text={input}
+          tx={tx}
+          focusEditor={focus}
+          apply={() => replace(active ?? { start: 0, end: text.length }, value)}
+          unsafe={result?.status === 0 && !safe}
+        />
+      ) : null,
+  };
+}

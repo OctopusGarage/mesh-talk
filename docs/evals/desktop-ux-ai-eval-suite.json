@@ -1040,6 +1040,7 @@
         "Check that searching settings for AI Translation or Custom Relay opens Chat translation under Appearance & language, loopback HTTP works with a blank model, and a relay that needs an explicit model gives actionable feedback.",
         "Check that AI Translation setup uses synthetic test text, keeps saved keys out of the UI, identifies the recipient, and resets automation and cached result eligibility on replacement.",
         "Compare a single message only after explicit confirmation. Check ongoing comparison in one chat, separate retries, merged duplicates, blind voting and reveal. Keep drafts on the primary service and compare visible history on the same terms as new messages. Check that offscreen history is never scanned and that saved profiles appear by name. Save up to ten profiles and compare at most three sources including the primary. Check that unselected profiles receive no text.",
+        "Translate a selection and a whole draft with preview off. Check separate input and message targets, shortcut conflict handling, cancellation, undo, edit races and explicit send. Tab accepts only a ready preview. Confirm no double request for an in-flight preview and no disclosure to comparison services.",
         "Check Google opt-in on Windows, Linux and macOS, local Apple translation on supported Macs, disclosure of draft uploads and clearing both switches on a service change.",
         "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
         "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
@@ -1051,6 +1052,9 @@
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/App.tsx",
         "frontend/src/features/chat/TranslationSessionProvider.tsx",
+        "frontend/src/features/chat/useDraftEditor.tsx",
+        "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
+        "frontend/src/lib/screenshotShortcuts.ts",
         "frontend/src/features/chat/TranslationComparison.tsx",
         "frontend/src/features/chat/translationSession.ts",
         "frontend/src/features/chat/translationQueue.ts",

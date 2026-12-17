@@ -1,11 +1,15 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { Camera, Globe, RotateCcw, X } from "lucide-react";
+import { Camera, Languages, Globe, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/store/settings";
 import {
   DEFAULT_SCREENSHOT_SHORTCUTS,
+  bindingProblem,
+  conflictsWithCapture,
+  draftShortcut,
+  DEFAULT_DRAFT_SHORTCUT,
   bindingFromKeyboard,
   formatShortcut,
   screenshotShortcutProblem,
@@ -16,7 +20,7 @@ import type { SettingsController } from "./useSettingsController";
 import { screenshotShortcutsApi } from "@/lib/api/screenshotShortcuts";
 import { captureOwner } from "@/store/ownership";
 
-type CaptureAction = "capture" | "capture_hidden";
+type CaptureAction = "capture" | "capture_hidden" | "translate";
 
 /** Recording is a focused, cancellable edit; only host-acknowledged bindings are displayed. */
 export function ScreenshotShortcutSettings({
@@ -70,8 +74,25 @@ export function ScreenshotShortcutSettings({
     };
   }, [recording]);
 
+  const saved = c.settings?.draft_translation_shortcut;
+  const translate = draftShortcut(saved, value);
+  const saveDraft = (key: string) => {
+    const problem =
+      key &&
+      (bindingProblem(key) ||
+        (conflictsWithCapture(key, value) && "duplicate"));
+    if (problem) {
+      setProblem(problem);
+      return;
+    }
+    setRecording(null);
+    setProblem(null);
+    void c.update({ draft_translation_shortcut: key }, "shortcuts");
+  };
   const save = (candidate: ScreenshotShortcuts) => {
-    const issue = screenshotShortcutProblem(candidate);
+    const issue =
+      screenshotShortcutProblem(candidate) ||
+      (translate && conflictsWithCapture(translate, candidate) && "duplicate");
     if (issue) {
       setProblem(issue);
       return;
@@ -104,14 +125,25 @@ export function ScreenshotShortcutSettings({
       setProblem("invalid");
       return;
     }
-    save({ ...value, [action]: binding });
+    if (action === "translate") saveDraft(binding);
+    else save({ ...value, [action]: binding });
   };
 
   return (
     <>
-      {(["capture", "capture_hidden"] as const).map((action) => {
-        const id =
-          action === "capture"
+      {(["capture", "capture_hidden", "translate"] as const).map((action) => {
+        const draft = action === "translate";
+        const key = draft ? translate : value[action];
+        const title = t(
+          draft
+            ? "translation.draftAction"
+            : action === "capture"
+              ? "screenshot.now"
+              : "screenshot.hidden",
+        );
+        const id = draft
+          ? "setting-draft-translation"
+          : action === "capture"
             ? "setting-screenshot-capture"
             : "setting-screenshot-hidden";
         const active = recording === action;
@@ -119,14 +151,20 @@ export function ScreenshotShortcutSettings({
           <SettingsRow
             key={action}
             id={id}
-            icon={<Camera className="h-4 w-4" />}
-            title={t(
-              action === "capture" ? "screenshot.now" : "screenshot.hidden",
-            )}
+            icon={
+              draft ? (
+                <Languages className="size-4" />
+              ) : (
+                <Camera className="h-4 w-4" />
+              )
+            }
+            title={title}
             desc={t(
               active
                 ? "screenshot.shortcuts.recordingHint"
-                : "screenshot.shortcuts.bindingHint",
+                : draft
+                  ? "translation.draftHint"
+                  : "screenshot.shortcuts.bindingHint",
             )}
             control={
               <div className="flex max-w-full items-center gap-1">
@@ -157,27 +195,41 @@ export function ScreenshotShortcutSettings({
                           ? "screenshot.shortcuts.recording"
                           : "screenshot.shortcuts.checking",
                       )
-                    : formatShortcut(value[action]) ||
+                    : formatShortcut(key) ||
                       t("screenshot.shortcuts.unassigned")}
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="h-8 w-8 shrink-0 text-muted-foreground"
-                  data-testid={`clear-screenshot-${action === "capture" ? "capture" : "hidden"}`}
-                  disabled={c.saving || !value[action] || !c.settings}
+                  data-testid={
+                    draft
+                      ? "clear-draft-translation"
+                      : `clear-screenshot-${action === "capture" ? "capture" : "hidden"}`
+                  }
+                  disabled={c.saving || !key || !c.settings}
                   title={t("screenshot.shortcuts.clear")}
                   aria-label={t("screenshot.shortcuts.clearAction", {
-                    action: t(
-                      action === "capture"
-                        ? "screenshot.now"
-                        : "screenshot.hidden",
-                    ),
+                    action: title,
                   })}
-                  onClick={() => save({ ...value, [action]: null })}
+                  onClick={() =>
+                    draft ? saveDraft("") : save({ ...value, [action]: null })
+                  }
                 >
                   <X className="h-3.5 w-3.5" />
                 </Button>
+                {draft && key !== DEFAULT_DRAFT_SHORTCUT && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-8"
+                    disabled={c.saving || !c.settings}
+                    aria-label={t("screenshot.shortcuts.restore")}
+                    onClick={() => saveDraft(DEFAULT_DRAFT_SHORTCUT)}
+                  >
+                    <RotateCcw className="size-3.5" />
+                  </Button>
+                )}
               </div>
             }
           />

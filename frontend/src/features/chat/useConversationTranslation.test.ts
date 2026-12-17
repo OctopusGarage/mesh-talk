@@ -21,6 +21,16 @@ vi.mock("@/lib/platform", () => ({ isTauri: () => true }));
 const lock = vi.hoisted(() => ({ locked: false }));
 vi.mock("@/store/appLock", () => ({ useAppLock: () => lock.locked }));
 
+function Preview({
+  view,
+  apply,
+}: {
+  view: typeof import("./ConversationTranslation").DraftTranslation;
+  apply: (v: string) => void;
+}) {
+  const tx = useMessageTranslation("draft", "早上好", true, "draft");
+  return createElement(view, { tx, text: "早上好", apply });
+}
 function Row() {
   const { ref, result } = useMessageTranslation("same-id", "明天见");
   return createElement("span", { ref }, result?.text);
@@ -148,6 +158,7 @@ it("debounces drafts, drops stale translations after a target change and cancels
             installation: 0,
             prepared: vi.fn(),
             picking: false,
+            pickingDraft: false,
             pickerReturn: { current: undefined },
             relayReturn: { current: undefined },
             editingRelay: false,
@@ -254,6 +265,7 @@ it("limits automatic translation to the selected side and allows manual translat
               installation: 0,
               prepared: vi.fn(),
               picking: false,
+              pickingDraft: false,
               pickerReturn: { current: undefined },
               relayReturn: { current: undefined },
               editingRelay: false,
@@ -489,7 +501,7 @@ it("only prepares a missing draft language pair after approval and keeps the dra
     return createElement(
       TranslationContext.Provider,
       { value },
-      createElement(DraftTranslation, { text: "早上好", apply }),
+      createElement(Preview, { view: DraftTranslation, apply }),
     );
   }
   const host = document.createElement("div");
@@ -1093,7 +1105,7 @@ it("retries the exact paused relay draft explicitly without applying it", async 
     return createElement(
       TranslationContext.Provider,
       { value },
-      createElement(DraftTranslation, { text: "早上好", apply }),
+      createElement(Preview, { view: DraftTranslation, apply }),
     );
   }
   const host = document.createElement("div");

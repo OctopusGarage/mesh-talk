@@ -649,8 +649,9 @@ service picker under More. Confirming a different service turns off automatic
 translation and draft previews.
 Hover over a profile name to see the host and model or routing alias.
 
-Google receives the text of each manual request, visible messages matching
-the enabled directions, and unsent drafts only if preview is enabled. Choosing
+Google receives the text of each manual request, including a selection or draft you
+explicitly translate. It also receives visible messages matching the enabled
+directions and automatic draft updates only when preview is enabled. Choosing
 Google for device defaults applies to every eligible chat without an override.
 Selecting the service or listing languages sends no text. Requests already
 sent cannot be recalled. The keyless Google web endpoint may change or rate
@@ -702,9 +703,32 @@ install languages in System Settings → General → Language & Region.
 Right-click a message or focus it and press Shift+F10 to translate it once, hide or copy its translation, or
 listen to an English result when a local voice is available. The original stays
 above the translation. Copying the original, quoting and forwarding use the
-original. Previewing a draft does not change it. **Use translation** replaces
-the editable text and leaves sending to you. Recognition may skip short phrases
-or mistake their language.
+original. Recognition may skip short phrases or mistake their language.
+
+### Translate before sending
+
+**Draft language** follows the message target until you select a different
+language. For example, read messages in Japanese and write replies in English.
+This uses the primary service even when comparison is enabled.
+
+* In the composer, press **Command+Shift+L** on Mac or **Ctrl+Shift+L** on
+  Windows and Linux, or click the translation icon beside Send. This translates
+  just the selection, or the whole draft if nothing is selected. Both automatic
+  translation and preview can stay off. An online service receives the requested
+  text even with preview off. It may charge for the request.
+* Change or clear the binding under **Settings → Shortcuts → Translate draft**.
+  It applies only to this account on this device and never registers globally.
+  An existing screenshot shortcut takes precedence over the default.
+* With **Preview draft translation** enabled, a ready preview can be applied
+  using **Tab** or **Use translation**. Press **Escape** to dismiss it before
+  tabbing away. Shift+Tab keeps its normal navigation behavior.
+* Press **Escape** to cancel a pending replacement. Editing or leaving the
+  input cancels replacement too. A request already sent cannot be recalled.
+  Send waits for you to review the result and send explicitly. Immediately
+  undo the replacement with **Command+Z** or **Ctrl+Z**. The composer retains
+  one undo step in memory until another edit or a change of context.
+* Code blocks, protected and expiring drafts are excluded. A changed link,
+  mention or paragraph structure can prevent replacement.
 
 The desktop device profile owns defaults and up to 2,048 overrides per local
 user and account. The host reads at most 1 MiB. No message or translation

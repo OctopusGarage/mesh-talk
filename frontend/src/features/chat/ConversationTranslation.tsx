@@ -130,11 +130,13 @@ function Options({
   const wasBusy = useRef(false);
   const [languages, set] = useState<Record<string, boolean>>({});
   const [prepare, select] = useState("");
+  const [preparingDraft, setPreparingDraft] = useState(false);
   const [error, fail] = useState<string | null>(null);
   const [packHint, showPackHint] = useState("");
   const [reload, retry] = useState(0);
   const [reloading, setReloading] = useState(false);
   const targetControl = useRef<HTMLSelectElement>(null);
+  const draftControl = useRef<HTMLSelectElement>(null);
   const retryControl = useRef<HTMLButtonElement>(null);
   const returnToLanguage = useRef(false);
   const focusInitialTarget = useRef(state.picking && !state.preferred);
@@ -145,8 +147,10 @@ function Options({
       document.activeElement === provider.current ||
       document.activeElement === document.body
     )
-      targetControl.current?.focus();
-  }, [languages]);
+      restoreControl(
+        state.pickingDraft ? draftControl.current : targetControl.current,
+      );
+  }, [languages, state.pickingDraft]);
   const { scope, target, update } = state;
   const relay = isRelay(state.provider);
   const config = profile(state, state.provider);
@@ -173,7 +177,10 @@ function Options({
         document.activeElement === document.body ||
         document.activeElement === lastControl.current
       ) {
-        restoreControl(retryControl.current ?? targetControl.current);
+        restoreControl(
+          retryControl.current ??
+            (preparingDraft ? draftControl.current : targetControl.current),
+        );
       }
       returnToLanguage.current = false;
     } else if (!busy && (restoreProviderFocus.current || wasBusy.current)) {
@@ -191,10 +198,11 @@ function Options({
       restoreProviderFocus.current = false;
     }
     wasBusy.current = busy;
-  }, [busy, reloading, state.retryLoad]);
+  }, [busy, reloading, state.retryLoad, preparingDraft]);
   const accept = useEffectEvent((code: string) => {
     state.prepared();
-    if (code !== target) void update({ target: code });
+    if (preparingDraft) void update({ draft_target: code });
+    else if (code !== target) void update({ target: code });
   });
   useEffect(() => {
     if (state.retryLoad || !available || state.preferred) return;
@@ -257,11 +265,14 @@ function Options({
         </Button>
       </div>
     );
-  const chooseLanguage = (code: string) => {
+  const chooseLanguage = (code: string, draft = false) => {
+    setPreparingDraft(draft);
     returnToLanguage.current = lastControl.current === document.activeElement;
     fail(null);
     select(code);
   };
+  const readingLanguage = (!preparingDraft && prepare) || target;
+  const draftLanguage = (preparingDraft && prepare) || state.draft_target;
   const rank = (code: string) =>
     state.recent.includes(code) ? state.recent.indexOf(code) : 3;
   const names = Object.keys(languages)
@@ -360,6 +371,14 @@ function Options({
         </>
       );
     }
+    if ("draft_target" in attempted)
+      return (
+        t("translation.draftTarget") +
+        " · " +
+        (attempted.draft_target
+          ? languageName(attempted.draft_target, i18n.language)
+          : t("translation.followTarget"))
+      );
     if (attempted.target)
       return t("translation.translate", {
         language: languageName(attempted.target, i18n.language),
@@ -493,12 +512,12 @@ function Options({
               display={
                 !names.length && error === null
                   ? t("common.loading")
-                  : languageName(prepare || target, i18n.language)
+                  : languageName(readingLanguage, i18n.language)
               }
               data-translation-target=""
               ref={targetControl}
-              title={languageName(prepare || target, i18n.language)}
-              value={prepare || target}
+              title={languageName(readingLanguage, i18n.language)}
+              value={readingLanguage}
               aria-busy={reloading || (!names.length && error === null)}
               disabled={!names.length}
               onChange={(e) => {
@@ -608,6 +627,41 @@ function Options({
               ))}
             </Choice>
           </label>
+          {!defaults && state.enabled && <ComparisonSettings state={state} />}
+          <label className={row + " border-t pt-3"}>
+            {t("translation.draftTarget")}
+            <Choice
+              data-draft-target=""
+              ref={draftControl}
+              disabled={!names.length}
+              display={
+                draftLanguage
+                  ? languageName(draftLanguage, i18n.language)
+                  : t("translation.followTarget")
+              }
+              value={draftLanguage ?? ""}
+              onChange={(e) => {
+                const code = e.target.value;
+                if (!code || languages[code]) {
+                  fail(null);
+                  void update({ draft_target: code || null });
+                } else chooseLanguage(code, true);
+              }}
+            >
+              <option value="">{t("translation.followTarget")}</option>
+              {state.draft_target && !(state.draft_target in languages) && (
+                <option value={state.draft_target}>
+                  {languageName(state.draft_target, i18n.language)}
+                </option>
+              )}
+              {names.map(({ code, label }) => (
+                <option key={code} value={code}>
+                  {label}
+                  {languages[code] ? "" : " ↓ " + t("translation.download")}
+                </option>
+              ))}
+            </Choice>
+          </label>
           <label className={row}>
             {t("translation.preview")}
             <Switch
@@ -616,7 +670,6 @@ function Options({
               onCheckedChange={(preview) => void update({ preview })}
             />
           </label>
-          {!defaults && state.enabled && <ComparisonSettings state={state} />}
         </>
       )}
       {!defaults && (
@@ -671,6 +724,12 @@ function Options({
                   )}{" "}
               · {t("translation.auto")}{" "}
               {t(state.enabled ? "translation.on" : "translation.off")} ·{" "}
+              {state.draft_target && (
+                <>
+                  {t("translation.draftTarget")} ·{" "}
+                  {languageName(state.draft_target, i18n.language)} ·{" "}
+                </>
+              )}
               {t("translation.preview")}{" "}
               {t(state.preview ? "translation.on" : "translation.off")}
             </>
@@ -695,7 +754,7 @@ function Options({
               aria-disabled={reloading}
               onClick={(event) => {
                 if (reloading) return;
-                if (error) chooseLanguage(error);
+                if (error) chooseLanguage(error, preparingDraft);
                 else {
                   returnToLanguage.current =
                     event.currentTarget === document.activeElement;
@@ -757,6 +816,12 @@ function DefaultSummary({
         <p>
           {t("translation.auto")}{" "}
           {t(policy.enabled ? "translation.on" : "translation.off")} ·{" "}
+          {policy.draft_target && (
+            <>
+              {t("translation.draftTarget")} ·{" "}
+              {languageName(policy.draft_target, i18n.language)} ·{" "}
+            </>
+          )}
           {t("translation.preview")}{" "}
           {t(policy.preview ? "translation.on" : "translation.off")}
         </p>
@@ -830,7 +895,9 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
         </span>
       </Button>
     ) : null;
-  const name = languageName(state.target, i18n.language);
+  const menuLanguage =
+    (!state.enabled && state.preview && state.draft_target) || state.target;
+  const name = languageName(menuLanguage, i18n.language);
   const label = t("translation.translate", { language: name });
   const active = !state.retryLoad && (state.enabled || state.preview);
   const description = state.retryLoad
@@ -885,7 +952,7 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
               {state.preview && <PencilLine className="size-3.5" />}
               {active && (
                 <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {state.target.toUpperCase()}
+                  {menuLanguage.toUpperCase()}
                 </span>
               )}
             </span>
@@ -987,7 +1054,9 @@ export function ConversationMore({
               const panel = event.target as HTMLElement;
               const first =
                 panel.querySelector<HTMLElement>(
-                  "[data-translation-target]:enabled",
+                  state.pickingDraft
+                    ? "[data-draft-target]:enabled"
+                    : "[data-translation-target]:enabled",
                 ) ??
                 panel.querySelector<HTMLElement>(
                   "select:enabled,button:enabled",
@@ -1036,17 +1105,20 @@ export function ConversationMore({
   );
 }
 export function DraftTranslation({
+  tx,
+  unsafe,
   text,
   apply,
   focusEditor,
 }: {
+  tx: ReturnType<typeof useMessageTranslation>;
+  unsafe?: boolean;
   text: string;
   focusEditor?: () => void;
   apply: (v: string) => void;
 }) {
   const context = useContext(TranslationContext);
-  const { result, target, request, pending, downloading } =
-    useMessageTranslation("draft", text, true, "draft");
+  const { result, target, request, pending, downloading } = tx;
   const { t, i18n } = useTranslation();
   const recovery = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
@@ -1061,6 +1133,12 @@ export function DraftTranslation({
       else focusEditor?.();
     }
   }, [result, focusEditor]);
+  if (unsafe)
+    return (
+      <p role="alert" className="px-3 py-2 text-xs">
+        {t("translation.failed")}
+      </p>
+    );
   if (pending || downloading)
     return (
       <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
@@ -1069,7 +1147,8 @@ export function DraftTranslation({
     );
   if (
     result &&
-    (result.status === 1 || (result.status === 0 && result.text === text))
+    (result.status === 1 ||
+      (result.status === 0 && result.text.trim() === text.trim()))
   )
     return (
       <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
@@ -1105,7 +1184,9 @@ export function DraftTranslation({
             ref={recovery}
             type="button"
             className="text-signal underline"
-            onClick={() => context?.pickTarget(true, focusEditor)}
+            onClick={() =>
+              context?.pickTarget(true, focusEditor, !!context.draft_target)
+            }
           >
             {t("translation.target")}
           </button>
@@ -1133,7 +1214,12 @@ export function DraftTranslation({
         )}
       </p>
     );
-  if (!result?.text || result.status !== 0 || result.text === text) return null;
+  if (
+    !result?.text ||
+    result.status !== 0 ||
+    result.text.trim() === text.trim()
+  )
+    return null;
   return (
     <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2 text-sm">
       <Languages className="size-4 shrink-0 text-muted-foreground" />
@@ -1159,7 +1245,10 @@ export function DraftTranslation({
         ref={recovery}
         onClick={() => apply(result.text)}
       >
-        {t("translation.apply")}
+        {t("translation.apply")}{" "}
+        <kbd aria-hidden="true" className="text-xs">
+          Tab
+        </kbd>
       </Button>
     </div>
   );

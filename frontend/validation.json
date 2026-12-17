@@ -6,6 +6,7 @@
       "paths": [
         "frontend/src/App.tsx",
         "frontend/src/features/chat/TranslationSessionProvider.tsx",
+        "frontend/src/features/chat/useDraftEditor.tsx",
         "frontend/src/features/chat/translationSession.ts",
         "frontend/src/features/chat/RelaySettings.tsx",
         "frontend/src/features/chat/ConversationTranslation.tsx",
@@ -27,6 +28,8 @@
         "src/App.test.ts",
         "src/features/chat/ConversationViewIdle.test.ts",
         "src/features/chat/useConversationViewport.test.ts",
+        "src/features/chat/ComposerAdmission.test.ts",
+        "src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
         "src/features/chat/translationQueue.test.ts",
         "src/features/chat/useConversationTranslation.test.ts",
         "src/features/chat/MessageBubble.test.ts",
@@ -37,7 +40,7 @@
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Search opens translation defaults under Appearance & language. A relay model may be blank. More is the shared entry in direct and group chats. Enabled translation never adds a header control. Online services require explicit selection. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Keep bounded results above page navigation across full chat unmounts. Retire cached, queued and late results on account change, logout or lock. Restore exact automatic results during settings reads without authorizing work or revealing hidden results. Keep the loading menu entry identifiable and offer retry on read failure. Exclude drafts and expiring text and recheck queued requests before dispatch. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan offscreen history. Keep drafts on the primary service. Applying a preview requires an explicit action and never sends it.",
+            "name": "Search opens translation defaults under Appearance & language. A relay model may be blank. More is the shared entry in direct and group chats. Enabled translation never adds a header control. Online services require explicit selection. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Keep bounded results above page navigation across full chat unmounts. Retire cached, queued and late results on account change, logout or lock. Restore exact automatic results during settings reads without authorizing work or revealing hidden results. Keep the loading menu entry identifiable and offer retry on read failure. Exclude drafts and expiring text and recheck queued requests before dispatch. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan offscreen history. Keep drafts on the primary service. A draft target follows the message target unless overridden. One explicit selection or draft request does not enable preview. Tab accepts only a ready preview. Never send on replacement or overwrite a later edit.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]

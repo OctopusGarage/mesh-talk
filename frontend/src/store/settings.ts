@@ -45,6 +45,7 @@ let expiryUpdate: Promise<void> = Promise.resolve();
 
 function localPreferences(settings: Partial<AppSettings>) {
   return {
+    draftShortcut: settings.draft_translation_shortcut,
     windowMs:
       (settings.retention_seconds || (settings.retention_days ?? 0) * 86400) *
       1000,

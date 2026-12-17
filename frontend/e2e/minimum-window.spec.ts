@@ -409,7 +409,8 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
           }
         ).__TAURI_INTERNALS__;
         const invoke = api.invoke.bind(api);
-        let japaneseAttempts = 0;
+        let japaneseAttempts = 0,
+          frenchAttempts = 0;
         let inherited = false;
         let policy = {
           provider: "system",
@@ -465,8 +466,11 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
                 JSON.stringify({
                   en: true,
                   ja: !!input.online || japaneseAttempts > 1,
+                  fr: !!input.online || frenchAttempts > 1,
                 }),
               ];
+            if (input.mode === 2 && input.target === "fr")
+              return [++frenchAttempts === 1 ? 2 : 0, ""];
             if (input.mode === 2 && input.target === "ja")
               return [++japaneseAttempts === 1 ? 2 : 0, ""];
             if (input.online)
@@ -555,6 +559,16 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         await expect(language).toBeEnabled();
         await expect(language).toBeFocused();
         await expect(language).toBeInViewport();
+        const draftLanguage = panel.locator("[data-draft-target]");
+        await draftLanguage.focus();
+        await draftLanguage.selectOption("fr");
+        await panel
+          .getByRole("button", { name: "Retry downloading French" })
+          .click();
+        await expect(draftLanguage).toHaveValue("fr");
+        await expect(draftLanguage).toBeFocused();
+        await expect(language).toHaveValue("ja");
+        await draftLanguage.selectOption("");
         await language.selectOption("en");
         await expect(language).toHaveValue("en");
         await provider.focus();
@@ -1421,3 +1435,194 @@ test("blind comparison conceals sources from the first result and sends a reject
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
 });
+for (const preview of [false, true]) {
+  test(
+    "draft translation " +
+      (preview
+        ? "accepts only a ready preview with Tab and reuses in-flight work"
+        : "translates the selection once, cancels stale work and supports undo"),
+    async ({ page }) => {
+      await enterChat(page);
+      await page.evaluate((preview) => {
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (cmd: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke.bind(api);
+        let policy = {
+          enabled: false,
+          preview,
+          provider: "google",
+          target: "ja",
+          draft_target: "en",
+          direction: "both",
+          compare: {},
+        };
+        const calls: string[] = [];
+        api.invoke = async (cmd, args) => {
+          const input = args as {
+            policy?: typeof policy;
+            text: string;
+            target: string;
+            mode: number;
+            online?: { purpose: string };
+          };
+          if (cmd === "conversation_translation") {
+            if (input.policy) policy = input.policy;
+            return {
+              ...policy,
+              inherited: false,
+              native_available: true,
+              device_defaults: policy,
+            };
+          }
+          if (cmd === "translate_message") {
+            if (input.mode === 1)
+              return [0, JSON.stringify({ en: true, ja: true, fr: true })];
+            calls.push(
+              [input.online?.purpose, input.text, input.target].join(":"),
+            );
+            document.body.dataset.draftRequests = calls.join("|");
+            if (input.text.startsWith("慢"))
+              await new Promise<void>((r) =>
+                window.addEventListener("finish-translation", () => r(), {
+                  once: true,
+                }),
+              );
+            if (input.text === "失败") return [3, ""];
+            return [0, input.target === "fr" ? "Bonjour" : "Hello"];
+          }
+          return invoke(cmd, args);
+        };
+      }, preview);
+      await openBobDm(page);
+      const input = page.getByTestId("composer-input"),
+        button = page.getByTestId("draft-translate");
+      const requests = page.locator("body");
+      const primary = (await page.evaluate(() =>
+        /Macintosh|Mac OS X/i.test(navigator.userAgent),
+      ))
+        ? "Meta"
+        : "Control";
+      const translate = () => input.press(primary + "+Shift+l");
+      const release = () =>
+        page.evaluate(() =>
+          window.dispatchEvent(new Event("finish-translation")),
+        );
+      await expect(button).toHaveCount(0);
+      await input.fill("你好");
+      await expect(button).toHaveAccessibleName(/English.*Google/);
+      if (preview) {
+        const apply = page.getByRole("button", {
+          name: "Use translation",
+          exact: true,
+        });
+        await expect(apply).toBeVisible();
+        await expect(button).toHaveCount(0);
+        await input.press("Tab");
+        await expect(input).toHaveValue("Hello");
+        await expect(input).toBeFocused();
+        await input.press(primary + "+z");
+        await expect(input).toHaveValue("你好");
+        await input.fill("慢预览");
+        await expect(requests).toHaveAttribute(
+          "data-draft-requests",
+          "draft:你好:en|draft:慢预览:en",
+        );
+        await translate();
+        await expect(page.getByTestId("composer-send")).toBeDisabled();
+        await release();
+        await expect(input).toHaveValue("Hello");
+        await input.fill("再见");
+        await expect(apply).toBeVisible();
+        await input.press("Escape");
+        await expect(apply).toHaveCount(0);
+        await input.press("Tab");
+        await expect(input).not.toBeFocused();
+        await expect(input).toHaveValue("再见");
+        await expect(requests).toHaveAttribute(
+          "data-draft-requests",
+          "draft:你好:en|draft:慢预览:en|draft:再见:en",
+        );
+        return;
+      }
+      await input.press("Tab");
+      await expect(input).not.toBeFocused();
+      await expect(requests).not.toHaveAttribute("data-draft-requests", /.+/);
+      await input.fill("https://example.org");
+      await expect(button).toHaveCount(0);
+      await input.fill("12345");
+      await expect(button).toHaveCount(0);
+      await input.fill("输入法");
+      await input.dispatchEvent("compositionstart");
+      await translate();
+      await input.dispatchEvent("compositionend");
+      await input.fill("Hello @Alice");
+      await input.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(8, 11),
+      );
+      await translate();
+      await expect(requests).not.toHaveAttribute("data-draft-requests", /.+/);
+      await input.fill("Hi 你好!");
+      await input.evaluate((el: HTMLTextAreaElement) =>
+        el.setSelectionRange(3, 5),
+      );
+      await translate();
+      await expect(input).toHaveValue("Hi Hello!");
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        "draft_once:你好:en",
+      );
+      await input.press(primary + "+z");
+      await expect(input).toHaveValue("Hi 你好!");
+      await input.fill("慢翻译");
+      await translate();
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        /慢翻译:en$/,
+      );
+      await translate();
+      await input.press("Enter");
+      await expect(input).toHaveValue("慢翻译");
+      await expect(page.getByTestId("composer-send")).toBeDisabled();
+      await input.fill("新草稿");
+      await release();
+      await expect(page.getByTestId("composer-send")).toBeEnabled();
+      await expect(input).toHaveValue("新草稿");
+      await input.fill("慢取消");
+      await button.click();
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        /慢取消:en$/,
+      );
+      await input.press("Escape");
+      await release();
+      await expect(input).toHaveValue("慢取消");
+      await input.fill("失败");
+      await translate();
+      await expect(
+        page.getByTestId("composer").getByRole("button", { name: "Retry" }),
+      ).toBeVisible();
+      await expect(input).toHaveValue("失败");
+      await input.fill("你好");
+      await page.getByTestId("conversation-more").click();
+      await page.getByTestId("translation-menu").click();
+      await page.locator("[data-draft-target]").selectOption("fr");
+      await expect(page.locator("[data-draft-target]")).toHaveValue("fr");
+      await expect(page.locator("[data-translation-target]")).toHaveValue("ja");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await button.click();
+      await expect(input).toHaveValue("Bonjour");
+      await expect(input).toBeFocused();
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        "draft_once:你好:en|draft_once:慢翻译:en|draft_once:慢取消:en|draft_once:失败:en|draft_once:你好:fr",
+      );
+      await expectNoHorizontalOverflow(page, "draft action");
+    },
+  );
+}

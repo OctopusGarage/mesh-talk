@@ -1,4 +1,4 @@
-import { DraftTranslation } from "./ConversationTranslation";
+import { useDraftEditor } from "./useDraftEditor";
 import { DirectSend, TransferPresets } from "./DirectTransfer";
 import { useDirectDevices } from "./useDirectDevices";
 import { deferredView } from "./deferredView";
@@ -476,7 +476,28 @@ export function Composer({
     queueMicrotask(() => el.focus());
   };
 
+  const draft = useDraftEditor({
+    editor: ref,
+    revision: draftRevision,
+    text,
+    enabled:
+      !codeBlock &&
+      !protection &&
+      !pendingSend &&
+      !admissionPending &&
+      expiryDurationMs == null &&
+      !voiceOpen &&
+      !suggestions.length,
+    change(next) {
+      setSendRejected(false);
+      setMentionQuery(null);
+      setDraftText(next);
+      onDraftChange?.(next);
+    },
+  });
+
   const send = () => {
+    if (draft.waiting) return;
     if (sendPendingRef.current || admissionPending) return;
     const epoch = sendEpoch.current;
     const active = () => sendEpoch.current === epoch;
@@ -577,6 +598,7 @@ export function Composer({
     const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
     if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
     if (codeBlock) return;
+    if (draft.keyDown(e)) return;
     if (suggestions.length > 0 && e.key === "Enter") {
       e.preventDefault();
       applyMention(suggestions[0]);
@@ -1305,22 +1327,7 @@ export function Composer({
           )}
         </div>
 
-        {!codeBlock &&
-          !protection &&
-          !pendingSend &&
-          expiryDurationMs == null && (
-            <DraftTranslation
-              focusEditor={() => ref.current?.focus({ preventScroll: true })}
-              text={text}
-              apply={(next) => {
-                setSendRejected(false);
-                setMentionQuery(null);
-                setDraftText(next);
-                onDraftChange?.(next);
-                ref.current?.focus();
-              }}
-            />
-          )}
+        {draft.feedback}
         {codeBlock && (
           <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1 font-medium text-foreground">
@@ -1409,6 +1416,9 @@ export function Composer({
             value={codeBlock ? codeBlock.code : text}
             onChange={onInput}
             onKeyDown={onKeyDown}
+            onBlur={draft.blur}
+            onCompositionStart={() => draft.composition(true)}
+            onCompositionEnd={() => draft.composition(false)}
             onPaste={onPaste}
             placeholder={codeBlock ? t("codeBlock.placeholder") : placeholder}
             spellCheck={codeBlock ? false : undefined}
@@ -1444,6 +1454,7 @@ export function Composer({
               <Mic />
             </Button>
           )}
+          {draft.button}
           <Button
             size="icon"
             data-testid="composer-send"
@@ -1453,6 +1464,7 @@ export function Composer({
               "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
             )}
             disabled={
+              draft.waiting ||
               sendingFiles ||
               queuing ||
               admissionPending ||

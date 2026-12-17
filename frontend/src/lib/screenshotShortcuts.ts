@@ -76,6 +76,28 @@ export function bindingProblem(
   return null;
 }
 
+export const DEFAULT_DRAFT_SHORTCUT = "CommandOrControl+Shift+KeyL";
+
+export function conflictsWithCapture(
+  binding: string,
+  capture: ScreenshotShortcuts,
+) {
+  const mac = shortcutPlatformIsMac();
+  const chord = JSON.stringify(resolved(binding, mac));
+  return [capture.capture, capture.capture_hidden].some(
+    (key) => key && JSON.stringify(resolved(key, mac)) === chord,
+  );
+}
+
+export function draftShortcut(
+  saved: string | null | undefined,
+  capture: ScreenshotShortcuts,
+) {
+  const key = saved ?? DEFAULT_DRAFT_SHORTCUT;
+  // Preserve pre-existing capture assignments on upgrade.
+  return key && !conflictsWithCapture(key, capture) ? key : null;
+}
+
 export function screenshotShortcutProblem(
   value: ScreenshotShortcuts,
   mac = shortcutPlatformIsMac(),

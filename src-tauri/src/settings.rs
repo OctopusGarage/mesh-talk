@@ -172,6 +172,9 @@ pub struct AppSettings {
     /// Capture bindings remain local to this account on this device.
     #[serde(default)]
     pub screenshot_shortcuts: ScreenshotShortcuts,
+    /// Composer only. Absent follows the default, empty explicitly disables it.
+    #[serde(default)]
+    pub draft_translation_shortcut: Option<String>,
 }
 
 /// The default ringtone id (the classic phone ring).
@@ -226,6 +229,7 @@ impl Default for AppSettings {
             chat_text_size: ChatTextSize::default(),
             personal_chat_collapsed: false,
             screenshot_shortcuts: ScreenshotShortcuts::default(),
+            draft_translation_shortcut: None,
         }
     }
 }
@@ -308,6 +312,8 @@ struct AccountSettings {
     chat_text_size: ChatTextSize,
     personal_chat_collapsed: bool,
     screenshot_shortcuts: ScreenshotShortcuts,
+    #[serde(default)]
+    draft_translation_shortcut: Option<String>,
 }
 
 impl Default for AccountSettings {
@@ -353,6 +359,7 @@ impl From<&AppSettings> for AccountSettings {
             chat_text_size: value.chat_text_size,
             personal_chat_collapsed: value.personal_chat_collapsed,
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
+            draft_translation_shortcut: value.draft_translation_shortcut.clone(),
         }
     }
 }
@@ -399,6 +406,7 @@ impl AccountSettings {
             chat_text_size: self.chat_text_size,
             personal_chat_collapsed: self.personal_chat_collapsed,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
+            draft_translation_shortcut: self.draft_translation_shortcut.clone(),
         }
     }
 }
@@ -466,6 +474,13 @@ impl AppSettings {
         node.set_local_history_policy(self.window_ms(), self.hidden_through_ms);
     }
     fn validate_local(&self) -> Result<(), CommandError> {
+        if let Some(key) = self
+            .draft_translation_shortcut
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            self.screenshot_shortcuts.validate_local_binding(key)?;
+        }
         let valid_tone = matches!(
             self.message_tone.as_ref(),
             "" | "drop" | "wood" | "glass" | "bloom" | "pulse"
@@ -1375,6 +1390,7 @@ async fn save_chat_reading(
                 inner.current.chat_text_size = next.chat_text_size;
                 inner.current.personal_chat_collapsed = next.personal_chat_collapsed;
                 inner.current.conversation_expiry = next.conversation_expiry;
+                inner.current.draft_translation_shortcut = next.draft_translation_shortcut;
                 inner.current.message_sound = next.message_sound;
                 inner.current.message_tone = next.message_tone;
                 Ok(())
@@ -1881,6 +1897,29 @@ mod tests {
         assert_eq!(
             serde_json::to_value(resized).unwrap()["chat_text_size"],
             "large"
+        );
+    }
+
+    #[test]
+    fn draft_shortcut_is_local_and_cannot_override_capture_or_undo() {
+        let mut value = AppSettings::default();
+        for key in [
+            "CommandOrControl+KeyZ",
+            "CommandOrControl+Shift+KeyX",
+            "Tab",
+        ] {
+            value.draft_translation_shortcut = Some(key.into());
+            assert!(normalize_settings(value.clone()).is_err());
+        }
+        value.draft_translation_shortcut = Some("CommandOrControl+Shift+KeyL".into());
+        assert!(normalize_settings(value.clone()).is_ok());
+        assert!(!shared::values(&value).contains_key("settings.draft_translation_shortcut"));
+        let local = AccountSettings::from(&value);
+        let restored: AccountSettings =
+            serde_json::from_slice(&serde_json::to_vec(&local).unwrap()).unwrap();
+        assert_eq!(
+            restored.draft_translation_shortcut,
+            value.draft_translation_shortcut
         );
     }
 
