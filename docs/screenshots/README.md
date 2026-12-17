@@ -44,6 +44,8 @@ Use a light sender and a dark recipient for the illustrated hero exchange.
 Keep its final conversation readable with motion disabled. Link the illustration
 to the actual messaging recording. A `#tour-<clip>` link selects a clip.
 Request only the active MP4 after the stage becomes visible and selection settles.
+Keep the poster visible without a play badge while autoplay is pending. Fade
+in the player on playback and expose native controls if autoplay is denied.
 Start muted and advance on completion. Respect manual pause and dismissal.
 Pause offscreen or in background tabs. Release the player on dismissal and
 switches. Reduced motion and data saving default to manual playback. Preserve

@@ -529,3 +529,60 @@ test("rapid changes load just the final clip and leaving the tour pauses playbac
   await expect(player).toHaveCount(0);
   await expect(page.locator(".reel-tools input")).not.toBeChecked();
 });
+
+test("autoplay keeps a clean poster through selection and a delayed first frame", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/tour-calls.mp4", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(hosted.url + "#tour-files");
+  const video = page.locator(".reel video");
+  await expect(video).toHaveCSS("opacity", "1");
+  const poster = page.locator('.reel-slide[data-position="0"] a');
+  const badge = () =>
+    poster.evaluate((el) => getComputedStyle(el, "::after").content);
+  try {
+    // Inspect the selection event itself, before the media debounce can finish.
+    const initial = await page
+      .locator('[data-clip="calls"]')
+      .evaluate((button) => {
+        button.click();
+        const active = document.querySelector(
+          '.reel-slide[data-position="0"] a',
+        )!;
+        return getComputedStyle(active, "::after").content;
+      });
+    expect(initial).toBe("none");
+    await expect(video).toHaveAttribute("src", /tour-calls.mp4$/);
+    await expect(video).toHaveCSS("opacity", "0");
+    await expect(poster.locator("img")).toBeVisible();
+    expect(await badge()).toBe("none");
+  } finally {
+    release();
+  }
+  await expect(video).toHaveCSS("opacity", "1");
+  await expect(video).toHaveCSS("transform", "none");
+  await page.locator(".reel-close").click();
+  await expect(video).toHaveCount(0);
+  expect(await badge()).not.toBe("none");
+});
+
+test("blocked autoplay exposes native controls over the selected poster", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.play = () =>
+      Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+  });
+  await page.goto(hosted.url + "#tour-messages");
+  const video = page.locator(".reel video");
+  await expect(video).toHaveJSProperty("controls", true);
+  await expect(video).toHaveCSS("opacity", "1");
+  await expect(video).toHaveAttribute("poster", /tour-messages.webp$/);
+});

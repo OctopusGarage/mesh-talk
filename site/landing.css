@@ -1730,7 +1730,7 @@ button:disabled {
 .is-ready .reel-slide span {
   display: none;
 }
-.is-ready .reel-slide[data-position="0"] a::after {
+.is-ready .reel-slide[data-position="0"]:not([data-starting], :has(video)) a::after {
   content: "";
   position: absolute;
   width: clamp(50px, 6vw, 78px);
@@ -1744,9 +1744,8 @@ button:disabled {
   box-shadow: 0 6px 32px #00141844;
   backdrop-filter: blur(14px);
 }
-.reel-slide:has(video) a {
-  visibility: hidden;
-}
+.reel-slide:is([data-starting], :has(video)) small { visibility: hidden; }
+.reel-slide video.awaiting-frame { opacity: 0; }
 .reel-slide video {
   position: absolute;
   inset: 0;

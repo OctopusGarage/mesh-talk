@@ -665,6 +665,7 @@
       };
       return button;
     });
+    let playback = 0;
     function play(focus = false) {
       clearTimeout(pending);
       const slide = slides[index];
@@ -676,23 +677,37 @@
         video.setAttribute("aria-labelledby", id);
         video.poster = link.querySelector("img").src;
         video.muted = true;
+        video.classList.add("awaiting-frame");
         slide.append(video, close);
         video.src = link.href;
         showCues(id);
       }
       if (focus || slide.contains(document.activeElement)) video.focus({ preventScroll: true });
-      video.play().catch(() => {}); // Keep native play controls on policy denial.
+      slide.querySelector("a").inert = true;
+      const request = ++playback;
+      // Keep the poster underneath until playback starts. On policy denial,
+      // reveal the native controls instead. An old rejection cannot reveal a new clip.
+      function revealPlayer() {
+        if (request === playback) video.classList.remove("awaiting-frame");
+      }
+      video.play().then(revealPlayer, revealPlayer);
     }
     function schedule() {
       clearTimeout(pending);
-      if (!visible || !autoplay.checked || attempted || document.hidden) return;
+      const slide = slides[index];
+      const automatic = autoplay.checked && !attempted && !slide.dataset.failed;
+      slide.toggleAttribute("data-starting", automatic);
+      if (!visible || !automatic || document.hidden) return;
       // A rapid swipe through the strip should request only the final clip.
       pending = setTimeout(() => play(), 240);
     }
     function stop() {
       clearTimeout(pending);
+      playback++;
+      slides[index].removeAttribute("data-starting");
       reel.style.removeProperty("--played");
       if (!video.isConnected) return;
+      slides[index].querySelector("a").inert = false;
       video.pause();
       clearCues();
       video.removeAttribute("src");
@@ -726,7 +741,10 @@
       if (autoplay.checked) {
         if (!visible) stage.scrollIntoView({ block: "center" });
         play();
-      } else video.pause();
+      } else {
+        slides[index].removeAttribute("data-starting");
+        video.pause();
+      }
     };
     reduced.addEventListener("change", () => {
       if (!reduced.matches) return;
