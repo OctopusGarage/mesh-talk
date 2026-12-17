@@ -28,6 +28,8 @@
     "off": "Off",
     "relay": "Custom Relay",
     "model": "Model (optional)",
+    "relayProbe": "Test destination · {{host}}",
+    "relayError_endpoint": "Use HTTPS or a local HTTP address without credentials, query or fragment.",
     "relayDefault": "Relay default",
     "relayError_model": "This relay requires a model. Enter a model ID.",
     "relaySetup": "Set up Custom Relay in Settings → {{category}} → {{section}}.",

@@ -28,6 +28,8 @@
     "off": "Desactivado",
     "relay": "Relé personalizado",
     "model": "Modelo (opcional)",
+    "relayProbe": "Destino de prueba · {{host}}",
+    "relayError_endpoint": "Usa HTTPS o HTTP local sin credenciales, consulta ni fragmento.",
     "relayDefault": "Predeterminado del relé",
     "relayError_model": "Este relé requiere un ID de modelo.",
     "relaySetup": "Configura el relé en Ajustes → {{category}} → {{section}}.",

@@ -28,6 +28,8 @@
     "off": "关闭",
     "relay": "自定义中转",
     "model": "模型（可选）",
+    "relayProbe": "测试目标 · {{host}}",
+    "relayError_endpoint": "请用 HTTPS 或本机 HTTP 地址，去掉用户名、密码、查询参数和片段。",
     "relayDefault": "使用中转默认模型",
     "relayError_model": "此中转要求指定模型，请填写模型 ID。",
     "relaySetup": "请先到设置 → {{category}} → {{section}}配置中转。",

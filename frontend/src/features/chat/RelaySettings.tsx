@@ -4,6 +4,24 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { RelayInfo, RelayChange } from "./translationSession";
 
+function recipient(value: string) {
+  try {
+    const url = new URL(value);
+    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    if (
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      (url.protocol !== "https:" && !(local && url.protocol === "http:"))
+    )
+      return "";
+    return url.host;
+  } catch {
+    return "";
+  }
+}
+
 export function RelaySettings({
   config,
   selected,
@@ -22,16 +40,20 @@ export function RelaySettings({
   const [testing, test] = useState(false);
   const [removing, remove] = useState(false);
   const errorId = useId();
+  const [host, showHost] = useState(() => recipient(config?.endpoint ?? ""));
+  const addressError = error === "endpoint";
+  const modelError = error === "model";
   useEffect(() => {
     if (selected && !config) expand(true);
   }, [selected, config]);
   useEffect(() => {
     if (!error || testing || !open) return;
-    const input = !url.current?.value.trim()
-      ? url.current
-      : error === "model"
-        ? model.current
-        : secret.current;
+    const input =
+      error === "endpoint" || !url.current?.value.trim()
+        ? url.current
+        : error === "model"
+          ? model.current
+          : secret.current;
     if (
       document.activeElement === document.body ||
       secret.current?.closest("[role=dialog]") === document.activeElement ||
@@ -49,8 +71,11 @@ export function RelaySettings({
           model: model.current!.value.trim(),
           key: secret.current.value.trim(),
         };
-    if (change.action === "save" && (!change.key || !change.endpoint)) {
-      fail("invalid");
+    if (
+      change.action === "save" &&
+      (!recipient(change.endpoint) || !change.key)
+    ) {
+      fail(!recipient(change.endpoint) ? "endpoint" : "invalid");
       return;
     }
     secret.current.value = "";
@@ -61,7 +86,14 @@ export function RelaySettings({
     } catch (e) {
       fail(
         typeof e === "string" &&
-          ["invalid", "denied", "credential", "limited", "model"].includes(e)
+          [
+            "invalid",
+            "denied",
+            "credential",
+            "limited",
+            "model",
+            "endpoint",
+          ].includes(e)
           ? e
           : "network",
       );
@@ -96,13 +128,17 @@ export function RelaySettings({
           API URL
           <Input
             ref={url}
+            aria-invalid={addressError}
+            aria-describedby={addressError ? errorId : undefined}
             type="url"
             autoComplete="off"
             spellCheck={false}
             maxLength={1024}
             defaultValue={config?.endpoint}
             placeholder="https://api.openai.com/v1"
-            onChange={() => {
+            onChange={(event) => {
+              showHost(recipient(event.currentTarget.value.trim()));
+              fail("");
               if (secret.current) secret.current.value = "";
             }}
           />
@@ -116,8 +152,8 @@ export function RelaySettings({
             maxLength={200}
             defaultValue={config?.model}
             placeholder={t("translation.relayDefault")}
-            aria-invalid={error === "model"}
-            aria-describedby={error === "model" ? errorId : undefined}
+            aria-invalid={modelError}
+            aria-describedby={modelError ? errorId : undefined}
           />
         </label>
         <label className="block">
@@ -125,7 +161,9 @@ export function RelaySettings({
           <Input
             ref={secret}
             aria-invalid={error === "denied"}
-            aria-describedby={error ? errorId : undefined}
+            aria-describedby={
+              error && !modelError && !addressError ? errorId : undefined
+            }
             type="password"
             autoComplete="new-password"
             spellCheck={false}
@@ -136,6 +174,14 @@ export function RelaySettings({
         <p className="text-muted-foreground">
           {t("translation.relayTestInfo")}
         </p>
+        {host && !removing && (
+          <p
+            className="font-medium [overflow-wrap:anywhere]"
+            aria-live="polite"
+          >
+            {t("translation.relayProbe", { host })}
+          </p>
+        )}
         {error && (
           <p id={errorId} role="alert" className="text-destructive">
             {t("translation.relayError_" + error)}

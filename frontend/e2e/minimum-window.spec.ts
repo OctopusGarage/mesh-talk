@@ -676,6 +676,22 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
     .getByRole("button", { name: /Custom Relay.*Relay default/ })
     .click();
   await expect(secret).toHaveValue("");
+  await url.fill("http://other.example/v1");
+  await secret.fill("test-key");
+  await submit.click();
+  await expect(url).toBeFocused();
+  await expect(url).toHaveAccessibleDescription(/Use HTTPS/);
+  await url.fill("https://next.example/v1");
+  await expect(
+    panel.getByText("Test destination · next.example"),
+  ).toBeVisible();
+  await secret.fill("bad");
+  await submit.click();
+  await expect(secret).toBeFocused();
+  await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
+  await expect(
+    panel.getByText("Test destination · next.example"),
+  ).toBeVisible();
   expect(
     await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
   ).toBeLessThanOrEqual(1);

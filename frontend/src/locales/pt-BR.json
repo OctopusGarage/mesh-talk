@@ -28,6 +28,8 @@
     "off": "Desativado",
     "relay": "Relay personalizado",
     "model": "Modelo (opcional)",
+    "relayProbe": "Destino do teste · {{host}}",
+    "relayError_endpoint": "Use HTTPS ou HTTP local sem credenciais, consulta ou fragmento.",
     "relayDefault": "Padrão do relay",
     "relayError_model": "Este relay exige um ID de modelo.",
     "relaySetup": "Configure o relay em Configurações → {{category}} → {{section}}.",

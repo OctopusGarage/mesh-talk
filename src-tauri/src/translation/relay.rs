@@ -59,6 +59,43 @@ fn endpoint(raw: &str) -> Option<Url> {
     (url.as_str().len() <= 1024).then_some(url)
 }
 
+fn missing_model(error: &serde_json::Value) -> bool {
+    let problem = &error["error"];
+    if problem["param"] == "model" || problem["code"] == "missing_model" {
+        return true;
+    }
+    if error["detail"].as_array().is_some_and(|issues| {
+        issues.iter().any(|issue| {
+            matches!(
+                issue["type"].as_str(),
+                Some("missing" | "value_error.missing")
+            ) && issue["loc"]
+                .as_array()
+                .and_then(|path| path.last())
+                .is_some_and(|field| field == "model")
+        })
+    }) {
+        return true;
+    }
+    let message = problem["message"]
+        .as_str()
+        .or_else(|| error["detail"].as_str())
+        .or_else(|| error["message"].as_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    message.contains("model")
+        && [
+            "required",
+            "nonempty",
+            "missing",
+            "must provide",
+            "must specify",
+            "non-empty",
+        ]
+        .iter()
+        .any(|s| message.contains(s))
+}
+
 fn parse(bytes: &[u8], original: &str) -> Option<(i32, String)> {
     let reply: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let choice = &reply["choices"][0];
@@ -212,29 +249,11 @@ impl Config {
                 let bytes = online::bounded_body(response).await.ok_or("network")?;
                 let error: serde_json::Value =
                     serde_json::from_slice(&bytes).map_err(|_| "network")?;
-                let message = error["error"]["message"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-                return Err(
-                    if error["error"]["param"] == "model"
-                        || (message.contains("model")
-                            && [
-                                "required",
-                                "nonempty",
-                                "missing",
-                                "must provide",
-                                "must specify",
-                                "non-empty",
-                            ]
-                            .iter()
-                            .any(|s| message.contains(s)))
-                    {
-                        "model"
-                    } else {
-                        "network"
-                    },
-                );
+                return Err(if missing_model(&error) {
+                    "model"
+                } else {
+                    "network"
+                });
             }
             401 | 403 => return Err("denied"),
             429 => return Err("limited"),
@@ -274,16 +293,14 @@ pub(crate) async fn configure_translation_relay(
         } => {
             let key = Zeroizing::new(key);
             let model = model.trim();
-            if model.len() > 200
-                || model.chars().any(char::is_control)
-                || key.is_empty()
-                || key.len() > 1024
-                || !key.bytes().all(|c| c.is_ascii_graphic())
-            {
+            if model.len() > 200 || model.chars().any(char::is_control) {
+                return Err("model");
+            }
+            if key.is_empty() || key.len() > 1024 || !key.bytes().all(|c| c.is_ascii_graphic()) {
                 return Err("invalid");
             }
             let mut config = Config {
-                endpoint: endpoint(&raw).ok_or("invalid")?.to_string(),
+                endpoint: endpoint(&raw).ok_or("endpoint")?.to_string(),
                 model: model.to_owned(),
                 revision: hex::encode(rand::random::<[u8; 16]>()),
             };
@@ -412,6 +429,20 @@ mod tests {
         ));
         assert!(!prefs.overrides["group"].enabled && !prefs.overrides["group"].preview);
         assert!(prefs.overrides["other"].enabled && prefs.overrides["other"].preview);
+    }
+
+    #[test]
+    fn structured_model_errors_do_not_confuse_other_parameters() {
+        for field in ["model", "messages", "api_key"] {
+            let detail = serde_json::json!({"detail":[{"loc":["body",field],"type":"missing","msg":"Field required"}]});
+            assert_eq!(missing_model(&detail), field == "model");
+        }
+        assert!(missing_model(
+            &serde_json::json!({"error":{"param":"model"}})
+        ));
+        assert!(!missing_model(
+            &serde_json::json!({"error":{"message":"invalid credentials"}})
+        ));
     }
 
     #[tokio::test]

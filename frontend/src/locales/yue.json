@@ -28,6 +28,8 @@
     "off": "關閉",
     "relay": "自訂中轉",
     "model": "模型（選填）",
+    "relayProbe": "測試目標 · {{host}}",
+    "relayError_endpoint": "請用 HTTPS 或本機 HTTP 網址，移除帳密、查詢參數同片段。",
     "relayDefault": "用中轉預設模型",
     "relayError_model": "呢個中轉要指定模型，請填模型 ID。",
     "relaySetup": "請先去設定 → {{category}} → {{section}}設定中轉。",

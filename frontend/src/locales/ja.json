@@ -28,6 +28,8 @@
     "off": "オフ",
     "relay": "カスタム中継",
     "model": "モデル（任意）",
+    "relayProbe": "テスト送信先 · {{host}}",
+    "relayError_endpoint": "認証情報、クエリ、フラグメントを含まない HTTPS またはローカル HTTP の URL を入力してください。",
     "relayDefault": "中継の既定モデル",
     "relayError_model": "この中継にはモデル ID が必要です。",
     "relaySetup": "設定 → {{category}} → {{section}}で中継を設定してください。",
