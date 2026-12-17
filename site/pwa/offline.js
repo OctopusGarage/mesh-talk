@@ -34,10 +34,28 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
     return;
   }
   try {
-    const registration = await navigator.serviceWorker.register("./sw.js");
+    const registration = await navigator.serviceWorker.register("./sw.js", {
+      updateViaCache: "none",
+    });
     const apply = $("apply-update"),
       checkUpdate = $("check-update");
+    const banner = $("update-banner"),
+      note = $("update-note");
+    let dismissed,
+      offered,
+      deadline = 0,
+      periodic;
+    $("later").onclick = () => {
+      dismissed = offered;
+      banner.hidden = true;
+    };
+    $("upgrade").onclick = () => apply.click();
     const ready = () => {
+      offered = registration.waiting ?? registration.installing;
+      if (offered && offered !== dismissed) {
+        banner.hidden = false;
+        note.textContent = t("Update ready", "发现新版本");
+      }
       apply.hidden = false;
       update.textContent = t(
         "Update ready. Your saved messages will stay on this device.",
@@ -80,10 +98,32 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
         checkUpdate.disabled = false;
       }
     };
+    function resume(event) {
+      clearTimeout(periodic);
+      if (document.hidden || !navigator.onLine) return;
+      if (registration.waiting) {
+        ready();
+        return;
+      }
+      if (
+        !registration.installing &&
+        !checkUpdate.disabled &&
+        !apply.disabled &&
+        (event?.type === "online" || Date.now() >= deadline)
+      ) {
+        deadline = Date.now() + 60000;
+        checkUpdate.click();
+      }
+      periodic = setTimeout(resume, 30 * 60000);
+    }
+    for (const name of ["pageshow", "focus", "online"])
+      window.addEventListener(name, resume);
+    document.addEventListener("visibilitychange", resume);
+    resume();
     apply.onclick = async () => {
       const worker = registration.waiting;
       if (!worker) return checkUpdate.click();
-      apply.disabled = true;
+      apply.disabled = $("upgrade").disabled = true;
       let timer;
       function finish() {
         clearTimeout(timer);
@@ -91,7 +131,11 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
           "controllerchange",
           changed,
         );
-        apply.disabled = false;
+        $("upgrade").disabled = apply.disabled = false;
+        queueMicrotask(() => {
+          if (!banner.hidden && !$("details").open)
+            note.textContent = update.textContent;
+        });
       }
       function changed() {
         if (navigator.serviceWorker.controller !== worker) return;
@@ -104,7 +148,7 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
           );
       }
       try {
-        if (!canReload()) {
+        if (!(await canReload(true))) {
           update.textContent = t(
             "Finish editing or sending before updating.",
             "请先完成编辑或发送，再更新。",
@@ -171,10 +215,12 @@ export async function prepareOfflineLaunch($, t, deviceReady, canReload) {
     await navigator.serviceWorker.ready;
     const build = await ask(registration.active, "build");
     if (typeof build === "string")
-      $("app-build").textContent = t("Build ", "版本 ") + build;
+      $("settings-build").textContent = $("app-build").textContent =
+        t("Build ", "版本 ") + build;
     $("details").addEventListener("language-changed", () => {
       if (typeof build === "string")
-        $("app-build").textContent = t("Build ", "版本 ") + build;
+        $("settings-build").textContent = $("app-build").textContent =
+          t("Build ", "版本 ") + build;
       if (registration.waiting) ready();
       else if (!registration.installing) update.textContent = "";
       if (!busy) void check();

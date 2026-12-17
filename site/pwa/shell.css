@@ -27,62 +27,9 @@ html[data-standalone] {
   width: 0;
   height: 0;
 }
-[data-large-text] {
-  font-size: 120%;
-}
-@media (max-width: 390px) {
-  [data-large-text] header #avatar {
-    display: none;
-  }
-  [data-large-text] #forwarding {
-    gap: 4px;
-    padding-inline: 8px;
-  }
-  [data-large-text] #forwarding svg {
-    display: none;
-  }
-  [data-large-text] #lookup {
-    flex-wrap: wrap;
-  }
-  [data-large-text] #query {
-    flex: 1;
-    min-width: 46%;
-  }
-  [data-large-text] #nodes li {
-    flex-wrap: wrap;
-  }
-  [data-large-text] #nodes li div {
-    min-width: 55%;
-  }
-}
-/* Chrome labels never initiate a selection or an image drag. A bubble opens
-   a selectable full-text sheet. Do not suppress native editing or link menus. */
-:is(
-  header,
-  button,
-  summary,
-  h1,
-  h2,
-  h3,
-  label,
-  .avatar,
-  .privacy,
-  .art,
-  #launch,
-  #actions-title,
-  #camera-title,
-  #details-title,
-  #matches,
-  #reply-list .day,
-  #reply-list small,
-  #excerpt,
-  #quote strong,
-  #nodes li > span,
-  #nodes strong,
-  #nodes .avatar
-),
-:is(header, button, summary, .art) *,
-#reply-list li button {
+/* UI copy, including live regions, stays inert. Only editable fields,
+   message selections and explicit diagnostic values need selection handles. */
+* {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -93,17 +40,16 @@ svg {
   -webkit-touch-callout: none;
   pointer-events: none;
 }
+a,
+a * {
+  -webkit-touch-callout: default;
+}
 input,
 textarea,
 code,
-a,
-[role="status"],
 #peer-details,
 #linked,
-#scan-host,
-#nodes bdi,
-.connection-guide p,
-.connection-guide li {
+#nodes bdi {
   -webkit-touch-callout: default;
   -webkit-user-select: text;
   user-select: text;
@@ -137,71 +83,12 @@ a,
     border: 1px solid ButtonText;
   }
 }
-#reading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 0;
-  min-height: 50px;
-  border-top: 1px solid var(--line);
-  cursor: pointer;
-}
-#large-text {
-  width: 44px;
-  height: 44px;
-  margin: 0;
-  cursor: pointer;
-  position: relative;
-  accent-color: var(--accent);
-}
 #public-link {
   border-top: 1px solid var(--line);
 }
 #install-tip p {
   font-size: 0.94rem;
 }
-#large-text {
-  appearance: none;
-  -webkit-appearance: none;
-  border: 0;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  background: transparent;
-}
-#large-text::before {
-  content: "";
-  width: 21px;
-  height: 21px;
-  border: 2px solid var(--muted);
-  border-radius: 7px;
-}
-#large-text:checked::before {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-#large-text:checked::after {
-  content: "";
-  position: absolute;
-  top: 13px;
-  left: 18px;
-  border: solid var(--paper);
-  border-width: 0 2px 2px 0;
-  width: 6px;
-  height: 12px;
-  transform: translateY(-2px) rotate(45deg);
-}
-@media (forced-colors: active) {
-  #large-text {
-    appearance: auto;
-  }
-  #large-text::before,
-  #large-text::after {
-    display: none;
-  }
-}
-
 /* Float above the scroller so passing rows remain visible through the lens. */
 main[data-view="choose"] {
   --dock-space: calc(104px + env(safe-area-inset-bottom));
@@ -381,20 +268,7 @@ main[data-view="choose"] #brand {
   border-width: 2px 2px 0 0;
   transform: rotate(45deg);
 }
-#text-switch::after {
-  content: "";
-  width: 46px;
-  height: 28px;
-  background:
-    radial-gradient(circle at 14px 50%, white 11px, transparent 12px),
-    var(--muted);
-  border-radius: 20px;
-}
-#text-switch[aria-checked="true"]::after {
-  background:
-    radial-gradient(circle at 32px 50%, white 11px, transparent 12px), #07836d;
-}
-#choose.directory :is(#recent-heading, #recent small, #contacts div small) {
+#choose.directory :is(#recent small, #contacts div small) {
   display: none;
 }
 #choose.directory #recent {
@@ -523,9 +397,6 @@ main:has(#chat-search:focus) #dock {
 #linked,
 #peer-details,
 code {
-  -webkit-touch-callout: default;
-  -webkit-user-select: text;
-  user-select: text;
   overflow-wrap: anywhere;
 }
 @media (forced-colors: active) {
@@ -561,4 +432,560 @@ html.private body {
 }
 #alerts button {
   margin-block: 0.25rem;
+}
+
+#update-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--paper);
+  border-bottom: 1px solid currentColor;
+  font-size: 0.9rem;
+  flex: none;
+}
+#update-note {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#update-banner button {
+  min-height: 44px;
+  padding: 0.5rem 0.7rem;
+  width: auto;
+}
+#later {
+  background: transparent;
+  color: inherit;
+}
+
+#setup-result {
+  overflow-wrap: anywhere;
+}
+
+/* Inbox and directory share the same verified contacts, with distinct density. */
+main[data-view="choose"] header {
+  padding-inline: max(18px, 5%) 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.65rem, 7.8vw, 2.1rem);
+  font-weight: 780;
+  line-height: 1.18;
+}
+#dev-badge {
+  font-size: 0.68rem;
+  padding: 2px 5px;
+  border-radius: 7px;
+}
+#choose .search-box {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#choose #chat-search {
+  min-width: 0;
+  flex: 1;
+  border-radius: 16px;
+}
+#choose #chat-search::-webkit-search-cancel-button {
+  display: none;
+}
+#choose #clear-search {
+  padding: 0 5px;
+  background: none;
+  font-size: 0.86rem;
+  margin: 0;
+  max-width: 38%;
+}
+#choose :is(#recent, #contacts button):active {
+  background: var(--soft);
+}
+#choose:not(.directory) :is(#recent, #contacts button) .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 1.3rem;
+}
+#choose:not(.directory) :is(#recent, #contacts button) strong {
+  font-size: 1.08rem;
+  letter-spacing: -0.015em;
+}
+#choose:not(.directory) #contacts button.has-preview::after,
+#choose.directory time {
+  display: none;
+}
+#choose time {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  align-self: flex-start;
+  font-weight: 450;
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding-block: 3px;
+  max-width: 34%;
+  font-variant-numeric: tabular-nums;
+}
+#choose :is(#preview, #contacts div small) {
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+#choose.directory #contacts button {
+  padding-block: 9px;
+}
+#choose.directory .avatar {
+  width: 42px;
+  height: 42px;
+}
+#choose.directory #recent::after {
+  content: "›";
+  margin-inline-end: 6px;
+  color: var(--muted);
+  font-size: 1.35rem;
+}
+#choose :is(#recent-heading, #contact-hint),
+#preferences h2 {
+  font-weight: 650;
+  letter-spacing: 0.015em;
+}
+#choose .avatar,
+#empty .avatar,
+#avatar {
+  background-image: linear-gradient(155deg, #ffffff38, transparent 70%);
+  box-shadow: inset 0 0 0 1px #08292009;
+}
+#dock #new-chat {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: transparent;
+  box-shadow: 0 5px 14px #00685e30;
+}
+#destinations [aria-current] svg {
+  fill: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+#preferences,
+main:has(#preferences:not([hidden])) header {
+  background: var(--bg);
+}
+#preferences .pref-group {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+#preferences h2 {
+  margin-top: 14px;
+}
+#preferences .pref-group svg {
+  box-sizing: content-box;
+  width: 19px;
+  height: 19px;
+  background: var(--soft);
+  padding: 6px;
+  border-radius: 10px;
+}
+#preferences .pref-group button {
+  padding-block: 11px;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  padding: 10px;
+  width: 23px;
+  height: 23px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--paper);
+}
+#preferences .language-row {
+  margin: 0;
+  min-height: 54px;
+}
+#preferences #language-status:empty {
+  display: none;
+}
+
+#preferences .language-row span {
+  flex: none;
+  overflow-wrap: normal;
+}
+#preferences .language-row select {
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  padding-inline: 0;
+}
+#preferences .language-row::after {
+  flex: none;
+}
+@media (max-width: 360px) {
+  #preferences .language-row svg {
+    display: none;
+  }
+}
+#choose .unread-count {
+  flex: none;
+  margin-left: auto;
+  background: var(--accent);
+  color: var(--paper);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 0.76rem;
+}
+#choose.directory .unread-count,
+#choose .unread-count ~ time,
+#choose time:has(~ .unread-count) {
+  display: none;
+}
+#details #setup-offices {
+  width: 100%;
+  border-radius: 20px;
+  color: var(--accent);
+  margin-bottom: 8px;
+  padding: 9px 14px;
+  font-size: 0.86rem;
+  background: var(--soft);
+}
+
+#choose.directory #directory-heading {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+#directory-heading,
+#choose.directory
+  #directory-heading:not(:has(+ #contacts button:not([hidden]))) {
+  display: none;
+}
+
+/* Shared surfaces for the inbox, conversation and sheets. */
+main[data-view="choose"],
+main[data-view="link"] {
+  background:
+    radial-gradient(ellipse at 5% 0%, var(--soft), transparent 52%), var(--bg);
+}
+main[data-view="choose"] header,
+main[data-view="link"] header,
+main[data-view="choose"] #preferences {
+  background: transparent;
+  border: 0;
+}
+main[data-view="choose"] header {
+  padding-top: 16px;
+  padding-bottom: 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.75rem, 8.75vw, 2.25rem);
+  letter-spacing: -0.055em;
+}
+main[data-view="choose"] header .icon,
+main[data-view="link"] #settings {
+  background: var(--paper);
+  box-shadow: 0 3px 10px #08292009;
+}
+#choose {
+  padding-inline: 14px;
+}
+#choose .search-box {
+  background: var(--bg);
+  padding: 0;
+  border-radius: 18px;
+  margin: 4px 0 12px;
+  box-shadow: 0 3px 16px #08292008;
+}
+#choose .search-box svg {
+  top: 13px;
+}
+#choose #chat-search {
+  background: var(--paper);
+  border-radius: 18px;
+  min-height: 48px;
+}
+#choose #clear-search {
+  padding-right: 12px;
+}
+#scopes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#scopes button {
+  min-width: 44px;
+  color: var(--muted);
+  padding: 6px 16px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border-radius: 24px;
+}
+#scopes [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+#choose.directory #scopes,
+#choose:not(.directory) #recent-heading {
+  display: none;
+}
+#scope-empty:not([hidden]),
+#no-results:not([hidden]) {
+  text-align: center;
+  margin: 12vh auto 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+#scope-empty:before,
+#no-results:before {
+  display: grid;
+  place-items: center;
+  content: "✓";
+  color: var(--accent);
+  background: var(--soft);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  font-size: 26px;
+}
+#no-results:before {
+  content: "?";
+}
+#choose #recent,
+#choose.directory #recent {
+  padding: 14px 12px;
+  background: var(--paper);
+  border-radius: 22px;
+  margin: 0 0 10px;
+}
+#choose #contacts {
+  border-radius: 22px;
+  border: 0;
+}
+#choose #contacts button {
+  padding-inline: 12px;
+}
+#choose #contacts button + button {
+  border: 0;
+  position: relative;
+}
+#choose #contacts button + button:before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto 76px;
+  height: 1px;
+  background: var(--line);
+}
+#choose .avatar,
+#empty .avatar,
+main header #avatar {
+  border-radius: 38%;
+  background-image:
+    linear-gradient(150deg, #ffffff60, transparent 65%),
+    linear-gradient(0deg, #12bf8a17, transparent);
+}
+#choose:not(.directory) :is(#contacts button, #recent) .avatar {
+  width: 49px;
+  height: 49px;
+}
+#choose.directory #contacts button {
+  padding-block: 11px;
+}
+#choose #contact-hint,
+#choose #directory-heading,
+#choose #recent-heading {
+  margin: 18px 10px 8px;
+}
+#choose #contacts strong,
+#recent strong {
+  line-height: 1.4;
+}
+#choose .unread-count {
+  max-width: 35%;
+  margin-left: auto;
+}
+#choose time {
+  font-size: 0.715rem;
+}
+#choose #contacts .draft small,
+#choose #recent.draft #preview {
+  color: var(--accent);
+  font-weight: 650;
+}
+#dock #new-chat {
+  box-shadow: 0 6px 18px #006b504a;
+}
+#dock #destinations:before {
+  background: var(--accent);
+}
+#dock #destinations [aria-current] {
+  color: var(--paper);
+}
+#dock #destinations [aria-current] svg {
+  fill: none;
+}
+#preferences h2 {
+  margin: 14px 6px 8px;
+}
+#preferences .pref-group {
+  border: 0;
+  box-shadow: 0 4px 20px #08292006;
+  overflow: hidden;
+  border-radius: 23px;
+}
+#preferences [data-detail="device-settings"] {
+  background: linear-gradient(125deg, #073d36, #087861);
+  color: white;
+  min-height: 110px;
+  padding: 18px;
+  gap: 14px;
+}
+#preferences [data-detail="device-settings"] small {
+  color: #e6fff5;
+}
+#preferences [data-detail="device-settings"]::after {
+  border-color: white;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  background: #ffffff24;
+  color: white;
+  width: 32px;
+  height: 32px;
+}
+#preferences #computer-name {
+  font-size: 1.22rem;
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+#preferences .pref-group button:not([data-detail="device-settings"]) {
+  padding-block: 14px;
+}
+#chat,
+#history {
+  background-color: var(--bg);
+}
+#history {
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--soft), transparent 80%),
+    radial-gradient(
+      ellipse at 0 90%,
+      color-mix(in srgb, var(--soft) 70%, var(--paper)),
+      transparent 65%
+    ),
+    var(--bg);
+}
+#history #empty {
+  background: var(--paper);
+  border-radius: 30px;
+  padding: 24px 18px;
+  box-shadow: 0 10px 32px #0829200c;
+}
+#history #empty-avatar {
+  width: 68px;
+  height: 68px;
+  font-size: 1.8rem;
+}
+#history #greet {
+  background: var(--accent);
+  color: var(--paper);
+  padding-inline: 26px;
+}
+#history #reply-list li.day {
+  background: color-mix(in srgb, var(--paper) 75%, transparent);
+}
+#history #reply-list li button {
+  box-shadow:
+    0 2px 6px #08292009,
+    0 1px 1px #0829200a;
+}
+#history #reply-list li.own button:active {
+  background: #054c3c;
+}
+#chat #compose {
+  box-shadow: 0 5px 20px #08292012;
+  border-color: transparent;
+}
+#chat #compose:focus-within {
+  border-color: var(--accent);
+}
+#chat #send {
+  box-shadow: none;
+}
+#chat #quote {
+  background: var(--paper);
+  border-radius: 18px;
+  margin-inline: 12px;
+  padding: 10px;
+}
+#link:not(.confirming) #pair-intro {
+  background: none;
+  padding: 0;
+}
+#link .art {
+  width: 100%;
+  max-height: 22vh;
+}
+#link:not(.confirming) #scan-guide ol {
+  background: var(--paper);
+  padding: 18px;
+  border-radius: 24px;
+}
+#link #scan {
+  border-radius: 28px;
+  min-height: 54px;
+  box-shadow: 0 7px 20px #08695726;
+}
+#link .connection-guide {
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 16px;
+}
+#details {
+  background: var(--bg);
+}
+#details .bar {
+  background: var(--bg);
+  border: 0;
+}
+#details #nodes li {
+  background: var(--paper);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 14px 16px;
+}
+#details #nodes li.current {
+  border: 1px solid var(--accent);
+}
+#details #nodes li > span {
+  grid-column: 1;
+}
+#details #nodes li > div {
+  grid-column: 1;
+}
+#details #nodes li > button {
+  grid-area: 1/2/3/3;
+  background: var(--soft);
+}
+#details > details,
+#details > #app-updates {
+  background: var(--paper);
+  border-radius: 18px;
+  padding: 6px 14px;
+  border: 0;
+  margin-block: 10px;
+}
+#details #office-settings {
+  border: 0;
+}
+#message-actions #selection {
+  background: var(--bg);
+  border-radius: 18px;
+}
+#message-actions button {
+  border-radius: 24px;
+}
+@media (max-width: 360px) {
+  #choose {
+    padding-inline: 10px;
+  }
+  #scopes button {
+    padding-inline: 11px;
+  }
+  #choose #contacts button,
+  #choose #recent {
+    gap: 8px;
+  }
 }

@@ -583,8 +583,7 @@ and enrollment credentials remain inside the local test topology.
 
 The bridge initiates both HTTPS connections from a host able to reach the
 native and public offices. Run it independently of the sender's computer.
-Set `"presence": true` in its configuration for directory exchange. Run
-non-overlapping rounds about every six seconds for a live conversation.
+Set `"presence": true` in its configuration for directory exchange. Use the watch process below for a live conversation.
 The phone signs a 15-second expiry. Restart, expiry or revocation drops the
 volatile introduction. The bridge still transfers mail if presence fails.
 Create a separate key with `office-cli.mjs keygen`,
@@ -616,9 +615,31 @@ in batches of up to 32. The private cursor retains their IDs for this route
 Readmission at a later ordinal cannot make them eligible for export.
 A durable checkpoint enables both directions for
 subsequent mail, including after restarts. This is a one-time activation.
-Switching away on the phone stops presence renewal but leaves the bridge
-active. Stop the bridge and revoke its grants to end forwarding.
+Hiding the phone app stops renewals and leaves the bridge active. Stop the bridge and revoke its grants to end forwarding.
 Without this option the operator requests the entire retained backlog.
+
+### Phone directory replicas
+
+An unlocked phone may renew a signed 15-second lease while viewing contacts,
+settings or the inbox. Use the foreground chat read on its current route
+and one additional renewal cycle for approved backups every seven seconds
+after completion. Stop on hide. Keep the device proof separate from the
+optional account lookup hint and verify the returned device certificate.
+A relay may return a sibling of the contact for presence only.
+
+Offices advertising `directory: 1` accept a signed `directory` action using
+the existing challenge and SHA-256 packet digest. Require a phone grant.
+An authenticated phone supplies a revision and optionally an opaque body.
+Return data only for a newer revision. A complete replacement covers removals.
+Store one value per account, device and mailbox, up to 64 scopes and 120 KiB
+each. The native adapter uses a volatile cache. The public service keeps
+SQLite copies until replacement, device revocation or account shutdown.
+The paired phone owns the encryption key. Bind ciphertext to the account,
+certificate and revision. Restoring a copy requires the original phone store.
+The paired computer supplies verified contact identities and its local
+projection of signed account avatars. Skip known revisions, cap the avatar
+response at 256 KiB and omit images outside the encrypted replica budget.
+No office learns the contact list. No background contact polling is required.
 
 Phone reads negotiate a bounded page through the existing challenge.
 Only when the office advertises `readPage: 1` may the phone set `batch: true`
@@ -631,6 +652,25 @@ item fails, resume from the last committed cursor. Display the first saved
 reply before awaiting the receipt upload. The durable pending receipt
 remains eligible for retry even if that upload fails.
 
+### Foreground phone notifications
+
+The challenge advertises `events: 1` on public offices or `watch: 1` on LAN
+offices. The active conversation owns at most one listener. The public
+`/v1/events` upgrade requires the configured PWA origin, the exact mailbox
+grant and a single-use device proof signed for `events`. The browser supplies
+the proof as the second WebSocket subprotocol. Exclude that header from proxy
+logs. Keep the originless bridge endpoint separate. Limit phone sockets to four
+per device and 32 per account. A greeting triggers catch-up. A change hint
+coalesces into the foreground read timer. Ping after 30 seconds, close on
+10 seconds without a pong and back off failed upgrades to about one minute.
+LAN long polling starts from the committed cursor. Discard its advisory page
+and consume through the existing authenticated read and receipt transaction.
+Hide, navigation, settings and loss of connectivity release the listener.
+The ordinary foreground reconciliation path covers missed events, old nodes
+and failed upgrades. Neither socket state nor a hint proves delivery.
+Standalone HTTPS servers can run the same WebSocket protocol without a
+second public TCP listener. Background alerts remain a separate opt-in.
+
 Run one `node office-cli.mjs watch /path/to/bridge.json` process per
 configured mailbox. Use a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof
@@ -641,10 +681,11 @@ A missing response after 10 seconds retires the connection and uses the
 existing bounded reconnect backoff. The automatic pong does not wake the
 mailbox, read messages or trigger catch-up. Revocation closes the
 subscription. The LAN office subscribes before checking the indexed cursor,
-holds one authenticated request per grant for up to 20 seconds (four
-concurrent watches per listener), and coalesces
+holds one request per bridge grant for up to 20 seconds (four bridge slots
+and four separate authenticated phone slots per listener), and coalesces
 store changes over 200 ms. Quiet renewals stay local. One writer combines
-pending changes, spaces normal rounds by six seconds and retries connection
+pending changes, spaces rounds by at least 150 ms, admits at most 54 remote
+operations per rolling minute per process and retries connection
 failures with one to sixty seconds of backoff. Run the host independently
 of the paired desktop for offline access. Do not run a second writer on
 its cursor file.
@@ -896,7 +937,7 @@ For an independent host, run `npm ci --omit=dev` in
 unprivileged account. Use a private persistent directory for exactly one
 process. The JSON object uses the same settings as the Worker. Front the
 loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
-WebSocket upgrade and subprotocol headers on /v1/wake. Enforce request limits
+WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
 and disable sensitive header logging. Stop the service before copying its
 SQLite directory. Restore the original secrets with the database.
 

@@ -209,9 +209,9 @@ the listener to the existing post-office supervisor. See
 ## Keep page scale fixed only in the installed mobile client
 
 Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
-mode changes. Preserve browser zoom in tabs and offer a local larger text
-setting. Suppress selection on controls and expose selectable message text
-in the action sheet. Repair only missing public files of the active revision.
+mode changes. Preserve browser zoom in tabs. Respect the browser’s default font size
+without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
+editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
 Never clear identity or outbox data to repair offline launch.
 
 Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
@@ -761,6 +761,12 @@ own format selection and verification.
 
 ## Keep phone presence and delivery tied to the correct identity
 
+Foreground presence belongs to the unlocked phone. Keep a short lease at
+approved office routes when the conversation is closed. An account match
+may satisfy presence, but never changes the pinned destination device.
+Do not persist online indicators or infer presence from cached contacts.
+See [phone directory replicas](post-office-federation.md#phone-directory-replicas).
+
 Use the public account nickname from authenticated desktop replies for phone
 presence. Never publish the private device label as a nickname. Cache the name
 under the paired account and computer. When an upgraded office session lacks
@@ -916,6 +922,14 @@ Use `PWA_TEST_GATEWAY_OUTAGE=http-only` to keep its native transport online
 while disconnecting the browser gateway.
 Verify the installed Safari app in its default configuration before release.
 Keep Lockdown Mode enabled on devices testing the restricted-session behavior.
+
+## Select phone routes per capability
+
+Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).
+The paired computer, LAN offices and public offices should serve the same
+foreground workflows within their grants. Keep account authority on linked
+devices and push registration independent of chat routing. Count a verified
+foreground phone lease toward account presence even with no open conversation.
 
 ## Browser enrollment certifies a device without exporting the account secret
 
@@ -1508,7 +1522,7 @@ An office receives only opaque mail. The phone explicitly selects an office
 or approves it as a fallback per conversation. Fail over on lost connectivity
 only. Keep ambiguous submissions with their original delivery owner. Publish
 short-lived signed device presence through the approved directory while the
-conversation is active. Directory visibility, custody and delivery are
+phone is unlocked and visible. Directory visibility, custody and delivery are
 independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).
 
 An expired office introduction removes the route. It must not erase an
@@ -1838,3 +1852,12 @@ Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-vi
 for recordings sent by explicit action after capture stops. Keep both takes until the user chooses one. Attachment intake holds up to four session-only drafts of two 2 MiB takes each. Switching chats stops the microphone, finishes encoding and restores takes only under their original conversation key. Session or identity changes clear them. Playback indicators are local hints for up to 512 recently played messages per renderer, never delivery or read receipts. A recipient can listen in place without accepting
 or exporting a file. Only a playback gesture starts a reader. Keep the duration
 in the existing signed basename so list rendering never needs to open audio.
+
+## Keep foreground wakeups separate from message delivery
+
+Reuse mailbox proofs, cursor reads and the existing bridge writer. A public
+WebSocket or LAN long poll only wakes the active chat. Keep legacy HTTPS
+reconciliation available. Select alternatives from the conversation's
+consented routes, never the global picker or a suggestion alone. Pin before
+an ambiguous submission and preserve that owner on retry. See
+[foreground notifications](post-office-federation.md#foreground-phone-notifications).

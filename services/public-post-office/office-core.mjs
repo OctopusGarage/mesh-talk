@@ -61,6 +61,7 @@ const actions = [
   "revoke",
   "disable",
   "challenge",
+  "directory",
   "presence",
   "presence-bridge",
   "deposit",
@@ -86,12 +87,15 @@ function subscription(request) {
 }
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname === "/v1/wake") {
+    const phone = new URL(request.url).pathname === "/v1/events";
+    if (phone || new URL(request.url).pathname === "/v1/wake") {
       const proof = subscription(request);
       if (
         request.method !== "GET" ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
-        request.headers.has("Origin") ||
+        (phone
+          ? !env.PWA_ORIGIN || request.headers.get("Origin") !== env.PWA_ORIGIN
+          : request.headers.has("Origin")) ||
         !proof ||
         !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
       )
@@ -202,7 +206,7 @@ export function accountClass(Base) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.sql.exec(
-        "CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+        "CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
@@ -213,33 +217,39 @@ export function accountClass(Base) {
     }
     async fetch(request) {
       const b = subscription(request);
+      const phone = new URL(request.url).pathname === "/v1/events";
       if (
         !b ||
-        (await this.handle("presence-bridge", b))[0] !== 200 ||
-        !this.sql
-          .exec(
-            "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
-            b.device,
-            b.mailbox,
-          )
-          .toArray().length
+        (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
+          (phone ? 202 : 200)
       )
         return response({}, 403);
       const tag = b.device + "/" + b.mailbox;
-      for (const socket of this.ctx.getWebSockets(tag))
-        socket.close(1000, "Replaced");
-      if (this.ctx.upgrade)
-        return this.ctx.upgrade([
-          tag,
-          "mail/" + b.mailbox,
-          "device/" + b.device,
-        ]);
+      const tags = [tag, "mail/" + b.mailbox, "device/" + b.device];
+      if (phone) {
+        if (
+          this.ctx.getWebSockets("phone").length >= 32 ||
+          this.ctx.getWebSockets("device/" + b.device).length >= 4
+        )
+          return response({}, 429);
+        tags.push("phone");
+      } else {
+        if (
+          !this.sql
+            .exec(
+              "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+              b.device,
+              b.mailbox,
+            )
+            .toArray().length
+        )
+          return response({}, 403);
+        for (const socket of this.ctx.getWebSockets(tag))
+          socket.close(1000, "Replaced");
+      }
+      if (this.ctx.upgrade) return this.ctx.upgrade(tags);
       const [client, server] = Object.values(new WebSocketPair());
-      this.ctx.acceptWebSocket(server, [
-        tag,
-        "mail/" + b.mailbox,
-        "device/" + b.device,
-      ]);
+      this.ctx.acceptWebSocket(server, tags);
       server.send("heartbeat-v1");
       return new Response(null, {
         status: 101,
@@ -259,6 +269,7 @@ export function accountClass(Base) {
         this.ctx.storage.transactionSync(() => {
           this.leases.clear();
           clear(sql);
+          sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
           sql.exec("DELETE FROM bridges");
@@ -277,6 +288,7 @@ export function accountClass(Base) {
       if (!validId(b.device)) return [400, {}];
       if (action === "revoke") {
         this.ctx.storage.transactionSync(() => {
+          sql.exec("DELETE FROM directory WHERE device=?", b.device);
           // A revoked certificate must never restore access, even after restart.
           // On exhausting the bounded deny list, suspend delegated admission.
           if (
@@ -295,6 +307,8 @@ export function accountClass(Base) {
           sql.exec("DELETE FROM challenge WHERE device=?", b.device);
           sql.exec("DELETE FROM rate WHERE device=?", b.device);
         });
+        for (const socket of this.ctx.getWebSockets("phone"))
+          socket.close(1008, "Reauthorize");
         for (const socket of this.ctx.getWebSockets("device/" + b.device))
           socket.close(1008, "Revoked");
         return [200, {}];
@@ -330,6 +344,9 @@ export function accountClass(Base) {
           sql.exec(
             "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
           );
+          for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox))
+            if (this.ctx.getTags(socket).includes("phone"))
+              socket.close(1008, "Reauthorize");
           sql.exec(
             "INSERT OR IGNORE INTO bridges VALUES(?,?)",
             b.device,
@@ -391,11 +408,18 @@ export function accountClass(Base) {
           b.device,
           now + 30000,
         );
-        return [200, { nonce, readPage: 1 }];
+        return [200, { nonce, directory: 1, readPage: 1, events: 1 }];
       }
       let payload, wire, packet;
-      if (action === "mobile") {
-        if (typeof b.packet !== "string" || b.packet.length > 16384)
+      if (
+        action === "directory" ||
+        action === "mobile" ||
+        action === "events"
+      ) {
+        if (
+          typeof b.packet !== "string" ||
+          b.packet.length > (action === "directory" ? 124 * 1024 : 16384)
+        )
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
       } else if (action === "presence" || action === "presence-bridge") {
@@ -493,7 +517,11 @@ export function accountClass(Base) {
             .toArray().length
         )
           return [403, {}];
-        if (action === "mobile") {
+        if (
+          action === "directory" ||
+          action === "mobile" ||
+          action === "events"
+        ) {
           if (
             sql
               .exec(
@@ -504,6 +532,51 @@ export function accountClass(Base) {
               .toArray().length
           )
             return [403, {}];
+          if (action === "directory") {
+            let item;
+            try {
+              item = JSON.parse(b.packet);
+            } catch {
+              return [400, {}];
+            }
+            if (!Number.isSafeInteger(item?.revision) || item.revision < 0)
+              return [400, {}];
+            if (item.data !== undefined) {
+              if (
+                typeof item.data !== "string" ||
+                item.data.length > 120 * 1024 ||
+                !item.revision
+              )
+                return [400, {}];
+              if (
+                sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= 64 &&
+                !sql
+                  .exec(
+                    "SELECT 1 FROM directory WHERE device=? AND mailbox=?",
+                    b.device,
+                    b.mailbox,
+                  )
+                  .toArray().length
+              )
+                return [507, {}];
+              sql.exec(
+                "INSERT INTO directory VALUES(?,?,?,?) ON CONFLICT(device,mailbox) DO UPDATE SET revision=excluded.revision,data=excluded.data WHERE directory.revision<excluded.revision",
+                b.device,
+                b.mailbox,
+                item.revision,
+                item.data,
+              );
+            }
+            const row = sql
+              .exec(
+                "SELECT revision,CASE WHEN revision>? THEN data END AS data FROM directory WHERE device=? AND mailbox=?",
+                item.revision,
+                b.device,
+                b.mailbox,
+              )
+              .toArray()[0];
+            return [200, row ?? { revision: 0 }];
+          }
           return [202, {}];
         }
         if (packet) {
@@ -600,7 +673,7 @@ export function accountClass(Base) {
         enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
-      if (answer[0] === 202) {
+      if (action === "mobile" && answer[0] === 202) {
         let data;
         try {
           data = JSON.parse(b.packet);
@@ -614,6 +687,8 @@ export function accountClass(Base) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
           if (
             socket.readyState !== 1 ||
+            (action === "presence" &&
+              this.ctx.getTags(socket).includes("phone")) ||
             this.ctx.getTags(socket).includes("device/" + b.device)
           )
             continue;

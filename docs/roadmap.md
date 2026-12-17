@@ -182,14 +182,64 @@ support re-linking and revoking the lost device after browser storage loss.
 
 Use one HTTPS interface for capability discovery, authenticated submission,
 incremental retrieval and receipts. Support cross-origin requests from the
-PWA origin. Users can keep multiple bindings, select a preferred node and
-choose whether failover may send traffic through the public service.
+PWA origin. Choose automatically among authorized bindings for each operation. Respect
+the user's public-network consent. A manual preference is optional.
 
 | Entry point | Reachability and responsibilities |
 | --- | --- |
 | Same-account desktop | Connect by LAN DNS without UDP discovery. Forward to reachable mesh peers while the desktop is online. |
 | Reachable post office | Enable browser access explicitly. Accept opaque mail under the existing custody policy while the user's desktop is offline. |
 | Cloudflare public post office | Provide a stable public HTTPS endpoint, an independent node identity and a durable mailbox. Accept custody while the user's devices and native peers are offline, then exchange mail when a permitted route returns. |
+
+### Interchangeable phone access nodes
+
+**Partial.** The paired computer supplies verified contacts and avatar revisions.
+The phone can replicate encrypted snapshots through approved offices and
+renew foreground leases outside chat. See [limits and scope](post-office-federation.md#phone-directory-replicas).
+Independent same-account readers and incremental contact subscriptions remain open. A public office can accept
+mail independently, but native directory lookups currently use a bridge.
+
+Offer the same phone operations through the paired computer, LAN offices
+and self-hosted public offices. Discover versioned capabilities after verifying
+the node. Intersect them with grants, network policy, freshness and reachability.
+Choose a healthy path per operation, reuse it while healthy and retry another
+eligible path on failure. A denial must never expand access. Never infer a
+feature from a hostname, hosting vendor or successful health check.
+
+- Reuse account DM submission, receipts, incremental retrieval and encrypted
+  sent-history copies. A receipt from another path settles the same event.
+  Recover missing copies when a disconnected node returns.
+- Replicate a versioned, account-encrypted contact snapshot and signed changes
+  including removals. A mailbox grant alone cannot read the contact list.
+  Keep offline contacts. Verify account profile revisions at the endpoint,
+  fetch only changed visible avatar blobs by digest and retain the last
+  verified version on failure. Offices store opaque copies. Do not expose a
+  global address book or let a device label overwrite the account profile.
+- Give each foreground unlocked phone a short-lived signed device lease,
+  including while viewing the inbox, contacts or settings. Renew independently
+  of the selected chat. Coalesce renewals across tabs and relay through
+  authorized directories without extending the original expiry. Bound presence
+  work by active bindings, never one heartbeat per contact. Combine valid
+  observations by account on phones and desktops. A phone alone counts as
+  online. Expire devices independently and reject revoked or replayed leases.
+  Missing directory coverage means unknown. Mailbox access, background push
+  and last-seen contact data are not proof of online presence.
+- Subscribe to scoped changes while visible. On resume, reconnect or a
+  missed signal, compare versions before fetching deltas. Keep independent
+  cursors per source and avoid periodic full-list scans and avatar downloads.
+- Keep account enrollment and device revocation under account authority.
+  Bind background Web Push separately to an authorized push-capable public
+  office for this release. Forward opaque wake signals to it after durable
+  changes even when chat uses a LAN path. Switching the chat route must not
+  move the subscription or require a second grant. Failure of the push
+  service must leave foreground chat operational.
+
+Verify each node alone after provisioning and replication, then switch paths
+mid-message. Stop the paired PC, leave only the phone inbox open and verify
+peer-visible presence, contact changes, avatar replacement and two-way chat.
+Repeat with two linked devices, suspended and revoked phones, stale replicas,
+out-of-order updates and interrupted bridges. Check unknown versus offline,
+no duplicates, bounded idle traffic and unchanged notification consent.
 
 ### Compatibility with ordinary desktop recipients
 

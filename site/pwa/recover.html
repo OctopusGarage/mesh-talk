@@ -14,16 +14,16 @@
         font:
           100%/1.5 system-ui,
           sans-serif;
-        --accent: #076857;
-        --muted: #526663;
+        --accent: #086957;
+        --muted: #536963;
         background: #f6f9f8;
-        color: #172b28;
+        color: #162c2a;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --accent: #81ead2;
-          --muted: #bed1cb;
-          background: #142a28;
+          --accent: #87e5ca;
+          --muted: #abc1bb;
+          background: #10211e;
           color: #f6f9f8;
         }
       }
@@ -45,10 +45,13 @@
       p {
         color: var(--muted);
       }
-      button,
-      h1 {
+      * {
+        -webkit-touch-callout: none;
         -webkit-user-select: none;
         user-select: none;
+      }
+      a {
+        -webkit-touch-callout: default;
       }
       button,
       a {
@@ -60,10 +63,10 @@
         padding: 0.8rem;
         min-height: 48px;
         box-sizing: border-box;
-        border-radius: 1rem;
+        border-radius: 2rem;
       }
       button {
-        background: #076857;
+        background: #086957;
         color: white;
         width: 100%;
         margin-top: 1.6rem;
@@ -85,7 +88,7 @@
       }
       button:focus-visible,
       a:focus-visible {
-        outline: 3px solid currentColor;
+        outline: 3px solid var(--accent);
         outline-offset: 3px;
       }
       button:active {

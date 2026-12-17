@@ -14,7 +14,7 @@
     <meta
       name="theme-color"
       media="(prefers-color-scheme: dark)"
-      content="#142a28"
+      content="#172825"
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="./manifest.webmanifest" />
@@ -99,22 +99,27 @@
         <button class="icon" id="settings" aria-label="Connection details">
           <svg><use href="#dots" /></svg>
         </button>
+        <div id="route-bar">
+          <button
+            id="forwarding"
+            aria-haspopup="dialog"
+            aria-controls="details"
+            hidden
+          >
+            <svg aria-hidden="true"><use href="#route-icon" /></svg
+            ><strong></strong><span></span
+            ><svg aria-hidden="true"><use href="#back" /></svg>
+          </button>
+          <button class="icon" id="refresh" aria-label="Check replies" hidden>
+            <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
+          </button>
+        </div>
       </header>
-      <div id="route-bar">
-        <button
-          id="forwarding"
-          aria-haspopup="dialog"
-          aria-controls="details"
-          hidden
-        >
-          <svg aria-hidden="true"><use href="#route-icon" /></svg
-          ><strong></strong><span></span
-          ><svg aria-hidden="true"><use href="#back" /></svg>
-        </button>
-        <button class="icon" id="refresh" aria-label="Check replies" hidden>
-          <svg><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>
-        </button>
-      </div>
+      <aside id="update-banner" hidden aria-live="polite">
+        <span id="update-note"></span>
+        <button id="later" data-zh="稍后">Later</button>
+        <button id="upgrade" data-zh="立即更新">Update now</button>
+      </aside>
       <div id="launch" role="status">
         <span lang="en">Opening chats…</span>
         <span lang="zh-Hans">正在打开聊天…</span>
@@ -284,6 +289,9 @@
             autocomplete="off"
             enterkeyhint="search"
           />
+          <button id="clear-search" data-zh="清除搜索" hidden>
+            Clear search
+          </button>
         </div>
         <p
           id="no-results"
@@ -293,9 +301,18 @@
         >
           No matches. Try another name or keyword.
         </p>
-        <button id="clear-search" data-zh="清除搜索" hidden>
-          Clear search
-        </button>
+        <div id="scopes" role="group" aria-labelledby="title">
+          <button aria-pressed="true" data-scope="all" data-zh="全部">
+            All
+          </button>
+          <button aria-pressed="false" data-scope="unread" data-zh="未读">
+            Unread
+          </button>
+          <button aria-pressed="false" data-scope="draft" data-zh="草稿">
+            Drafts
+          </button>
+        </div>
+        <p id="scope-empty" role="status" hidden></p>
         <h2 id="recent-heading" data-zh="最近聊天">Recent</h2>
         <button id="recent" hidden>
           <span class="avatar"></span
@@ -304,11 +321,12 @@
             ><small id="preview" data-zh="继续上次对话"
               >Resume chat</small
             ></span
-          ><svg><use href="#back" /></svg>
+          ><time hidden></time>
         </button>
         <p id="contact-hint" role="status" data-zh="正在加载联系人…">
           Loading contacts…
         </p>
+        <h2 id="directory-heading" data-zh="通讯录">Address book</h2>
         <div id="contacts"></div>
         <p id="recipient-status" role="status"></p>
       </section>
@@ -336,7 +354,10 @@
         </div>
         <h2 data-zh="应用">App</h2>
         <div class="pref-group">
-          <button id="app-lock" data-zh="应用锁">App lock</button>
+          <button id="app-lock">
+            <svg aria-hidden="true"><use href="#lock" /></svg
+            ><span data-zh="应用锁">App lock</span>
+          </button>
           <label hidden class="language-row"
             ><span data-zh="离开后锁定">Lock after leaving</span
             ><select id="lock-delay">
@@ -346,14 +367,13 @@
               <option value="900" data-zh="15 分钟">15 min</option>
             </select></label
           >
-          <button id="text-switch" role="switch" aria-checked="false">
-            <svg aria-hidden="true" viewBox="0 0 24 24">
-              <path d="M2 18 8 5l6 13M4 14h8m3 4 3.5-8 3.5 8m-6-2h5" />
-            </svg>
-            <span data-zh="放大文字">Larger text</span>
-          </button>
           <label class="language-row">
-            <span data-common="settings.language" data-zh="语言">Language</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18M12 3q-8 9 0 18 8-9 0-18" /></svg
+            ><span data-common="settings.language" data-zh="语言"
+              >Language</span
+            >
             <select id="language">
               <option value="system" data-zh="跟随系统">System default</option>
               <option value="en" lang="en">English</option>
@@ -361,10 +381,16 @@
             </select>
           </label>
           <small id="language-status" role="status"></small>
+        </div>
+        <h2 data-zh="关于 Mesh Talk">About Mesh Talk</h2>
+        <div class="pref-group">
           <button data-detail="app-updates">
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg
-            ><span data-zh="版本与离线资源">Updates and offline access</span>
+            ><span
+              ><span data-zh="版本与离线资源">Updates and offline access</span
+              ><small id="settings-build"></small
+            ></span>
           </button>
           <button data-detail="public-link">
             <svg aria-hidden="true" viewBox="0 0 24 24">
@@ -526,6 +552,16 @@
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
+      <section id="nodes" hidden>
+        <h2 data-zh="转发节点">Forwarding nodes</h2>
+        <ul></ul>
+        <p
+          data-zh="按地址判断网络范围。检测只验证节点身份与连接，不代表对方在线或消息已送达。"
+        >
+          Network scope is estimated from the address. A check verifies the
+          node, not contact presence or delivery.
+        </p>
+      </section>
       <button
         id="sync-access"
         type="button"
@@ -537,16 +573,9 @@
         Computer sync access
       </button>
       <p id="history-sync" role="status" hidden></p>
-      <section id="nodes" hidden>
-        <h2 data-zh="转发节点">Forwarding nodes</h2>
-        <ul></ul>
-        <p
-          data-zh="按地址判断网络范围。检测只验证节点身份与连接，不代表对方在线或消息已送达。"
-        >
-          Network scope is estimated from the address. A check verifies the
-          node, not contact presence or delivery.
-        </p>
-      </section>
+      <button id="setup-offices" hidden data-zh="离开电脑也能聊 · 设置自动选路">
+        Chat away from your PC · Set up automatic routing
+      </button>
       <details id="office-settings" hidden>
         <summary data-zh="邮局设置">Post-office access</summary>
         <details id="alerts">
@@ -575,6 +604,9 @@
           <p id="alert-status" role="status"></p>
         </details>
         <p id="route-status" role="status"></p>
+        <button type="button" id="auto-route" hidden data-zh="恢复自动选路">
+          Resume automatic routing
+        </button>
         <button
           type="button"
           id="refresh-offices"
@@ -593,6 +625,10 @@
             presence while chatting. Once your computer reconnects and mail is
             confirmed, chat switches back.
           </p>
+          <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
+            Verify all listed offices and route automatically
+          </button>
+          <p id="setup-result" role="status" hidden></p>
           <div id="office-options"></div>
         </div>
 
@@ -718,10 +754,6 @@
           Repair offline launch online
         </button>
       </section>
-      <label id="reading"
-        ><span data-zh="放大文字">Larger text</span
-        ><input type="checkbox" id="large-text"
-      /></label>
       <details id="public-link">
         <summary data-zh="分享应用链接">Share app link</summary>
         <label

@@ -134,6 +134,7 @@ export async function verifyNativeOffice({
       body: JSON.stringify({ ...grant, certificate: "00".repeat(64) }),
     });
     assert.equal(denied.status, 403);
+    let phoneWatch = false;
     let rejectPresence = true,
       loseDeposit = false;
     const local = await listen(
@@ -141,6 +142,12 @@ export async function verifyNativeOffice({
         const chunks = [];
         try {
           for await (const b of req) chunks.push(b);
+          if (
+            req.url === "/v1/watch" &&
+            req.method === "POST" &&
+            JSON.parse(Buffer.concat(chunks)).device === grant.device
+          )
+            phoneWatch = true;
           if (rejectPresence && req.url === "/v1/presence") {
             rejectPresence = false;
             res.writeHead(503).end();
@@ -193,6 +200,13 @@ export async function verifyNativeOffice({
         env: { ...process.env, NODE_EXTRA_CA_CERTS: cert },
       });
     };
+    await page.locator("#close").click();
+    await page.locator("#refresh").click();
+    const until = Date.now() + 12000;
+    while (!endpoint.subscribed && Date.now() < until)
+      await new Promise((r) => setTimeout(r, 100));
+    assert.ok(endpoint.subscribed, "authenticated phone WebSocket");
+    await page.locator("#settings").click();
     const phoneId = (await page.locator("#device-id").textContent()).trim();
     assert.match(phoneId, /^[a-f0-9]{32}$/);
     let sawPeer = false;
@@ -535,14 +549,70 @@ export async function verifyNativeOffice({
     await page.locator("#refresh").click();
     const online = page.locator("#subtitle").filter({ hasText: /^Online$/ });
     await online.waitFor({ timeout: 25000 });
+    // Presence paints before the separate signed subscription handshake.
+    const watchDeadline = Date.now() + 10000;
+    while (!phoneWatch && Date.now() < watchDeadline)
+      await new Promise((r) => setTimeout(r, 100));
+    assert.ok(phoneWatch, "phone long poll at native office");
+    console.log("Passed authenticated browser WebSocket and LAN long poll.");
     await page.locator("#settings").click();
     await page
       .locator("#history-sync")
       .filter({ hasText: /History sync pending|Couldn’t verify PC history/ })
       .waitFor();
+    const renewed = page.waitForResponse(
+      (r) =>
+        r.url() === local + "/v1/presence" &&
+        r.request().method() === "POST" &&
+        r.status() === 200,
+      { timeout: 18000 },
+    );
     await online.waitFor({ state: "detached", timeout: 19000 });
+    await renewed;
+    const replicas = await page.evaluate(
+      async (offices) => {
+        const { localPreference, directoryExchange } =
+          await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const snapshot = {
+          revision: Date.now(),
+          contacts: [
+            {
+              ...peer,
+              name: "Private fixture",
+              avatar: "data:image/png;base64,AA==",
+              avatarRevision: "42",
+            },
+          ],
+        };
+        await directoryExchange(offices, peer, snapshot);
+        const reads = [];
+        for (const office of offices) {
+          const restored = await directoryExchange([office], peer);
+          reads.push([
+            restored?.contacts[0]?.name,
+            restored?.contacts[0]?.avatarRevision,
+            restored?.contacts[0]?.avatar,
+          ]);
+        }
+        const removed = { revision: snapshot.revision + 1, contacts: [] };
+        await directoryExchange(offices, peer, removed);
+        await directoryExchange(offices, peer, snapshot);
+        for (const office of offices)
+          reads.push(
+            (await directoryExchange([office], peer))?.contacts.length,
+          );
+        return reads;
+      },
+      [
+        { url: local, key: identity.publicKey },
+        { url: office, key },
+      ],
+    );
+    const expected = ["Private fixture", "42", "data:image/png;base64,AA=="];
+    assert.deepEqual(replicas, [expected, expected, 0, 0]);
     console.log(
-      "Passed visible native presence and expiry while renewal is paused.",
+      "Passed account lease renewal in settings, chat indicator expiry and encrypted contact, avatar and removal replication through both offices.",
     );
     console.log(
       "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",
@@ -841,6 +911,58 @@ export async function verifyNativeOffice({
       "Computer · Backup available",
     );
     await capturePhone(page, "backup");
+    // Exercise two real saved grants after reload, with no route button clicks.
+    await page.locator("#close").click();
+    await page.waitForFunction(
+      () =>
+        history.state?.view === "chat" &&
+        !document.querySelector("#refresh").disabled,
+    );
+    await page.evaluate((local) => {
+      const fetch = window.fetch;
+      window.restorePrimary = () => {
+        window.fetch = fetch;
+        delete window.restorePrimary;
+      };
+      window.fetch = (input, ...args) => {
+        const url = new URL(input, location.href);
+        if (url.pathname === "/v1/account-chat" || url.origin === local)
+          return Promise.reject(new TypeError("Primary routes offline"));
+        return fetch.call(window, input, ...args);
+      };
+    }, local);
+    try {
+      await page.locator("#refresh").click();
+      await page.waitForFunction(
+        (host) =>
+          !document.querySelector("#refresh").disabled &&
+          document.querySelector("#nodes li.current bdi")?.textContent === host,
+        new URL(office).host,
+      );
+      const saved = await page.evaluate(async () => {
+        const { localPreference } = await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const route = await localPreference(
+          "route/" + peer.account + "/" + peer.device,
+        );
+        return [route.office?.url, route.backup?.url, route.backups?.length];
+      });
+      assert.deepEqual(saved, [office, local, 2]);
+    } finally {
+      await page.evaluate(() => window.restorePrimary());
+    }
+    await page.locator("#refresh").click();
+    await page.waitForFunction(
+      () => !document.querySelector("#refresh").disabled,
+    );
+    await page.locator("#settings").click();
+    await page
+      .locator("#nodes li.current")
+      .getByText("Same-account PC · Loopback")
+      .waitFor();
+    console.log(
+      "Passed automatic second-office failover after reload and authenticated PC return.",
+    );
     // Drop connectivity between selecting the backup and committing its route.
     await page.locator("#close").click();
     await page.waitForFunction(

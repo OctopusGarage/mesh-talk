@@ -194,3 +194,17 @@ export function routePanel(t, locale = navigator.language) {
   }
   return { configure, watch, refresh, reset, localize };
 }
+
+// Only callers that already have consent for this conversation may add rows.
+export function orderedOffices(choices, preferred) {
+  const unique = new Map();
+  for (const office of [preferred, ...choices]) {
+    if (office && !unique.has(office.key)) unique.set(office.key, office);
+    if (unique.size === 8) break;
+  }
+  const rank = (o) =>
+    o.key === preferred?.key
+      ? -1
+      : ({ local: 0, lan: 1, unknown: 2, public: 3 }[addressScope(o.url)] ?? 2);
+  return [...unique.values()].sort((a, b) => rank(a) - rank(b));
+}

@@ -303,7 +303,8 @@ try {
     await sibling.goto(origin + "/mesh-talk/pwa/");
     await sibling.locator("#scan").waitFor();
     nextBuild = true;
-    await page.locator("#check-update").click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.locator("#update-banner").waitFor();
     await page.locator("#apply-update").waitFor();
     await page.locator("#apply-update").click();
     await page.getByText(/Close other Mesh Talk/).waitFor();
@@ -312,7 +313,8 @@ try {
     await page.locator("#apply-update").click();
     await page.getByText(/Finish editing/).waitFor();
     await page.locator("#invitation").evaluate((el) => (el.value = ""));
-    await page.locator("#apply-update").click();
+    await page.locator("#close").click();
+    await page.locator("#upgrade").click();
     await page
       .locator("#app-build")
       .filter({ hasText: "next-" })
@@ -1007,6 +1009,14 @@ try {
   await search.fill("rECipi");
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
+  await page
+    .locator("#settings-build")
+    .filter({ hasText: /Build .+/ })
+    .waitFor();
+  assert.equal(
+    await page.locator("#settings-build").textContent(),
+    await page.locator("#app-build").textContent(),
+  );
   await capture("settings-tab");
   const cycles = Number(process.env.PWA_TEST_TAB_CYCLES ?? 6);
   assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
@@ -1042,11 +1052,13 @@ try {
   assert.equal(await page.locator("#device-id").textContent(), priorDevice);
   await page.locator("#close").click();
   await page.waitForFunction(() => history.state?.view !== "details");
-  const toggle = page.locator("#text-switch");
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-checked"), "true");
-  await capture("settings-large");
-  await toggle.click();
+  assert.equal(await page.locator("#text-switch, #large-text").count(), 0);
+  assert.ok(await page.locator("#new-chat").isHidden());
+  const scaled = await page.addStyleTag({
+    content: ":root { font-size:120% }",
+  });
+  await capture("settings-scaled");
+  await scaled.evaluate((node) => node.remove());
   for (const id of ["nodes", "public-link"]) {
     await page.locator('[data-detail="' + id + '"]').click();
     await page
@@ -1121,6 +1133,18 @@ try {
     .waitFor();
   assert.equal(await page.locator("#contacts button").count(), 0);
   await capture("forged-contact");
+  alteredReplies.set("/v1/contacts", (records) => {
+    records[0].avatarRevision = "999";
+    records[0].avatar = "data:image/png;base64,AA==";
+    return records;
+  });
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  assert.match(
+    await page.locator("#recipient-status").textContent(),
+    /signature verification failed/,
+  );
   alteredReplies.delete("/v1/contacts");
   await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";
@@ -1769,6 +1793,42 @@ try {
   const incomingBubble = page
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
+  // Exercise the gesture state machine in both engines without OS touch synthesis.
+  const swipe = (dy, cancel = false) =>
+    incomingBubble.evaluate(
+      (node, { dy, cancel }) => {
+        function emit(type, x, y) {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          const points = [{ clientX: x, clientY: y }];
+          Object.assign(event, {
+            touches: type === "touchend" ? [] : points,
+            changedTouches: points,
+          });
+          node.dispatchEvent(event);
+        }
+        emit("touchstart", 140, 100);
+        emit("touchmove", 60, 100 + dy);
+        if (cancel) emit("touchcancel", 60, 100);
+        emit("touchend", 60, 100 + dy);
+      },
+      { dy, cancel },
+    );
+  await swipe(42);
+  assert.ok(await page.locator("#quote").isHidden());
+  await swipe(0, true);
+  assert.ok(await page.locator("#quote").isHidden());
+  await swipe(0);
+  await page
+    .locator("#excerpt")
+    .getByText("Got it, see you soon!", { exact: true })
+    .waitFor();
+  assert.ok(await page.locator("#message-actions").isHidden());
+  assert.ok(
+    await page
+      .locator("#message-text")
+      .evaluate((node) => node === document.activeElement),
+  );
+  await page.locator("#discard").click();
   await incomingBubble.tap();
   await capture("actions");
   await page.goBack();
@@ -2223,7 +2283,20 @@ try {
   );
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
+  await page.locator("#recent time[datetime]").waitFor();
+  await page.locator('[data-scope="draft"]').click();
+  await page.locator("#recent").waitFor();
   await capture("draft");
+  await page.locator('[data-scope="unread"]').click();
+  await page.locator("#scope-empty").waitFor();
+  await capture("empty-filter");
+  assert.ok(await page.locator("#recent").isHidden());
+  await search.fill("unsent draft");
+  await page.locator("#recent").waitFor();
+  await page.locator("#clear-search").click();
+  await page.locator("#scope-empty").waitFor();
+  await page.locator('[data-scope="all"]').click();
+  await page.locator("#recent").waitFor();
   await page.locator("#people-tab").click();
   await page.locator("#recent").waitFor();
   await search.fill("Recip");

@@ -12,7 +12,9 @@ async function request(office, action, body) {
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(action === "watch" ? 25000 : 15000),
+    signal: office.signal
+      ? AbortSignal.any([office.signal, AbortSignal.timeout(25000)])
+      : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
     referrerPolicy: "no-referrer",
     headers: {
       "Content-Type": "application/json",
@@ -54,6 +56,7 @@ export async function mailProof(
   value,
   readPage = false,
 ) {
+  if (office.admit) await office.admit();
   await checkOffice(office);
   const pub = hex(
     new Uint8Array(
@@ -64,15 +67,25 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, readPage: supported } = await request(
-    office,
-    "challenge",
-    context,
-  );
+  const {
+    nonce,
+    directory,
+    readPage: supported,
+    events,
+    watch,
+  } = await request(office, "challenge", context);
+  if (action === "read")
+    office.capability?.(
+      events === 1 ? "events" : watch === 1 ? "watch" : undefined,
+    );
+  if (action === "directory" && directory !== 1)
+    throw Error("Directory unavailable");
   const batch = action === "read" && readPage && supported === 1;
   unhex(nonce, 32);
   const deposit = action === "deposit";
   const presence =
+    action === "directory" ||
+    action === "events" ||
     action === "mobile" ||
     action === "presence" ||
     action === "presence-bridge";
@@ -172,4 +185,108 @@ export async function mailRequest(
       throw Error("Invalid post-office custody receipt");
   }
   return result;
+}
+
+// A notification has no delivery authority. Only replies() advances a cursor.
+export function officeListener(changed) {
+  let current,
+    retryAt = 0,
+    failures = 0;
+  function stop() {
+    const old = current;
+    current = undefined;
+    if (!old) return;
+    clearTimeout(old.timer);
+    old.controller.abort();
+    old.socket?.close();
+  }
+  function reset() {
+    stop();
+    retryAt = failures = 0;
+  }
+  function start(office, device, account, mailbox, kind, after) {
+    const key = JSON.stringify([
+      office.url,
+      office.key,
+      account,
+      mailbox,
+      kind,
+    ]);
+    if (current?.key === key) return;
+    stop();
+    if (!kind || Date.now() < retryAt) return;
+    const state = (current = { key, controller: new AbortController() });
+    const route = { ...office, signal: state.controller.signal };
+    function failed() {
+      if (current !== state) return;
+      stop();
+      retryAt =
+        Date.now() +
+        Math.min(60000, 3000 * 2 ** failures++) +
+        Math.random() * 1000;
+    }
+    async function listen() {
+      if (kind === "watch") {
+        while (current === state) {
+          const page = await mailRequest(
+            route,
+            device,
+            account,
+            mailbox,
+            "watch",
+            after,
+          );
+          if (current !== state) return;
+          if (!Array.isArray(page.items)) return failed();
+          failures = 0;
+          if (page.items.length) {
+            stop();
+            changed();
+            return;
+          }
+          // A broken proxy must not turn empty immediate answers into a spin loop.
+          await new Promise((resolve) => {
+            state.timer = setTimeout(resolve, 1000);
+          });
+        }
+        return;
+      }
+      const proof = await mailProof(
+        route,
+        device,
+        account,
+        mailbox,
+        "events",
+        '{"subscribe":true}',
+      );
+      if (current !== state) return;
+      const url = new URL("/v1/events", office.url);
+      url.protocol = "wss:";
+      const socket = (state.socket = new WebSocket(url, [
+        "mt-wake-v1",
+        btoa(JSON.stringify(proof))
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/, ""),
+      ]));
+      state.timer = setTimeout(failed, 10000);
+      socket.onclose = socket.onerror = failed;
+      socket.onmessage = ({ data }) => {
+        if (current !== state) return;
+        if (data === "changed") return changed();
+        if (data !== "heartbeat-v1" && data !== "pong") return failed();
+        clearTimeout(state.timer);
+        failures = 0;
+        state.timer = setTimeout(() => {
+          if (current !== state || socket.readyState !== 1) return failed();
+          state.timer = setTimeout(failed, 10000);
+          socket.send("ping");
+        }, 30000);
+        // Close the race between the previous read and subscription.
+        if (data === "heartbeat-v1") changed();
+      };
+    }
+    void listen().catch(failed);
+  }
+  return { start, reset };
 }

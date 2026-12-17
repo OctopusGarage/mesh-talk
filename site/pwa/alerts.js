@@ -136,6 +136,11 @@ export function alerts(t, current) {
           ...data,
           response: await credential(op, answer),
         });
+      // Older offices acknowledge mute with an empty object. Verify its effect.
+      if (op === "unsubscribe") {
+        const after = await request({ op: "status" });
+        if (after.enabled !== false) throw Error("changed");
+      } else if (answer?.ok !== true) throw Error("changed");
       status.textContent =
         op === "test"
           ? t("Test queued.", "测试通知已排队。")

@@ -175,8 +175,7 @@ and verify the root fingerprint again.
 
 ### Reading, sharing and offline launch
 
-Turn on **Larger text** in **Settings** or **Connection details**. The installed app keeps
-a steady page scale. Tap a message to select or copy its text. **Share app link**
+Use browser zoom in a regular tab. The installed app keeps a steady page scale. Tap a message to select or copy its text. **Share app link**
 shares the public starting page and leaves out your private invitation. The installation QR on supported public sites opens the same address. Only a private code from your computer can authorize the phone.
 
 Choose **Settings → Language** to follow the system or use English or
@@ -188,7 +187,9 @@ storage first. Other open windows on the same installation can refresh the saved
 keeps your place when possible. Tap **Latest** or the new-message count
 to jump to the bottom. The count covers arrivals in the open chat.
 
-Open **Settings → Updates and offline access** to check for a new version.
+Mesh Talk checks for updates when you return, reconnect and periodically while
+open. Choose **Update now** on the banner or **Later** to keep chatting.
+Open **Settings → Updates and offline access** to check manually.
 Finish editing and close other windows before tapping **Update now**.
 If offline setup fails, reconnect and choose **Repair offline launch online**.
 This checks the app files and preserves the device link. If startup stops at **Opening chats**, reconnect and tap **Repair online**.
@@ -298,7 +299,7 @@ chat to edit it before sending. In a conversation, tap the
 magnifying glass to search up to 32 recent messages. Use the arrows to move
 between matches. Close search and tap **Latest** to return to the bottom.
 
-Tap a message to copy it or choose **Quote reply**. The excerpt travels as
+Swipe left on a message to quote it, or tap it to copy it or choose **Quote reply**. The excerpt travels as
 plain text inside the encrypted message, so older clients can display it.
 Tap × to remove it before sending. Wait for the draft to save before closing. Sending a reply clears only the matching saved revision.
 
@@ -339,8 +340,13 @@ While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
 Mesh Talk on that computer, join its Wi-Fi and tap **Refresh offices from my PC**.
 An unavailable computer leaves the last verified list in place.
-If your computer suggests a post office, tap **Use backup** beside its
-address. The phone checks access for this chat before saving. If you see
+Tap the route under the contact name, then **Set up automatic routing** if offered. Review the addresses suggested by
+your paired computer. Verify all listed offices at once or tap **Use backup**
+beside one address. This checks access for this chat and can submit a LAN
+mailbox request. An unavailable office does not remove working backups.
+If certificate setup is required, tap that office and follow the device
+instructions. After approval, repeat verification to include the office.
+If you see
 403, ask the operator to check mailbox access, then tap the suggestion again.
 If there is no suggestion, open **Add an office manually** for setup details.
 Share mailbox grant details only with a trusted operator. Hide the details
@@ -351,7 +357,8 @@ the host under **Manual transfer** before depositing messages or checking
 replies. Automatic retries stay with the original office. After a lost response, retry at the original office first. After confirmed custody, **Deposit pending messages** can copy the same signed envelope to another office. Use the route buttons to change how the chat normally sends.
 
 The phone remembers your choice for this chat. When the computer becomes
-unreachable, the phone uses the backup. Keep the chat open to switch back
+unreachable, the phone prefers an available local office over a public one.
+A manual choice overrides automatic routing until you tap **Resume automatic routing**. Keep the chat open to switch back
 automatically after pending office work finishes and your computer responds.
 Tap refresh to check sooner. Retry an unconfirmed computer submission on
 the original route to avoid sending twice.
