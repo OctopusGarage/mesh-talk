@@ -134,7 +134,7 @@ export function CompareDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {t("translation.compare")} ·{" "}
@@ -174,6 +174,7 @@ export function CompareDialog({
           {t("translation.blind")}
         </label>
         <Button
+          className="h-auto min-h-9 min-w-0 whitespace-normal py-2 [overflow-wrap:anywhere]"
           disabled={!selected.length}
           onClick={() =>
             confirm(
@@ -293,14 +294,18 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 ? "translation.relaySetup"
                 : "translation.retry",
         );
+        // Streaming duplicates can remove a preceding row. Keep the original
+        // anonymous slot until reveal. Post-completion shuffles use group order.
         const label = blind
-          ? String.fromCharCode(65 + i)
+          ? String.fromCharCode(
+              65 + (blind === props.blindOrder ? blind.indexOf(names[0]) : i),
+            )
           : names.map((s) => serviceName(s, source, t)).join(", ");
         return (
           <span key={names[0]} className="mb-2 block">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium">
               {blind
-                ? String.fromCharCode(65 + i)
+                ? label
                 : names.map((s) => (
                     <span key={s} className="min-w-0">
                       <ServiceName service={s} source={source} />

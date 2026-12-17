@@ -714,6 +714,9 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await panel.getByLabel("Model (optional)").fill("test-model");
   await secret.fill("old");
   await url.fill("https://second.example/v1");
+  await expect(
+    panel.getByText("Re-enter the API key.", { exact: true }),
+  ).toBeVisible();
   await expect(secret).toHaveValue("");
   const toggle = panel.getByRole("button", { name: /Custom Relay/ });
   await toggle.click();
@@ -1080,10 +1083,15 @@ test("blind comparison conceals sources from the first result and sends a reject
       return invoke(cmd, args);
     };
   });
+  await page.addStyleTag({ content: "html{font-size:20px!important}" });
   await openBobDm(page);
   await page.getByText("hey, welcome to the mesh").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
   const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  expect(
+    await dialog.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
   await dialog.getByRole("checkbox", { name: /3425/ }).check();
   await dialog.getByRole("checkbox", { name: "Hide sources" }).check();
   await dialog.getByRole("button", { name: "Compare translations" }).click();

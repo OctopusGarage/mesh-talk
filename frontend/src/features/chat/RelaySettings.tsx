@@ -163,7 +163,10 @@ export function RelaySettings({
             onChange={(event) => {
               showHost(recipient(event.currentTarget.value.trim()));
               fail("");
-              if (secret.current) secret.current.value = "";
+              if (secret.current?.value) {
+                secret.current.value = "";
+                setKeyCleared(true);
+              }
             }}
           />
         </label>
