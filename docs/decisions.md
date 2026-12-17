@@ -1100,8 +1100,10 @@ caller intent to the current production entry points.
 After the initial send, an online transition on a verified device of the recipient
 account admits unconfirmed account DMs up to ten days old. A newly discovered
 device receives a separately encrypted copy with the original logical ID and
-send time. A device-addressed SDK send stays bound to its original device. Opening the
-local window, periodic maintenance and repeated heartbeats do not admit a retry.
+send time. A device-addressed SDK send stays bound to its original device. Desktop focus, periodic maintenance and repeated heartbeats do not admit a retry.
+Opening a live DM and recovering a direct route can each request a bounded
+repair for that exact device. Only recipient storage evidence permits a
+receipt-only probe. Relay custody cannot suppress the next direct payload attempt.
 A transient local scan failure retains the same device and cursor for a delayed retry.
 A full destination list skips that single message and advances the scan without
 changing its original devices or receipt evidence.

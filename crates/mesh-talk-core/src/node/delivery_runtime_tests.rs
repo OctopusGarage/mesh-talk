@@ -11148,15 +11148,20 @@ async fn account_reply_keeps_established_mailbox_after_office_presence_expires()
 
 #[tokio::test]
 async fn online_retry_delivers_parked_dm_on_recipient_return() {
-    online_retry_fixture(false).await;
+    online_retry_fixture(false, false).await;
 }
 
 #[tokio::test]
 async fn online_retry_delivers_to_previously_unknown_device_of_recipient_account() {
-    online_retry_fixture(true).await;
+    online_retry_fixture(true, false).await;
 }
 
-async fn online_retry_fixture(new_device: bool) {
+#[tokio::test]
+async fn online_retry_direct_route_after_consumed_directory_edge() {
+    online_retry_fixture(false, true).await;
+}
+
+async fn online_retry_fixture(new_device: bool, directory_first: bool) {
     use std::time::Duration;
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -11249,6 +11254,21 @@ async fn online_retry_fixture(new_device: bool) {
     );
     if new_device {
         a.log.lock().unwrap().fail_reads(true);
+    }
+    if directory_first {
+        // Consume the directory edge before publishing a real dial endpoint.
+        // Nothing may require a second offline/online cycle.
+        let mut roster = a.roster.lock().unwrap();
+        let relay = "127.0.0.1:47479".parse().unwrap();
+        roster.update_relayed(&bp, relay, &a.user_id());
+        roster.set_directory_expiry(
+            &bp.user_id,
+            relay,
+            std::time::Instant::now() + Duration::from_secs(30),
+            100,
+        );
+        assert_eq!(roster.take_online_peers().len(), 1);
+        assert!(roster.take_repairs().0.is_empty());
     }
     a.roster
         .lock()

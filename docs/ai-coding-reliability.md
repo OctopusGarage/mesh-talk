@@ -930,6 +930,13 @@ small status page cannot sort the whole retained history.
 
 ### Missed wakes and incomplete observations
 
+When discovery precedes a usable route, exercise the delivery worker after
+consuming the directory edge. Require an authenticated receipt on the later
+direct path without another presence transition. Scope storage hints to the
+holder that supplied them. See `online_retry_direct_route_after_consumed_directory_edge`
+and the [delivery owner](scheduled-work.md).
+
+
 A watch can observe only the scopes captured at subscription. When a verified
 directory introduction adds a mailbox, wake the receiver after the eligibility
 change commits, even if the relay address is unchanged. Exercise the first

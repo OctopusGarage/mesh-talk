@@ -490,6 +490,8 @@ export const chat = {
       expiresAtMs,
       ...(protection ? { protection } : {}),
     }),
+  requestDmRepair: (owner: string, account: string, device: string) =>
+    invoke<void>("owner_request_dm_repair", { owner, account, device }),
   ownerHistory: (
     owner: string,
     account: string,

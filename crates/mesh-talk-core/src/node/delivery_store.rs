@@ -2629,6 +2629,38 @@ impl DeliveryStore {
             .map(|(_, clock, id)| (*clock, *id))
     }
 
+    pub(super) fn queue_recent_repair(&mut self, peer: &PublicIdentity, now: u64) -> bool {
+        let key = |time, byte| {
+            (
+                peer.ed25519_pub,
+                peer.x25519_pub,
+                time,
+                EventId::new([byte; 32]),
+            )
+        };
+        let start = key(now.saturating_sub(RETRY_WINDOW_MS), 0);
+        let mut scheduled = false;
+        for entry in self
+            .retry_by_device
+            .range(start..=key(now, 255))
+            .rev()
+            .take(16)
+        {
+            self.ready_destinations
+                .entry(entry.3)
+                .and_modify(|trigger| {
+                    // A queued mailbox-only job must not consume a fresh
+                    // direct opportunity. Preserve interactive first sends.
+                    if *trigger == SendTrigger::RelayRecovery {
+                        *trigger = SendTrigger::PeerOnline;
+                    }
+                })
+                .or_insert(SendTrigger::PeerOnline);
+            scheduled = true;
+        }
+        scheduled
+    }
+
     pub(crate) fn queue_online_retries(
         &mut self,
         peers: &[(PublicIdentity, u64)],

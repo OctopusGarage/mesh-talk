@@ -171,24 +171,20 @@ impl Node {
         let mut legacy_channel = None;
         if !pending && watch.is_none() && try_watch {
             if let Some((scopes, owners)) = self.receive_watch_scopes(po, &peers, federated) {
-                let observed = tokio::time::timeout(
-                    super::super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                    async {
-                        let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
-                        if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
-                            // Explicit legacy support stays on this authenticated
-                            // connection. Transfer actual capacity before using it
-                            // as an ordinary sequential exchange; no second dial.
-                            channel
-                                .retain_connection_permits(self.sessions.receive_outbound().await?);
-                            return Ok((None, Some(channel)));
-                        }
-                        let tokens =
-                            super::super::session::mailbox_watch::observe(&mut channel, &scopes)
-                                .await?;
-                        Ok::<_, SessionError>((Some((channel, tokens)), None))
-                    },
-                )
+                let observed = tokio::time::timeout(self.mailbox_exchange_budget(po), async {
+                    let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
+                    if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
+                        // Explicit legacy support stays on this authenticated
+                        // connection. Transfer actual capacity before using it
+                        // as an ordinary sequential exchange; no second dial.
+                        channel.retain_connection_permits(self.sessions.receive_outbound().await?);
+                        return Ok((None, Some(channel)));
+                    }
+                    let tokens =
+                        super::super::session::mailbox_watch::observe(&mut channel, &scopes)
+                            .await?;
+                    Ok::<_, SessionError>((Some((channel, tokens)), None))
+                })
                 .await;
                 match observed {
                     Ok(Ok((Some(current), _))) => {
@@ -275,16 +271,13 @@ impl Node {
             }
             #[cfg(test)]
             self.trace_account_client(&po.public, || "mailbox_watch_rearming".into());
-            let rearmed = tokio::time::timeout(
-                super::super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                async {
-                    let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
-                    if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
-                        return Err(SessionError::ResourceUnavailable);
-                    }
-                    Ok::<_, SessionError>((channel, state))
-                },
-            )
+            let rearmed = tokio::time::timeout(self.mailbox_exchange_budget(po), async {
+                let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
+                if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                Ok::<_, SessionError>((channel, state))
+            })
             .await;
             match rearmed {
                 Ok(Ok(current)) => {

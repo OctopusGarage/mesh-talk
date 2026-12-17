@@ -469,6 +469,7 @@ pub fn run_tauri_configured(
                 owner_commands::owner_enqueue_channel_file,
                 owner_commands::owner_enqueue_sticker,
                 owner_commands::owner_enqueue_file,
+                owner_commands::owner_request_dm_repair,
                 owner_commands::owner_account_history,
                 owner_commands::owner_delivery_statuses,
                 commands::login,

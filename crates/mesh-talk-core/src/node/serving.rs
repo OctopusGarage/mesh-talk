@@ -3948,6 +3948,19 @@ impl Node {
             .await;
     }
 
+    // Use the same measured route as relay ordering. Cold watches need room
+    // for authentication, negotiation and observation before a sample exists.
+    fn mailbox_exchange_budget(&self, po: &PeerRecord) -> std::time::Duration {
+        use std::time::Duration;
+        self.sessions
+            .routing_cost(&po.public, self.relay_cost_endpoint(po))
+            .unwrap_or(Duration::from_secs(if po.has_lan_route() { 5 } else { 15 }))
+            .clamp(
+                super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
+                Duration::from_secs(30),
+            )
+    }
+
     fn post_office_drain_peers(&self) -> (Vec<DrainPeer>, bool) {
         let proofs = self.historical_peer_proofs();
         let mut peers: Vec<_> = proofs
@@ -4064,7 +4077,7 @@ impl Node {
                     }
                 }
             }
-            let budget = DrainBudget::new();
+            let budget = DrainBudget::new(self.mailbox_exchange_budget(po));
             let attempt = async {
                 if channel.is_none() {
                     channel = Some(

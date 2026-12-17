@@ -294,6 +294,10 @@ pub struct Roster {
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
     online_notify: std::sync::Arc<Notify>,
+    recovery: HashMap<UserId, Instant>,
+    pending_routes: std::collections::BTreeSet<UserId>,
+    opened: Option<PublicIdentity>,
+    opened_at: HashMap<UserId, Instant>,
     online_peers: HashMap<UserId, (PublicIdentity, std::time::SystemTime)>,
     observations: tokio::sync::watch::Sender<u64>,
 }
@@ -311,6 +315,10 @@ impl Default for Roster {
             metadata_rebuilds: 0,
             changes: std::sync::Arc::new(Notify::new()),
             online_notify: Default::default(),
+            recovery: Default::default(),
+            pending_routes: Default::default(),
+            opened: None,
+            opened_at: Default::default(),
             online_peers: HashMap::new(),
             observations: tokio::sync::watch::channel(0).0,
         }
@@ -353,6 +361,9 @@ impl Roster {
 
     fn remove_live(&mut self, id: &str) {
         self.online_peers.remove(id);
+        self.recovery.remove(id);
+        self.opened_at.remove(id);
+        self.pending_routes.remove(id);
         if self.announcements.remove(id).is_some() {
             self.metadata_digest = None;
         }
@@ -383,6 +394,77 @@ impl Roster {
                     .map(|_| (public, observed))
             })
             .collect()
+    }
+
+    // Hints never publish presence or authorize a pull. Keep at most one
+    // foreground request and one recovery credit per live roster entry.
+    pub(crate) fn request_open_repair(&mut self, account: &str, id: &str) {
+        let now = Instant::now();
+        let Some(peer) = self.peers.get(id).filter(|p| {
+            !p.post_office
+                && p.account_id.as_deref() == Some(account)
+                && p.presence_deadline(now).is_some()
+        }) else {
+            return;
+        };
+        if self
+            .opened_at
+            .get(id)
+            .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60))
+        {
+            return;
+        }
+        self.opened_at.insert(id.to_owned(), now);
+        self.opened = Some(peer.public.clone());
+        self.online_notify.notify_one();
+    }
+
+    fn route_recovered(&mut self, id: &str, now: Instant) {
+        if self
+            .peers
+            .get(id)
+            .is_none_or(|p| p.post_office || p.presence_deadline(now).is_none())
+            || self
+                .recovery
+                .get(id)
+                .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60))
+        {
+            return;
+        }
+        self.recovery.insert(id.to_owned(), now);
+        self.pending_routes.insert(id.to_owned());
+        self.online_notify.notify_one();
+    }
+
+    pub(crate) fn take_repairs(&mut self) -> (Vec<PublicIdentity>, Option<Announce>) {
+        let now = Instant::now();
+        let opened = self
+            .opened
+            .take()
+            .filter(|p| {
+                self.get(&p.user_id())
+                    .is_some_and(|r| r.public == *p && r.presence_deadline(now).is_some())
+            })
+            .and_then(|p| self.announcement(&p).cloned());
+        // Limit indexed probes even when many devices change addresses at
+        // once. Leave the existing wake armed for a later delivery turn.
+        let mut routes = Vec::new();
+        for _ in 0..8 {
+            let Some(id) = self.pending_routes.pop_first() else {
+                break;
+            };
+            if let Some(peer) = self
+                .peers
+                .get(&id)
+                .filter(|p| p.presence_deadline(now).is_some())
+            {
+                routes.push(peer.public.clone());
+            }
+        }
+        if !self.pending_routes.is_empty() {
+            self.online_notify.notify_one();
+        }
+        (routes, opened)
     }
 
     fn record_online_edge(&mut self, id: &str, was_online: bool, now: Instant) {
@@ -1003,6 +1085,9 @@ impl Roster {
             },
         );
         self.record_online_edge(&announce.user_id, was_online, now);
+        if was_online && route_changed && source != RouteSource::PostOffice {
+            self.route_recovered(&announce.user_id, now);
+        }
         if route_changed {
             self.changes.notify_one();
         }
@@ -1028,8 +1113,12 @@ impl Roster {
             return;
         };
         let now = Instant::now();
+        let recovered;
         let mut new_route = false;
         if let Some(route) = peer.routes.iter_mut().find(|route| route.addr == addr) {
+            recovered = route
+                .last_authenticated
+                .is_none_or(|t| now.duration_since(t) >= PUBLIC_PRESENCE_TTL);
             route.last_authenticated = Some(now);
             if route.source == RouteSource::Authenticated {
                 route.last_seen = now;
@@ -1050,9 +1139,13 @@ impl Roster {
                 peer.routes.remove(0);
             }
             new_route = true;
+            recovered = true;
         }
         peer.addr = addr;
         peer.last_seen = now;
+        if recovered {
+            self.route_recovered(&public.user_id(), now);
+        }
         if new_route {
             self.notify_changes();
         }
@@ -1133,6 +1226,9 @@ impl Roster {
                 now.saturating_duration_since(r.last_seen) < ttl
             }
         });
+        self.recovery.retain(|id, _| self.peers.contains_key(id));
+        self.opened_at.retain(|id, _| self.peers.contains_key(id));
+        self.pending_routes.retain(|id| self.peers.contains_key(id));
         self.online_peers
             .retain(|id, _| self.peers.contains_key(id));
         let live_before = self.announcements.len();
@@ -1575,6 +1671,16 @@ mod routed_tests {
         );
         roster.update(&proof, relay.ip(), "self");
         assert!(roster.take_online_peers().is_empty());
+        assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        roster.update(&proof, relay.ip(), "self");
+        assert!(roster.take_repairs().0.is_empty());
+        roster.request_open_repair("wrong", &proof.user_id);
+        assert!(roster.take_repairs().1.is_none());
+        let account = proof.account_id().unwrap();
+        roster.request_open_repair(&account, &proof.user_id);
+        assert!(roster.take_repairs().1.is_some());
+        roster.request_open_repair(&account, &proof.user_id);
+        assert!(roster.take_repairs().1.is_none());
         roster.forget(&device.public());
         roster.update(&proof, relay.ip(), "self");
         roster.update(&proof, relay.ip(), "self");

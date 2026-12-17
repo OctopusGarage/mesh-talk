@@ -60,6 +60,20 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
   // so no fan-out), refreshed when the conversation or its presenting device changes.
   const fingerprint =
     rosterProjection(peers).contactForAccount(id)?.user_id ?? "";
+  useEffect(() => {
+    if (!owner || !fingerprint || !presence.online) return;
+    void chatApi.requestDmRepair(owner, id, fingerprint).catch(() => {
+      // History remains available when the runtime changes during navigation.
+    });
+  }, [
+    owner,
+    sessionGeneration,
+    runtimeScope,
+    id,
+    fingerprint,
+    presence.online,
+  ]);
+
   const [trustResult, setTrustResult] = useState<{
     owner: string;
     sessionGeneration: number;

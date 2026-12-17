@@ -641,6 +641,29 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn owner_request_dm_repair<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    owner: String,
+    account: String,
+    device: String,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<(), CommandError> {
+    crate::app_lock::reject_if_locked(&handle)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    validate_account(&account)?;
+    if device.len() != 32 || hex::decode(&device).is_err() {
+        return Err(CommandError::InvalidInput("malformed device id".into()));
+    }
+    admission
+        .blocking(move |runtime, _| {
+            runtime.handle().request_dm_repair(&account, &device);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
 pub async fn owner_account_history<R: tauri::Runtime>(
     handle: tauri::AppHandle<R>,
     owner: String,
@@ -1590,6 +1613,7 @@ mod tests {
                     super::owner_enqueue_channel_file,
                     super::owner_enqueue_sticker,
                     super::owner_enqueue_file,
+                    super::owner_request_dm_repair,
                     super::owner_account_history,
                     super::owner_delivery_statuses,
                     crate::chat_commands::get_device_sync_policy,
@@ -4141,6 +4165,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(history[0]["text"], "useful original");
+    }
+
+    #[test]
+    fn registered_dm_repair_checks_owner_and_device_before_waking_delivery() {
+        let fixture = Fixture::new();
+        let account = fixture.offline_peer();
+        for (owner, device, ok) in [
+            ("alice", "invalid", false),
+            ("other", &"1".repeat(32), false),
+            ("alice", &"1".repeat(32), true),
+        ] {
+            assert_eq!(
+                fixture
+                    .invoke(
+                        "owner_request_dm_repair",
+                        serde_json::json!({"owner":owner,"account":account,"device":device})
+                    )
+                    .is_ok(),
+                ok
+            );
+        }
     }
 
     #[test]

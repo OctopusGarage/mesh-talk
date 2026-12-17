@@ -99,6 +99,23 @@ stable peers should schedule one peer exchange. Keep at most one bounded
 mapping per watch, drop it with the watch, and retain the five-minute full
 repair deadline. Measure full and delta passes separately from message delivery.
 
+### Participant mailbox and DM recovery
+
+Use the relay ordering owner's recent route cost for mailbox observation,
+rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
+seconds on LAN or 15 elsewhere without a sample. Admitted progress renews
+only the idle deadline. Each drain turn ends within three allowances or
+60 seconds, whichever comes first. Keep existing socket admission and
+rotation. The paused-clock `drain_budget_tests` exercise stall and yield.
+
+Direct recovery and visible DM demand use the [delivery scheduler](scheduled-work.md).
+Do not scan conversations at startup or add idle polling. Bound cooldown state
+by live roster membership. Check `online_retry_`, `empty_delivery_worker_parks`
+and the desktop conversation header tests. A foreground pull inherits the
+existing protocol's page and exchange limits, which do not guarantee an
+age cutoff on remote events. Real routed latency and return-to-idle resource
+use still require native measurement.
+
 ## Budgets and measurement
 
 These are initial project targets, **not industry standards or claims that the

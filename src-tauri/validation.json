@@ -1141,6 +1141,29 @@
       ]
     },
     {
+      "id": "desktop-dm-repair",
+      "paths": [
+        "src-tauri/src/owner_commands.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["registered_dm_repair_checks_owner_and_device_before_waking_delivery"]
+        }
+      ],
+      "capability": {
+        "summary": "Submit bounded online conversation demand to the active runtime.",
+        "guide": "docs/scheduled-work.md",
+        "invariants": [
+          {
+            "name": "Reject mismatched owners and malformed devices before scheduling a repair. Retain existing pull authorization.",
+            "reference": "docs/scheduled-work.md"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-chat",
       "escalation": [
         "IPC command names/payloads and emitted events require typed frontend API/store consumer checks and affected browser behavior; file/native side effects require focused native evidence."

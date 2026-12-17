@@ -223,16 +223,18 @@ enum RoundObservation<'a> {
 /// One authenticated peer turn, including dial and both mailbox generations.
 /// Only the owning future can report progress. No timer or task survives it.
 pub(super) struct DrainBudget {
+    allowance: std::time::Duration,
     idle: Mutex<tokio::time::Instant>,
     hard: tokio::time::Instant,
 }
 
 impl DrainBudget {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(allowance: std::time::Duration) -> Self {
         let now = tokio::time::Instant::now();
         Self {
-            idle: Mutex::new(now + super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT),
-            hard: now + std::time::Duration::from_secs(15),
+            allowance,
+            idle: Mutex::new(now + allowance),
+            hard: now + (allowance * 3).min(super::route_timing::MAX_CONTROL_DEADLINE),
         }
     }
 
@@ -240,7 +242,7 @@ impl DrainBudget {
         let now = tokio::time::Instant::now();
         let mut idle = self.idle.lock().expect("drain deadline");
         if now < *idle && now < self.hard {
-            *idle = now + super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT;
+            *idle = now + self.allowance;
         }
     }
 
@@ -1615,7 +1617,7 @@ mod drain_budget_tests {
 
     #[tokio::test(start_paused = true)]
     async fn admitted_work_extends_one_attempt_but_never_restarts_it() {
-        let budget = DrainBudget::new();
+        let budget = DrainBudget::new(Duration::from_secs(5));
         let mut starts = 0;
         let result = budget
             .run(async {
@@ -1632,6 +1634,24 @@ mod drain_budget_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn routed_mailbox_budget_admits_slow_progress_but_caps_the_turn() {
+        let budget = DrainBudget::new(Duration::from_secs(30));
+        let start = Instant::now();
+        assert_eq!(
+            budget
+                .run(async {
+                    for _ in 0..4 {
+                        sleep(Duration::from_secs(19)).await;
+                        budget.admitted();
+                    }
+                })
+                .await,
+            Err(DrainExpiry::Yield)
+        );
+        assert_eq!(start.elapsed(), Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn stalled_peer_and_busy_local_turn_expire_separately() {
         for (steps, seconds, cause) in [
             (0, 5, DrainExpiry::Stalled),
@@ -1639,7 +1659,7 @@ mod drain_budget_tests {
             (4, 15, DrainExpiry::Yield),
         ] {
             let started = Instant::now();
-            let budget = DrainBudget::new();
+            let budget = DrainBudget::new(Duration::from_secs(5));
             let result = budget
                 .run(async {
                     for _ in 0..steps {

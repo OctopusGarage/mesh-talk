@@ -6,7 +6,11 @@ import { expect, it, vi } from "vitest";
 import { useAuth } from "@/store/auth";
 import { registerRuntimeSnapshot } from "@/store/ownership";
 const runtime = vi.hoisted(() => ({ runEpoch: 1, identityEpoch: 1 }));
-const api = vi.hoisted(() => ({ getTrust: vi.fn() }));
+const api = vi.hoisted(() => ({
+  getTrust: vi.fn(),
+  requestDmRepair: vi.fn().mockResolvedValue(undefined),
+  online: false,
+}));
 vi.mock("@/lib/api", () => ({ chat: api }));
 vi.mock("@/store/chat", () => ({
   useChat: (selector: (state: unknown) => unknown) =>
@@ -16,7 +20,7 @@ vi.mock("@/store/chat", () => ({
     }),
 }));
 vi.mock("@/store/presence", () => ({
-  usePresenceFor: () => null,
+  usePresenceFor: () => ({ online: api.online }),
   presenceStatus: () => "offline",
   presenceLabel: () => "Offline",
 }));
@@ -167,6 +171,37 @@ it("opens the accepted peer profile and dismisses it when the temporary pair cha
       host.querySelector("[data-profile]")?.getAttribute("data-profile"),
     ).toBe("bob");
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("requests repair only when the open DM becomes online, independent of rerenders", async () => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  useAuth.setState({
+    user: { id: "owner", username: "owner", display_name: "Owner" },
+  });
+  api.getTrust.mockResolvedValue({
+    verified: false,
+    fingerprint_changed: false,
+  });
+  const root = createRoot(document.createElement("div"));
+  const render = () =>
+    act(async () =>
+      root.render(createElement(DmHeader, { id: "alice", name: "Alice" })),
+    );
+  try {
+    await render();
+    expect(api.requestDmRepair).not.toHaveBeenCalled();
+    api.online = true;
+    await render();
+    await render();
+    expect(api.requestDmRepair).toHaveBeenCalledExactlyOnceWith(
+      "owner",
+      "alice",
+      "device-alice",
+    );
+  } finally {
+    api.online = false;
     await act(async () => root.unmount());
   }
 });

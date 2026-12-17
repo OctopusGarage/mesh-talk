@@ -632,6 +632,47 @@ fn accepted_destination_precedes_repair_and_interruption_restores_exact_trigger(
 }
 
 #[test]
+fn online_retry_recent_repair_is_device_scoped_newest_first_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]).public();
+    let now = RETRY_WINDOW_MS + 100;
+    for n in 1..=20 {
+        store.retry_by_device.insert((
+            bob.ed25519_pub,
+            bob.x25519_pub,
+            now - u64::from(n),
+            EventId::new([n; 32]),
+        ));
+    }
+    assert!(!store.queue_recent_repair(&DeviceIdentity::generate().public(), now));
+    assert!(!store.queue_recent_repair(&bob, now + RETRY_WINDOW_MS));
+    let first = EventId::new([1; 32]);
+    let relay = EventId::new([2; 32]);
+    store
+        .ready_destinations
+        .insert(first, SendTrigger::Accepted);
+    store
+        .ready_destinations
+        .insert(relay, SendTrigger::RelayRecovery);
+    assert!(store.queue_recent_repair(&bob, now));
+    store.mailbox_held(relay);
+    assert_eq!(store.ready_destinations[&relay], SendTrigger::PeerOnline);
+    assert_eq!(store.ready_destinations[&first], SendTrigger::Accepted);
+    assert_eq!(store.ready_destinations.len(), 16);
+    assert!(
+        store
+            .ready_destinations
+            .contains_key(&EventId::new([1; 32]))
+    );
+    assert!(
+        !store
+            .ready_destinations
+            .contains_key(&EventId::new([17; 32]))
+    );
+}
+
+#[test]
 fn online_retry_requires_matching_edge_and_includes_exact_ten_day_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();

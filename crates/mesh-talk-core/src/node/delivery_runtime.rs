@@ -1175,6 +1175,16 @@ impl Drop for ObservationAttempt {
 }
 
 impl Node {
+    /// Best-effort foreground demand. The worker owns authorization and IO.
+    pub fn request_dm_repair(&self, account: &str, device: &str) {
+        if !self.delivery_suspended.load(Ordering::Acquire) && account != self.account_id() {
+            self.roster
+                .lock()
+                .expect("roster lock")
+                .request_open_repair(account, device);
+        }
+    }
+
     /// Replace the exact device fingerprints allowed for proactive DM recovery.
     /// Hosts populate this from an explicit safety-number verification decision;
     /// incoming pushes remain available to other authenticated peers.
@@ -3327,6 +3337,7 @@ impl Node {
         let mut idle_repair = None;
         let mut destination_cursor = None;
         let mut receipt_cursor = None;
+        let mut opened_peer = None;
         let mut peer_cursor = None;
         let mut file_scheduler = FileDeliveryScheduler::default();
         let mut diagnostic = DeliveryDiagnosticThrottle::default();
@@ -3386,7 +3397,18 @@ impl Node {
                     }
                 },
                 _ = online_notify.notified() => {
-                    let edges = self.roster.lock().expect("roster lock").take_online_peers();
+                    let (edges,(mut recovered,opened)) = {
+                        let mut roster = self.roster.lock().expect("roster lock");
+                        (roster.take_online_peers(),roster.take_repairs())
+                    };
+                    if let Some(proof) = opened {
+                        recovered.push(proof.public());
+                        opened_peer = Some(proof);
+                    }
+                    let mut repair = false;
+                    for peer in recovered {
+                        repair |= self.delivery.lock().expect("delivery lock").queue_recent_repair(&peer,super::node::now_millis());
+                    }
                     let peers: Vec<_> = edges.into_iter().map(|(peer, observed)| {
                         let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                         (peer, ms)
@@ -3410,7 +3432,7 @@ impl Node {
                             });
                         }
                     }
-                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() && !office_returned {
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() && !office_returned && !repair && opened_peer.is_none() {
                         continue;
                     }
                 },
@@ -3678,12 +3700,13 @@ impl Node {
                                 .lock()
                                 .expect("delivery lock not poisoned")
                                 .contains_destination(id, destination.event.id);
-                            let (progress, reason, continuation) =
+                            let (progress, reason, continuation, direct_hold) =
                                 if live && trigger == SendTrigger::RelayRecovery {
                                     (
                                         node.replicate_delivery_destination(&destination).await,
                                         None,
                                         TransferContinuation::None,
+                                        false,
                                     )
                                 } else if live {
                                     let attempt = node.retry_one_destination_outcome(
@@ -3696,7 +3719,7 @@ impl Node {
                                         attempt.await
                                     }
                                 } else {
-                                    (false, None, TransferContinuation::None)
+                                    (false, None, TransferContinuation::None, false)
                                 };
                             let (failed, advanced) = if progress {
                                 let mut store =
@@ -3737,7 +3760,7 @@ impl Node {
                                 persistence_failed: failed,
                                 progress: reconciliation,
                                 observation,
-                                fresh_hold: progress,
+                                fresh_hold: direct_hold,
                             }
                         }));
                         control_owners.insert(owner, routes, task).trigger = Some(trigger);
@@ -3765,7 +3788,7 @@ impl Node {
                     let node = self.clone();
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
-                        let (progress, _, continuation) = node
+                        let (progress, _, continuation, _) = node
                             .retry_one_destination_outcome(
                                 &receipt.destination,
                                 DeliveryAttemptContext::ReceiptRecovery,
@@ -3809,13 +3832,16 @@ impl Node {
                         .lock()
                         .expect("bridge peers mutex not poisoned")
                         .is_empty());
-            let peer = if !has_pull_demand
+            let foreground = opened_peer.is_some();
+            let peer = if !has_pull_demand && !foreground
                 || control_owners
                     .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Pull(_)))
             {
                 None
+            } else if let Some(proof) = opened_peer.take() {
+                Some(proof)
             } else {
                 let state = self
                     .privacy
@@ -3847,7 +3873,9 @@ impl Node {
                 idle_repair = Some(tokio::time::Instant::now() + Duration::from_secs(300));
             }
             if let Some(peer) = peer {
-                peer_cursor = Some(peer.user_id.clone());
+                if !foreground {
+                    peer_cursor = Some(peer.user_id.clone());
+                }
                 if peer.post_office
                     || peer.public() == self.identity.public()
                     || !self.known_account_allowed(&peer.public())
@@ -3857,16 +3885,20 @@ impl Node {
                 }
                 let key = ControlWork::Pull(peer.user_id.clone());
                 let routes = self.control_routes(&peer.public());
+                if foreground && !routes.publicly_observed {
+                    continue;
+                }
                 if !control_owners
                     .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Pull(_)))
                     && !control_owners.current.contains_key(&key)
-                    && retries.peers.ready(
-                        &key.retry_key(&peer.public()),
-                        &routes.retry_routes(),
-                        std::time::Instant::now(),
-                    )
+                    && (foreground
+                        || retries.peers.ready(
+                            &key.retry_key(&peer.public()),
+                            &routes.retry_routes(),
+                            std::time::Instant::now(),
+                        ))
                 {
                     let Some(work) = self.runtime_work.admit() else {
                         return;
@@ -4088,7 +4120,7 @@ impl Node {
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
     ) -> (bool, Option<DeliveryRecoveryReason>) {
-        let (held, reason, _) = self
+        let (held, reason, _, _) = self
             .retry_one_destination_outcome(destination, context)
             .await;
         (held, reason)
@@ -4226,9 +4258,14 @@ impl Node {
         self: &Arc<Self>,
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
-    ) -> (bool, Option<DeliveryRecoveryReason>, TransferContinuation) {
+    ) -> (
+        bool,
+        Option<DeliveryRecoveryReason>,
+        TransferContinuation,
+        bool,
+    ) {
         if !self.delivery_destination_allowed(destination) {
-            return (false, None, TransferContinuation::None);
+            return (false, None, TransferContinuation::None, false);
         }
         let direct_peer = self
             .routing_peer(&destination.device.user_id())
@@ -4454,13 +4491,16 @@ impl Node {
                     .saturating_add(u64::from(relay_held));
             });
         }
-        let held = held || relay_held;
+        // Only a direct Have may replace a later payload attempt with a
+        // receipt-only probe. Relay custody still counts for storage progress.
         (
-            held,
+            held || relay_held,
             if held || more || limited {
                 None
             } else if direct_timeout || relay_timeout {
                 Some(DeliveryRecoveryReason::AttemptTimedOut)
+            } else if relay_held {
+                None
             } else {
                 reason
             },
@@ -4471,6 +4511,7 @@ impl Node {
             } else {
                 TransferContinuation::None
             },
+            held,
         )
     }
 
