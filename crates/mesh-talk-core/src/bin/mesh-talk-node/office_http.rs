@@ -38,7 +38,50 @@ struct Grant {
     #[serde(default, rename = "acceptPaired")]
     accept_paired: bool,
 }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Rule {
+    Account(AccountRule),
+    Scoped(Grant),
+}
+#[derive(Deserialize)]
+#[serde(tag = "role", deny_unknown_fields)]
+enum AccountRule {
+    #[serde(rename = "account")]
+    Allow { account: String },
+    #[serde(rename = "revoke-device")]
+    Revoke { account: String, device: String },
+}
+#[derive(Default)]
+struct Accounts {
+    allowed: HashSet<[u8; 32]>,
+    revoked: HashSet<([u8; 32], [u8; 32])>,
+}
+impl Accounts {
+    fn insert(&mut self, rule: AccountRule) -> Result<(), Error> {
+        match rule {
+            AccountRule::Allow { account } => {
+                self.allowed.insert(decode(&account)?);
+            }
+            AccountRule::Revoke { account, device } => {
+                self.revoked.insert((decode(&account)?, decode(&device)?));
+            }
+        }
+        Ok(())
+    }
+    fn revoked(&self, scope: &Scope) -> bool {
+        let (Ok(account), Ok(device)) = (decode(&scope.account), decode(&scope.device)) else {
+            return true;
+        };
+        self.revoked.contains(&(account, device))
+    }
+    fn admits(&self, scope: &Scope) -> bool {
+        decode(&scope.account).is_ok_and(|account| self.allowed.contains(&account))
+            && !self.revoked(scope)
+    }
+}
 struct Office {
+    accounts: Accounts,
     inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
     store: IndexedPostOffice,
@@ -68,6 +111,12 @@ fn request_scope(body: &Value) -> Result<Scope, Error> {
     let account = field(body, "account")?;
     let device = field(body, "device")?;
     let mailbox = field(body, "mailbox")?;
+    if [account, device, mailbox]
+        .iter()
+        .any(|key| key.bytes().any(|v| v.is_ascii_uppercase()))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     decode::<32>(account)?;
     decode::<32>(device)?;
     if !decode::<32>(mailbox)?.starts_with(b"MTF3") {
@@ -96,7 +145,7 @@ pub(super) fn router(
     if data.len() > 128 * 1024 {
         return Err(invalid());
     }
-    let rows: Vec<Grant> = serde_json::from_slice(&data)?;
+    let rows: Vec<Rule> = serde_json::from_slice(&data)?;
     if rows.len() > 256 {
         return Err(invalid());
     }
@@ -105,11 +154,27 @@ pub(super) fn router(
     let mut devices = HashSet::new();
     let mut paired = HashSet::new();
     let mut revoked = HashSet::new();
-    for grant in rows {
+    let mut accounts = Accounts::default();
+    for rule in rows {
+        let grant = match rule {
+            Rule::Account(rule) => {
+                accounts.insert(rule).map_err(|_| invalid())?;
+                continue;
+            }
+            Rule::Scoped(grant) => grant,
+        };
         decode::<32>(&grant.scope.account).map_err(|_| invalid())?;
         decode::<32>(&grant.scope.device).map_err(|_| invalid())?;
         let mailbox = decode::<32>(&grant.scope.mailbox).map_err(|_| invalid())?;
-        if !mailbox.starts_with(b"MTF3") {
+        if !mailbox.starts_with(b"MTF3")
+            || [
+                &grant.scope.account,
+                &grant.scope.device,
+                &grant.scope.mailbox,
+            ]
+            .iter()
+            .any(|key| key.bytes().any(|v| v.is_ascii_uppercase()))
+        {
             return Err(invalid());
         }
         match grant.role.as_str() {
@@ -133,6 +198,14 @@ pub(super) fn router(
         }
         allowed.insert(grant.scope);
     }
+    if let Some(lan) = &inbox {
+        for device in &devices {
+            let public = decode(&device.account).map_err(|_| invalid())?;
+            if lan.trusts(public) && !accounts.revoked(device) && !revoked.contains(device) {
+                accounts.allowed.insert(public);
+            }
+        }
+    }
     Ok(Router::new()
         .route("/v1/{action}", post(handler))
         .route(
@@ -153,6 +226,7 @@ pub(super) fn router(
             watch_capacity: tokio::sync::Semaphore::new(4),
             phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
             watchers,
+            accounts,
             grants: allowed,
             devices,
             paired,
@@ -254,14 +328,14 @@ async fn handler(
             .identity
             .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes());
         return Ok(Json(
-            json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub)}),
+            json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
         ));
     }
     let scope = request_scope(&body)?;
     // Requests for access use their own signed action. Even a valid application
     // nonce can never authorize reads, deposits or presence without a grant.
     let applying = action == "apply" || (action == "challenge" && body["apply"] == true);
-    if office.revoked.contains(&scope) {
+    if office.revoked.contains(&scope) || office.accounts.revoked(&scope) {
         return Err(StatusCode::FORBIDDEN);
     }
     let certificate = body["certificate"].as_str();
@@ -275,12 +349,18 @@ async fn handler(
         {
             return Err(StatusCode::FORBIDDEN);
         }
-    } else if !office.grants.contains(&scope)
+    }
+    let explicit = office.grants.contains(&scope);
+    let account_access = office.accounts.admits(&scope);
+    if !applying
+        && !explicit
         && (!office.paired_mailbox(&scope) || !valid_certificate(&scope, certificate))
     {
         return Err(StatusCode::FORBIDDEN);
     }
     if action == "challenge" {
+        let account_access =
+            account_access && !applying && (!explicit || office.devices.contains(&scope));
         let mut nonces = office.challenges.lock().expect("mailbox challenge");
         let now = Instant::now();
         nonces.retain(|_, (_, expires)| *expires > now);
@@ -292,7 +372,7 @@ async fn handler(
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -463,8 +543,10 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
 }
 impl Office {
     fn paired_mailbox(&self, scope: &Scope) -> bool {
-        self.paired
-            .contains(&(scope.account.clone(), scope.mailbox.clone()))
+        (self.accounts.admits(scope)
+            || self
+                .paired
+                .contains(&(scope.account.clone(), scope.mailbox.clone())))
             && !self.revoked.contains(scope)
     }
     fn presence(&self, scope: &Scope, packet: &str) -> Result<Json<Value>, Error> {
@@ -489,6 +571,7 @@ impl Office {
         if scope.account != id.account
             || scope.mailbox != id.mailbox
             || self.revoked.contains(&id)
+            || self.accounts.revoked(&id)
             || (!self.devices.contains(&id) && !self.paired_mailbox(&id))
             || (scope != &id && (!self.grants.contains(scope) || self.devices.contains(scope)))
             || lease.expires <= now
@@ -577,6 +660,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn account_policy_covers_new_mailboxes_and_revocation_beats_admission() {
+        let owner = DeviceIdentity::generate();
+        let account = owner.public().ed25519_pub;
+        let device = [4u8; 32];
+        let proof = hex::encode(
+            owner.sign(&[b"mesh-talk-device-cert-v1".as_slice(), &account, &device].concat()),
+        );
+        let mut policy = Accounts::default();
+        let mut scope = Scope {
+            account: hex::encode(account),
+            device: hex::encode(device),
+            mailbox: format!("4d544633{}", "01".repeat(28)),
+        };
+        assert!(!policy.admits(&scope));
+        let rule: Rule =
+            serde_json::from_value(json!({"role":"account","account":scope.account})).unwrap();
+        let Rule::Account(rule) = rule else { panic!() };
+        policy.insert(rule).unwrap();
+        for id in ["01", "02"] {
+            scope.mailbox = format!("4d544633{}", id.repeat(28));
+            assert!(policy.admits(&scope) && valid_certificate(&scope, Some(&proof)));
+            assert!(!valid_certificate(&scope, None));
+        }
+        policy
+            .insert(AccountRule::Revoke {
+                account: scope.account.clone(),
+                device: scope.device.clone(),
+            })
+            .unwrap();
+        assert!(!policy.admits(&scope));
+        scope.device = hex::encode([5u8; 32]);
+        assert!(policy.admits(&scope));
+        assert!(!valid_certificate(&scope, Some(&proof)));
+        scope.account = hex::encode([6u8; 32]);
+        assert!(!policy.admits(&scope));
+        assert!(
+            serde_json::from_value::<Rule>(
+                json!({"role":"account","account":scope.account,"mailbox":scope.mailbox})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn request_scope_requires_fixed_size_keys_and_a_federated_mailbox() {
         let key = "ab".repeat(32);
         let mailbox = format!("4d544633{}", "00".repeat(28));
@@ -584,6 +711,7 @@ mod tests {
         assert_eq!(request_scope(&valid).unwrap().mailbox, mailbox);
         for (field, value) in [
             ("account", json!(["nested"])),
+            ("device", json!("AB".repeat(32))),
             ("device", json!("ab".repeat(31))),
             ("account", json!("zz".repeat(32))),
             ("mailbox", json!(key)),

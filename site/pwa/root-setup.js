@@ -20,6 +20,7 @@ export async function readRoot(value, gateway) {
   } catch {
     invalid();
   }
+  const names = new TextDecoder().decode(der);
   // Bound the file to one DER sequence of the native issuer's profile.
   if (
     der.length < 300 ||
@@ -27,9 +28,18 @@ export async function readRoot(value, gateway) {
     der[0] !== 0x30 ||
     der[1] !== 0x82 ||
     4 + 256 * der[2] + der[3] !== der.length ||
-    !new TextDecoder()
-      .decode(der)
-      .includes("Mesh Talk Phone CA (" + host + ")") ||
+    !(
+      names.includes("Mesh Talk Phone CA (" + host + ")") ||
+      (names.includes("Mesh Talk Phone CA (managed LAN)") &&
+        der.some(
+          (tag, i) =>
+            tag === 0x82 &&
+            der[i + 1] === host.length &&
+            Array.from(host).every(
+              (ch, j) => der[i + 2 + j] === ch.charCodeAt(0),
+            ),
+        ))
+    ) ||
     hex(new Uint8Array(await crypto.subtle.digest("SHA-256", der))) !== hash
   )
     invalid();

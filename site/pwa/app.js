@@ -163,7 +163,7 @@ function updateNodes() {
     peer,
     peer && officeRoute,
     peer && backupOffice,
-    savedOffices,
+    orderedOffices([...backups, ...savedOffices]),
   );
   listener.report();
 }
@@ -503,8 +503,8 @@ function describe(error, office = false) {
   const reason = error.message;
   if (office && reason === "Post office declined the request (403)")
     return t(
-      "Check this chat’s mailbox access with the post office operator. (403)",
-      "请联系邮局管理员，检查当前会话的邮箱授权。(403)",
+      "Check account access with the office operator. Older offices may require mailbox access. (403)",
+      "请联系邮局管理员核对账号权限。旧版邮局可能需要单独授权邮箱。(403)",
     );
   if (office && reason === "Post office declined the request (429)")
     return t(
@@ -970,6 +970,7 @@ pair.addEventListener("submit", async (event) => {
     displayScan();
     message.textContent = "";
     bind(await savedBinding());
+    await localPreference(hintKey() + "/automatic", true).catch(() => {});
     if (target) await selectRecipient(target);
     else await loadContacts();
   } catch (error) {
@@ -1684,6 +1685,7 @@ async function openChat(peer, restore = false) {
   if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
   paint(rows, true, true);
   if (!history.state?.preferences) checkOnOpen();
+  discoverAccountOffices();
 }
 async function restoreRetry(peer) {
   const via = officeRoute;
@@ -1842,6 +1844,80 @@ function hintKey() {
 }
 const officeDownloads = [];
 let shownHints;
+// Only try pinned suggestions from the paired desktop. A successful
+// signed read is required even when an office advertises account access.
+let discovery;
+function discoverAccountOffices() {
+  if (!active() || !recipient || !shownHints || !linked) return;
+  const peer = recipient,
+    binding = linked,
+    epoch = routeEpoch,
+    snapshot = shownHints;
+  const previous = discovery;
+  if (
+    previous?.peer === peer &&
+    previous.binding === binding &&
+    previous.snapshot === snapshot &&
+    previous.epoch === epoch &&
+    performance.now() - previous.at < 60000
+  )
+    return;
+  const run = (discovery = {
+    peer,
+    binding,
+    epoch,
+    snapshot,
+    at: performance.now(),
+  });
+  const current = () =>
+    discovery === run &&
+    active() &&
+    peer === recipient &&
+    binding === linked &&
+    epoch === routeEpoch &&
+    snapshot === shownHints;
+  const candidates = JSON.parse(snapshot).filter(
+    (o) => !backups.some((b) => b.key === o.key),
+  );
+  if (!candidates.length) return;
+  void (async () => {
+    if (!(await localPreference(hintKey() + "/automatic"))) return;
+    let commits = Promise.resolve();
+    // One setup pass, at most two simultaneous requests. No idle polling.
+    async function probe() {
+      while (current() && candidates.length) {
+        const { url, key } = candidates.shift();
+        try {
+          const request = await officeRequest(
+            peer,
+            { url, key, accountOnly: true },
+            current,
+          );
+          if (!(await request("read"))) continue;
+          commits = commits
+            .then(async () => {
+              if (!current()) return;
+              backups = orderedOffices(
+                [...backups, { url, key, presence: true }],
+                backupOffice,
+              );
+              backupOffice = backups[0];
+              setupPrompt();
+              updateNodes();
+              showRoute();
+              scheduleLease();
+              await saveRoute();
+            })
+            .catch(() => {});
+          await commits;
+        } catch {
+          // TLS, policy and legacy offices stay in the manual setup sheet.
+        }
+      }
+    }
+    await Promise.all([probe(), probe()]);
+  })().catch(() => {});
+}
 function setupPrompt() {
   $("setup-offices").hidden =
     screen !== "chat" || !!backups.length || !shownHints || shownHints === "[]";
@@ -1892,6 +1968,7 @@ $("verify-all").onclick = async () => {
   output.hidden = false;
   $("verify-all").disabled = true;
   try {
+    await localPreference(hintKey() + "/automatic", true);
     for (const { root, ...hint } of JSON.parse(snapshot)) {
       if (!current()) return;
       const host = new URL(hint.url).host;
@@ -2020,8 +2097,8 @@ function renderHints(hints = []) {
             button.isConnected
           ) {
             officeStatus.textContent = t(
-              "Access requested. After approval, tap Use backup again.",
-              "已提交申请。管理员批准后，再点「设为备用」。",
+              "Access requested. After approval, tap Connect again.",
+              "已提交申请。管理员批准后，再点「接入」。",
             );
             revealOfficeStatus();
           }
@@ -2139,6 +2216,7 @@ async function updateHints(offices) {
   if (JSON.stringify(hints) !== shownHints) {
     renderHints(hints);
     await localPreference(hintKey(), hints);
+    discoverAccountOffices();
   }
   return hints.length;
 }
@@ -2750,6 +2828,7 @@ refresh.onclick = () => {
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
   if (document.hidden) {
+    discovery = undefined;
     suspendListener();
     savePosition();
     void flushDraft();
@@ -2762,8 +2841,10 @@ document.addEventListener("visibilitychange", () => {
   }
   clearTimeout(timer);
   resumeChat(true);
+  discoverAccountOffices();
 });
 window.addEventListener("offline", () => {
+  discovery = undefined;
   suspendListener();
   historyCheck = undefined;
   lastRead = undefined;
@@ -2777,6 +2858,7 @@ window.addEventListener("online", () => {
   listener.report();
   connection();
   resumeChat(true);
+  discoverAccountOffices();
 });
 function resize() {
   const pinned = tools.nearEnd();

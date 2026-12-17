@@ -144,7 +144,7 @@ export default {
         ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
       );
       return Response.json(
-        { signature },
+        { signature, accountAccess: true },
         { headers: { ...cors, "Cache-Control": "no-store" } },
       );
     }
@@ -192,6 +192,14 @@ async function certified(b) {
   );
 }
 
+function pruneAlerts(sql) {
+  if (!sql.exec("SELECT 1 FROM account_access").toArray().length) {
+    sql.exec(
+      "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
+    );
+  }
+}
+
 export function accountClass(Base) {
   return class extends Base {
     constructor(ctx, env) {
@@ -206,7 +214,7 @@ export function accountClass(Base) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.sql.exec(
-        "CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+        "CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
@@ -290,6 +298,7 @@ export function accountClass(Base) {
           sql.exec("DELETE FROM directory");
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
+          sql.exec("DELETE FROM account_access");
           sql.exec("DELETE FROM bridges");
           sql.exec("DELETE FROM grants");
           sql.exec("DELETE FROM challenge");
@@ -303,6 +312,28 @@ export function accountClass(Base) {
       }
       if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
         return [403, {}];
+      // One SQLite owner per allowlisted account. A bridge remains scoped
+      // independently and never inherits a phone's account permission.
+      if ((action === "grant" || action === "revoke") && b.role === "account") {
+        if (b.device !== undefined || b.mailbox !== undefined) return [400, {}];
+        if (action === "grant") {
+          if (
+            sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows
+          )
+            return [507, {}];
+          sql.exec("INSERT OR IGNORE INTO account_access VALUES(1)");
+        } else {
+          this.ctx.storage.transactionSync(() => {
+            sql.exec("DELETE FROM account_access");
+            sql.exec("DELETE FROM challenge");
+            this.leases.clear();
+            pruneAlerts(sql);
+          });
+          for (const socket of this.ctx.getWebSockets("phone"))
+            socket.close(1008, "Reauthorize");
+        }
+        return [200, {}];
+      }
       if (!validId(b.device)) return [400, {}];
       if (action === "revoke") {
         this.ctx.storage.transactionSync(() => {
@@ -313,12 +344,11 @@ export function accountClass(Base) {
             sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows
           ) {
             sql.exec("DELETE FROM paired_access");
+            sql.exec("DELETE FROM account_access");
           } else sql.exec("INSERT OR IGNORE INTO revoked VALUES(?)", b.device);
           clear(sql, b.device);
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
-          sql.exec(
-            "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
-          );
+          pruneAlerts(sql);
           this.leases.clear();
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
@@ -359,9 +389,7 @@ export function accountClass(Base) {
               b.device,
               b.mailbox,
             );
-          sql.exec(
-            "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
-          );
+          pruneAlerts(sql);
           for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox))
             if (this.ctx.getTags(socket).includes("phone"))
               socket.close(1008, "Reauthorize");
@@ -386,7 +414,15 @@ export function accountClass(Base) {
             b.mailbox,
           )
           .toArray().length === 1;
+      const accountAccess = () =>
+        sql
+          .exec(
+            "SELECT 1 FROM account_access WHERE NOT EXISTS (SELECT 1 FROM revoked WHERE device=?)",
+            b.device,
+          )
+          .toArray().length === 1;
       const delegated = () =>
+        accountAccess() ||
         sql
           .exec(
             "SELECT 1 FROM paired_access WHERE mailbox=? AND NOT EXISTS (SELECT 1 FROM revoked WHERE device=?) LIMIT 1",
@@ -426,7 +462,17 @@ export function accountClass(Base) {
           b.device,
           now + 30000,
         );
-        return [200, { nonce, directory: 1, readPage: 1, events: 1, multi: 1 }];
+        return [
+          200,
+          {
+            nonce,
+            directory: 1,
+            readPage: 1,
+            events: 1,
+            multi: 1,
+            accountAccess: accountAccess(),
+          },
+        ];
       }
       let payload, wire, packet;
       if (
@@ -625,6 +671,7 @@ export function accountClass(Base) {
             current.result?.expires * 1000 > Date.now()
           )
             packet.result = current.result;
+          if (!current && this.leases.size >= maximumRows) return [429, {}];
           if (!current || current.expires <= packet.expires)
             this.leases.set(b.mailbox, packet);
           return [200, packet.result ?? {}];

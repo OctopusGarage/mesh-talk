@@ -68,7 +68,7 @@ struct Args {
     /// Loopback HTTPS-proxied opaque mailbox API for a dedicated post office.
     #[arg(long, requires_all = ["office_http_grants","post_office"])]
     office_http_port: Option<u16>,
-    /// JSON array of exact account, device and federated mailbox grants.
+    /// JSON array of account policies and restricted mailbox grants.
     #[arg(long, requires = "office_http_port")]
     office_http_grants: Option<std::path::PathBuf>,
     /// Path to the encrypted identity keystore (created if absent).
@@ -360,6 +360,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("network")) {
         return network_config::run_cli();
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("lan-certificates")) {
+        #[derive(Parser)]
+        #[command(
+            about = "Create a new private directory of per-host TLS identities with one shared LAN CA"
+        )]
+        struct Certificates {
+            directory: std::path::PathBuf,
+            #[arg(num_args=2..=8,required=true)]
+            hosts: Vec<String>,
+        }
+        let args = Certificates::parse_from(std::env::args_os().skip(1));
+        mesh_talk_core::lan_https::provision_group(&args.directory, &args.hosts)?;
+        return Ok(());
     }
     let mut args = Args::parse();
     if args.post_office {

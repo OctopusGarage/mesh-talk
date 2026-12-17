@@ -15,34 +15,61 @@ const ROOT: &str = "Mesh-Talk-Phone-CA.cer";
 const KEY: &str = "server.pk8";
 const LEAF: &str = "server.der";
 
-fn provision(dir: &Path, host: &str) -> io::Result<()> {
+const SHARED_CA: &str = "Mesh Talk Phone CA (managed LAN)";
+
+/// Generate one offline installation set. Never serialize the CA signing key.
+pub fn provision_group(dir: &Path, hosts: &[String]) -> io::Result<()> {
+    if !(2..=8).contains(&hosts.len())
+        || hosts.iter().any(|host| {
+            let name = host.strip_suffix(".local").unwrap_or_default();
+            name.is_empty()
+                || name.len() > 63
+                || name.starts_with('-')
+                || name.ends_with('-')
+                || !name
+                    .bytes()
+                    .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
+        })
+        || hosts.iter().collect::<std::collections::HashSet<_>>().len() != hosts.len()
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    provision(dir, hosts)
+}
+fn provision(dir: &Path, hosts: &[String]) -> io::Result<()> {
+    if dir.try_exists()? {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let shared = hosts.len() > 1;
     use rcgen::{
         BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
         KeyPair, KeyUsagePurpose,
     };
     let now = time::OffsetDateTime::now_utc();
-    let mut ca = CertificateParams::new(Vec::<String>::new()).map_err(io::Error::other)?;
+    let mut ca = CertificateParams::new(if shared { hosts.to_vec() } else { vec![] })
+        .map_err(io::Error::other)?;
     ca.not_before = now - time::Duration::days(1);
     ca.not_after = now + time::Duration::days(365);
-    ca.distinguished_name
-        .push(DnType::CommonName, format!("Mesh Talk Phone CA ({host})"));
+    ca.distinguished_name.push(
+        DnType::CommonName,
+        if shared {
+            SHARED_CA.to_owned()
+        } else {
+            format!("Mesh Talk Phone CA ({})", hosts[0])
+        },
+    );
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     let ca_key = KeyPair::generate().map_err(io::Error::other)?;
     let root = ca.self_signed(&ca_key).map_err(io::Error::other)?;
-    let mut leaf = CertificateParams::new(vec![host.to_owned()]).map_err(io::Error::other)?;
-    leaf.distinguished_name.push(DnType::CommonName, host);
-    leaf.not_before = ca.not_before;
-    leaf.not_after = ca.not_after;
-    leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-    leaf.use_authority_key_identifier_extension = true;
-    let key = KeyPair::generate().map_err(io::Error::other)?;
-    let cert = leaf
-        .signed_by(&key, &Issuer::new(ca, ca_key))
-        .map_err(io::Error::other)?;
-
-    let parent = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if root.der().len() > 768 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let issuer = Issuer::new(ca.clone(), ca_key);
+    let parent = dir
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     builder.mode(0o700);
@@ -53,17 +80,37 @@ fn provision(dir: &Path, host: &str) -> io::Result<()> {
         .tempdir_in(parent)?;
     #[cfg(not(unix))]
     let stage = tempfile::tempdir_in(parent)?;
-    fs::write(stage.path().join(ROOT), root.der())?;
-    fs::write(stage.path().join(LEAF), cert.der())?;
-    fs::write(stage.path().join(KEY), key.serialize_der())?;
-    #[cfg(unix)]
-    fs::set_permissions(stage.path().join(KEY), fs::Permissions::from_mode(0o600))?;
+    for host in hosts {
+        let dest = if shared {
+            let path = stage.path().join(host);
+            builder.create(&path)?;
+            path
+        } else {
+            stage.path().to_owned()
+        };
+        let mut leaf = CertificateParams::new(vec![host.to_owned()]).map_err(io::Error::other)?;
+        leaf.distinguished_name
+            .push(DnType::CommonName, host.as_str());
+        leaf.not_before = ca.not_before;
+        leaf.not_after = ca.not_after;
+        leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        leaf.use_authority_key_identifier_extension = true;
+        let key = KeyPair::generate().map_err(io::Error::other)?;
+        let cert = leaf.signed_by(&key, &issuer).map_err(io::Error::other)?;
+
+        fs::write(dest.join(ROOT), root.der())?;
+        fs::write(dest.join(LEAF), cert.der())?;
+        fs::write(dest.join(KEY), key.serialize_der())?;
+        #[cfg(unix)]
+        fs::set_permissions(dest.join(KEY), fs::Permissions::from_mode(0o600))?;
+    }
     fs::rename(stage.path(), dir)
 }
 
 pub fn identity(dir: &Path, host: &str) -> io::Result<(TlsAcceptor, Arc<[u8]>)> {
     if !dir.try_exists()? {
-        provision(dir, host)?;
+        provision(dir, &[host.to_owned()])?;
     }
     let meta = dir.symlink_metadata()?;
     #[cfg(unix)]
@@ -93,6 +140,23 @@ pub fn identity(dir: &Path, host: &str) -> io::Result<(TlsAcceptor, Arc<[u8]>)> 
     Ok((TlsAcceptor::from(Arc::new(config)), root.into()))
 }
 
+pub(crate) fn issuer_for_host(
+    ca: &x509_parser::certificate::X509Certificate<'_>,
+    host: &str,
+) -> bool {
+    let Some(name) = ca
+        .subject()
+        .iter_common_name()
+        .next()
+        .and_then(|n| n.as_str().ok())
+    else {
+        return false;
+    };
+    name==format!("Mesh Talk Phone CA ({host})") || (name==SHARED_CA && ca.subject_alternative_name().ok().flatten().is_some_and(|names| {
+            names.value.general_names.iter().any(|name| matches!(name, x509_parser::extensions::GeneralName::DNSName(dns) if *dns == host))
+        }))
+}
+
 fn valid_root(root: &[u8], cert: &[u8], host: &str) -> bool {
     use x509_parser::parse_x509_certificate;
     if root.len() > 768 {
@@ -103,19 +167,13 @@ fn valid_root(root: &[u8], cert: &[u8], host: &str) -> bool {
     else {
         return false;
     };
-    let expected = format!("Mesh Talk Phone CA ({host})");
     ca.is_ca()
         && leaf.subject_alternative_name().ok().flatten().is_some_and(|names| {
             names.value.general_names.iter().any(|name| matches!(name, x509_parser::extensions::GeneralName::DNSName(dns) if *dns == host))
         })
         && ca.subject() == ca.issuer()
         && ca.subject() == leaf.issuer()
-        && ca
-            .subject()
-            .iter_common_name()
-            .next()
-            .and_then(|name| name.as_str().ok())
-            == Some(expected.as_str())
+        && issuer_for_host(&ca,host)
         && ca.verify_signature(None).is_ok()
         && leaf.verify_signature(Some(ca.public_key())).is_ok()
 }
@@ -159,6 +217,27 @@ pub async fn serve(
 mod tests {
     use super::*;
 
+    #[test]
+    fn managed_lan_shares_only_the_root_and_preserves_existing_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("set");
+        let hosts = ["pc.local".to_owned(), "office.local".to_owned()];
+        assert!(provision_group(&dir, &["../oops.local".into(), hosts[1].clone()]).is_err());
+        provision_group(&dir, &hosts).unwrap();
+        let [pc, office] = hosts.clone().map(|host| dir.join(host));
+        let (_, ca) = identity(&pc, &hosts[0]).unwrap();
+        let (_, other) = identity(&office, &hosts[1]).unwrap();
+        assert_eq!(ca, other);
+        assert_ne!(
+            fs::read(pc.join(KEY)).unwrap(),
+            fs::read(office.join(KEY)).unwrap()
+        );
+        assert!(identity(&office, &hosts[0]).is_err());
+        assert!(provision_group(&dir, &hosts).is_err());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(&pc).unwrap().count(), 3);
+    }
+
     #[tokio::test]
     async fn phone_tls_reuses_identity_and_rejects_wrong_hostname() {
         let root = tempfile::tempdir().unwrap();
@@ -171,7 +250,7 @@ mod tests {
         assert!(!valid_root(&ca, &leaf, "other.local"));
         assert!(!valid_root(&leaf, &leaf, "desktop.local"));
         let other = root.path().join("another");
-        provision(&other, "desktop.local").unwrap();
+        provision(&other, &["desktop.local".into()]).unwrap();
         assert!(!valid_root(
             &fs::read(other.join(ROOT)).unwrap(),
             &leaf,

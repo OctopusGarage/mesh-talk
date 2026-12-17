@@ -411,7 +411,10 @@ browser port.
 For a keystore named `identity.keystore`, create an adjacent directory named
 `identity.lan-office`. Restrict it to the service account (mode 0700 on Unix,
 a private service ACL on Windows). Keep its parent owner-controlled. Place an
-empty array in `grants.json` and use a `config.json` like this:
+account rule in `grants.json` (an array containing
+`{"role":"account","account":"<64 lowercase hex account signing public key>"}`).
+This covers certified devices across conversations and the computer history
+mailbox. An empty array enables no access. Use a `config.json` like this:
 
 ```json
 {
@@ -439,15 +442,33 @@ self-signature, name and digest before including the CA in its authenticated
 response. The user must verify the fingerprint and grant OS trust separately.
 Remove obsolete roots from the phone after retirement or certificate rotation.
 
-`request_account` is an optional 32-character Mesh Talk account ID. It permits
-only a signed application from a certified device of that account. Selecting
+For a new managed LAN, run
+`mesh-talk-node lan-certificates NEW_DIRECTORY pc.local office.local`
+with two to eight distinct names and a new directory in private storage.
+Install only the corresponding host subdirectory at each listener's TLS
+identity path before first startup. The public root is shared. Each server
+has its own key and the issuer key is discarded. Existing installations
+keep their roots. Rotation requires distributing and trusting a new root.
+The issuer must fit the 768-byte invitation limit.
+
+`request_account` is an optional 32-character account ID for applications.
+**Migration:** by default, when this ID matches an existing certified device
+grant on this LAN listener, restarting admits that account across mailboxes,
+including other certified devices. Set `"require_approval":true` before
+upgrading to preserve restricted access. Explicit account rules still apply.
+An ID by itself never admits a device. To deny a device everywhere on this
+office, add `{"role":"revoke-device","account":"…","device":"…"}` with full
+public keys and restart. Remove both the explicit rule and any implicit
+trust source to withdraw account access.
+
+For a restricted installation, selecting
 a suggested LAN office first attempts a signed read. On denial the phone can
 submit the device certificate and exact mailbox with a separate signed
 `apply` action. The operator must verify the intended device and mailbox before
 adding the entry in `pending.json` to `grants.json` and restarting. Remove the
 pending file after approval or rejection. A single pending slot cannot overwrite
 another request or change grants. A pending request grants no access. Tap
-**Use backup** again after approval. Omit `request_account` to stop applications.
+**Connect** again after approval. Omit `request_account` to stop applications.
 The computer need not stay online once the phone has saved the route.
 
 ### Provision an office
@@ -457,9 +478,15 @@ before startup. Supply a JSON array of up to eight entries (4096 bytes total)
 such as `[{"url":"https://office.example","key":"<64 hex digits>"}]`.
 Use the HTTPS origin and the office signing public key. Invalid configuration
 disables suggestions. A suggestion travels inside the authenticated account
-response. Selecting it performs a signed read without advancing the chat cursor.
+response. New links and existing users who enable automatic routing check
+the signed suggestions on chat open, recommendation changes and foreground
+recovery. Two concurrent probes can run. The phone checks office identity
+before sending a device certificate and requires an account-authorized read
+before adding a route. The probe does not advance the chat cursor.
 
-1. Start with a paired phone and a verified recipient. In the phone's
+1. Register the account public key once for account access. Only for
+   restricted mailbox grants, start with a paired phone and a verified
+   recipient. In the phone's
    **Post-office access → Add an office manually** panel choose **Show mailbox grant details**. The grant
    contains public keys, an account certificate, and the selected mailbox.
    Provide it privately to the operator. Keeping the selected recipient on the
@@ -500,7 +527,15 @@ response. Selecting it performs a signed read without advancing the chat cursor.
 | `ACCOUNT_KEYS` | Comma-separated lowercase account signing public keys from approved grants |
 | `PWA_ORIGIN` | Exact trusted PWA origin for this channel, independent of the post-office host |
 
-On the public office, authorize the phone by POSTing the grant JSON to
+For public account admission, POST
+`{"role":"account","account":"<64 lowercase hex account signing public key>"}`
+to `/v1/grant` with operator bearer authorization once per allowlisted account.
+POST that same body to `/v1/revoke` to remove the account rule. Independent
+restricted grants remain valid. Device revocations are local to each office.
+Account admission never configures a bridge. Native forwarding still requires
+a bridge for each applicable mailbox.
+
+For restricted access, authorize the phone by POSTing the grant JSON to
 `/v1/grant` with the operator's bearer authorization header. This checks the
 account certificate and limits access to the approved mailbox. Operators can
 grant a transport identity `{"role":"bridge","account":"…","device":"…","mailbox":"…"}`
@@ -509,7 +544,7 @@ to revoke a device's grants and pending challenges. POST `{"account":"…"}`
 to `/v1/disable` to suspend that account and discard all its permissions.
 The service retains already accepted encrypted mail until its expiry deadline.
 
-By default each phone needs its own grant. An operator can include
+Without an account rule or delegation each phone needs its own grant. An operator can include
 `"acceptPaired":true` in a bridge grant to admit any device certified by
 that account for that exact mailbox. This includes previously certified
 devices. Require individual grants if that scope is too broad. Each request
@@ -523,9 +558,9 @@ mailbox ends delegated access. Explicit grants remain independent.
 
 For a linked phone, **Show computer sync grant** exports a second device grant
 in the same format. This mailbox connects the phone and its paired computer
-across conversations. Review it separately from each contact grant. For LAN
-delivery, approve it at the selected native office. For public delivery,
-approve it at the public office and authorize a separate bridge for that
+across conversations. Account rules cover this mailbox. On restricted offices,
+approve it separately from contact grants. For public delivery, authorize
+a separate bridge for that
 mailbox at both ends. Follow the [bridge setup](#exchange-custody-with-a-native-office)
 with a dedicated key and cursor file, no presence forwarding and no
 `startOnPhone`. Run the watcher independently of the user's computer.

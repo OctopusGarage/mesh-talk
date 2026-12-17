@@ -335,6 +335,13 @@ To revoke this gateway's access for a lost phone, enter
 local HTTP grant. Revoke its grants separately at any configured post office.
 A fresh one-time invitation is required to authorize the device again.
 
+When you link this phone, it checks offices recommended by your computer
+as you open chats. Once an office accepts your account, you can start new
+chats without requesting permission again. The office receives your online
+status while connected. You may still need to trust a LAN certificate.
+If you linked before automatic setup, tap **Verify all listed offices and
+route automatically** once to enable these checks.
+
 For offline custody, open **Connection details → Post-office access**.
 While using an office, opening this section checks your paired computer for
 new suggestions without changing the route. If an office is missing, open
@@ -347,7 +354,7 @@ mailbox request. An unavailable office does not remove working backups.
 If certificate setup is required, tap that office and follow the device
 instructions. After approval, repeat verification to include the office.
 If you see
-403, ask the operator to check mailbox access, then tap the suggestion again.
+403, ask the operator to check account or restricted mailbox access, then tap the suggestion again.
 If there is no suggestion, open **Add an office manually** for setup details.
 Share mailbox grant details only with a trusted operator. Hide the details
 when done. Closing the sheet also clears the displayed grant.

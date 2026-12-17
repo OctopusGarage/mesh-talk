@@ -39,7 +39,12 @@ export async function officeModules() {
 }
 
 export async function prepareOffice(tls, listen) {
-  const endpoint = { requests: 0, deposits: 0, depositIds: [] };
+  const endpoint = {
+    requests: 0,
+    unverifiedRequests: 0,
+    deposits: 0,
+    depositIds: [],
+  };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
     "sign",
     "verify",
@@ -56,6 +61,14 @@ export async function prepareOffice(tls, listen) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = Buffer.concat(chunks);
+      if (
+        !endpoint.worker &&
+        (req.url !== "/v1/identity" ||
+          (req.method !== "OPTIONS" &&
+            (req.method !== "POST" ||
+              !/^\{"client":"[0-9a-f]{64}"\}$/.test(body.toString()))))
+      )
+        endpoint.unverifiedRequests++;
       if (req.method === "POST" && req.url === "/v1/deposit")
         endpoint.depositIds.push(JSON.parse(body).event.slice(0, 64));
       // Simulate losing the history upload before custody, including the
@@ -281,9 +294,9 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   assert.equal(await page.locator("#grant-data").inputValue(), "");
   const { office, key, secret } = native.endpoint;
   assert.equal(
-    native.endpoint.requests,
+    native.endpoint.unverifiedRequests,
     0,
-    "suggestions do not contact offices before consent",
+    "an unverified suggestion must never receive credentials or mail",
   );
   const admin = "Bearer " + randomUUID();
   const root = resolve("services/public-post-office");

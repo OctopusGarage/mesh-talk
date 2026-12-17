@@ -71,9 +71,8 @@ pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
             let ([], cert) = x509_parser::parse_x509_certificate(&der).ok()? else {
                 return None;
             };
-            let cn = cert.subject().iter_common_name().next()?.as_str().ok()?;
             if !cert.is_ca()
-                || cn != format!("Mesh Talk Phone CA ({host})")
+                || !crate::lan_https::issuer_for_host(&cert, host)
                 || cert.verify_signature(None).is_err()
             {
                 return None;

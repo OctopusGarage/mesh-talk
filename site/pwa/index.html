@@ -249,6 +249,12 @@
         </div>
         <form id="pair">
           <p id="scan-host" hidden></p>
+          <p
+            data-zh="配对后，手机会自动验证电脑推荐的邮局，并在前台向已接入的邮局共享在线状态。"
+          >
+            Your phone checks offices recommended by your computer and shares
+            online status with connected offices while the app is open.
+          </p>
           <p id="scan-note" hidden></p>
           <div id="gateway-certificate" hidden></div>
           <details id="manual">
@@ -616,11 +622,12 @@
         <div id="suggested-offices" hidden>
           <h3 data-zh="电脑推荐的邮局">Suggested offices</h3>
           <p
-            data-zh="接入后自动选路。局域网邮局可能需要管理员批准本设备和会话邮箱。应用在前台时会向已接入的邮局共享在线状态。"
+            data-zh="已授权账号的邮局自动接入，无需逐个聊天申请。首次使用局域网邮局时，按提示信任证书。受限邮局可单独接入。应用在前台时共享在线状态。"
           >
-            Mesh Talk selects a route automatically. LAN offices may require
-            approval for this device and chat. Connected offices receive your
-            presence while the app is open.
+            Offices that trust your account connect automatically across chats.
+            Follow certificate setup for LAN offices. Restricted offices can be
+            connected separately. Connected offices receive your presence while
+            the app is open.
           </p>
           <button id="verify-all" data-zh="验证以下全部邮局并自动选路">
             Verify all listed offices and route automatically

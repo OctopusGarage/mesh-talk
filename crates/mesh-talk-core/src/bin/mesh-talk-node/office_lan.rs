@@ -21,9 +21,12 @@ struct Settings {
     port: u16,
     origin: String,
     request_account: Option<String>,
+    #[serde(default)]
+    require_approval: bool,
 }
 
 pub(super) struct Inbox {
+    require_approval: bool,
     account: String,
     path: PathBuf,
 }
@@ -35,6 +38,12 @@ impl Inbox {
         }
         .account_id()
             == self.account
+    }
+
+    // A request address alone is not an approval. Only an existing
+    // certified device grant for this LAN owner enables automatic enrollment.
+    pub(super) fn trusts(&self, public: [u8; 32]) -> bool {
+        !self.require_approval && self.accepts(public)
     }
 
     // One request slot per installation. Never append to the active grant file.
@@ -116,6 +125,7 @@ pub(super) async fn attach(
         .ascii_serialization()
         .parse()?;
     let inbox = config.request_account.map(|account| Inbox {
+        require_approval: config.require_approval,
         account,
         path: base.join("pending.json"),
     });
@@ -154,6 +164,7 @@ mod tests {
             port: 8878,
             origin: "https://chat.example".into(),
             request_account: None,
+            require_approval: false,
         };
         settings.validate().unwrap();
         for bad in [
@@ -177,13 +188,18 @@ mod tests {
     #[test]
     fn requests_are_scoped_and_never_replace_grants_or_other_requests() {
         let dir = tempfile::tempdir().unwrap();
-        let inbox = Inbox {
+        let mut inbox = Inbox {
+            require_approval: false,
             account: AccountPublic {
                 ed25519_pub: [1; 32],
             }
             .account_id(),
             path: dir.path().join("pending.json"),
         };
+        assert!(inbox.trusts([1; 32]));
+        assert!(!inbox.trusts([2; 32]));
+        inbox.require_approval = true;
+        assert!(!inbox.trusts([1; 32]));
         assert!(inbox.accepts([1; 32]));
         assert!(!inbox.accepts([2; 32]));
         inbox.submit(b"first").unwrap();

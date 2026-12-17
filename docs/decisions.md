@@ -214,14 +214,14 @@ place instructions beside the code so the entire quiet zone fits before
 scrolling. Narrow windows keep the stacked layout. See the
 [dialog sizing rule](ai-coding-reliability.md#stable-dialog-frames).
 
-## Separate LAN office access requests from mailbox permission
+## Separate account admission from encrypted mailbox addressing
 
-The paired computer can recommend a LAN office and distribute its public CA.
-The phone derives its own conversation mailbox and signs an application only
-after the user selects that office. The relay stores one pending request
-separately from approved scopes. A verified read is required before saving
-a backup route. Keep TLS provisioning shared with the desktop and bind
-the listener to the existing post-office supervisor. See
+A phone pairs once with its computer. Offices can admit an account signing key
+across conversations. A signed device certificate and a fresh proof for the
+target mailbox still protect each request. A shared network or TLS root alone
+never grants access. Keep device exclusions independent from mailbox addresses
+and keep bridges scoped to their transport role. Preserve restricted deployments
+and the pending application path. See
 [LAN office setup](post-office-federation.md#serve-a-local-office-over-https).
 
 ## Keep page scale fixed only in the installed mobile client
@@ -1538,15 +1538,16 @@ previews per tab in memory. Browser navigation state contains only view names.
 
 The pairing computer may suggest office origins and signing keys. The phone
 contacts a suggestion only after user approval and verifies access before saving.
-An operator may delegate admission to the account signing key per mailbox.
+An operator may authorize the entire account or delegate a single mailbox.
 While on backup, reuse foreground checks to probe the computer at most every
 30 seconds or on explicit refresh. Return only after an authorized chat read
 and a second check for pending submissions and receipts. A pinned office
 does not switch automatically.
 
-An office receives only opaque mail. The phone explicitly selects an office
-or approves it as a fallback per conversation. Fail over on lost connectivity
-only. Keep ambiguous submissions with their original delivery owner. Publish
+An office receives only opaque mail. Linking with automatic setup enables signed
+checks of desktop recommendations. Existing installations can opt in by
+verifying all suggestions. Restricted offices retain manual setup. Keep
+ambiguous submissions with their original delivery owner. Publish
 short-lived signed device presence through the approved directory while the
 phone is unlocked and visible. Directory visibility, custody and delivery are
 independent. See [office setup](post-office-federation.md#browser-access-and-public-post-office).

@@ -71,7 +71,7 @@ export async function verifyNativeOffice({
     JSON.stringify([
       bridgeGrant,
       historyGrant,
-      ...phones.grants,
+      ...phones.grants.map(({ account }) => ({ role: "account", account })),
       ...crossing.grants,
       ...(live ? [live.grant] : []),
     ]),

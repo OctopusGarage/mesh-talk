@@ -248,21 +248,42 @@ export async function phoneProfiles(browser, origin) {
       );
     },
     async exchange(office) {
+      // No preselected route, device grant or conversation approval.
+      // These are the same pinned suggestions a paired desktop would save.
       await Promise.all(
-        pages.map((page, i) =>
-          page.evaluate(
-            async ({ office, peer }) => {
+        pages.map(async (page, i) => {
+          await page.evaluate(
+            async ({ office, account }) => {
               const { localPreference } = await import("./outbox.js");
               await localPreference(
-                "route/" + peer.account + "/" + peer.device,
-                { office },
+                "paired-offices/" + account + "/" + account + "/automatic",
+                true,
+              );
+              await localPreference(
+                "paired-offices/" + account + "/" + account,
+                [office],
               );
             },
-            { office, peer: contacts[1 - i] },
-          ),
-        ),
+            { office, account: grants[i].account },
+          );
+          await page.reload();
+          await page.waitForFunction(
+            async ({ peer, key }) => {
+              const { localPreference } = await import("./outbox.js");
+              const route = await localPreference(
+                "route/" + peer.account + "/" + peer.device,
+              );
+              return route?.backup?.key === key;
+            },
+            { peer: contacts[1 - i], key: office.key },
+          );
+        }),
+      );
+      console.log(
+        "Passed automatic account access on two phones without mailbox grants.",
       );
       const [first, second] = pages;
+      await second.context().setOffline(true);
       // A desktop can publish a profile and a reaction before the mailbox
       // returns earlier text. Use independent native tags and real signatures.
       await first.evaluate(
@@ -274,8 +295,8 @@ export async function phoneProfiles(browser, origin) {
             await import("./envelope.js");
           const { vec, parseSignedMessage } = await import("./message.js");
           const { sealCommand } = await import("./receipt.js");
-          const device = await loadDevice(),
-            { certificate } = await savedBinding();
+          const { certificate } = await savedBinding();
+          const device = { ...(await loadDevice()), certificate };
           const box = await federatedMailbox(device, peer);
           const ed = Uint8Array.from(me.public.ed25519_pub),
             other = Uint8Array.from(peer.public.ed25519_pub);
@@ -327,6 +348,7 @@ export async function phoneProfiles(browser, origin) {
       await first.locator("#message-text").fill("Waiting for the other phone");
       await first.locator("#send").click();
       await first.getByText(/Held by post office/).waitFor();
+      await second.context().setOffline(false);
       await second.reload();
       const incoming = second.getByText("Waiting for the other phone", {
         exact: true,

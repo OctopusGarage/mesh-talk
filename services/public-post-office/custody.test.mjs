@@ -77,6 +77,7 @@ test("custody survives process replacement, retries and account revocation", asy
   async function signed(action, account, params) {
     const challenge = await call("challenge", account, {
       certificate: params.certificate,
+      mailbox: params.mailbox ?? mailbox,
     });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
@@ -99,7 +100,7 @@ test("custody survives process replacement, retries and account revocation", asy
               action,
               account,
               pub,
-              mailbox,
+              params.mailbox ?? mailbox,
               nonce,
               payload,
             ].join("\n"),
@@ -165,6 +166,57 @@ test("custody survives process replacement, retries and account revocation", asy
         ),
       ),
     );
+    const accountRule = {
+      role: "account",
+      device: undefined,
+      mailbox: undefined,
+    };
+    assert.equal((await call("grant", owner, accountRule)).status, 403);
+    assert.equal(
+      (await call("grant", owner, { role: "account" }, true)).status,
+      400,
+    );
+    assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+    const secondBox = "4d544633" + "17".repeat(28);
+    for (const box of [mailbox, secondBox]) {
+      const challenge = await call("challenge", owner, {
+        certificate,
+        mailbox: box,
+      });
+      assert.equal((await challenge.json()).accountAccess, true);
+      assert.equal(
+        (await call("challenge", owner, { mailbox: box })).status,
+        403,
+      );
+      assert.equal(
+        (
+          await call("challenge", owner, {
+            certificate,
+            mailbox: box,
+            device: "ff".repeat(32),
+          })
+        ).status,
+        403,
+      );
+    }
+    await runtime.dispose();
+    runtime = start();
+    const validRead = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("read", owner, validRead)).status, 200);
+    const otherRead = await signed("read", owner, {
+      certificate,
+      after: 0,
+      mailbox: secondBox,
+    });
+    assert.equal((await call("read", owner, otherRead)).status, 200);
+    const interrupted = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("revoke", owner, accountRule, true)).status, 200);
+    assert.equal((await call("read", owner, interrupted)).status, 403);
+    assert.equal(
+      (await call("challenge", owner, { certificate, mailbox: secondBox }))
+        .status,
+      403,
+    );
     const bridge = { role: "bridge", device: "12".repeat(32) };
     assert.equal((await call("grant", owner, bridge, true)).status, 200);
     assert.equal((await call("challenge", owner, { certificate })).status, 403);
@@ -196,7 +248,14 @@ test("custody survives process replacement, retries and account revocation", asy
         .status,
       200,
     );
+    assert.equal((await call("grant", owner, accountRule, true)).status, 200);
     assert.equal((await call("revoke", owner, {}, true)).status, 200);
+    assert.equal(
+      (await call("challenge", owner, { certificate, mailbox: secondBox }))
+        .status,
+      403,
+    );
+    assert.equal((await call("revoke", owner, accountRule, true)).status, 200);
     await runtime.dispose();
     runtime = start();
     assert.equal((await call("challenge", owner, { certificate })).status, 403);
