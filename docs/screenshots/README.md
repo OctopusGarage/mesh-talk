@@ -44,12 +44,13 @@ Use a light sender and a dark recipient for the illustrated hero exchange.
 Keep its final conversation readable with motion disabled. Link the illustration
 to the actual messaging recording. A `#tour-<clip>` link selects a clip.
 Request only the active MP4 after the stage becomes visible and selection settles.
-Keep the poster visible without a play badge while autoplay is pending. Fade
-in the player on playback and expose native controls if autoplay is denied.
+Present the tour as silent moving images. Keep playback chrome, duration,
+progress and close controls off the artwork. Fade from cover to first frame.
+Use the frame or the text action below the thumbnails to pause or retry.
 Start muted and advance on completion. Respect manual pause and dismissal.
 Pause offscreen or in background tabs. Release the player on dismissal and
 switches. Reduced motion and data saving default to manual playback. Preserve
-native playback controls and direct MP4 links without JavaScript.
+direct MP4 links without JavaScript.
 
 For theme comparison, frame the default and themed captures around the same
 conversation. Support both dragging the divider and adjusting the range by
@@ -108,8 +109,7 @@ authentication. Show the expiry timer starting at send time and skip ahead
 to the last seconds. Temporary concealment after viewing is reversible.
 The clips demonstrate UI behavior with simulated connectivity, custody,
 synchronization and transfer progress.
-Use H.264, 4:2:0 and fast start. Update the durations in the tour links after
-trimming. Export a matching WebP cover for each clip from a clear action
+Use H.264, 4:2:0 and fast start. Export a matching WebP cover for each clip from a clear action
 frame. Keep the covers and direct links usable without JavaScript.
 Use Nature landscapes and Cat Acrylic portraits with fictional studio
 conversations. Keep names, profile descriptions and messages consistent.

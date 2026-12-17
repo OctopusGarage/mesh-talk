@@ -353,7 +353,6 @@
   "Stable {version} · {label} · {format} · {size} MB": "穩定版 {version} · {label} · {format} · {size} MB",
   "Reconnect Alice to send a file.": "等 Alice 上線先再傳檔案。",
   "In this simulation, group members accept transfers and share retained copies.": "呢個模擬假設群組成員已經同意收檔案同分享保留嘅副本。",
-  "Autoplay": "自動播放",
   "Full screen": "全螢幕",
   "Dark": "深色",
   "Light": "淺色",
@@ -387,5 +386,8 @@
   "Fox": "狐狸",
   "Owl": "貓頭鷹",
   "Sun": "太陽",
-  "Ready to connect?": "準備好開始傾偈未？"
+  "Ready to connect?": "準備好開始傾偈未？",
+  "Play": "播放",
+  "Pause": "暫停",
+  "Exit full screen": "退出全螢幕"
 }

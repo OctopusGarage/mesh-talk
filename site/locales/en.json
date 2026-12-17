@@ -353,7 +353,6 @@
   "Stable {version} · {label} · {format} · {size} MB": "Stable {version} · {label} · {format} · {size} MB",
   "Reconnect Alice to send a file.": "Reconnect Alice to send a file.",
   "In this simulation, group members accept transfers and share retained copies.": "In this simulation, group members accept transfers and share retained copies.",
-  "Autoplay": "Autoplay",
   "Full screen": "Full screen",
   "Dark": "Dark",
   "Light": "Light",
@@ -387,5 +386,8 @@
   "Fox": "Fox",
   "Owl": "Owl",
   "Sun": "Sun",
-  "Ready to connect?": "Ready to connect?"
+  "Ready to connect?": "Ready to connect?",
+  "Play": "Play",
+  "Pause": "Pause",
+  "Exit full screen": "Exit full screen"
 }

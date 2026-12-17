@@ -254,7 +254,9 @@ test("tour subtitles stay in English on localized pages and clear on dismissal",
     const video = play();
     const track = video.textTracks[0];
     const notes = Array.from(track.cues!, (cue) => (cue as VTTCue).text);
-    stage.querySelector<HTMLButtonElement>(".reel-close")!.click();
+    stage.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
     const cleared = track.cues?.length;
     document
       .querySelector<HTMLButtonElement>('.reel-strip [data-clip="offline"]')!
@@ -389,7 +391,7 @@ test("clip fragments start muted and selection plays without another click", asy
     el.playbackRate = 12;
   });
   await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
-  await page.locator(".reel-tools input").uncheck();
+  await page.locator(".motion-toggle").click();
   await expect(video).toHaveJSProperty("paused", true);
   await page.locator(".duet").click();
   await expect(page).toHaveURL(/#tour-messages$/);
@@ -406,7 +408,7 @@ test("data saving keeps the tour manual and appearance follows the selected mode
   );
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto(hosted.url + "#tour-files");
-  await expect(page.locator(".reel-tools input")).not.toBeChecked();
+  await expect(page.locator(".motion-toggle")).toHaveText("Play");
   await expect(page.locator(".reel video")).toHaveCount(0);
   const mode = page.locator(".appearance");
   await mode.click();
@@ -527,7 +529,7 @@ test("rapid changes load just the final clip and leaving the tour pauses playbac
   await expect(player).toHaveJSProperty("paused", true);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(player).toHaveCount(0);
-  await expect(page.locator(".reel-tools input")).not.toBeChecked();
+  await expect(page.locator(".motion-toggle")).toHaveText("Play");
 });
 
 test("autoplay keeps a clean poster through selection and a delayed first frame", async ({
@@ -568,21 +570,39 @@ test("autoplay keeps a clean poster through selection and a delayed first frame"
   }
   await expect(video).toHaveCSS("opacity", "1");
   await expect(video).toHaveCSS("transform", "none");
-  await page.locator(".reel-close").click();
+  await expect(video).toHaveJSProperty("controls", false);
+  await expect(
+    page.locator(".reel-close, .reel-slide small, .reel progress"),
+  ).toHaveCount(0);
+  await video.hover({ force: true });
+  await poster.click();
+  await expect(video).toHaveJSProperty("paused", true);
+  await expect(page.locator(".motion-toggle")).toHaveText("Play");
+  await poster.press("Space");
+  await expect(video).toHaveJSProperty("paused", false);
+  await page.keyboard.press("Escape");
   await expect(video).toHaveCount(0);
-  expect(await badge()).not.toBe("none");
+  expect(await badge()).toBe("none");
 });
 
-test("blocked autoplay exposes native controls over the selected poster", async ({
+test("blocked autoplay keeps the poster clean and allows a manual retry", async ({
   page,
 }) => {
   await page.addInitScript(() => {
-    HTMLMediaElement.prototype.play = () =>
-      Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = () => {
+      HTMLMediaElement.prototype.play = play;
+      return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+    };
   });
   await page.goto(hosted.url + "#tour-messages");
   const video = page.locator(".reel video");
-  await expect(video).toHaveJSProperty("controls", true);
-  await expect(video).toHaveCSS("opacity", "1");
+  await expect(video).toHaveJSProperty("controls", false);
+  await expect(video).toHaveCSS("opacity", "0");
   await expect(video).toHaveAttribute("poster", /tour-messages.webp$/);
+  const toggle = page.locator(".motion-toggle");
+  await expect(toggle).toHaveText("Play");
+  await toggle.click();
+  await expect(video).toHaveCSS("opacity", "1");
+  await expect(toggle).toHaveText("Pause");
 });

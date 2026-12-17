@@ -353,7 +353,6 @@
   "Stable {version} · {label} · {format} · {size} MB": "안정 버전 {version} · {label} · {format} · {size} MB",
   "Reconnect Alice to send a file.": "파일을 보내려면 Alice를 다시 연결하세요.",
   "In this simulation, group members accept transfers and share retained copies.": "이 시뮬레이션에서는 그룹 멤버가 파일 전송을 수락하고 보관된 사본을 공유합니다.",
-  "Autoplay": "자동 재생",
   "Full screen": "전체 화면",
   "Dark": "다크",
   "Light": "라이트",
@@ -387,5 +386,8 @@
   "Fox": "여우",
   "Owl": "부엉이",
   "Sun": "태양",
-  "Ready to connect?": "연결할 준비가 되셨나요?"
+  "Ready to connect?": "연결할 준비가 되셨나요?",
+  "Play": "재생",
+  "Pause": "일시 정지",
+  "Exit full screen": "전체 화면 종료"
 }

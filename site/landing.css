@@ -1646,14 +1646,14 @@ button:disabled {
   border: 1px solid #c3f3f332;
   padding: 0;
 }
-.reel-bar button, .reel-close {
+.reel-bar button {
   flex: none;
   width: 44px;
   height: 44px;
   border-radius: 50%;
   font-size: 22px;
 }
-.reel-bar button:hover, .reel-close:hover {
+.reel-bar button:hover {
   background: var(--signal);
   color: var(--ink);
 }
@@ -1686,16 +1686,6 @@ button:disabled {
   border-radius: var(--radius);
   overflow: hidden;
   text-align: center;
-}
-.reel-slide small {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  border-radius: 7px;
-  background: #061216df;
-  padding: 3px 10px;
-  color: white;
-  font-variant-numeric: tabular-nums;
 }
 .is-ready .tour-clips {
   display: grid;
@@ -1730,34 +1720,15 @@ button:disabled {
 .is-ready .reel-slide span {
   display: none;
 }
-.is-ready .reel-slide[data-position="0"]:not([data-starting], :has(video)) a::after {
-  content: "";
-  position: absolute;
-  width: clamp(50px, 6vw, 78px);
-  aspect-ratio: 1;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  border: 1px solid #ffffffaa;
-  border-radius: 50%;
-  background: #061516b8 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M7 3.9a1 1 0 0 1 1.5-.87l13 8.1a1 1 0 0 1 0 1.74l-13 8.1A1 1 0 0 1 7 20z'/%3E%3C/svg%3E") center/38% no-repeat;
-  box-shadow: 0 6px 32px #00141844;
-  backdrop-filter: blur(14px);
-}
-.reel-slide:is([data-starting], :has(video)) small { visibility: hidden; }
 .reel-slide video.awaiting-frame { opacity: 0; }
 .reel-slide video {
+  pointer-events: none;
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--ink);
-}
-.reel-close {
-  position: absolute;
-  top: 10px;
-  right: 10px;
 }
 .reel-strip {
   display: flex;
@@ -1798,8 +1769,6 @@ button:disabled {
     transform: translateX(calc(var(--side, 1) * 94%)) scale(.83);
   }
   .reel-bar { margin-bottom: 16px; }
-  .reel-slide small { right: 6px; bottom: 6px; font-size: .74rem; }
-  .reel-close { top: 4px; right: 4px; width: 36px; height: 36px; }
 }
 
 /* Compact navigation and paired chat illustration. */
@@ -2207,20 +2176,34 @@ button:disabled {
 .typing { position: absolute; top: 36%; left: 0; background: var(--panel); border-radius: 16px; padding: 0 2cqw; opacity: 0; }
 .transfer { position: absolute; bottom: 0; left: 6%; width: 88%; height: 2px; background: #128161; transform-origin: left; }
 .clip-story { margin: 4px 0 0; color: var(--muted); font-size: .94rem; line-height: 1.45; text-wrap: balance; }
-.reel-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; width:var(--frame); margin: 16px auto 0; font-size:.86rem; }
-.reel-tools label { display:inline-flex; align-items:center; gap:7px; min-height:44px; cursor:pointer; }
-.reel-tools input { width:18px; height:18px; accent-color:var(--signal); }
-.reel-tools .expand-clip { padding: 8px 14px; border-radius: 24px; }
-.expand-clip::before { content: "⛶"; margin-right: 7px; }
-.reel-strip button[aria-pressed=true]::after {
-  content: "";
-  background: var(--clip);
-  height: 3px;
-  position: absolute;
-  inset: auto 0 0;
-  transform-origin: left;
-  transform: scaleX(var(--played,0));
+.reel-note, .reel-tools {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:center;
+  column-gap:14px;
 }
+.reel-note { margin-top:6px; }
+.reel-note .reel-tools button {
+  min-height:44px;
+  padding-inline:5px;
+  background:none;
+  color:var(--muted);
+  border:0;
+  font-size:inherit;
+  text-decoration:underline;
+  text-underline-offset:4px;
+}
+.reel-tools button:hover { color:var(--signal); }
+.reel.is-ready:fullscreen {
+  --frame:min(95vw, calc((100dvh - 68px) * 1.6));
+  display:grid;
+  align-content:center;
+  background:var(--ink);
+  overflow:hidden;
+  padding:0;
+}
+.reel:fullscreen :is(.reel-strip,.reel-bar,.reel-slide:not([data-position="0"])) { display:none; }
 .product-principles { margin-top:24px; padding-inline:16px; gap:10px 18px; }
 .product-principles b { font-weight:500; }
 .product-principles b::before { content:"✓"; color:var(--signal); margin-right:6px; }
@@ -2311,7 +2294,6 @@ button:disabled {
   .reel-bar { width:94vw; gap:6px; }
   .reel-bar button { flex-shrink:0; }
   .reel-bar strong { font-size:1.07rem; }
-  .reel-tools { margin-top:8px; width:90vw; }
   .reel { --frame:90vw; }
   .hero-mark { margin-bottom:10px; }
   .hero__cta { display:grid; justify-items:stretch; }

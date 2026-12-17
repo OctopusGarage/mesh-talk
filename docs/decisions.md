@@ -5,7 +5,8 @@ verification when they affect future work.
 
 ## Keep the public tour usable without loading every video
 
-Use a single muted player for the visible selection. Start after navigation
+Use a single muted player for the visible selection. Keep controls outside
+the image, including during loading and manual playback. Start after navigation
 settles and advance on completion. Keep manual selection available with
 autoplay off, including by default for reduced motion or data saving. Keep timed
 explanations in English to match the recorded interface. The interactive

@@ -558,7 +558,9 @@
     const bar = reel.querySelector(".reel-bar");
     const [previous, next] = bar.querySelectorAll("button");
     const video = document.createElement("video");
-    video.controls = video.playsInline = video.muted = true;
+    video.playsInline = video.muted = true;
+    video.disablePictureInPicture = true;
+    video.setAttribute("aria-hidden", "true");
     // Use a single native track so seeking and fullscreen follow the video clock.
     const expiryNote = "Three days later, the chat disappears for everyone.";
     const subtitles = {
@@ -602,10 +604,6 @@
         cues.push(cue);
       }
     }
-    const close = document.createElement("button");
-    close.className = "reel-close";
-    close.textContent = "×";
-    putAttribute(close, "aria-label", "Close");
     const styles = {
       overview: ["Overview", "#77ead1", "M5 4l15 8-15 8Z"],
       messages: ["Messages", "#80cdff", "M3 4h18v13H9l-6 4Z"],
@@ -631,19 +629,18 @@
       style: "Change your theme, avatar and stickers.",
     };
     const tools = reel.querySelector(".reel-tools");
-    const autoplay = tools.querySelector("input");
-    const expand = tools.querySelector("button");
+    const toggle = tools.querySelector(".motion-toggle");
+    const expand = tools.querySelector(".expand-clip");
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
     const saver = navigator.connection?.saveData;
     tools.hidden = false;
-    autoplay.checked = !reduced.matches && !saver && "IntersectionObserver" in window;
-    expand.hidden = !video.requestFullscreen && !video.webkitEnterFullscreen;
+    let autoplay = !reduced.matches && !saver && "IntersectionObserver" in window;
+    expand.hidden = !reel.requestFullscreen || !document.fullscreenEnabled;
     let index = 0, pending, visible = false, attempted = false;
     const tabs = slides.map((slide, i) => {
       const link = slide.querySelector("a");
-      const duration = link.querySelector("small");
-      duration.id = link.querySelector("span").id + "-duration";
-      link.setAttribute("aria-labelledby", link.querySelector("span").id + " " + duration.id);
+      link.setAttribute("role", "button");
+      link.setAttribute("aria-labelledby", link.querySelector("span").id);
       const button = document.createElement("button");
       button.setAttribute("aria-describedby", link.querySelector("span").id);
       const key = link.querySelector("span").id.slice(5);
@@ -661,12 +658,39 @@
         if (slide.dataset.failed && i === index) return;
         event.preventDefault();
         if (i !== index) return select(i);
-        play(true);
+        toggleMotion();
       };
       return button;
     });
     let playback = 0;
-    function play(focus = false) {
+    // The transparent hit target stays on the poster link throughout playback.
+    // The footer is also an explicit way to restart after autoplay denial.
+    function isMoving() {
+      return video.isConnected ? !video.paused : autoplay && !attempted;
+    }
+    function updateMotion() {
+      const moving = isMoving();
+      put(toggle, moving ? "Pause" : "Play");
+      for (const [i, slide] of slides.entries()) {
+        if (!slide.dataset.failed)
+          slide.querySelector("a").setAttribute("aria-pressed", String(i === index && moving));
+      }
+    }
+    function toggleMotion() {
+      if (slides[index].dataset.failed) return;
+      if (isMoving()) {
+        clearTimeout(pending);
+        autoplay = false;
+        video.pause();
+      } else {
+        autoplay = !reduced.matches && !saver;
+        play();
+      }
+      updateMotion();
+    }
+    toggle.onclick = toggleMotion;
+    video.onpause = video.onplaying = updateMotion;
+    function play() {
       clearTimeout(pending);
       const slide = slides[index];
       if (document.hidden || slide.dataset.failed) return;
@@ -674,29 +698,28 @@
       if (!video.isConnected) {
         const link = slide.querySelector("a");
         const id = link.querySelector("span").id;
-        video.setAttribute("aria-labelledby", id);
         video.poster = link.querySelector("img").src;
         video.muted = true;
         video.classList.add("awaiting-frame");
-        slide.append(video, close);
+        slide.append(video);
         video.src = link.href;
         showCues(id);
       }
-      if (focus || slide.contains(document.activeElement)) video.focus({ preventScroll: true });
-      slide.querySelector("a").inert = true;
       const request = ++playback;
-      // Keep the poster underneath until playback starts. On policy denial,
-      // reveal the native controls instead. An old rejection cannot reveal a new clip.
-      function revealPlayer() {
-        if (request === playback) video.classList.remove("awaiting-frame");
-      }
-      video.play().then(revealPlayer, revealPlayer);
+      video.play().then(() => {
+        if (request !== playback) return;
+        video.classList.remove("awaiting-frame");
+        updateMotion();
+      }, () => {
+        if (request !== playback) return;
+        // Leave the cover visible and allow a gesture to retry.
+        updateMotion();
+      });
     }
     function schedule() {
       clearTimeout(pending);
       const slide = slides[index];
-      const automatic = autoplay.checked && !attempted && !slide.dataset.failed;
-      slide.toggleAttribute("data-starting", automatic);
+      const automatic = autoplay && !attempted && !slide.dataset.failed;
       if (!visible || !automatic || document.hidden) return;
       // A rapid swipe through the strip should request only the final clip.
       pending = setTimeout(() => play(), 240);
@@ -704,56 +727,46 @@
     function stop() {
       clearTimeout(pending);
       playback++;
-      slides[index].removeAttribute("data-starting");
-      reel.style.removeProperty("--played");
       if (!video.isConnected) return;
-      slides[index].querySelector("a").inert = false;
       video.pause();
       clearCues();
       video.removeAttribute("src");
       video.load();
       video.remove();
-      close.remove();
     }
     function dismiss() {
       attempted = true;
       stop();
+      updateMotion();
       slides[index].querySelector("a").focus({ preventScroll: true });
     }
-    close.onclick = dismiss;
-    video.ontimeupdate = () => {
-      if (video.isConnected && video.duration)
-        reel.style.setProperty("--played", video.currentTime / video.duration);
-    };
     video.onended = () => {
-      if (video.ended && autoplay.checked && visible && !document.hidden)
+      if (video.ended && autoplay && visible && !document.hidden)
         select(index + 1, true, false);
+      else updateMotion();
     };
     expand.onclick = () => {
-      if (!video.isConnected) play();
-      if (!video.isConnected) return;
-      if (video.requestFullscreen) {
-        video.requestFullscreen().catch(() => video.focus({ preventScroll: true }));
-      } else if (video.readyState) video.webkitEnterFullscreen();
+      const change = document.fullscreenElement === reel
+        ? document.exitFullscreen()
+        : reel.requestFullscreen();
+      change.catch(() => { expand.hidden = true; });
     };
-    autoplay.onchange = () => {
-      clearTimeout(pending);
-      if (autoplay.checked) {
-        if (!visible) stage.scrollIntoView({ block: "center" });
-        play();
-      } else {
-        slides[index].removeAttribute("data-starting");
-        video.pause();
-      }
-    };
+    document.addEventListener("fullscreenchange", () => {
+      put(expand, document.fullscreenElement === reel ? "Exit full screen" : "Full screen");
+    });
     reduced.addEventListener("change", () => {
       if (!reduced.matches) return;
-      autoplay.checked = false;
+      autoplay = false;
       stop();
+      updateMotion();
     });
     video.onerror = () => {
       if (!video.isConnected || !video.error) return;
       slides[index].dataset.failed = "true";
+      const link = slides[index].querySelector("a");
+      link.removeAttribute("role");
+      link.removeAttribute("aria-pressed");
+      toggle.hidden = true;
       if (stage.contains(document.activeElement)) dismiss();
       else stop();
     };
@@ -775,7 +788,7 @@
       const key = tabs[index].dataset.clip;
       reel.style.setProperty("--accent", styles[key][1]);
       if (updateAddress) bar.dispatchEvent(new Event("mesh-clip-change"));
-      if (center && autoplay.checked) {
+      if (center && autoplay && !document.fullscreenElement) {
         // The arrows and filmstrip sit outside the player. A short viewport
         // can show the control while clipping most of the selected video.
         const box = stage.getBoundingClientRect();
@@ -794,12 +807,14 @@
         tabs[i].setAttribute("aria-pressed", String(!offset));
       });
       caption();
+      toggle.hidden = !!slides[index].dataset.failed;
+      updateMotion();
       schedule();
       if (strip.scrollWidth > strip.clientWidth) {
         const tab = tabs[index];
         strip.scrollLeft = tab.offsetLeft - (strip.clientWidth - tab.offsetWidth) / 2;
       }
-      if (focusSlide) tabs[index].focus({ preventScroll: true });
+      if (focusSlide) slides[index].querySelector("a").focus({ preventScroll: true });
     }
     // WebKit leaves clicked buttons unfocused. Keep subsequent arrow keys in the reel.
     for (const button of [previous, next, ...tabs]) {
@@ -818,12 +833,17 @@
       new IntersectionObserver((entries) => {
         const entry = entries.at(-1);
         visible = entry.intersectionRatio >= .45;
-        if (!entry.isIntersecting && document.fullscreenElement !== video) video.pause();
+        if (!entry.isIntersecting) video.pause();
         schedule();
       }, { threshold: [0, .45] }).observe(stage);
     reel.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && video.isConnected) return dismiss();
-      if (event.target === video || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.key === "Escape" && video.isConnected && !document.fullscreenElement) return dismiss();
+      if (event.key === " " && event.target.matches('.reel-slide a[role="button"]')) {
+        event.preventDefault();
+        if (!event.repeat) event.target.click();
+        return;
+      }
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
       const target = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: slides.length - 1 }[event.key];
       if (typeof target !== "number") return;
       event.preventDefault();
@@ -854,8 +874,8 @@
       resetDrag();
       swiped = false;
       if (!event.isPrimary || event.button || event.target.closest("button")) return;
-      const link = event.target.closest("a,video");
-      if (!link || (link === video && event.clientY > video.getBoundingClientRect().bottom - 54)) return;
+      const link = event.target.closest("a");
+      if (!link) return;
       link.setPointerCapture(event.pointerId);
       drag = { x: event.clientX, y: event.clientY, id: event.pointerId };
     });
