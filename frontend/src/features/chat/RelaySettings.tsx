@@ -323,6 +323,7 @@ function RelaySettings({
         </label>
         <p className="text-muted-foreground">
           {t("translation.relayTestInfo")}
+          {config && " " + t("translation.relayReplaceInfo")}
         </p>
         {keyCleared && !error && !testing && (
           <p role="status">{t("translation.reenterKey")}</p>

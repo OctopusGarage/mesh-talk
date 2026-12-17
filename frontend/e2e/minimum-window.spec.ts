@@ -693,7 +693,7 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
     ).__TAURI_INTERNALS__;
     const invoke = api.invoke.bind(api);
     const config = (n: number) => ({
-      name: n === 9 ? "Google Translate" : "Model " + n,
+      name: n === 9 ? "Google Translate" : n === 2 ? "Google" : "Model " + n,
       endpoint: "http://127.0.0.1:3425",
       model: "m" + n,
       revision: "r" + n,
@@ -789,7 +789,10 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
     }
   }
   const choice = (n: number) =>
-    dialog.getByRole("checkbox", { name: "Model " + n, exact: true });
+    dialog.getByRole("checkbox", {
+      name: n === 2 ? "Google · AI Translation 2" : "Model " + n,
+      exact: true,
+    });
   await expect(
     dialog.getByRole("checkbox", { name: /^Model 1 127\.0\.0\.1/ }),
   ).toBeChecked();
@@ -814,6 +817,9 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
     .press("Enter");
   await expect(message).toBeFocused();
   const results = page.getByTestId("translation-comparison");
+  await expect(
+    results.getByText("Google · AI Translation 2", { exact: true }),
+  ).toBeVisible();
   for (const slot of ["relay", "relay2", "relay10"])
     await expect(
       results.getByText("result-" + slot, { exact: true }),
@@ -959,6 +965,9 @@ test("AI Translation tests a fresh key before saving and accepts a local URL wit
     .getByRole("button", { name: /AI Translation.*Default model/ })
     .click();
   await expect(secret).toHaveValue("");
+  await expect(
+    panel.getByText(/automatic translation, draft previews and comparisons/),
+  ).toBeVisible();
   await secret.fill("unsaved-replacement");
   const remove = panel.getByRole("button", { name: "Remove", exact: true });
   await remove.click();

@@ -60,9 +60,10 @@ export function profileLabel(
       t("translation.apple"),
       t("translation.off"),
       fallback,
+      "Google",
       "Google Translate",
       "Apple",
-    ].includes(name)
+    ].some((label) => label.toLowerCase() === name.toLowerCase())
   )
     return name + " · " + fallback + " " + number;
   if (name)
