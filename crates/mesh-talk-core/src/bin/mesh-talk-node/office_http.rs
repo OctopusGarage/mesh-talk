@@ -11,6 +11,7 @@ use mesh_talk_core::{
     identity::device::DeviceIdentity,
     postoffice::{IndexedPostOffice, federation::FederationDirectory},
 };
+use mesh_talk_protocol::mailbox::browser::{custody_text, office_request_text, verify_certificate};
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -547,16 +548,14 @@ async fn handler(
     };
     let nonce = field(&body, "nonce")?;
     let sig = decode::<64>(field(&body, "signature")?)?;
-    let signed = [
-        "mesh-talk-public-office-v1",
+    let signed = office_request_text(
         &action,
         &scope.account,
         &scope.device,
         &scope.mailbox,
         nonce,
         &payload,
-    ]
-    .join("\n");
+    );
     if !DeviceIdentity::verify(&decode::<32>(&scope.device)?, signed.as_bytes(), &sig) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -690,7 +689,7 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
     ) else {
         return false;
     };
-    mesh_talk_protocol::mailbox::browser::verify_certificate(&account, &device, &signature)
+    verify_certificate(&account, &device, &signature)
 }
 impl Office {
     fn paired_mailbox(&self, scope: &Scope) -> bool {
@@ -783,9 +782,12 @@ impl Office {
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                 .ok_or(StatusCode::INSUFFICIENT_STORAGE)?;
             let id = event_id.to_hex();
-            let proof = format!(
-                "mesh-talk-public-office-custody-v1\n{}\n{}\n{id}\n{cursor}\n{expires}",
-                scope.account, scope.mailbox
+            let proof = custody_text(
+                &scope.account,
+                &scope.mailbox,
+                &id,
+                &cursor.to_string(),
+                &expires.to_string(),
             );
             Ok(Json(json!({
                 "id": id, "cursor": cursor, "expires": expires,

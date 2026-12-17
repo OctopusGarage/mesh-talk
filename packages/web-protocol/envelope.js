@@ -3,6 +3,36 @@
 export const text = (value) => new TextEncoder().encode(value);
 export const hex = (data) =>
   Array.from(data, (b) => b.toString(16).padStart(2, "0")).join("");
+// These preimages must match mesh_talk_protocol::mailbox::browser.
+// Callers validate the fields and decide whether the request is authorized.
+export function officeRequestText(
+  action,
+  account,
+  device,
+  mailbox,
+  nonce,
+  payload,
+) {
+  return [
+    "mesh-talk-public-office-v1",
+    action,
+    account,
+    device,
+    mailbox,
+    nonce,
+    payload,
+  ].join("\n");
+}
+export function custodyText(account, mailbox, id, cursor, expires) {
+  return [
+    "mesh-talk-public-office-custody-v1",
+    account,
+    mailbox,
+    id,
+    cursor,
+    expires,
+  ].join("\n");
+}
 export function bytes(value, length) {
   if (
     typeof value !== "string" ||

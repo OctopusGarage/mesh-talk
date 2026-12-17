@@ -5,11 +5,13 @@ import { bytes } from "../../packages/web-protocol/envelope.js";
 export function officeVerifier(binding, module) {
   binding.initSync({ module });
   if (
+    typeof binding.office_request_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function"
   )
     throw Error("Incomplete office verifier");
   return {
+    officeRequestText: binding.office_request_text,
     verifyCertificate: binding.verify_certificate,
     verifyEnvelope(wire, mailbox) {
       if (wire.length > 65519 || !/^4d544633[a-f0-9]{56}$/.test(mailbox))

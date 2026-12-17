@@ -210,7 +210,15 @@ It checks the envelope shape, hash and signature and verifies device certificate
 with the same account implementation as the native HTTP office. A certificate
 alone grants no access. The host still enforces the account allowlist, device
 revocations, mailbox grants and proof of possession.
-The normal site build still uses Web Crypto during the migration.
+Request signatures and receipts use the same v1 field order across the
+native HTTP adapter and the optional browser WASM build. The optional
+Node and Worker verifier uses Rust to reconstruct each request. The shared
+JavaScript implementation signs office receipts on both hosts and provides
+the default client and office fallback at build time. The browser signing
+key remains in Web Crypto. The bindings take only the public signing inputs.
+Include the exact action, nonce and payload, including the page prefix.
+Use decimal cursor and expiry values without a trailing newline.
+The host still consumes each challenge once.
 Install the wasm32-unknown-unknown target for the compiler running Cargo and
 the wasm-bindgen CLI matching Cargo.lock. With the frontend Playwright Chromium installation and
 locked office dependencies installed, run from the repository root. Set
@@ -223,11 +231,14 @@ node scripts/validation/pwa-wasm.mjs tmp/wasm-site
 PWA_TEST_OFFICE_WASM=1 npm test --prefix services/public-post-office
 MESH_TALK_OFFICE_VERIFIER=wasm npm run build --prefix services/public-post-office
 PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office
+cargo build --locked -p mesh-talk-core --features fast-test-kdf --bin mesh-talk-node
+PWA_TEST_CLIENT_WASM=1 PWA_TEST_OFFICE_WASM=bundle PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 MESH_TALK_NODE="$PWD/target/debug/mesh-talk-node" node scripts/e2e-pwa-enrollment.mjs
 ```
 
 The [local Worker comparison](../scripts/validation/pwa-office-wasm.mjs)
 loads the same generated binding as a precompiled Miniflare module. It runs
-both certificate checks during device admission and both outer-envelope
+both certificate checks during device admission, compares request signing
+inputs before verification and runs both outer-envelope
 checks after the request signature check, before any custody transaction.
 A disagreement fails the request. It never runs a second
 write or schedules duplicate notifications.
@@ -238,20 +249,24 @@ It also starts successive Node processes against one disposable SQLite
 directory with JS, WASM and then JS. Require identical signed receipts,
 one stored copy per event, a new Rust-verified deposit readable after rollback
 and rejection of invalid signatures across the switch.
-This tests a verifier rollback on one host. Moving a database between hosts
-still needs its own migration rehearsal. The Worker build adds approximately
-58 kB gzip including glue. Measure real request cost and hot account memory
-before changing the default. See [host selection](post-office-federation.md#office-envelope-verifier).
+Then move the stopped store to a new directory, rotate admin credentials,
+compare every page field and the original receipt, reject consumed and
+pre-upgrade unscoped challenges, and verify that revocation survives program
+rollback. See the [stopped-host procedure](post-office-federation.md#move-a-stopped-self-hosted-office).
+Cross-provider migration still needs separate evidence. The Worker WASM
+module adds approximately 57 kB gzip before glue. Measure real request cost
+and hot account memory before changing the default.
+See [host selection](post-office-federation.md#office-envelope-verifier).
 
 The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
 covered by the generated shell hashes. It checks valid and mismatched device
 certificates, fixed key lengths, all six padding sizes, wrong
 destinations, truncation, trailing bytes and modified headers or signatures.
-The pilot adds about 131 KiB of WASM (55 KiB gzip) and 6 KiB of glue before
+The pilot adds about 135 kB of WASM (56 kB gzip) and 11 kB of glue before
 compression on a release build. Installation caches these assets. Initialization
-waits for the first verification. Measure cold start, memory, recovery and
-real installed upgrades on mobile before enabling it by default. Rebuild
-without the flag into a clean directory to return to the JS implementation.
+waits for the first verification or request signing input. Measure cold start,
+memory, recovery and real installed upgrades on mobile before enabling it by
+default. Rebuild into a clean directory without the flag to use JavaScript.
 
 ## Migration checkpoints
 
@@ -270,3 +285,22 @@ when the dependencies allow it. Record changed invariants with the
 | 6 | Embedded outbound bridge and live routes | Two isolated LANs, public transit, direct bypass, TURN-only, blocked TURN, partition and revoked peer. Retire the watcher only after cursor handoff. |
 | 7 | Push, passkey and optional recovery parity | Installed iPhone and iPad, two independent devices, revoked key, lost phone, changed provider and no online desktop. Keep paired enrollment available. |
 | 8 | Remove superseded implementations | Confirm oldest supported peer, migration window, deployment rollback, resource limits and support documentation before deleting paths. |
+
+### Custody and migration boundaries
+
+Node and Worker use per-account limits of 256 retained envelopes and 4 MiB of
+ciphertext, with a seven-day expiry per envelope. The indexed native relay
+charges retained events and estimated storage across its repository. Its
+ordinary relay defaults are 100,000 events, 512 MiB and a 30-day mailbox
+lifetime. Keep these deployment policies explicit when comparing admission.
+Run the same contract cases at each host's boundary: reject an over-budget new
+deposit without issuing a receipt, retry retained custody using the original
+event ID, and verify authorized reads before and after expiry. Include an
+unrelated account so the native public profile can prove account isolation
+before accepting public traffic.
+
+A cross-provider move needs a portable snapshot that accounts for active
+grants, revocations, retained envelope IDs, cursor order, original expiry and
+office identity. Verify existing signed receipts with the original pinned
+identity and prove cursor continuity before switching the writer. A Node
+directory copy exercises only the self-hosted SQLite layout.

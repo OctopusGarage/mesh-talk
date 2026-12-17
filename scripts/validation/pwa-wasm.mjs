@@ -71,6 +71,30 @@ try {
           throw Error("Unexpected device certificate verdict");
       }
     }
+    for (const verifier of [js, wasm]) {
+      const request = await verifier.officeRequestText(
+        "read",
+        "A",
+        "D",
+        "M",
+        "N",
+        "page-v1:42",
+      );
+      const receipt = await verifier.custodyText(
+        "A",
+        "M",
+        "E",
+        Number.MAX_SAFE_INTEGER,
+        1900000000123,
+      );
+      if (
+        request !==
+          "mesh-talk-public-office-v1\nread\nA\nD\nM\nN\npage-v1:42" ||
+        receipt !==
+          "mesh-talk-public-office-custody-v1\nA\nM\nE\n9007199254740991\n1900000000123"
+      )
+        throw Error("Unexpected office signing input");
+    }
     const mailbox = new Uint8Array(32);
     mailbox.set(js.text("MTF3"));
     for (const bucket of js.buckets) {

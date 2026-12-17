@@ -3,6 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { checks } from "../../services/public-post-office/worker-wasm.mjs";
 import {
+  officeRequestText,
   verifyEnvelope,
   verifyCertificate,
 } from "../../packages/web-protocol/envelope.js";
@@ -25,6 +26,12 @@ async function compareCertificate(account, device, signature) {
 }
 
 export class AccountMail extends accountClass(DurableObject, {
+  officeRequestText(...fields) {
+    const expected = officeRequestText(...fields);
+    if (checks.officeRequestText(...fields) !== expected)
+      throw Error("Office request signing input disagreement");
+    return expected;
+  },
   verifyEnvelope: compareEnvelope,
   verifyCertificate: compareCertificate,
 }) {}

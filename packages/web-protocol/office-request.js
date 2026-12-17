@@ -1,3 +1,4 @@
+import { officeRequestText, custodyText } from "./envelope.js";
 import { ConnectionProblem, contact, identityReply } from "./http.js";
 // Every operation is explicitly directed to the selected post office.
 import { hex, unhex, utf8, verify } from "./wire.js";
@@ -192,15 +193,14 @@ export async function mailProof(
         "Ed25519",
         device.signing.privateKey,
         utf8(
-          [
-            "mesh-talk-public-office-v1",
+          await officeRequestText(
             action,
             account,
             pub,
             mailbox,
             nonce,
             payload,
-          ].join("\n"),
+          ),
         ),
       ),
     ),
@@ -276,14 +276,13 @@ export async function mailRequest(
         unhex(office.key, 32),
         unhex(result.signature, 64),
         utf8(
-          [
-            "mesh-talk-public-office-custody-v1",
+          await custodyText(
             account,
             mailbox,
             result.id,
             result.cursor,
             result.expires,
-          ].join("\n"),
+          ),
         ),
       ))
     )

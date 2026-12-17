@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
@@ -139,20 +139,31 @@ test("custody survives process replacement, retries and account revocation", asy
     });
   }
   let runtime = start();
-  async function call(action, account, params = {}, manage = false) {
+  async function call(
+    action,
+    account,
+    params = {},
+    manage = false,
+    token = admin,
+  ) {
     return runtime.dispatchFetch("https://office.test/v1/" + action, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(manage ? { Authorization: "Bearer " + admin } : {}),
+        ...(manage ? { Authorization: "Bearer " + token } : {}),
       },
       body: JSON.stringify({ account, device: pub, mailbox, ...params }),
     });
   }
-  async function signed(action, account, params) {
+  async function signed(
+    action,
+    account,
+    params,
+    challengeMailbox = params.mailbox ?? mailbox,
+  ) {
     const challenge = await call("challenge", account, {
       certificate: params.certificate,
-      mailbox: params.mailbox ?? mailbox,
+      mailbox: challengeMailbox,
     });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
@@ -269,7 +280,7 @@ test("custody survives process replacement, retries and account revocation", asy
         }),
         { mode: 0o600 },
       );
-      let first;
+      let first, consumed, lastPage, pending;
       const expected = [event];
       try {
         for (const verifier of ["js", "wasm", "js"]) {
@@ -319,12 +330,74 @@ test("custody survives process replacement, retries and account revocation", asy
             }
             const read = await signed("read", owner, { after: 0, batch: true });
             const page = await (await call("read", owner, read)).json();
+            consumed = read;
+            lastPage = page;
+            pending = await signed("read", owner, { after: 0 });
             assert.deepEqual(
               page.items.map((item) => item.event),
               expected,
             );
           });
         }
+        // Transfer only after the last writer exits. Copy all SQLite
+        // sidecars, preserve the signing key and rotate admin access.
+        const restored = await mkdtemp(pathJoin(dir, "restore-"));
+        await cp(pathJoin(dir, "host"), pathJoin(restored, "host"), {
+          recursive: true,
+          force: false,
+          errorOnExist: true,
+        });
+        // Model an outstanding challenge persisted by the previous schema
+        // using the stopped copy. Its original expiry and device stay intact.
+        const { DatabaseSync } = await import("node:sqlite");
+        const database = new DatabaseSync(
+          pathJoin(restored, "host", owner + ".sqlite"),
+        );
+        try {
+          const { changes } = database
+            .prepare("UPDATE challenge SET nonce=? WHERE nonce=?")
+            .run(pending.nonce, mailbox + "/" + pending.nonce);
+          assert.equal(changes, 1);
+        } finally {
+          database.close();
+        }
+        const rotated = crypto.randomUUID();
+        await writeFile(
+          pathJoin(restored, "settings.json"),
+          JSON.stringify({
+            ADMIN_TOKEN_HASH: hex(await digest(text("Bearer " + rotated))),
+            NODE_SIGNING_PKCS8: nodePkcs8,
+            ACCOUNT_KEYS: owner,
+            PWA_ORIGIN: "https://example.org",
+          }),
+          { mode: 0o600 },
+        );
+        await withNodeOffice(restored, "wasm", async (node) => {
+          runtime = node;
+          assert.equal((await call("read", owner, consumed)).status, 403);
+          assert.equal((await call("read", owner, pending)).status, 403);
+          const read = await signed("read", owner, { after: 0, batch: true });
+          assert.deepEqual(
+            await (await call("read", owner, read)).json(),
+            lastPage,
+          );
+          const proof = await signed("deposit", owner, { event });
+          const duplicate = await call("deposit", owner, proof);
+          assert.equal(duplicate.status, 200);
+          assert.deepEqual(await duplicate.json(), first);
+          assert.equal((await call("revoke", owner, {}, true)).status, 403);
+          assert.equal((await call("challenge", owner)).status, 200);
+          assert.equal(
+            (await call("revoke", owner, {}, true, rotated)).status,
+            200,
+          );
+        });
+        // Roll back the program on the current data. A stale copy would
+        // resurrect the grant removed by the new administrator.
+        await withNodeOffice(restored, "js", async (node) => {
+          runtime = node;
+          assert.equal((await call("challenge", owner)).status, 403);
+        });
       } finally {
         runtime = worker;
       }
@@ -341,6 +414,14 @@ test("custody survives process replacement, retries and account revocation", asy
     );
     assert.equal((await call("grant", owner, accountRule, true)).status, 200);
     const secondBox = "4d544633" + "17".repeat(28);
+    // Both mailboxes admit this certified device. A challenge still belongs
+    // only to the mailbox for which it was issued.
+    const scopeRead = { certificate, mailbox: secondBox, after: 0 };
+    const mismatch = await signed("read", owner, scopeRead, mailbox);
+    assert.equal((await call("read", owner, mismatch)).status, 403);
+    const scoped = await signed("read", owner, scopeRead);
+    assert.equal((await call("read", owner, scoped)).status, 200);
+    assert.equal((await call("read", owner, scoped)).status, 403);
     // Neither endpoint has an explicit mailbox grant for this bridge.
     const transport = await crypto.subtle.generateKey("Ed25519", true, [
       "sign",

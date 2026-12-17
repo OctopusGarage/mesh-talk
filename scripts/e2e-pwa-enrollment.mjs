@@ -140,6 +140,7 @@ try {
   await buildPublicSite({
     out: join(dir, "site"),
     pwaDev: !!process.env.PWA_EVAL_DIR,
+    pwaWasm: process.env.PWA_TEST_CLIENT_WASM === "1",
   });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");
@@ -187,7 +188,7 @@ try {
     nextBuild = false;
   const origin = await listen(
     createServer(tls, async (req, res) => {
-      const match = /^\/mesh-talk\/pwa\/([a-z0-9.-]*)$/i.exec(req.url);
+      const match = /^\/mesh-talk\/pwa\/([a-z0-9_.-]*)$/i.exec(req.url);
       if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
       if (match[1] === "index.html") {
         return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
@@ -195,6 +196,7 @@ try {
       const name = match[1] || "index.html";
       const types = {
         js: "application/javascript",
+        wasm: "application/wasm",
         txt: "text/plain",
         css: "text/css",
         html: "text/html",

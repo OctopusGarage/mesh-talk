@@ -4,6 +4,8 @@ import { bytes } from "./web-envelope.js";
 import init, {
   verify_envelope,
   verify_certificate,
+  office_request_text,
+  custody_text,
 } from "./mesh_talk_protocol.js";
 
 let ready;
@@ -12,6 +14,23 @@ function initialized() {
     ready = undefined;
     throw error;
   }));
+}
+
+export async function officeRequestText(
+  action,
+  account,
+  device,
+  mailbox,
+  nonce,
+  payload,
+) {
+  await initialized();
+  return office_request_text(action, account, device, mailbox, nonce, payload);
+}
+
+export async function custodyText(account, mailbox, id, cursor, expires) {
+  await initialized();
+  return custody_text(account, mailbox, id, String(cursor), String(expires));
 }
 
 export async function verifyCertificate(account, device, signature) {

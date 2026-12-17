@@ -17,6 +17,14 @@ explanations in English to match the recorded interface. The interactive
 delivery example runs locally with illustrative data and never contacts a
 real account. See [landing page clips](screenshots/README.md#landing-page-clips).
 
+## Share office signing inputs across runtimes
+
+Keep the v1 request and custody field order in the portable mailbox protocol.
+The default browser and office share one JS implementation with independent
+wire fixtures. Verify the Rust binding against those fixtures before changing
+the build default. Host code retains key access, nonce consumption, revocation
+and the storage transaction. See [the browser and office build checks](shared-client-office-architecture.md#building-the-browser-pilot).
+
 ## Separate foreground phone subscriptions from submission ownership
 
 Keep approved routes warm and coalesce mailbox hints at the existing

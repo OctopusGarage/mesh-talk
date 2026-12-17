@@ -9,6 +9,8 @@ import {
   verify,
   verifyEnvelope,
   verifyCertificate,
+  officeRequestText,
+  custodyText,
 } from "../../packages/web-protocol/envelope.js";
 
 const retention = 7 * 86400000;
@@ -41,6 +43,10 @@ async function readBody(request) {
 }
 const validId = (value) =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+// The Durable Object or SQLite file already scopes the account. Include
+// the exact mailbox in the local key and match the device in the same
+// DELETE. Unscoped pre-upgrade nonces expire without being accepted.
+const challengeKey = (mailbox, nonce) => mailbox + "/" + nonce;
 const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
 async function signingKey(env) {
   const secret = env.NODE_SIGNING_PKCS8;
@@ -188,14 +194,13 @@ async function signReply(env, action, body, status, value) {
   if (action === "deposit" && (status === 200 || status === 201)) {
     value.signature = await nodeSignature(
       await signingKey(env),
-      [
-        "mesh-talk-public-office-custody-v1",
+      custodyText(
         body.account,
         body.mailbox,
         value.id,
         value.cursor,
         value.expires,
-      ].join("\n"),
+      ),
     );
   }
 }
@@ -210,7 +215,7 @@ function pruneAlerts(sql) {
 
 export function accountClass(
   Base,
-  checks = { verifyEnvelope, verifyCertificate },
+  checks = { verifyEnvelope, verifyCertificate, officeRequestText },
 ) {
   function certified(b) {
     return (
@@ -572,7 +577,7 @@ export function accountClass(
         const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
         sql.exec(
           "INSERT INTO challenge VALUES(?,?,?)",
-          nonce,
+          challengeKey(b.mailbox, nonce),
           b.device,
           now + 30000,
         );
@@ -658,15 +663,14 @@ export function accountClass(
         !/^[a-f0-9]{128}$/.test(b.signature)
       )
         return [403, {}];
-      const canonical = [
-        "mesh-talk-public-office-v1",
+      const canonical = checks.officeRequestText(
         action,
         b.account,
         b.device,
         b.mailbox,
         b.nonce,
         payload,
-      ].join("\n");
+      );
       if (
         !(await verify(
           bytes(b.device, 32),
@@ -696,7 +700,7 @@ export function accountClass(
           !sql
             .exec(
               "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
-              b.nonce,
+              challengeKey(b.mailbox, b.nonce),
               b.device,
               Date.now(),
             )

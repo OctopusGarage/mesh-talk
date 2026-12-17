@@ -1,9 +1,52 @@
-//! Portable mailbox and device certificate checks. No storage or host keys.
+//! Portable mailbox signing inputs and device certificate checks. No storage or host keys.
 use crate::{
     legacy_event::Event,
     mailbox::{RelayMailbox, envelope_shape},
 };
 use bincode::Options;
+
+/// Exact v1 request signing input after host validation. Keep the original
+/// wire spelling. In particular, the page prefix is part of the payload.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn office_request_text(
+    action: &str,
+    account: &str,
+    device: &str,
+    mailbox: &str,
+    nonce: &str,
+    payload: &str,
+) -> String {
+    [
+        "mesh-talk-public-office-v1",
+        action,
+        account,
+        device,
+        mailbox,
+        nonce,
+        payload,
+    ]
+    .join("\n")
+}
+
+/// Cursor and expiry are decimal strings to avoid a lossy JS number conversion.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn custody_text(account: &str, mailbox: &str, id: &str, cursor: &str, expires: &str) -> String {
+    [
+        "mesh-talk-public-office-custody-v1",
+        account,
+        mailbox,
+        id,
+        cursor,
+        expires,
+    ]
+    .join("\n")
+}
 
 /// Validate the untrusted outer event only. Admission still requires a grant.
 #[cfg_attr(
@@ -52,8 +95,20 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 
 #[cfg(test)]
 mod tests {
-    use super::verify_certificate;
+    use super::{custody_text, office_request_text, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn signing_inputs_preserve_the_v1_field_order_and_decimal_cursor() {
+        assert_eq!(
+            office_request_text("read", "A", "D", "M", "N", "page-v1:42"),
+            "mesh-talk-public-office-v1\nread\nA\nD\nM\nN\npage-v1:42"
+        );
+        assert_eq!(
+            custody_text("A", "M", "E", "9007199254740991", "1900000000123"),
+            "mesh-talk-public-office-custody-v1\nA\nM\nE\n9007199254740991\n1900000000123"
+        );
+    }
 
     #[test]
     fn certificate_binds_both_keys_and_requires_exact_lengths() {

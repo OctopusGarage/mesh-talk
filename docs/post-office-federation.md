@@ -779,7 +779,10 @@ read or deposit access. Account-mode transfers, local watches and presence
 exchange continue over HTTPS. The desktop and older listeners retain
 receive-only `mt-wake-v1`.
 Allow both subprotocols at the reverse proxy. Identity checks and fresh nonces
-still use HTTPS. A mailbox socket can carry a JSON request with a positive integer
+still use HTTPS. Each nonce is valid for the issuing account, device and
+mailbox for at most 30 seconds. Reacquire outstanding challenges after an
+office upgrade or rollback. An old unscoped nonce cannot authorize a request
+on a new host. A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
@@ -1096,7 +1099,31 @@ process. The JSON object uses the same settings as the Worker. Front the
 loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
 WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
 and disable sensitive header logging. Stop the service before copying its
-SQLite directory. Restore the original secrets with the database.
+SQLite directory. Restore the original signing and push keys with the database.
+
+#### Move a stopped self-hosted office
+
+1. Drain incoming traffic and stop the only writer. Preserve its version,
+   origin, account list, configuration and protected key material. Record
+   retained counts, page cursors and a sample of signed receipts privately.
+2. Copy the entire private data directory including any SQLite sidecars to
+   an empty, access-restricted location. Never merge two live databases.
+   Keep the old process stopped. Rotate the admin token separately from the
+   pinned office identity.
+3. Start a single candidate with the same origin and signing key on a
+   restricted listener. Compare the mailbox pages and duplicate event receipts.
+   Check rejection of the old admin token, a consumed challenge and a revoked
+   device before reopening traffic.
+4. If rollback is needed after writes, stop the new process first and use the
+   previous compatible program against the latest data and rotated credentials.
+   Restoring the initial copy would lose acknowledged mail and undo revocations.
+   If the previous program cannot read current data, keep traffic paused until
+   the migration is reconciled.
+
+The [bundle fixture](../services/public-post-office/custody.test.mjs) rehearses
+this with two local directories. It covers the Node storage layout only.
+Cloudflare Durable Objects and native indexed storage require separate migration
+adapters.
 
 ### Office envelope verifier
 
