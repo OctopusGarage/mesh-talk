@@ -8,7 +8,7 @@ import {
   text,
   verify,
   verifyEnvelope,
-} from "../../site/pwa/envelope.js";
+} from "../../packages/web-protocol/envelope.js";
 
 const retention = 7 * 86400000;
 const limit = 128 * 1024;

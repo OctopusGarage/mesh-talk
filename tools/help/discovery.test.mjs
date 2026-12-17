@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -378,6 +379,11 @@ test("the PWA development label follows the build and changes its offline revisi
   for (const file of ["scan-worker.js", "jsqr.js", "jsqr-license.txt"]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);
+  }
+  for (const file of ["envelope.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
+    const source = await readFile(new URL("../../packages/web-protocol/" + file, import.meta.url), "utf8");
+    assert.equal(await asset(file), source);
+    assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));
   }
   for (const recovery of ["recover.html", "recover.js"]) {
     assert.ok((await asset(recovery)).length);

@@ -11,8 +11,25 @@ import {
   bridgeWork,
   watchSocket,
 } from "./office-cli.mjs";
+import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
+import { bytes, digest, hex, join, text } from "../../packages/web-protocol/envelope.js";
+
+test("office entry points build without the PWA source tree", async () => {
+  const { metafile } = await build({
+    absWorkingDir: import.meta.dirname,
+    entryPoints: ["worker.mjs", "server.mjs", "office-cli.mjs", "live-check.mjs"],
+    bundle: true,
+    packages: "external",
+    platform: "node",
+    format: "esm",
+    outdir: "unused",
+    write: false,
+    metafile: true,
+  });
+  for (const file of Object.keys(metafile.inputs))
+    assert.doesNotMatch(file.replaceAll("\\", "/"), /(?:^|\/)site\/pwa\//);
+});
 
 test("custody survives process replacement, retries and account revocation", async () => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
@@ -197,7 +214,7 @@ test("custody survives process replacement, retries and account revocation", asy
       mailbox: undefined,
     };
     assert.equal((await call("grant", owner, policy, true)).status, 200);
-    const { mailRequest, mailProof } = await import("../../site/pwa/office.js");
+    const { mailRequest, mailProof } = await import("../../packages/web-protocol/office-request.js");
     const remote = { url: "https://office.test", key: owner },
       control = "4d544633" + "00".repeat(28);
     const query = () =>

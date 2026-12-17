@@ -1544,7 +1544,7 @@ Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In
 particular, a browser messaging grant cannot serve as a Nearby Posts session
 or a Drive read grant. The browser, public office and forwarding CLI use
-the same [event and envelope checks](../site/pwa/envelope.js). Only endpoints
+the same [event and envelope checks](../packages/web-protocol/envelope.js). Only endpoints
 derive payload keys and check the expected mailbox signer.
 
 Keep the phone on the existing signed DM format. Display ordinary text and
@@ -1931,3 +1931,10 @@ Keep system Translation frameworks weakly linked and create the SwiftUI host
 on demand on macOS 15. Keep device preferences and authorization in
 the Rust desktop host. Translations are disposable reading aids and never
 become events or outgoing text. See [direct chat translation](settings.md#english-translation-in-direct-chats).
+
+## Share protocol code below the browser and office entry points
+
+Keep service, bridge and browser imports directed toward shared modules.
+Publish the shared web modules inside the existing offline shell before hashing.
+Preserve native and Worker adapters while converging rules by capability.
+See the [migration plan](shared-client-office-architecture.md).

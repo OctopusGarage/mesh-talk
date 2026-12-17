@@ -150,6 +150,15 @@ The personal feed helps people share updates with selected contacts. The [forum]
   through the profile or synchronization paths, and that delivery and withdrawal
   states reflect what recipients can still access.
 
+## Shared clients and post offices
+
+Follow the [shared architecture and migration checkpoints](shared-client-office-architecture.md).
+Remove office dependencies on PWA internals, migrate the browser to TypeScript
+and portable Rust, then converge LAN and public office decisions across native
+and Worker deployments. Add duplex WSS, outbound bridging, live signaling,
+push and cross-device credential recovery in compatible stages. Adjust the
+sequence as interoperability, recovery and performance evidence develops.
+
 ## Mobile PWA and paired communication nodes
 
 **Status:** Development preview on Cloudflare. The paired desktop sends

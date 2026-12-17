@@ -8,15 +8,15 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
-import { ConnectionProblem } from "../../site/pwa/connection.js";
+import { ConnectionProblem } from "../../packages/web-protocol/http.js";
 import { listen } from "./office-cli.mjs";
-import { checkOffice, mailRequest } from "../../site/pwa/office.js";
+import { checkOffice, mailRequest } from "../../packages/web-protocol/office-request.js";
 import {
   federatedMailbox,
   openMail,
   wrapMail,
-} from "../../site/pwa/mailbox.js";
-import { hex, unhex } from "../../site/pwa/wire.js";
+} from "../../packages/web-protocol/mailbox.js";
+import { hex, unhex } from "../../packages/web-protocol/wire.js";
 
 // Repeat only a lost transport observation. A readable HTTP error, bad
 // signature or unexpected successful read must still fail the assertion.
@@ -250,7 +250,7 @@ export async function prepareLive(url, file) {
                 "-e",
                 `
               import {bridgeSettings} from "./office-cli.mjs";
-              import {mailRequest} from "../../site/pwa/office.js";
+              import {mailRequest} from "../../packages/web-protocol/office-request.js";
               const {config:{local,account,mailbox},device}=await bridgeSettings(process.argv[1]);
               const result=await mailRequest(local,device,account,mailbox,"deposit",Buffer.from(process.argv[2],"hex"));
               console.log(result.cursor);

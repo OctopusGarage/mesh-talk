@@ -12,9 +12,9 @@ import { basename, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { mailRequest, mailProof } from "../../site/pwa/office.js";
-import { hex, unhex } from "../../site/pwa/wire.js";
-import { verifyEnvelope } from "../../site/pwa/envelope.js";
+import { mailRequest, mailProof } from "../../packages/web-protocol/office-request.js";
+import { hex, unhex } from "../../packages/web-protocol/wire.js";
+import { verifyEnvelope } from "../../packages/web-protocol/envelope.js";
 
 const args = process.argv.slice(2);
 const json = async (file) => JSON.parse(await readFile(file, "utf8"));

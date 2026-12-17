@@ -55,6 +55,16 @@ export async function buildPublicSite({
       ),
   });
   const pwa = join(destination, "pwa");
+  // Replace source re-exports before hashing. The deployed shell can be
+  // hosted at any subpath and must never fetch files outside its scope.
+  for (const name of ["envelope", "wire", "mailbox", "http", "office-request"]) {
+    const file = name + ".js";
+    const target = join(pwa, file);
+    const shim = await readFile(target, "utf8");
+    if (shim.trim() !== `export * from "../../packages/web-protocol/${file}";`)
+      throw Error("Unexpected PWA protocol entry " + file);
+    await cp(join(root, "packages/web-protocol", file), target);
+  }
   // Project only shared UI labels from the desktop catalogs. Keep the source
   // HTML readable and usable in isolation, without shipping desktop dictionaries.
   const catalogs = await Promise.all(["en", "zh-Hans"].map(async (lang) =>

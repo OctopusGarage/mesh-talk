@@ -3,8 +3,8 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["services/public-post-office/", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs"],
-      "node": ["services/public-post-office/custody.test.mjs"],
+      "paths": ["services/public-post-office/", "packages/web-protocol/", "site/pwa/http.js", "site/pwa/office-request.js", "site/pwa/wire.js", "site/pwa/connection.js", "site/pwa/envelope.js", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs"],
+      "node": ["services/public-post-office/custody.test.mjs", "tools/help/discovery.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {
         "summary": "Independent account-scoped custody of native-compatible opaque mailbox envelopes.",
