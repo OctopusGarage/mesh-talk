@@ -188,6 +188,14 @@ impl fmt::Display for Summary {
             (Activity::HistoricalBackoff, "backoff"),
             (Activity::HistoricalSpecFailed, "spec_failed"),
             (Activity::HistoricalStandardFailed, "standard_failed"),
+            (Activity::HistoricalEvicted, "evicted"),
+            (Activity::HistoricalChanged, "changed"),
+            (Activity::HistoricalReset, "reset"),
+            (Activity::HistoricalNetwork, "network"),
+            (Activity::HistoricalSecond, "second_failed"),
+            (Activity::HistoricalMature, "mature_failed"),
+            (Activity::HistoricalScheduled, "scheduled_failed"),
+            (Activity::HistoricalConnect, "connect_failed"),
             (Activity::HistoricalSuccess, "success"),
         ] {
             let count = w.work[event as usize];
@@ -265,6 +273,14 @@ pub(crate) enum Activity {
     HistoricalBackoff,
     HistoricalSpecFailed,
     HistoricalStandardFailed,
+    HistoricalEvicted,
+    HistoricalChanged,
+    HistoricalReset,
+    HistoricalNetwork,
+    HistoricalSecond,
+    HistoricalMature,
+    HistoricalScheduled,
+    HistoricalConnect,
     HistoricalSuccess,
 }
 const ACTIVITY_COUNT: usize = Activity::HistoricalSuccess as usize + 1;
@@ -336,12 +352,15 @@ mod tests {
         w.work[Activity::WatchError as usize] = 5;
         w.work[Activity::HistoricalSkip as usize] = 7;
         w.work[Activity::HistoricalSpecFailed as usize] = 2;
+        w.work[Activity::HistoricalEvicted as usize] = 6;
+        w.work[Activity::HistoricalScheduled as usize] = 3;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
         assert!(!text.contains("drain_transport="));
         assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));
+        assert!(text.contains("historical_evicted=6 historical_scheduled_failed=3"));
         assert!(!text.contains("historical_success="));
         assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
         assert!(text.contains("overflow=1") && !text.contains("private"));

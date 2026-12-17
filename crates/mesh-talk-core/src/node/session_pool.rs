@@ -288,6 +288,7 @@ pub(in crate::node) struct HistoricalAuthenticationAttempt<'a> {
     retries: &'a Mutex<HistoricalAuthenticationRetries>,
     key: HistoricalRouteKey,
     pacing: HistoricalPacing,
+    prior_failures: u32,
     token: u64,
     completed: bool,
 }
@@ -299,6 +300,13 @@ impl HistoricalAuthenticationAttempt<'_> {
             .complete(&self.key, self.token, authenticated, now);
         self.completed = true;
         use crate::storage::work_summary::{Activity, activity};
+        if !authenticated && self.prior_failures > 0 {
+            activity(if self.prior_failures == 1 {
+                Activity::HistoricalSecond
+            } else {
+                Activity::HistoricalMature
+            });
+        }
         activity(match (authenticated, self.pacing) {
             (true, _) => Activity::HistoricalSuccess,
             (false, HistoricalPacing::Speculative) => Activity::HistoricalSpecFailed,
@@ -593,13 +601,26 @@ impl SessionPool {
             }
             return Err(DialFailure::HistoricalCooldown.transport());
         }
-        let (token, _) = retries
+        let prior_failures = retries
+            .failure_history(&route, &generations)
+            .map_or(0, |(count, _)| count);
+        let changed = prior_failures == 0 && retries.routes_changed(&route, &generations);
+        let (token, evicted) = retries
             .reserve(route, generations, now)
             .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
+        drop(retries);
+        use crate::storage::work_summary::{Activity, activity};
+        if evicted.is_some() {
+            activity(Activity::HistoricalEvicted);
+        }
+        if changed {
+            activity(Activity::HistoricalChanged);
+        }
         Ok(HistoricalAuthenticationAttempt {
             retries: &self.historical_authentication_retries,
             key: route,
             pacing,
+            prior_failures,
             token,
             completed: false,
         })
@@ -760,6 +781,10 @@ impl SessionPool {
     }
 
     pub(in crate::node) fn clear(&self) {
+        self.clear_sessions(crate::storage::work_summary::Activity::HistoricalReset);
+    }
+
+    fn clear_sessions(&self, reason: crate::storage::work_summary::Activity) {
         self.idle.lock().unwrap().clear();
         self.account_unsupported.lock().unwrap().clear();
         self.file_identity_unsupported.lock().unwrap().clear();
@@ -769,10 +794,11 @@ impl SessionPool {
             .lock()
             .unwrap()
             .clear();
+        crate::storage::work_summary::activity(reason);
     }
 
     pub(in crate::node) fn network_changed(&self) {
-        self.clear();
+        self.clear_sessions(crate::storage::work_summary::Activity::HistoricalNetwork);
         self.timings.lock().unwrap().clear();
     }
 
@@ -2020,10 +2046,11 @@ mod tests {
         let key = historical_key();
         let mut now = Instant::now();
         let sec = Duration::from_secs;
-        for delay in [300, 600, 1200, 1200] {
+        for (prior, delay) in [300, 600, 1200, 1200].into_iter().enumerate() {
             let mut attempt = pool
                 .historical_authentication(&key, 1, Speculative, now)
                 .unwrap();
+            assert_eq!(attempt.prior_failures, prior as u32);
             now += sec(10);
             attempt.complete(false, now);
             assert!(pool.historical_probe_deferred(&key, 1, now + sec(delay - 1)));

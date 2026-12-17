@@ -116,6 +116,7 @@ fn denied() -> io::Error {
 enum DialPurpose<'a> {
     DirectFile { account: &'a str, network: u64 },
     Ordinary,
+    ScheduledProbe,
     ForcedProbe,
     Interactive,
     MailboxWatch,
@@ -1570,16 +1571,21 @@ impl Node {
         .await
     }
 
-    pub(super) async fn forced_private_probe_dial(
+    pub(super) async fn private_probe_dial(
         &self,
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
+        forced: bool,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         self.privacy_dial_budgeted(
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            DialPurpose::ForcedProbe,
+            if forced {
+                DialPurpose::ForcedProbe
+            } else {
+                DialPurpose::ScheduledProbe
+            },
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1839,7 +1845,7 @@ impl Node {
                     };
                     let mut historical_attempt = if historical {
                         use super::session_pool::{AuthenticationAdmission, AuthenticationPriority, HistoricalPacing};
-                        let pacing = if purpose == DialPurpose::Ordinary
+                        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
                             && priority == AuthenticationPriority::Ordinary
                             && matches!(admission, AuthenticationAdmission::Backpressure)
                         {
@@ -1884,6 +1890,7 @@ impl Node {
                     }
                     drop(waiting);
                     let started = std::time::Instant::now();
+                    let mut tcp_connected = false;
                     let result = tokio::time::timeout(
                         self.sessions.authentication_timeout(expected, candidate),
                         async {
@@ -1896,6 +1903,7 @@ impl Node {
                                 let _connecting = (!watch).then(|| self.sessions.connecting());
                                 TcpStream::connect(candidate).await?
                             };
+                            tcp_connected = true;
                             let connected = std::time::Instant::now();
                             if live {
                                 crate::transport::diagnostics::record_message(|m| m.chat_connect.observe(connected.duration_since(started)));
@@ -1944,6 +1952,15 @@ impl Node {
                     });
                     if let Some(attempt) = &mut historical_attempt {
                         attempt.complete(result.is_ok(), std::time::Instant::now());
+                        if result.is_err() {
+                            use crate::storage::work_summary::{Activity, activity};
+                            if purpose == DialPurpose::ScheduledProbe {
+                                activity(Activity::HistoricalScheduled);
+                            }
+                            if !tcp_connected {
+                                activity(Activity::HistoricalConnect);
+                            }
+                        }
                     }
                     #[cfg(test)]
                     self.trace_account_client(expected, || {
@@ -1975,9 +1992,10 @@ impl Node {
         if let Some(candidate) = candidates.next() {
             attempts.push(attempt(candidate));
         }
-        let mut stagger = tokio::time::interval(Duration::from_millis(200));
-        stagger.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        stagger.tick().await;
+        // Poll the first route immediately. Arm a deadline only while a
+        // second route can race it, including after local admission waits.
+        const STAGGER: Duration = Duration::from_millis(200);
+        let mut next_race = tokio::time::Instant::now() + STAGGER;
         let mut last_error = TransportError::Noise("no peer route available".into());
         let mut successful = None;
         let mut shared_pressure = None;
@@ -2005,7 +2023,9 @@ impl Node {
                         }
                     }
                 }
-                _ = stagger.tick(), if shared_pressure.is_none() && attempts.len() < 2 && candidates.peek().is_some() => {
+                _ = async { tokio::time::sleep_until(next_race).await },
+                    if shared_pressure.is_none() && attempts.len() < 2 && candidates.peek().is_some() => {
+                    next_race = tokio::time::Instant::now() + STAGGER;
                     // A route race helps with a slow endpoint, not a local FIFO.
                     // Keep ticking so a newly admitted slow socket can still race.
                     if waiting_for_socket.active() == 0 {

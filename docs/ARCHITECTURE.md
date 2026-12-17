@@ -3121,6 +3121,14 @@ from endpoint admissions deferred beyond the shared floor (`historical_backoff`)
 Completed attempts contribute to `historical_spec_failed`,
 `historical_standard_failed` or `historical_success`. These aggregate counts
 contain no addresses or peer identifiers. Cancellations contribute no result.
+Under the same `historical_` prefix, `evicted` counts a reclaimed slot and
+`changed` counts a reservation replacing a different generation. Both can
+precede cancellation. `reset` and `network` count pool clears by cause, including
+empty clears. On completed failures, `second_failed` and `mature_failed` mean
+one or at least two prior failures retained at admission. `scheduled_failed`
+counts periodic private probes and `connect_failed` counts failures before a
+successful TCP connection. These dimensions overlap. A missing prior failure
+can reflect an evicted record. It does not establish a new peer.
 The host window covers only the desktop process. CPU percent uses one core.
 OS disk and I/O byte deltas remain separate and unavailable or reset counters
 read `unknown`. Work counts cover handled IPC dispatches and selected receive,

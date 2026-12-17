@@ -128,12 +128,11 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
             .is_err()
     );
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
-    let second = tokio::time::timeout(
-        Duration::from_millis(200),
-        alice.privacy_dial(address, &expected),
-    )
-    .await
-    .expect("a separate background caller must defer without another network timeout");
+    // An uncontended single candidate with a known cooldown has no
+    // alternate route to race. Its first poll must not wait on a timer.
+    tokio::task::yield_now().await;
+    let second = futures_util::FutureExt::now_or_never(alice.privacy_dial(address, &expected))
+        .expect("a cooled single route must defer on the first poll");
     assert!(second.is_err());
     assert_eq!(
         accepted.load(Ordering::SeqCst),

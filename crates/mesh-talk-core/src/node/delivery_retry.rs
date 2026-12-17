@@ -67,6 +67,12 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             .is_some_and(|entry| entry.routes == *routes && entry.failures > 0)
     }
 
+    pub(super) fn routes_changed(&self, key: &K, routes: &R) -> bool {
+        self.entries
+            .get(key)
+            .is_some_and(|entry| entry.routes != *routes)
+    }
+
     pub(super) fn failure_history(&self, key: &K, routes: &R) -> Option<(u32, Instant)> {
         self.entries
             .get(key)

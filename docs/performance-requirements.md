@@ -837,6 +837,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    For historical endpoints, share one digest of the full device keys and IP set
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
+   Poll the first candidate without waiting for a race tick. Check the
+   first poll of an uncontended cooled route in
+   `historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers`.
+   Keep the real fallback and cancellation cases for stalled handshakes.
    Reuse bounded endpoint history across producers. Skip fully cooled speculative
    work before launch and recheck at admission without a per-route timer.
    Exercise 5/10/20-minute pacing, cancellation, receive admission after the

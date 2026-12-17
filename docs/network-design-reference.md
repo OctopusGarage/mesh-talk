@@ -4120,6 +4120,9 @@ Capacity waits include queueing and allow two seconds normally or six seconds
 for phone submission within its twelve-second gateway deadline. Timeout
 subtotals count attempts across direct and relay paths, never message loss.
 
+The dialer polls the first route immediately. Only a race with a remaining
+candidate and an open race slot can arm the 200 ms stagger deadline.
+A single cooled route under uncontended admission must defer on its first poll.
 The staggered dialer skips speculative launches while a sibling waits for
 physical capacity. It can still race a slow connection or a route-specific
 authentication gate. A shared TCP or watch capacity timeout closes the

@@ -513,13 +513,10 @@ impl Node {
                     let node = self.clone();
                     reserved.push((key, token));
                     probes.spawn(work.track(async move {
-                        let result = if forced {
-                            node.forced_private_probe_dial(peer.addr, &peer.public)
-                                .await
-                        } else {
-                            node.privacy_dial(peer.addr, &peer.public).await
-                        }
-                        .map(|_| ());
+                        let result = node
+                            .private_probe_dial(peer.addr, &peer.public, forced)
+                            .await
+                            .map(|_| ());
                         (key, token, position, result)
                     }));
                 }

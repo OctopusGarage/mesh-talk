@@ -1356,6 +1356,9 @@ a late completion must not cool or release its replacement, including after a
 route changes away and back. Bound retained reservations without evicting active
 or unexpired entries to admit new work. Start failure backoff from completion,
 and distinguish a successful clean protocol step from an unchanged phase name.
+For an immediate decision with no alternate work, test the first poll under
+uncontended admission. A generous wall-clock timeout can hide an extra timer
+wake. Separately exercise the alternate route with a stalled first choice.
 Keep the last completed remote failure separate from reservation deadlines.
 Test that repeated scans, local pressure and cancellation cannot slide a longer
 speculative delay or impose it on protected receive work.
