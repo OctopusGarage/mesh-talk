@@ -24,7 +24,6 @@ import {
 export { renewPhone, directoryExchange } from "./directory.js";
 import {
   parseSignedMessage,
-  signedMessage,
   prepareText,
   readReply,
   isReplyConversation,
@@ -123,115 +122,9 @@ function inboxForPeer(current: Session, peer: Target) {
     throw Error(
       "Recipient account or exchange key changed. Verify the device before starting a new session.",
     );
-  // Older checkpoints stored late mail in arrival order.
   inbox.messages = recentMessages(inbox.messages);
   inbox.binding = binding;
   return inbox;
-}
-
-// Early builds advanced the phone chain before an old pending draft was
-// accepted as a desktop DM. That desktop event cannot be a phone DM parent.
-// An acknowledged or still queued first phone event always owns its chain.
-async function missingFirst(
-  db: IDBDatabase,
-  current: Session,
-  parent?: string,
-) {
-  const inbox = current.inbox;
-  if (!inbox) throw Error("Missing message checkpoint");
-  return (
-    parent &&
-    !inbox.lastDelivery &&
-    inbox.messages.some((m) => m.native && m.own) &&
-    !inbox.messages.some((m) => m.outgoing === parent) &&
-    !(await result(
-      db.transaction("outbox").objectStore("outbox").getKey(parent),
-    ))
-  );
-}
-
-// Repair only the single stranded successor on chat open. Never rewind the
-// ratchet or sign conflicting events at the same sequence. Keep the exact
-// ciphertext, logical id and clock, and replace the queue and head atomically.
-async function repairFirstOfficeMessage(
-  db: IDBDatabase,
-  key: CryptoKey,
-  scope: string,
-  current: Session,
-  peer: Target,
-  account: string,
-) {
-  const head = current.next,
-    inbox = current.inbox;
-  if (!inbox) throw Error("Missing message checkpoint");
-  if (
-    head?.seq !== 3 ||
-    !head.parent ||
-    inbox.lastDelivery ||
-    !inbox.messages.some((m) => m.native && m.own)
-  )
-    return;
-  const msg = inbox.messages.find((m) => m.outgoing === head.parent);
-  if (!msg) return;
-  const row: Row | undefined = await result(
-    db.transaction("outbox").objectStore("outbox").get(head.parent),
-  );
-  if (
-    row?.route !== "office" ||
-    row.sequence !== 2 ||
-    row.logicalId !== msg.id ||
-    row.account !== account ||
-    row.recipient !== peer.device
-  )
-    return;
-  const device = await loadDevice();
-  const author = new Uint8Array(
-    await crypto.subtle.exportKey("raw", device.signing.publicKey),
-  );
-  if (!row.event) throw Error("Missing queued event");
-  const old = await parseSignedMessage(row.event, {
-    public: { ed25519_pub: author },
-  });
-  if (
-    old.seq !== 2 ||
-    hex(old.id) !== head.parent ||
-    !(await isReplyConversation(row.event, device, peer)) ||
-    !(await missingFirst(db, current, old.singleParent))
-  )
-    return;
-  const draft = await unprotect(key, head.parent, row.draft);
-  const replacement = await signedMessage(
-    device,
-    author,
-    old.conversation,
-    old.ciphertext,
-    { seq: head.seq, lamport: head.lamport },
-    old.clock,
-  );
-  const updated = await protect(key, replacement.eventId, draft);
-  msg.outgoing = replacement.eventId;
-  current.next = replacement.next;
-  const saved = await checkpoint(
-    key,
-    scope,
-    current.state,
-    current.next,
-    inbox,
-  );
-  const tx = db.transaction(["sessions", "outbox"], "readwrite"),
-    done = committed(tx);
-  tx.objectStore("sessions").put(saved, scope);
-  const queue = tx.objectStore("outbox");
-  queue.delete(head.parent);
-  queue.add({
-    ...row,
-    event: replacement.event,
-    eventId: replacement.eventId,
-    sequence: head.seq,
-    draft: updated,
-    custody: undefined,
-  });
-  await done;
 }
 
 // A verified crossing invalidates the losing initial sending chain. Re-seal
@@ -351,12 +244,6 @@ export async function queueText(
             next: null,
           };
       current.inbox = inboxForPeer(current, peer);
-      if (
-        office &&
-        current.next?.seq === 2 &&
-        (await missingFirst(db, current, current.next.parent))
-      )
-        delete current.next.parent;
       const id = hex(crypto.getRandomValues(new Uint8Array(32)));
       const prepared = !office
         ? {
@@ -501,10 +388,7 @@ export async function hasOfficeWork(target: Target, office?: Office) {
       return true;
     if (!record) return false;
     const session = await restore(await storageKey(db), scope, record);
-    return (
-      !!session.inbox?.pendingReceipt ||
-      (!!office && !!session.inbox?.pendingReceipts?.[office.key])
-    );
+    return !!office && !!session.inbox?.pendingReceipts?.[office.key];
   } finally {
     db.close();
   }
@@ -959,7 +843,6 @@ export async function resumeSentHistory(binding?: Binding) {
               binding,
               scope,
               "mesh-talk-pwa/dm/" + scope,
-              [],
             );
           } catch (error) {
             if (
@@ -992,7 +875,7 @@ export async function verifySentHistory(
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   const scope = account + "/" + peer.device;
-  await mirrorSent(peer, binding, scope, "mesh-talk-pwa/dm/" + scope, [], true);
+  await mirrorSent(peer, binding, scope, "mesh-talk-pwa/dm/" + scope, true);
   const answer = await accountChat(peer, undefined, undefined, binding);
   if (answer.messages.some((m) => m.own && m.id === id)) return "confirmed";
   return answer.historySync === false ? "disabled" : "unconfirmed";
@@ -1003,7 +886,6 @@ async function mirrorSent(
   binding: Binding,
   scope: string,
   lock: string,
-  legacy: Copy[] = [],
   wait = false,
 ) {
   await navigator.locks.request(
@@ -1045,18 +927,16 @@ async function mirrorSent(
               return copy;
             }),
           );
-          const copies = [...legacy, ...pending];
-          legacy = [];
-          if (!copies.length) return;
-          while (copies.length) {
+          if (!pending.length) return;
+          while (pending.length) {
             if (document.hidden || !navigator.onLine) return;
             const batch: Copy[] = [];
             let bytes = 0;
-            while (copies.length && batch.length < 32) {
-              bytes += utf8(copies[0].text).length;
+            while (pending.length && batch.length < 32) {
+              bytes += utf8(pending[0].text).length;
               if (bytes > 8192) break;
-              batch.push(copies[0]);
-              copies.shift();
+              batch.push(pending[0]);
+              pending.shift();
             }
             if (!batch.length) return;
             const answer = await accountChat(peer, undefined, batch, binding);
@@ -1066,26 +946,11 @@ async function mirrorSent(
                 db.transaction("sessions").objectStore("sessions").get(scope),
               );
               if (!last) throw Error("Conversation removed");
-              const current = await restore(key, scope, last);
-              const inbox = inboxForPeer(current, peer);
-              for (const row of inbox.messages)
-                if (row.outgoing && batch.some((m) => m.id === row.id))
-                  row.copied = true;
-              const saved = await checkpoint(
-                key,
-                scope,
-                current.state,
-                current.next,
-                inbox,
-              );
-              const tx = db.transaction(
-                ["sessions", "sentHistory"],
-                "readwrite",
-              );
+              inboxForPeer(await restore(key, scope, last), peer);
+              const tx = db.transaction("sentHistory", "readwrite");
               const done = committed(tx);
               for (const m of batch)
                 tx.objectStore("sentHistory").delete(scope + "/" + m.id);
-              tx.objectStore("sessions").put(saved, scope);
               await done;
             });
           }
@@ -1158,7 +1023,7 @@ export async function replies(
   );
   const scope = account + "/" + peer.device;
   const lock = "mesh-talk-pwa/dm/" + scope;
-  let copies: Copy[] | undefined, hasBacklog, retryDevice: Paired | undefined;
+  let hasBacklog, retryDevice: Paired | undefined;
   const retryIds = new Set<string>();
   const history = await navigator.locks.request(
     lock,
@@ -1182,15 +1047,6 @@ export async function replies(
               next: null,
             };
         const inbox = inboxForPeer(current, peer);
-        if (opening)
-          await repairFirstOfficeMessage(
-            db,
-            key,
-            scope,
-            current,
-            peer,
-            account,
-          );
         let presence,
           offices,
           listen,
@@ -1341,15 +1197,8 @@ export async function replies(
             await done;
           }
           // A failed standby upload must not stall another office's inbox.
-          // Older checkpoints have one unscoped receipt for the primary.
           const pending = (inbox.pendingReceipts ??= {});
           const flushReceipt = async () => {
-            if (inbox.pendingReceipt) {
-              if (standby)
-                throw new DOMException("Primary receipt pending", "AbortError");
-              pending[office.key] = inbox.pendingReceipt;
-              delete inbox.pendingReceipt;
-            }
             const receipt = pending[office.key];
             if (!receipt) return;
             const wire = unhex(receipt, receipt.length / 2);
@@ -1487,7 +1336,6 @@ export async function replies(
                         (m) => m.outgoing === proof.eventId,
                       );
                       if (visible) {
-                        visible.historyQueued = true;
                         visible.confirmedAt ??= proof.confirmedAt;
                         visible.receiptAt ??= receiptAt;
                         visible.officeAt ??= row.custody?.observedAt;
@@ -1605,16 +1453,6 @@ export async function replies(
               .objectStore("sentHistory")
               .getKey(historyRange(scope)),
           ));
-          copies = inbox.messages.flatMap(
-            ({ id, outgoing, copied, historyQueued, clock, text }, i) =>
-              id &&
-              outgoing &&
-              !historyQueued &&
-              !copied &&
-              rows[i].state === "delivered"
-                ? [{ id, clock, text }]
-                : [],
-          );
         }
         rows.recover =
           refresh && office && inbox.recoveryHead?.office === office.key;
@@ -1660,8 +1498,8 @@ export async function replies(
         // Keep the pending ciphertext and the independent direct repair queue.
       });
   }
-  if (hasBacklog || copies?.length)
-    void mirrorSent(peer, binding, scope, lock, copies).catch(() => {
+  if (hasBacklog)
+    void mirrorSent(peer, binding, scope, lock).catch(() => {
       // A failed or lost acknowledgement leaves the encrypted checkpoint eligible.
     });
   // Submission may acquire the DM lock. Release it before retrying.

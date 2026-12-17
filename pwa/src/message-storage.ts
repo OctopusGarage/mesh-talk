@@ -28,8 +28,6 @@ export interface StoredMessage extends MessageTimes {
   native?: string;
   own?: boolean;
   delivered?: boolean;
-  copied?: boolean;
-  historyQueued?: boolean;
 }
 export interface Inbox {
   sequence: number;
@@ -37,7 +35,6 @@ export interface Inbox {
   binding?: string;
   lastDelivery?: string;
   receiptChain?: Chain;
-  pendingReceipt?: string;
   pendingReceipts?: Record<string, string>;
   recoveryHead?: { id: string; office: string };
   cursors?: Record<string, number>;

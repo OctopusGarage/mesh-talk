@@ -530,11 +530,17 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       process.env.PWA_TEST_NATIVE_OFFICE === "1"
     ) {
       const queued = await page.evaluate(async () => {
-        const { deliverPending, localPreference } = await import("./outbox.js");
+        const { deliverPending, localPreference, queueText } =
+          await import("./outbox.js");
         const peer = await localPreference("last-recipient");
         const key = "route/" + peer.account + "/" + peer.device;
         const route = await localPreference(key);
         await localPreference(key, { ...route, office: route.backup });
+        await queueText(
+          peer,
+          "Offline custody via public office",
+          route.backup,
+        );
         return deliverPending(route.backup, peer);
       });
       assert.equal(queued, 1);

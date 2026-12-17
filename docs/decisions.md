@@ -868,13 +868,9 @@ controls. Verify author, signature, conversation and sequence before consuming
 a non-text control. Advance its cursor without advancing the text ratchet,
 displaying a message or issuing a text delivery receipt.
 
-A computer can deliver an older draft
-without publishing its phone event. Such an event cannot be a parent on the
-office route. Only repair a single stranded second event with a missing first
-parent, no phone confirmation and a desktop send in local history. Preserve
-the logical message, ratchet ciphertext and time. Use a fresh author sequence
-and atomically replace the signed event and its checkpoint on chat open.
-Keep ordinary retries on the original event.
+A desktop-bound draft advances the phone ratchet only if it switches to
+an authorized office and seals an envelope. Keep retries on the original
+signed event after office submission starts.
 
 When both endpoints initiate before receiving, follow the native device ID
 tie-break. Only a signed peer text authenticated on the initial responder
@@ -931,7 +927,9 @@ row. Retain up to 4096 pending copies independently of the 32-message view.
 Reserve room before accepting an office send. A single writer per conversation
 publishes up to 32 texts or 8192 UTF-8 bytes per request and removes acknowledged
 IDs under the conversation lock. Startup and foreground recovery use indexed
-seeks, including conversations no longer visible in the recent list. An
+seeks, including conversations no longer visible in the recent list. The
+encrypted queue owns sent-history recovery. Persist pending recipient
+receipts under the office key that owns the retry. An
 authenticated phone publication wakes native siblings once per changed batch,
 including a durable prefix before an error. Ordinary sibling pulls and duplicate
 phone copies never echo a wake. Neither

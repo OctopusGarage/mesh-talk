@@ -784,7 +784,6 @@ try {
       "Offline restart recovery",
       "Relaunch online",
       "Offline custody via public office",
-      "Upgraded pending message",
       "Return via paired computer",
       "Paused preflight denied",
       "Direct native office delivery",
@@ -2594,34 +2593,6 @@ try {
       child.stdin.write("/account-msg " + contact + " Desktop before office\n");
       await readMatch(peerLines, /(Desktop before office)/);
     }
-    if (httpOnly && process.env.PWA_TEST_NATIVE_OFFICE === "1") {
-      // Model an upgrade with an old untagged phone event retried via the
-      // desktop and its successor already signed against that missing parent.
-      await page.evaluate(async () => {
-        const { queueText, localPreference, deliverPending } =
-          await import("./outbox.js");
-        const { openDatabase } = await import("./device.js");
-        const peer = await localPreference("last-recipient");
-        const id = await queueText(peer, "Upgraded pending message", true);
-        await queueText(peer, "Offline custody via public office", true);
-        const db = await openDatabase();
-        await new Promise((resolve, reject) => {
-          const tx = db.transaction("outbox", "readwrite");
-          const store = tx.objectStore("outbox"),
-            get = store.get(id);
-          get.onsuccess = () => {
-            const row = get.result;
-            delete row.route;
-            store.put(row);
-          };
-          tx.oncomplete = resolve;
-          tx.onabort = () => reject(tx.error);
-        });
-        db.close();
-        await deliverPending(undefined, peer);
-      });
-      await readMatch(peerLines, /(Upgraded pending message)/);
-    }
     if (httpOnly) {
       httpUnavailable = true;
     } else {
@@ -2732,7 +2703,6 @@ try {
         "offline reloads.",
       );
       assert.equal(observed.get("Offline custody via public office"), 1);
-      if (httpOnly) assert.equal(observed.get("Upgraded pending message"), 1);
       assert.equal(
         observed.get("Direct native office delivery"),
         1,
