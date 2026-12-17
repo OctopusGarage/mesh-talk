@@ -1,4 +1,4 @@
-// Exercise the signed public Worker to native relay path with private TLS.
+// Exercise the signed public office to native relay path with private TLS.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -34,7 +34,8 @@ const binary = resolve(
   process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node",
 );
 const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
-const discover = process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
+const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
+const discover = nativePublic || process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
 const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
   "sign",
   "verify",
@@ -142,28 +143,6 @@ fixture: try {
     },
     listen,
   );
-  worker = endpoint.worker = new Miniflare({
-    ...(await officeModules()),
-    compatibilityDate: "2026-07-01",
-    durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-    durableObjectsPersist: join(dir, "worker"),
-    bindings: {
-      ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
-      ACCOUNT_KEYS: account,
-      PWA_ORIGIN: "https://phone.test",
-      NODE_SIGNING_PKCS8: endpoint.secret,
-    },
-  });
-  const call = (action, body, authorization) =>
-    worker.dispatchFetch("https://office.test/v1/" + action, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(authorization ? { Authorization: admin } : {}),
-      },
-      body: JSON.stringify({ account, ...body }),
-    });
-
   const signing = await crypto.subtle.generateKey("Ed25519", false, [
     "sign",
     "verify",
@@ -237,15 +216,66 @@ fixture: try {
     relay.key = identity.publicKey;
     return child;
   }
-  await stop(await start());
-  for (const key of [device, local.key]) {
-    const granted = await call(
-      "grant",
-      { role: "bridge", device: key, mailbox },
-      true,
-    );
-    assert.equal(granted.status, 200);
+  const rules = [{ role: "revocation-source", account, key: account }];
+  let publicRelay;
+  if (nativePublic) {
+    publicRelay = await relayProfile("public");
+    await stop(await start(["--office-http-public"], publicRelay));
+    endpoint.key = publicRelay.key;
+    const { WebSocket } = require("ws");
+    // Keep the same private TLS, disruption and receipt probes for both hosts.
+    endpoint.worker = {
+      async dispatchFetch(url, init) {
+        const path = new URL(url).pathname;
+        if (init.method === "POST")
+          return fetch(publicRelay.url + path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: init.body,
+            signal: AbortSignal.timeout(5000),
+          });
+        const socket = new WebSocket(
+          publicRelay.url.replace("http:", "ws:") + path,
+          init.headers["sec-websocket-protocol"].split(/,\s*/),
+        );
+        socket.once("open", () => socket.pause());
+        socket.accept = () => socket.resume();
+        await once(socket, "open");
+        return { webSocket: socket };
+      },
+    };
+  } else {
+    worker = endpoint.worker = new Miniflare({
+      ...(await officeModules()),
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      durableObjectsPersist: join(dir, "worker"),
+      bindings: {
+        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+        ACCOUNT_KEYS: account,
+        PWA_ORIGIN: "https://phone.test",
+        NODE_SIGNING_PKCS8: endpoint.secret,
+      },
+    });
   }
+  const call = (action, body, authorization) =>
+    endpoint.worker.dispatchFetch("https://office.test/v1/" + action, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authorization ? { Authorization: admin } : {}),
+      },
+      body: JSON.stringify({ account, ...body }),
+    });
+
+  async function grant(rule) {
+    if (nativePublic) rules.push({ account, ...rule });
+    else assert.equal((await call("grant", rule, true)).status, 200);
+  }
+
+  await stop(await start());
+  for (const key of [device, local.key])
+    await grant({ role: "bridge", device: key, mailbox });
   async function enrollPhone() {
     const keys = await crypto.subtle.generateKey("Ed25519", false, [
       "sign",
@@ -262,16 +292,7 @@ fixture: try {
       accountKeys.privateKey,
       concat(text("mesh-talk-device-cert-v1"), bytes(account, 32), ed),
     );
-    assert.equal(
-      (
-        await call(
-          "grant",
-          { role: "device", mailbox, device, certificate: hex(certificate) },
-          true,
-        )
-      ).status,
-      200,
-    );
+    await grant({ role: "device", mailbox, device, certificate: hex(certificate) });
     const prefix = (value) => {
       const length = new Uint8Array(4);
       new DataView(length.buffer).setUint32(0, value.length);
@@ -502,18 +523,13 @@ fixture: try {
           })),
         ]),
       );
-      assert.equal(
-        (
-          await call(
-            "grant",
-            { role: "account-bridge", device: relay.key },
-            true,
-          )
-        ).status,
-        200,
-      );
+      await grant({ role: "account-bridge", device: relay.key });
     }
-    assert.equal((await call("grant", { role: "account" }, true)).status, 200);
+    await grant({ role: "account" });
+    if (nativePublic) {
+      await writeFile(publicRelay.grants, JSON.stringify(rules));
+      await start(["--office-http-public"], publicRelay);
+    }
     const { mailbox: _, ...config } = upstream;
     await writeFile(settings, JSON.stringify({ ...config, discover: true }));
     const connector = await start(["--office-upstream", settings]);
@@ -633,7 +649,7 @@ fixture: try {
             connection === connected.connection &&
             action === "deposit" &&
             mailbox === otherMailbox &&
-            status === 201,
+            status === (nativePublic ? 200 : 201),
         ),
       "Second mailbox deposits on the existing account session",
     );
@@ -662,10 +678,15 @@ fixture: try {
       certificate: phone.certificate,
     };
     assert.equal((await localPost("challenge", phoneScope)).status, 200);
-    assert.equal(
-      (await call("revoke", { device: phone.device }, true)).status,
-      200,
-    );
+    if (nativePublic) {
+      const signature = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", accountKeys.privateKey,
+        text(["mesh-talk-office-deny-v1", account, phone.device].join("\n")),
+      )));
+      assert.equal((await call("deny", { device: phone.device, signature })).status, 200);
+    } else {
+      assert.equal((await call("revoke", { device: phone.device }, true)).status, 200);
+    }
     await awaitValue(
       async () => (await localPost("challenge", phoneScope)).status === 403,
       "Signed account revocation reached the LAN office",

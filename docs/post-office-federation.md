@@ -778,7 +778,13 @@ window. The leased profile bounds active and absent membership at 512.
 Signed device denials use the same persistent owner as the LAN HTTP
 endpoint. Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
 with `PWA_TEST_UPSTREAM_DISCOVER=1` to exercise two LAN profiles
-and a local Worker instance.
+and a local Worker instance. Repeat with `PWA_TEST_NATIVE_PUBLIC=1` to
+serve the same traffic from a third native profile over the private TLS
+fixture. Add `PWA_TEST_UPSTREAM_PHONE=1` to gate initial publication on
+signed phone activity. Both variants check cross-bridge delivery, recovery
+over HTTPS, lost receipts and durable revocation. A deposit from an
+exact-mailbox bridge wakes account subscribers only while that mailbox
+has an active route. It does not renew the route.
 
 ### Exchange custody with a native office
 

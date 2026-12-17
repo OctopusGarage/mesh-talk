@@ -1176,11 +1176,11 @@ impl Office {
                 .deposit(&account, &mailbox, &wire, access)
                 .map_err(public_rejection)?;
             if let Some(change) = change {
-                let kind = match change {
-                    DepositChange::RouteAdded => "changed",
-                    DepositChange::MailAdded => "mail",
+                let (kind, account_route) = match change {
+                    DepositChange::RouteAdded => ("changed", true),
+                    DepositChange::MailAdded { account_route } => ("mail", account_route),
                 };
-                self.sessions.publish(scope, kind, access != Access::Scoped);
+                self.sessions.publish(scope, kind, account_route);
             }
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }

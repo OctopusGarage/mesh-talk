@@ -25,31 +25,44 @@ pub(super) fn create_tables(db: &Connection) -> Result<(), LogError> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum RouteState {
+    Absent,
+    Active,
+    Added,
+}
+
 pub(super) fn authorize(
     db: &Connection,
     account: &Key,
     mailbox: &Key,
     access: Access,
     now: i64,
-) -> Result<bool, LogError> {
-    if access == Access::Scoped {
-        return Ok(false);
-    }
+) -> Result<RouteState, LogError> {
     let prior: Option<i64> = db
         .prepare_cached("SELECT expires FROM public_routes WHERE account=?1 AND mailbox=?2")?
         .query_row(params![account, mailbox], |r| r.get(0))
         .optional()?;
     let active = prior.is_some_and(|expires| expires > now);
+    // Scoped writers never renew a route, but an existing subscription
+    // must still see new custody from these independent writers.
+    if access == Access::Scoped {
+        return Ok(if active {
+            RouteState::Active
+        } else {
+            RouteState::Absent
+        });
+    }
     if access == Access::AccountBridge {
         return active
-            .then_some(false)
+            .then_some(RouteState::Active)
             .ok_or(LogError::RelayMailboxUnavailable);
     }
     let deadline = now
         .checked_add(RETENTION_MS)
         .ok_or(LogError::ClockExhausted)?;
     if prior.is_some_and(|expires| expires >= deadline - 3_600_000) {
-        return Ok(false);
+        return Ok(RouteState::Active);
     }
     if !active {
         db.execute(
@@ -69,7 +82,11 @@ pub(super) fn authorize(
         "INSERT OR REPLACE INTO public_routes VALUES(?1,?2,?3)",
         params![account, mailbox, deadline],
     )?;
-    Ok(!active)
+    Ok(if active {
+        RouteState::Active
+    } else {
+        RouteState::Added
+    })
 }
 
 impl PublicCustody {
@@ -82,6 +99,7 @@ impl PublicCustody {
                 Access::AccountPhone,
                 sql_timestamp(super::super::plain_custody::unix_ms())?,
             )
+            .map(|state| state == RouteState::Added)
         })
     }
 
@@ -123,6 +141,14 @@ mod tests {
         assert!(authorize(&db, a, extra, bridge, 2).is_err());
         authorize(&db, a, a, phone, 3000).unwrap();
         authorize(&db, a, b, phone, 3_600_002).unwrap();
+        assert_eq!(
+            authorize(&db, a, a, Access::Scoped, RETENTION_MS).unwrap(),
+            RouteState::Active
+        );
+        assert_eq!(
+            authorize(&db, a, a, Access::Scoped, RETENTION_MS + 1).unwrap(),
+            RouteState::Absent
+        );
         authorize(&db, a, a, bridge, RETENTION_MS).unwrap();
         assert!(authorize(&db, a, a, bridge, RETENTION_MS + 1).is_err());
         authorize(&db, a, extra, phone, RETENTION_MS + 1).unwrap();

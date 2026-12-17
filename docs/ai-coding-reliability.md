@@ -132,6 +132,11 @@ When a role requires a live route, verify it at the storage boundary even
 for duplicate requests. Exercise both read and deposit before phone
 activation. The public custody route tests advance past expiry after a
 bridge read and verify that only the phone can renew the route.
+Choose wake recipients from the committed resource and its active
+subscriptions. The writer's grant alone cannot identify every interested
+reader. The [upstream fixture](../scripts/validation/pwa-office-upstream.mjs)
+deposits through an exact mailbox grant and checks delivery to a different
+account bridge without an inventory refresh.
 
 ## Use on every change
 
