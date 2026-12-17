@@ -109,6 +109,8 @@ test("capture current desktop surfaces for the site and README", async ({
   expect(neutral.readUInt32BE(16)).toBe(2560);
   expect(neutral.readUInt32BE(20)).toBe(1600);
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await page.screenshot({
@@ -161,6 +163,8 @@ test("capture current desktop surfaces for the site and README", async ({
 
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   await expect(page.getByTestId("conversation-header")).toBeVisible();
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await page.screenshot({ path: resolve(output, "verify.png") });

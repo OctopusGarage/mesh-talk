@@ -608,25 +608,43 @@ Regression owners are `events::presentation::tests::`,
 and delivery still require an installed application check on each supported OS;
 unit tests do not certify system banner appearance.
 
-## English translation in direct chats
+## Chat translation on Mac
 
-On macOS 15 or later, use the language button in an ordinary direct chat to
-show English below incoming and outgoing text. The button applies to this peer
-on this Mac. It starts off. Right-click a message to translate it individually,
-hide the result or copy the translation. Sending, quoting, copying the original
-and forwarding continue to use the original. Install missing languages in
-System Settings → General → Language & Region and retry from the message menu.
+On macOS 15 or later, open **Settings → General → Chat translation** for
+defaults on this Mac. In an ordinary direct chat or group, open **More →
+Chat translation** to override those defaults. Choose both sides, received
+messages or sent messages. Use the target beside the chat name to adjust or
+disable active translation. **Use defaults** removes the conversation override.
+Automatic translation and draft previews start off. Existing enabled direct
+chats retain English for both sides until you change or reset them.
 
-The desktop device profile stores only the enabled peer IDs. The virtualized
-list requests visible rows while the document is visible. A single native job
-runs at a time with a 4,000-character input limit and a 15-second Swift deadline.
-Unmounted rows withdraw pending work and discard late results. No history scan,
-polling, durable translation cache or cloud fallback is involved. Protected,
-locally hidden, recalled, attachment, sticker and structured code rows are excluded.
-Language detection can skip or misidentify short phrases. Review the original
-before relying on a translation.
+The list comes from macOS. Installed pairs appear first, with recent targets
+prioritized within each section while the conversation stays open. A down arrow
+indicates a pair that may need a download. Choosing it requests system approval
+before saving the target. Availability uses English as a reference, or simplified
+Chinese for English targets. The actual source and target must both be available.
+For a missing source, open System Settings → General → Language & Region,
+install the language and retry from the message menu.
 
-For native acceptance, verify the signed, hardened app exposes the translation
-button in a regular direct chat on both architectures, opens on older systems,
-and translates offline with installed languages. Check missing languages, lock and account changes, scrolling while
-results arrive, pinned bottom and return to idle with a populated profile.
+Right-click a message to translate it once, hide or copy its translation, or
+listen to an English result when a local voice is available. The original stays
+above the translation. Copying the original, quoting and forwarding use the
+original. Previewing a draft does not change it. **Use translation** replaces
+the editable text and leaves sending to you. Recognition may skip short phrases
+or mistake their language.
+
+The desktop device profile owns defaults and up to 2,048 overrides per local
+user and account. The host reads at most 512 KiB. No text or translation cache
+is stored by this feature. Visible rows retain their own result until invalidated
+or unmounted. The virtualized list supplies the row bound and owns scroll
+anchoring. One native job runs at a time. Manual requests take priority over
+pending rows. Input is capped at 4,000 characters. Draft previews wait for 450 ms
+of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit
+download. Closing the view discards late results. There is no idle polling,
+history scan or cloud fallback. Exclude temporary chats, personal storage,
+protected or concealed text, recalled items, attachments, stickers and code blocks.
+
+For native acceptance, check the signed app on both architectures, including
+startup on older systems. Check offline translation of installed pairs,
+download approval and cancellation, lock and account switches, local speech,
+keyboard navigation, scroll position and return to idle with populated history.

@@ -1027,10 +1027,10 @@
     },
     {
       "id": "MT-UX-068",
-      "name": "Read both sides of a direct chat in English on Mac",
+      "name": "Translate messages and preview drafts on Mac",
       "subject_file": "frontend/src/features/chat/ConversationTranslation.tsx",
       "min_score": 0.85,
-      "scenario": "Enable automatic translation, compare both speakers' messages, copy or hide a translation and switch peers while translation is pending.",
+      "scenario": "Open More in a direct chat and a group. Choose a target and direction, copy or hide a result, switch chats during translation, then preview and explicitly apply a draft. Reset the chat to device defaults.",
       "rubric": [
         "Keep the original readable and unchanged when sending or copying. Show the local scope and active state of the toggle.",
         "Exclude protected and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."

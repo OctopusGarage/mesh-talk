@@ -1,3 +1,4 @@
+import { languageName } from "./translationQueue";
 import { useMessageTranslation } from "./useConversationTranslation";
 import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
@@ -943,7 +944,7 @@ export function MessageBubble({
     }
     return () => arrivalAnimation.stop();
   }, [motionOK, arrivalAnimation]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const setError = useChat((s) => s.setError);
   const installedPacks = usePacks((s) => s.packs);
   const conversation = useChat((s) => s.active);
@@ -1010,12 +1011,42 @@ export function MessageBubble({
       isFile ||
       codeBlock ||
       readOnly ||
-      isChannel ||
       isPersonal
       ? ""
       : displayedText,
+    mine,
   );
   const translated = translation.result;
+  const speaking = useRef<SpeechSynthesisUtterance | null>(null);
+  useEffect(
+    () => () => {
+      if (speaking.current) {
+        window.speechSynthesis?.cancel();
+        speaking.current = null;
+      }
+    },
+    [translated],
+  );
+  const speak = () => {
+    if (!translated?.text) return;
+    const synth = window.speechSynthesis;
+    const voices = synth
+      ?.getVoices()
+      .filter((v) => v.localService && v.lang.startsWith("en"));
+    const voice =
+      voices?.find((v) => v.lang === translation.target) ?? voices?.[0];
+    if (!voice) return;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(translated.text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    speaking.current = utterance;
+    utterance.onend = utterance.onerror = () => {
+      if (speaking.current === utterance) speaking.current = null;
+    };
+    synth.speak(utterance);
+  };
+
   const originalId =
     mine &&
     !masked &&
@@ -1384,20 +1415,27 @@ export function MessageBubble({
                     className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
                   >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
-                    {translated && translated.status !== 1 && (
-                      <span
-                        lang={translated.status === 0 ? "en" : undefined}
-                        className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
-                      >
-                        {translated.status === 0
-                          ? translated.text
-                          : translated.status === 2
-                            ? t("translation.pack")
-                            : translated.status === 4
-                              ? t("translation.unsupported")
-                              : t("translation.failed")}
-                      </span>
-                    )}
+                    {translated &&
+                      (translated.status === 0 ||
+                        (translation.manual && translated.status !== 1)) && (
+                        <span
+                          dir="auto"
+                          lang={
+                            translated.status === 0
+                              ? translation.target
+                              : undefined
+                          }
+                          className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
+                        >
+                          {translated.status === 0
+                            ? translated.text
+                            : translated.status === 2
+                              ? t("translation.pack")
+                              : translated.status === 4
+                                ? t("translation.unsupported")
+                                : t("translation.failed")}
+                        </span>
+                      )}
                   </span>
                 )}
               </div>
@@ -1414,18 +1452,38 @@ export function MessageBubble({
                           {t("translation.copy")}
                         </ContextMenuItem>
                       )}
-                      {translated && (
+                      {translated?.text &&
+                        translation.target?.startsWith("en") &&
+                        window.speechSynthesis
+                          ?.getVoices()
+                          .some(
+                            (v) => v.localService && v.lang.startsWith("en"),
+                          ) && (
+                          <ContextMenuItem onSelect={speak}>
+                            {t("translation.listen")}
+                          </ContextMenuItem>
+                        )}
+                      {translated && translated.status !== 1 && (
                         <ContextMenuItem
                           onSelect={() => translation.request(false)}
                         >
                           {t("translation.hide")}
                         </ContextMenuItem>
                       )}
-                      <ContextMenuItem
-                        onSelect={() => translation.request(true)}
-                      >
-                        {t("translation.translate")}
-                      </ContextMenuItem>
+                      {!translated?.text && (
+                        <ContextMenuItem
+                          onSelect={() => translation.request(true)}
+                        >
+                          {translated && translated.status > 1
+                            ? t("translation.retry")
+                            : t("translation.translate", {
+                                language: languageName(
+                                  translation.target ?? "en",
+                                  i18n.language,
+                                ),
+                              })}
+                        </ContextMenuItem>
+                      )}
                     </>
                   )}
                   {original && (

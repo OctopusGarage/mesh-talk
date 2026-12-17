@@ -69,6 +69,8 @@ test("shows contact profile read-only while preserving private verification hist
   );
   expect(duplicateKeys).toEqual([]);
   await page.keyboard.press("Escape");
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   const dialog = page.getByTestId("verify-dialog");
   const panel = dialog.getByTestId("account-profile-panel");
@@ -80,6 +82,8 @@ test("shows contact profile read-only while preserving private verification hist
   await expect(dialog).toContainText("Stored only on this device.");
   await expect(dialog).not.toContainText(/signed|witness|JSON|export/i);
   await page.keyboard.press("Escape");
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await expect(page.getByTestId("verify-trigger")).toHaveAttribute(
     "data-trust",
     "unverified",
@@ -115,12 +119,12 @@ test("updates header About from profile events and clears it when switching cont
     "title",
     bio.trim(),
   );
-  await expect(page.getByTestId("verify-trigger")).toBeVisible();
+  await expect(page.getByTestId("conversation-more")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("header-about-desktop.png"),
   });
   await page.setViewportSize({ width: 768, height: 844 });
-  await expect(page.getByTestId("verify-trigger")).toBeVisible();
+  await expect(page.getByTestId("conversation-more")).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("header-about-compact.png"),
   });
@@ -135,7 +139,7 @@ test("updates header About from profile events and clears it when switching cont
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(status).toBeFocused();
-  const action = await page.getByTestId("verify-trigger").boundingBox();
+  const action = await page.getByTestId("conversation-more").boundingBox();
   expect(action).not.toBeNull();
   expect(action!.x + action!.width).toBeLessThanOrEqual(768);
   expect(

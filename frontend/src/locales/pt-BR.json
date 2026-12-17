@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "Traduzir automaticamente as mensagens de ambos para inglês neste Mac",
-    "translate": "Traduzir para inglês",
+    "auto": "Traduzir automaticamente",
+    "translate": "Traduzir para {{language}}",
     "copy": "Copiar tradução",
     "hide": "Ocultar tradução",
     "pack": "Baixe os idiomas em Ajustes do Sistema → Geral → Idioma e Região.",
     "failed": "Tradução indisponível. Tente novamente.",
-    "unsupported": "Idioma não compatível"
+    "unsupported": "Idioma não compatível",
+    "title": "Tradução do chat",
+    "target": "Idioma de destino",
+    "both": "Ambos os sentidos",
+    "incoming": "Só recebidas",
+    "outgoing": "Só enviadas",
+    "preview": "Prévia ao digitar",
+    "apply": "Usar tradução",
+    "listen": "Ler em voz alta",
+    "reset": "Restaurar padrões",
+    "local": "Somente neste Mac. O texto é enviado como digitado.",
+    "download": "Baixar idiomas",
+    "retry": "Tentar novamente",
+    "installed": "Disponível",
+    "direction": "Mensagens"
   },
   "personalStatus": {
     "changed": "O status mudou. Salve para substituir ou cancele para manter o atual.",

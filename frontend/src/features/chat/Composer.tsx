@@ -1,3 +1,4 @@
+import { DraftTranslation } from "./ConversationTranslation";
 import { DirectSend, TransferPresets } from "./DirectTransfer";
 import { useDirectDevices } from "./useDirectDevices";
 import { deferredView } from "./deferredView";
@@ -1304,6 +1305,19 @@ export function Composer({
           )}
         </div>
 
+        {!codeBlock &&
+          !protection &&
+          !pendingSend &&
+          expiryDurationMs == null && (
+            <DraftTranslation
+              text={text}
+              apply={(next) => {
+                setDraftText(next);
+                onDraftChange?.(next);
+                ref.current?.focus();
+              }}
+            />
+          )}
         {codeBlock && (
           <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1 font-medium text-foreground">

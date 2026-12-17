@@ -219,6 +219,7 @@ export function AttachmentReceiveSettings({
           aria-label={t("files.contactReceiveMode")}
         >
           <FileDown className="h-4 w-4" />
+          {t("files.contactReceiveMode")}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-3">

@@ -6,6 +6,8 @@ test("a changed device never shows the previous safety number", async ({
 }) => {
   await enterChat(page);
   await openBobDm(page);
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   const dialog = page.getByTestId("verify-dialog");
   await expect(dialog.getByTestId("safety-number")).toBeVisible();

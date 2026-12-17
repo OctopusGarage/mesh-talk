@@ -11,10 +11,10 @@ export function eligibleText(text: string) {
 // One native session at a time across conversation changes. Unmounting a row
 // removes its pending work without releasing a running native session early.
 export class TranslationQueue {
-  private pending = new Set<() => Promise<void>>();
+  private pending = new Map<() => Promise<void>, boolean>();
   private busy = false;
-  add(task: () => Promise<void>) {
-    this.pending.add(task);
+  add(task: () => Promise<void>, priority = false) {
+    this.pending.set(task, priority);
     this.next();
     return () => {
       this.pending.delete(task);
@@ -22,7 +22,12 @@ export class TranslationQueue {
   }
   private next() {
     if (this.busy) return;
-    const task = this.pending.values().next().value;
+    // Explicit actions first, then the newest visible messages.
+    let task: (() => Promise<void>) | undefined;
+    for (const [candidate, priority] of this.pending) {
+      task = candidate;
+      if (priority) break;
+    }
     if (!task) return;
     this.pending.delete(task);
     this.busy = true;
@@ -30,5 +35,17 @@ export class TranslationQueue {
       this.busy = false;
       this.next();
     });
+  }
+}
+
+export function languageName(code: string, locale: string) {
+  try {
+    return (
+      new Intl.DisplayNames([locale], { type: "language" }).of(
+        code === "zh" ? "zh-Hans" : code,
+      ) ?? code
+    );
+  } catch {
+    return code;
   }
 }

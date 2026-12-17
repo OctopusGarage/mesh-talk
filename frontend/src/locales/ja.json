@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "このMacで双方のメッセージを自動で英訳",
-    "translate": "英語に翻訳",
+    "auto": "メッセージを自動翻訳",
+    "translate": "{{language}}に翻訳",
     "copy": "訳文をコピー",
     "hide": "訳文を隠す",
     "pack": "システム設定 → 一般 → 言語と地域で言語をダウンロードしてください。",
     "failed": "翻訳できません。再試行してください。",
-    "unsupported": "未対応の言語です"
+    "unsupported": "未対応の言語です",
+    "title": "チャット翻訳",
+    "target": "翻訳先",
+    "both": "送受信",
+    "incoming": "受信のみ",
+    "outgoing": "送信のみ",
+    "preview": "入力中に翻訳をプレビュー",
+    "apply": "翻訳を使用",
+    "listen": "読み上げる",
+    "reset": "デフォルトに戻す",
+    "local": "この Mac でのみ翻訳し、入力欄の内容をそのまま送信します。",
+    "download": "言語をダウンロード",
+    "retry": "再試行",
+    "installed": "利用可能",
+    "direction": "対象"
   },
   "personalStatus": {
     "changed": "ステータスが変わりました。保存すると上書きし、キャンセルすると最新の状態を保持します。",

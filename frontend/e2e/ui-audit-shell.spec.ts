@@ -436,8 +436,9 @@ test("settings and contact verification use the same keyboard hint behavior", as
 }) => {
   await enterChat(page);
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  await page.getByTestId("conversation-more").click();
   const verify = page.getByTestId("verify-trigger");
-  await expect(verify).toHaveText("");
+  await expect(verify).toHaveText("Verify contact");
   await verify.focus();
   const tip = page.getByRole("tooltip");
   await expect(tip).toContainText("Verify contact");

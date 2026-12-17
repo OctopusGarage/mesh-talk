@@ -1,4 +1,9 @@
-import { ConversationMain, TranslationToggle } from "./ConversationTranslation";
+import { Close as CloseMore } from "@radix-ui/react-popover";
+import {
+  ConversationMain,
+  TranslationToggle,
+  ConversationMore,
+} from "./ConversationTranslation";
 import {
   ForwardDialog,
   CameraCaptureDialog,
@@ -51,7 +56,6 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -608,6 +612,34 @@ export function ConversationView() {
   const recipient =
     peer && peerName ? { account: peer, name: peerName } : undefined;
 
+  const more = (verify: React.ReactNode) =>
+    !isPersonal && (recipient || (owner && myAccountId && !readOnly)) ? (
+      <ConversationMore key={conversationScope}>
+        {recipient && <AttachmentReceiveSettings account={recipient.account} />}
+        {owner && myAccountId && !readOnly && (
+          <CloseMore asChild>
+            <Button
+              aria-label={t("recallMode.title")}
+              variant="ghost"
+              size="sm"
+              onClick={() => setRecallDialog(conversationScope)}
+            >
+              <RecallIcon className="size-4" />
+              {t("recallMode.title")}
+            </Button>
+          </CloseMore>
+        )}
+        {recipient && active.kind === "account" && (
+          <TemporaryLauncher account={active.id} />
+        )}
+        {verify && (
+          <>
+            <div className="my-1 border-t" />
+            {verify}
+          </>
+        )}
+      </ConversationMore>
+    ) : null;
   return (
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
     // message/image wraps within the pane instead of pushing it past the window edge (and
@@ -616,14 +648,18 @@ export function ConversationView() {
       scope={
         owner &&
         myAccountId &&
-        active.kind === "account" &&
+        (active.kind === "account" ||
+          (currentGroup &&
+            activeChannel &&
+            !activeChannel.temporary &&
+            !pendingInvite)) &&
         !isPersonal &&
         !readOnly &&
         !exactContext
           ? {
               owner,
               account: myAccountId,
-              peer: active.id,
+              peer: isChannel ? "group:" + active.id : active.id,
               generation: authGeneration,
             }
           : null
@@ -674,7 +710,7 @@ export function ConversationView() {
         data-testid="conversation-header"
         data-tauri-drag-region
         data-titlebar-inset
-        className="flex min-h-[68px] items-center gap-3 border-b bg-card px-5 py-2.5"
+        className="@container flex min-h-[68px] items-center gap-1 border-b bg-card px-5 py-2.5"
       >
         {isPersonal ? (
           <PersonalHeader />
@@ -701,19 +737,7 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
-        {!isPersonal && owner && myAccountId && !readOnly && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title={t("recallMode.title")}
-            aria-label={t("recallMode.title")}
-            onClick={() => setRecallDialog(conversationScope)}
-          >
-            <RecallIcon className="size-4" />
-          </Button>
-        )}
-        <TranslationToggle />
+        <TranslationToggle status />{" "}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
@@ -726,23 +750,27 @@ export function ConversationView() {
           />
         )}
         {recipient && (
-          <Fragment key={`${conversationScope}:${recipient.account}`}>
-            {active.kind === "account" && (
-              <TemporaryLauncher account={active.id} />
-            )}
-            <AttachmentReceiveSettings account={recipient.account} />
-            <CallButtons accountId={recipient.account} name={recipient.name} />
-            <VerifyContactDialog
-              accountId={recipient.account}
-              name={recipient.name}
-            />
-          </Fragment>
+          <CallButtons
+            key={`calls:${conversationScope}`}
+            accountId={recipient.account}
+            name={recipient.name}
+          />
         )}
         {isChannel &&
           !previousAccount &&
           (sharedReference || (!archived && !pendingInvite)) && (
             <MembersDialog key={key} dissolved={dissolved} />
           )}
+        {recipient ? (
+          <VerifyContactDialog
+            key={`verify:${conversationScope}`}
+            accountId={recipient.account}
+            name={recipient.name}
+            actions={more}
+          />
+        ) : (
+          more(null)
+        )}
       </header>
       {activeChannel?.temporary && (
         <TemporaryNotice info={activeChannel.temporary} />

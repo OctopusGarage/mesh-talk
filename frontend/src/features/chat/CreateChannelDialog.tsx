@@ -50,6 +50,7 @@ export function TemporaryLauncher({ account }: { account?: string }) {
         onClick={() => setOpen(true)}
       >
         <Hourglass className="h-4 w-4" />
+        {account && t("temporary.title")}
       </Button>
       {open && (
         <CreateChannelDialog

@@ -1931,8 +1931,10 @@ Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
 a signing team and cannot load a separately signed custom translation library.
 Keep system Translation frameworks weakly linked and create the SwiftUI host
 on demand on macOS 15. Keep device preferences and authorization in
-the Rust desktop host. Translations are disposable reading aids and never
-become events or outgoing text. See [direct chat translation](settings.md#english-translation-in-direct-chats).
+the Rust desktop host. Conversation overrides take precedence over device
+defaults. Only an explicit action can copy a draft preview into the editor.
+Keep identity-change warnings visible when other controls move to More.
+See [chat translation](settings.md#chat-translation-on-mac).
 
 ## Share protocol code below the browser and office entry points
 

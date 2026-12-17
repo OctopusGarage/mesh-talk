@@ -27,7 +27,11 @@ function Chat({ peer }: { peer: string }) {
   return createElement(
     TranslationContext.Provider,
     { value },
-    createElement("button", { onClick: value?.toggle }, String(value?.enabled)),
+    createElement(
+      "button",
+      { onClick: () => value?.update({ enabled: true }) },
+      String(value?.enabled),
+    ),
     createElement(Row),
   );
 }
@@ -51,12 +55,18 @@ it("waits for visibility, ignores a retired peer's completion and restores only 
   const pending = new Promise((r) => {
     resolve = r;
   });
+  const policy = {
+    target: "en",
+    direction: "both",
+    preview: false,
+    inherited: false,
+  };
   const ipc = vi.mocked(invoke);
   ipc
-    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ ...policy, enabled: true })
     .mockReturnValueOnce(pending)
-    .mockResolvedValueOnce(false)
-    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ ...policy, enabled: false })
+    .mockResolvedValueOnce({ ...policy, enabled: true })
     .mockResolvedValueOnce([0, "See you tomorrow"]);
   try {
     await act(async () => root.render(createElement(Chat, { peer: "a" })));
@@ -72,10 +82,252 @@ it("waits for visibility, ignores a retired peer's completion and restores only 
     await act(async () => host.querySelector("button")!.click());
     expect(ipc).toHaveBeenLastCalledWith(
       "conversation_translation",
-      expect.objectContaining({ peer: "b", enabled: true }),
+      expect.objectContaining({
+        peer: "b",
+        policy: {
+          ...{ target: "en", direction: "both", preview: false },
+          enabled: true,
+        },
+      }),
     );
     await act(async () => visible());
     expect(host.textContent).toBe("trueSee you tomorrow");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("debounces drafts, drops stale translations after a target change and cancels a pending preview", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const ipc = vi.mocked(invoke).mockReset();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const scope = JSON.stringify({
+    owner: "u",
+    account: "a",
+    peer: "group:test",
+    generation: 1,
+  });
+  function Preview({ text }: { text: string }) {
+    return createElement(
+      "span",
+      null,
+      useMessageTranslation("draft", text, true, true).result?.text,
+    );
+  }
+  const render = (text: string, target = "en", preview = true) =>
+    root.render(
+      createElement(
+        TranslationContext.Provider,
+        {
+          value: {
+            scope,
+            target,
+            enabled: false,
+            preview,
+            visible: true,
+            direction: "both",
+            inherited: false,
+            saving: false,
+            failed: false,
+            update: async () => {},
+            recent: [],
+            missing: false,
+            markMissing: vi.fn(),
+          },
+        },
+        createElement(Preview, { text }),
+      ),
+    );
+  let finish!: (v: unknown) => void;
+  ipc
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    )
+    .mockResolvedValueOnce([0, "こんにちは"]);
+  try {
+    await act(async () => render("明"));
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    await act(async () => render("明天"));
+    await act(async () => vi.advanceTimersByTimeAsync(449));
+    expect(ipc).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(ipc).toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({ text: "明天", target: "en" }),
+    );
+    await act(async () => render("你好", "ja"));
+    await act(async () => finish([0, "tomorrow"]));
+    expect(host.textContent).toBe("");
+    await act(async () => vi.advanceTimersByTimeAsync(450));
+    expect(host.textContent).toBe("こんにちは");
+    await act(async () => render("private", "ja", false));
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+    expect(host.textContent).toBe("");
+    expect(ipc).toHaveBeenCalledTimes(2);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("limits automatic translation to the selected side and allows manual translation on the other side", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockResolvedValue([0, "translated"]);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  function Message({ mine }: { mine: boolean }) {
+    const tx = useMessageTranslation(
+      String(mine),
+      mine ? "sent" : "received",
+      mine,
+    );
+    return createElement(
+      "button",
+      { onClick: () => tx.request(true) },
+      createElement("span", { ref: tx.ref }, tx.result?.text),
+    );
+  }
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          TranslationContext.Provider,
+          {
+            value: {
+              scope: "{}",
+              target: "zh",
+              enabled: true,
+              preview: false,
+              visible: true,
+              direction: "incoming",
+              inherited: true,
+              saving: false,
+              failed: false,
+              update: async () => {},
+              recent: [],
+              missing: false,
+              markMissing: vi.fn(),
+            },
+          },
+          createElement(Message, { mine: true }),
+          createElement(Message, { mine: false }),
+        ),
+      ),
+    );
+    expect(ipc).toHaveBeenCalledTimes(1);
+    expect(ipc).toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({ text: "received", target: "zh" }),
+    );
+    await act(async () => host.querySelector("button")!.click());
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({ text: "sent", target: "zh" }),
+    );
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+vi.mock("@/store/auth", () => ({
+  useAuth: (pick: (state: unknown) => unknown) =>
+    pick({ user: { id: "local" }, generation: 1 }),
+}));
+vi.mock("@/store/chat", () => ({
+  useChat: (pick: (state: unknown) => unknown) =>
+    pick({ myAccountId: "account" }),
+}));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
+}));
+
+it("keeps the acknowledged target on download cancellation and updates an inheriting chat after a default change", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { TranslationDefaults } = await import("./ConversationTranslation");
+  const ipc = vi.mocked(invoke).mockReset();
+  let target = "en";
+  const writes: string[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    const input = args as {
+      mode: number;
+      peer: string;
+      policy?: { target: string };
+    };
+    if (command === "translate_message")
+      return input.mode === 1
+        ? [0, JSON.stringify({ en: true, ja: false, zh: true })]
+        : [3, ""];
+    if (input.policy) {
+      writes.push(input.peer);
+      target = input.policy.target;
+    }
+    return {
+      enabled: false,
+      direction: "both",
+      target,
+      inherited: input.peer !== "defaults",
+      preview: false,
+    };
+  });
+  function Inheriting() {
+    const state = useConversationTranslation({
+      owner: "local",
+      account: "account",
+      peer: "bob",
+      generation: 1,
+    });
+    return createElement("output", null, state?.target);
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(TranslationDefaults),
+          createElement(Inheriting),
+        ),
+      ),
+    );
+    const select = host.querySelector("select")!;
+    const change = async (value: string) =>
+      act(async () => {
+        select.value = value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    expect(select.options.length).toBe(3);
+    await change("ja");
+    expect(select.value).toBe("en");
+    expect(writes).toEqual([]);
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    await change("zh");
+    expect(writes).toEqual(["defaults"]);
+    expect(host.querySelector("output")?.textContent).toBe("zh");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

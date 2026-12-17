@@ -1,3 +1,8 @@
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -56,6 +61,7 @@ export function CallButtons({
   const phase = useCalls((s) => s.phase);
   const presence = usePresenceFor(accountId);
   const online = presence.online;
+  const [choosing, choose] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
   const lastTrigger = useRef<HTMLButtonElement | null>(null);
   // Subscribe to a BOOLEAN (does the account have any discovered device?), not the whole
@@ -82,7 +88,42 @@ export function CallButtons({
   };
   return (
     <>
-      <div className="flex items-center gap-0.5">
+      <Popover open={choosing} onOpenChange={choose}>
+        <PopoverTrigger asChild>
+          <Button
+            className="@[500px]:hidden"
+            variant="ghost"
+            size="icon"
+            disabled={!canCall}
+            aria-label={t("call.voice") + " / " + t("call.video")}
+            title={
+              canCall
+                ? t("call.voice") + " / " + t("call.video")
+                : t("call.offlineHint")
+            }
+          >
+            <Phone className="size-4" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="flex w-48 flex-col">
+          {[false, true].map((video) => (
+            <Button
+              key={String(video)}
+              className="justify-start"
+              variant="ghost"
+              disabled={!canCall}
+              onClick={(e) => {
+                choose(false);
+                start(video, e.currentTarget);
+              }}
+            >
+              {video ? <VideoIcon /> : <Phone />}
+              {t(video ? "call.video" : "call.voice")}
+            </Button>
+          ))}
+        </PopoverContent>
+      </Popover>
+      <div className="hidden items-center gap-0.5 @[500px]:flex">
         <Button
           variant="ghost"
           size="icon"

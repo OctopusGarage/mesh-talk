@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "이 Mac에서 양쪽 메시지를 영어로 자동 번역",
-    "translate": "영어로 번역",
+    "auto": "메시지 자동 번역",
+    "translate": "{{language}}(으)로 번역",
     "copy": "번역 복사",
     "hide": "번역 숨기기",
     "pack": "시스템 설정 → 일반 → 언어 및 지역에서 언어를 다운로드하세요.",
     "failed": "번역할 수 없습니다. 다시 시도하세요.",
-    "unsupported": "지원하지 않는 언어입니다"
+    "unsupported": "지원하지 않는 언어입니다",
+    "title": "채팅 번역",
+    "target": "대상 언어",
+    "both": "주고받은 메시지",
+    "incoming": "받은 메시지만",
+    "outgoing": "보낸 메시지만",
+    "preview": "입력 중 번역 미리 보기",
+    "apply": "번역 사용",
+    "listen": "소리 내어 읽기",
+    "reset": "기본값 복원",
+    "local": "이 Mac에서만 번역하며 입력란의 내용을 그대로 전송합니다.",
+    "download": "언어 다운로드",
+    "retry": "다시 시도",
+    "installed": "사용 가능",
+    "direction": "번역 범위"
   },
   "personalStatus": {
     "changed": "상태가 변경되었습니다. 저장하면 덮어쓰고 취소하면 최신 상태를 유지합니다.",

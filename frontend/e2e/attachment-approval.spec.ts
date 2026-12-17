@@ -135,6 +135,7 @@ test("global and per-contact automatic receive controls persist their selection"
   await expect(global).toHaveValue("auto");
   await page.keyboard.press("Escape");
   await openBobDm(page);
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("contact-settings-trigger").click();
   const contact = page.getByTestId("contact-attachment-receive");
   await expect(contact).toHaveValue("inherit");

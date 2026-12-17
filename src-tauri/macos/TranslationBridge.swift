@@ -14,12 +14,13 @@ public func available() -> Bool {
 // All AppKit and translationTask lifetimes belong to the main actor. Only
 // borrowed UTF-8 crosses the ABI, copied synchronously on either side.
 @_cdecl("mesh_translate")
-public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ callback: @escaping Completion) {
+public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: UnsafePointer<CChar>, _ mode: UInt8, _ callback: @escaping Completion) {
     guard #available(macOS 15, *) else { callback(id, nil, 3); return }
     let text = String(cString: input)
+    let code = String(cString: language)
     Task { @MainActor in
         let job = Job(id, callback)
-        job.start(text)
+        job.start(text, code, mode)
     }
 }
 
@@ -47,13 +48,32 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ callback: @
         else { callback(id, nil, status) }
     }
 
-    func start(_ text: String) {
+    // 0 translates installed pairs only, 1 lists targets, 2 explicitly prepares a pair.
+    func start(_ text: String, _ code: String, _ mode: UInt8) {
         deadline = Task {
-            do { try await Task.sleep(nanoseconds: 15_000_000_000) }
+            do { try await Task.sleep(nanoseconds: mode == 2 ? 300_000_000_000 : 15_000_000_000) }
             catch { return }
             finish(3)
         }
         work = Task {
+            let availability = LanguageAvailability()
+            let target = Locale.Language(identifier: code)
+            if mode == 1 {
+                var choices: [String: Bool] = [:]
+                for language in await availability.supportedLanguages {
+                    guard callback != nil else { return }
+                    let source = Locale.Language(identifier: language.languageCode == "en" ? "zh-Hans" : "en")
+                    choices[language.minimalIdentifier] = await availability.status(from: source, to: language) == .installed
+                }
+                guard let data = try? JSONEncoder().encode(choices) else { finish(3); return }
+                finish(0, String(decoding: data, as: UTF8.self))
+                return
+            }
+            if mode == 2 {
+                let source = Locale.Language(identifier: target.languageCode == "en" ? "zh-Hans" : "en")
+                attach(source, target, nil)
+                return
+            }
             // Short Han phrases and mixed technical messages often get classified
             // as Latin languages. Keep Japanese and Korean scripts distinct.
             let han = text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
@@ -62,16 +82,16 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ callback: @
             if han && !kanaOrHangul {
                 detected = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) == text
                     ? .simplifiedChinese : .traditionalChinese
-            } else if text.utf8.allSatisfy({ $0 < 128 }) && text.count <= 3 {
+            } else if target.languageCode == "en" && text.utf8.allSatisfy({ $0 < 128 }) && text.count <= 3 {
                 finish(1)
                 return
             }
-            guard let detected, detected != .english, detected != .undetermined else {
+            guard let detected, detected != .undetermined else {
                 finish(1)
                 return
             }
             let source = Locale.Language(identifier: detected.rawValue)
-            let target = Locale.Language(identifier: "en")
+            guard source.languageCode != target.languageCode else { finish(1); return }
             let status = await LanguageAvailability().status(from: source, to: target)
             guard callback != nil else { return }
             switch status {
@@ -85,20 +105,29 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ callback: @
                 return
             }
             #endif
-            guard let content = NSApp.mainWindow?.contentView else { finish(3); return }
-            let view = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)
-                .allowsHitTesting(false)
-                .translationTask(source: source, target: target) { session in
-                    await self.run(session, text)
-                })
-            host = view
-            content.addSubview(view, positioned: .below, relativeTo: nil)
+            attach(source, target, text)
         }
     }
 
-    func run(_ session: TranslationSession, _ text: String) async {
+    func attach(_ source: Locale.Language, _ target: Locale.Language, _ text: String?) {
+        guard let content = NSApp.mainWindow?.contentView else { finish(3); return }
+        let view = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .translationTask(source: source, target: target) { session in
+                await self.run(session, text)
+            })
+        host = view
+        content.addSubview(view, positioned: .below, relativeTo: nil)
+    }
+
+    func run(_ session: TranslationSession, _ text: String?) async {
         guard callback != nil else { return }
         do {
+            guard let text else {
+                try await session.prepareTranslation()
+                finish(0)
+                return
+            }
             let result = try await session.translate(text)
             finish(0, result.targetText)
         } catch { finish(3) }

@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "Automatically translate both sides of this chat into English on this Mac",
-    "translate": "Translate to English",
+    "auto": "Auto-translate messages",
+    "translate": "Translate to {{language}}",
     "copy": "Copy translation",
     "hide": "Hide translation",
     "pack": "Download the languages in System Settings → General → Language & Region.",
     "failed": "Translation unavailable. Try again.",
-    "unsupported": "Language not supported"
+    "unsupported": "Language not supported",
+    "title": "Chat translation",
+    "target": "Translate to",
+    "both": "Both sides",
+    "incoming": "Received only",
+    "outgoing": "Sent only",
+    "preview": "Preview as I type",
+    "apply": "Use translation",
+    "listen": "Read aloud",
+    "reset": "Use defaults",
+    "local": "On this Mac only. Messages are sent as written.",
+    "download": "Download languages",
+    "retry": "Retry",
+    "installed": "Ready",
+    "direction": "Messages"
   },
   "personalStatus": {
     "changed": "Your status changed. Save to replace it or cancel to keep the latest status.",

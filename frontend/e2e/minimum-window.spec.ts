@@ -59,7 +59,7 @@ test("conversation controls stay inside a narrow pane after sidebar resize", asy
   await openBobDm(page);
   await expectElementsWithin(
     page,
-    '[data-testid="conversation-history-trigger"], [data-testid="verify-trigger"]',
+    '[data-testid="conversation-history-trigger"], [data-testid="conversation-more"]',
     '[data-testid="conversation-header"]',
   );
   await expectElementsWithin(page, '[data-testid="composer-input"]', "main");

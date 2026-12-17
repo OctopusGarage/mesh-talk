@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "在此 Mac 上自動將雙方訊息翻譯成英文",
-    "translate": "翻譯成英文",
+    "auto": "自動翻譯訊息",
+    "translate": "譯為{{language}}",
     "copy": "複製譯文",
     "hide": "收起譯文",
     "pack": "請在系統設定 → 一般 → 語言與地區下載翻譯語言。",
     "failed": "翻譯暫時無法使用，請重試。",
-    "unsupported": "不支援此語言"
+    "unsupported": "不支援此語言",
+    "title": "聊天翻譯",
+    "target": "目標語言",
+    "both": "雙方訊息",
+    "incoming": "僅收到的訊息",
+    "outgoing": "僅送出的訊息",
+    "preview": "輸入時預覽譯文",
+    "apply": "使用譯文",
+    "listen": "朗讀譯文",
+    "reset": "恢復預設值",
+    "local": "僅在此 Mac 上翻譯，傳送時保留輸入框中的內容。",
+    "download": "下載語言套件",
+    "retry": "重試",
+    "installed": "可用",
+    "direction": "翻譯範圍"
   },
   "personalStatus": {
     "changed": "狀態已變更。儲存將覆寫目前狀態，取消則保留最新狀態。",

@@ -1,41 +1,117 @@
-//! Per-device DM preferences. Neither source text nor translations go to disk.
+//! Per-device translation preferences. Neither source text nor translations go to disk.
 use crate::{
     chat_commands::NodeState, commands::CommandError, config_store, contact_policy::valid_account,
     device_profile::DeviceProfile, state::AppState,
 };
-use std::{collections::BTreeSet, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Direction {
+    #[default]
+    Both,
+    Incoming,
+    Outgoing,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Policy {
+    enabled: bool,
+    target: String,
+    direction: Direction,
+    preview: bool,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target: "en".into(),
+            direction: Direction::Both,
+            preview: false,
+        }
+    }
+}
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 struct Preferences {
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     peers: BTreeSet<String>,
+    defaults: Policy,
+    overrides: BTreeMap<String, Policy>,
+}
+#[derive(serde::Serialize)]
+pub(crate) struct Effective {
+    #[serde(flatten)]
+    policy: Policy,
+    inherited: bool,
+}
+fn valid_target(code: &str) -> bool {
+    (2..=32).contains(&code.len())
+        && code
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+fn valid_peer(peer: &str) -> bool {
+    valid_account(peer)
+        || peer.strip_prefix("group:").is_some_and(|id| {
+            id.len() == 64
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
 }
 
 fn update(
     settings: &mut Preferences,
     peer: String,
-    enabled: Option<bool>,
-) -> Result<bool, CommandError> {
-    let peers = &mut settings.peers;
-    if !valid_account(&peer) || peers.len() > 2048 || !peers.iter().all(|id| valid_account(id)) {
-        return Err(CommandError::Validation(
-            "Invalid translation preference".into(),
-        ));
+    policy: Option<Policy>,
+    reset: bool,
+) -> Result<Effective, CommandError> {
+    let invalid = || CommandError::Validation("Invalid translation preference".into());
+    if !settings.peers.iter().all(|id| valid_account(id))
+        || !settings
+            .overrides
+            .iter()
+            .all(|(id, p)| valid_peer(id) && valid_target(&p.target))
+        || !valid_target(&settings.defaults.target)
+        || policy.as_ref().is_some_and(|p| !valid_target(&p.target))
+        || (reset && policy.is_some())
+    {
+        return Err(invalid());
     }
-    match enabled {
-        Some(true) if peers.len() == 2048 && !peers.contains(&peer) => Err(
-            CommandError::Validation("Translation preference limit".into()),
-        ),
-        Some(true) => {
-            peers.insert(peer);
-            Ok(true)
-        }
-        Some(false) => {
-            peers.remove(&peer);
-            Ok(false)
-        }
-        None => Ok(peers.contains(&peer)),
+    for id in std::mem::take(&mut settings.peers) {
+        settings.overrides.entry(id).or_insert(Policy {
+            enabled: true,
+            ..Policy::default()
+        });
     }
+    if peer == "defaults" && !reset {
+        if let Some(p) = policy {
+            settings.defaults = p;
+        }
+    } else if valid_peer(&peer) {
+        if reset {
+            settings.overrides.remove(&peer);
+        }
+        if let Some(p) = policy {
+            settings.overrides.insert(peer.clone(), p);
+        }
+    } else {
+        return Err(invalid());
+    }
+    if settings.overrides.len() > 2048 {
+        return Err(invalid());
+    }
+    let local = settings.overrides.get(&peer);
+    Ok(Effective {
+        policy: local.unwrap_or(&settings.defaults).clone(),
+        inherited: peer != "defaults" && local.is_none(),
+    })
 }
 
 #[tauri::command]
@@ -45,8 +121,9 @@ pub(crate) async fn conversation_translation(
     owner: String,
     account: String,
     peer: String,
-    enabled: Option<bool>,
-) -> Result<Option<bool>, CommandError> {
+    policy: Option<Policy>,
+    reset: Option<bool>,
+) -> Result<Option<Effective>, CommandError> {
     static WRITER: Mutex<()> = Mutex::new(());
     let profile = DeviceProfile::capture(&auth, &node, &owner, account)?;
     tokio::task::spawn_blocking(move || {
@@ -57,9 +134,11 @@ pub(crate) async fn conversation_translation(
         let _writer = WRITER
             .lock()
             .map_err(|_| CommandError::Internal("Translation settings unavailable".into()))?;
-        let mut peers = config_store::read_account_bounded(&path, 128 * 1024)?;
-        let value = update(&mut peers, peer, enabled)?;
-        let prepared = enabled
+        let mut peers = config_store::read_account_bounded(&path, 512 * 1024)?;
+        let write = policy.is_some() || reset == Some(true);
+        let value = update(&mut peers, peer, policy, reset.unwrap_or(false))?;
+        let prepared = write
+            .then_some(())
             .map(|_| config_store::prepare_account_write(&path, &peers))
             .transpose()?;
         profile.with_current(|| {
@@ -80,12 +159,21 @@ pub(crate) async fn translate_message(
     owner: String,
     account: String,
     text: String,
+    target: String,
+    mode: Option<u8>,
 ) -> Result<(i32, String), CommandError> {
     let profile = DeviceProfile::capture(&auth, &node, &owner, account)?;
-    if text.is_empty() || text.len() > 16000 || text.chars().count() > 4000 || text.contains('\0') {
+    let mode = mode.unwrap_or(0);
+    if mode > 2
+        || !valid_target(&target)
+        || (mode == 0 && text.is_empty())
+        || text.len() > 16000
+        || text.chars().count() > 4000
+        || text.contains('\0')
+    {
         return Err(CommandError::Validation("Invalid translation input".into()));
     }
-    let result = native::translate(text).await;
+    let result = native::translate(text, target, mode).await;
     profile.with_current(|| Ok(result))
 }
 
@@ -94,7 +182,7 @@ mod native {
     pub(super) fn available() -> bool {
         false
     }
-    pub(super) async fn translate(_: String) -> (i32, String) {
+    pub(super) async fn translate(_: String, _: String, _: u8) -> (i32, String) {
         (3, String::new())
     }
 }
@@ -110,7 +198,13 @@ mod native {
     type Callback = extern "C" fn(u64, *const c_char, i32);
     unsafe extern "C" {
         fn mesh_translation_available() -> bool;
-        fn mesh_translate(id: u64, text: *const c_char, callback: Callback);
+        fn mesh_translate(
+            id: u64,
+            text: *const c_char,
+            target: *const c_char,
+            mode: u8,
+            callback: Callback,
+        );
     }
     type Reply = oneshot::Sender<(i32, String)>;
     static ACTIVE: Mutex<(u64, Option<Reply>)> = Mutex::new((0, None));
@@ -138,8 +232,9 @@ mod native {
         }
     }
 
-    pub(super) async fn translate(text: String) -> (i32, String) {
-        let (true, Ok(input)) = (available(), CString::new(text)) else {
+    pub(super) async fn translate(text: String, target: String, mode: u8) -> (i32, String) {
+        let (true, Ok(input), Ok(target)) = (available(), CString::new(text), CString::new(target))
+        else {
             return (3, String::new());
         };
         let (tx, rx) = oneshot::channel();
@@ -157,8 +252,8 @@ mod native {
             slot.0
         };
         // SAFETY: Swift copies the input before dispatching to the main actor.
-        unsafe { mesh_translate(id, input.as_ptr(), complete) }
-        tokio::time::timeout(Duration::from_secs(17), rx)
+        unsafe { mesh_translate(id, input.as_ptr(), target.as_ptr(), mode, complete) }
+        tokio::time::timeout(Duration::from_secs(if mode == 2 { 302 } else { 17 }), rx)
             .await
             .ok()
             .and_then(Result::ok)
@@ -178,16 +273,35 @@ mod tests {
     fn preferences_reopen_and_isolate_peers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("translation.json");
-        let mut peers = Preferences::default();
-        assert!(update(&mut peers, "a".repeat(32), Some(true)).unwrap());
-        config_store::prepare_account_write(&path, &peers)
+
+        let id = "a".repeat(32);
+        let mut prefs: Preferences =
+            serde_json::from_value(serde_json::json!({"peers":[id]})).unwrap();
+        let policy = Policy {
+            target: "ja".into(),
+            ..Policy::default()
+        };
+        update(&mut prefs, "defaults".into(), Some(policy), false).unwrap();
+        config_store::prepare_account_write(&path, &prefs)
             .unwrap()
             .commit_durable()
             .unwrap();
-        let mut restored = config_store::read_account_bounded(&path, 128 * 1024).unwrap();
-        assert!(update(&mut restored, "a".repeat(32), None).unwrap());
-        assert!(!update(&mut restored, "b".repeat(32), None).unwrap());
-        assert!(!update(&mut restored, "a".repeat(32), Some(false)).unwrap());
-        assert!(update(&mut restored, "../".into(), Some(true)).is_err());
+        let mut restored = config_store::read_account_bounded(&path, 512 * 1024).unwrap();
+        let old = update(&mut restored, id.clone(), None, false).unwrap();
+        assert!(old.policy.enabled && !old.inherited);
+        assert_eq!(old.policy.target, "en");
+        let group = format!("group:{id}{id}");
+        assert!(
+            update(&mut restored, group.clone(), None, false)
+                .unwrap()
+                .inherited
+        );
+        update(&mut restored, group, Some(old.policy), false).unwrap();
+        assert_eq!(
+            update(&mut restored, id, None, true).unwrap().policy.target,
+            "ja"
+        );
+        assert!(update(&mut restored, "../".into(), None, false).is_err());
+        assert!(!valid_target("en\0"));
     }
 }

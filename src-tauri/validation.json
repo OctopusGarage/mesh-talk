@@ -23,12 +23,12 @@
         "frontend-chat-translation"
       ],
       "capability": {
-        "summary": "Show optional on-device English translations for both sides of a direct chat.",
-        "guide": "docs/settings.md#english-translation-in-direct-chats",
+        "summary": "Offer local translation for selected message directions and optional draft previews on Mac.",
+        "guide": "docs/settings.md#chat-translation-on-mac",
         "invariants": [
           {
-            "name": "Only peer preferences persist. Visible ordinary text requests share one native session slot and never replace outgoing text.",
-            "reference": "docs/settings.md#english-translation-in-direct-chats"
+            "name": "Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
+            "reference": "docs/settings.md#chat-translation-on-mac"
           }
         ]
       }

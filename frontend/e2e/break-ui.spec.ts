@@ -78,7 +78,7 @@ for (const viewport of [
     await expect(page.getByTestId("message-bubble").first()).toBeVisible();
     await expectElementsWithin(
       page,
-      '[data-testid="conversation-history-trigger"], [data-testid="verify-trigger"]',
+      '[data-testid="conversation-history-trigger"], [data-testid="conversation-more"]',
       '[data-testid="conversation-header"]',
     );
     await expectElementsWithin(page, '[data-testid="composer-input"]', "main");
@@ -108,7 +108,7 @@ test("worst-case content remains usable at 200% browser zoom", async ({
   await expect(page.getByTestId("message-bubble").first()).toBeVisible();
   await expectElementsWithin(
     page,
-    '[data-testid="conversation-history-trigger"], [data-testid="verify-trigger"]',
+    '[data-testid="conversation-history-trigger"], [data-testid="conversation-more"]',
     '[data-testid="conversation-header"]',
   );
   await expectElementsWithin(page, '[data-testid="composer-input"]', "main");
@@ -466,6 +466,8 @@ test("long connection and security errors stay inside their dialogs", async ({
       }
     ).__mockFailNext("safety_number", message);
   }, error);
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(
     page.getByTestId("verify-dialog").getByText(error),

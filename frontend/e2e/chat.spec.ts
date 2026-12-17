@@ -920,6 +920,8 @@ test.describe("Mesh-Talk UI flow", () => {
   }) => {
     await enterChat(page);
     await openBobDm(page);
+    if (!(await page.getByTestId("verify-trigger").isVisible()))
+      await page.getByTestId("conversation-more").click();
     await page.getByTestId("verify-trigger").click();
     await expect(page.getByTestId("verify-dialog")).toBeVisible();
     await expect(page.getByTestId("safety-number")).toBeVisible();
@@ -932,6 +934,8 @@ test.describe("Mesh-Talk UI flow", () => {
     await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
     await expect(page.getByTestId("conversation-header")).toBeVisible();
     await openBobDm(page);
+    if (!(await page.getByTestId("verify-trigger").isVisible()))
+      await page.getByTestId("conversation-more").click();
     await expect(page.getByTestId("verify-trigger")).toHaveAttribute(
       "data-trust",
       "verified",

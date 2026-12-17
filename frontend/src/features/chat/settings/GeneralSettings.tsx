@@ -1,3 +1,4 @@
+import { TranslationDefaults } from "../ConversationTranslation";
 import { ControlHint } from "@/components/ui/control-hint";
 import { FeatureStage, useStageHint } from "../FeatureStage";
 import { earlyAccessTargets } from "./model";
@@ -66,6 +67,7 @@ export function GeneralSettings({
               ))}
             </ul>
           </section>
+          <TranslationDefaults />
         </>
       )}
     </>

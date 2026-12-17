@@ -921,7 +921,12 @@ it("drops the old account's recall warning when switching accounts in the same c
   try {
     await act(async () => root.render(createElement(ConversationView)));
     expect(host.textContent).toContain("Either person");
-    const headerAction = host.querySelector<HTMLButtonElement>(
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="conversation-more"]')!
+        .click(),
+    );
+    const headerAction = document.querySelector<HTMLButtonElement>(
       'button[aria-label="Unlimited recall"]',
     )!;
     await act(async () => headerAction.click());
@@ -1048,9 +1053,14 @@ it("keeps contact controls distinct and closes the temporary form on a DM switch
     });
     await act(async () => root.render(createElement(ConversationView)));
     const launch = () =>
-      rootHost.querySelector<HTMLButtonElement>(
+      document.querySelector<HTMLButtonElement>(
         'button[aria-label="Temporary chat"]',
       )!;
+    await act(async () =>
+      rootHost
+        .querySelector<HTMLButtonElement>('[data-testid="conversation-more"]')!
+        .click(),
+    );
     await act(async () => launch().click());
     expect(
       document.querySelector('[data-testid="create-channel-dialog"]'),
@@ -1063,6 +1073,11 @@ it("keeps contact controls distinct and closes the temporary form on a DM switch
     expect(
       document.querySelector('[data-testid="create-channel-dialog"]'),
     ).toBeNull();
+    await act(async () =>
+      rootHost
+        .querySelector<HTMLButtonElement>('[data-testid="conversation-more"]')!
+        .click(),
+    );
     await act(async () => launch().click());
     const dialog = document.querySelector(
       '[data-testid="create-channel-dialog"]',

@@ -1,12 +1,26 @@
 {
   "translation": {
-    "auto": "在此 Mac 上自动将双方消息译成英文",
-    "translate": "翻译为英文",
+    "auto": "自动翻译消息",
+    "translate": "译为{{language}}",
     "copy": "复制译文",
     "hide": "收起译文",
     "pack": "请在系统设置 → 通用 → 语言与地区中下载翻译语言。",
     "failed": "翻译暂不可用，请重试。",
-    "unsupported": "不支持此语言"
+    "unsupported": "不支持此语言",
+    "title": "聊天翻译",
+    "target": "目标语言",
+    "both": "双方消息",
+    "incoming": "仅收到的消息",
+    "outgoing": "仅发出的消息",
+    "preview": "输入时预览译文",
+    "apply": "使用译文",
+    "listen": "朗读译文",
+    "reset": "恢复默认设置",
+    "local": "仅在此 Mac 上翻译，发送时保留输入框中的内容。",
+    "download": "下载语言包",
+    "retry": "重试",
+    "installed": "可用",
+    "direction": "翻译范围"
   },
   "personalStatus": {
     "changed": "状态已变化。保存将覆盖当前状态，取消则保留最新状态。",

@@ -5,6 +5,8 @@
       "id": "frontend-chat-translation",
       "paths": [
         "frontend/src/features/chat/ConversationTranslation.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.tsx",
         "frontend/src/features/chat/useConversationTranslation.ts",
         "frontend/src/features/chat/translationQueue.ts",
         "frontend/src/features/chat/translationQueue.test.ts",
@@ -13,18 +15,20 @@
         "frontend/src/features/chat/ConversationView.tsx"
       ],
       "frontend": [
+        "src/features/chat/ConversationViewIdle.test.ts",
+        "src/features/chat/useConversationViewport.test.ts",
         "src/features/chat/translationQueue.test.ts",
         "src/features/chat/useConversationTranslation.test.ts",
         "src/features/chat/MessageBubble.test.ts",
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Show optional on-device English translations for both sides of a direct chat.",
-        "guide": "docs/settings.md#english-translation-in-direct-chats",
+        "summary": "Offer local translation for selected message directions and optional draft previews on Mac.",
+        "guide": "docs/settings.md#chat-translation-on-mac",
         "invariants": [
           {
-            "name": "Only peer preferences persist. Visible ordinary text requests share one native session slot and never replace outgoing text.",
-            "reference": "docs/settings.md#english-translation-in-direct-chats"
+            "name": "Only device preferences persist. Visible ordinary text and draft previews share one native slot. Applying a preview requires an explicit action and never sends it.",
+            "reference": "docs/settings.md#chat-translation-on-mac"
           }
         ]
       }
@@ -2292,6 +2296,7 @@
         "frontend/src/features/chat/AccountBindingRecovery.tsx",
         "frontend/src/features/chat/AccountBindingRecovery.test.ts",
         "frontend/src/lib/api/privacy.ts",
+        "frontend/e2e/verify-rotation.spec.ts",
         "frontend/e2e/account-binding-recovery.spec.ts",
         "frontend/e2e/account-binding-recovery.spec.ts-snapshots/"
       ],
@@ -4417,6 +4422,7 @@
     {
       "id": "frontend-account-profile-acceptance",
       "paths": [
+        "frontend/e2e/verify-rotation.spec.ts",
         "frontend/e2e/rename-display-name.spec.ts",
         "frontend/src/features/chat/ProfileDialog.tsx",
         "frontend/src/features/chat/VerifyContactDialog.tsx",
@@ -4435,6 +4441,7 @@
       ],
       "browser": [
         "e2e/rename-display-name.spec.ts",
+        "e2e/verify-rotation.spec.ts",
         "e2e/account-profiles.spec.ts",
         "e2e/ui-audit-dialogs.spec.ts",
         "e2e/ui-visual-regression.spec.ts"

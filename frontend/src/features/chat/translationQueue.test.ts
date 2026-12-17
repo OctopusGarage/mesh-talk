@@ -38,3 +38,25 @@ it("drops detached rows while the running session retains its slot", async () =>
   await last;
   expect(events).toEqual([1, 3]);
 });
+
+it("runs explicit actions ahead of the newest visible rows", async () => {
+  const queue = new TranslationQueue();
+  const events: string[] = [];
+  let release!: () => void;
+  queue.add(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  const done = new Promise<void>((resolve) => {
+    for (const name of ["older", "newer", "manual"])
+      queue.add(async () => {
+        events.push(name);
+        if (events.length === 3) resolve();
+      }, name === "manual");
+  });
+  release();
+  await done;
+  expect(events).toEqual(["manual", "newer", "older"]);
+});

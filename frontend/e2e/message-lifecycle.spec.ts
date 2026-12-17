@@ -35,6 +35,7 @@ test("group chat stays usable when recall verification fails", async ({
     ).__mockFailNext("recall_policy");
   });
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  await page.getByTestId("conversation-more").click();
   await page
     .getByRole("button", { name: "Unlimited recall", exact: true })
     .click();

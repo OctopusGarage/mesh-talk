@@ -44,7 +44,9 @@ import type { SafetyNumber as SafetyNumberInfo, TrustInfo } from "@/lib/types";
 export function VerifyContactDialog({
   accountId,
   name,
+  actions,
 }: {
+  actions?: (trigger: React.ReactNode) => React.ReactNode;
   accountId: string;
   name: string;
 }) {
@@ -181,35 +183,38 @@ export function VerifyContactDialog({
       ? t("verify.verified")
       : t("verify.title");
 
+  const trigger = (
+    <ControlHint content={trustLabel}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          data-testid="verify-trigger"
+          data-trust={
+            changed ? "changed" : verified ? "verified" : "unverified"
+          }
+          aria-label={trustLabel}
+          size={changed ? "default" : actions ? "sm" : "icon"}
+          className={changed ? "gap-1.5 px-2.5" : undefined}
+        >
+          {changed ? (
+            <ShieldAlert className="h-4 w-4 text-destructive" />
+          ) : verified ? (
+            <ShieldCheck className="h-4 w-4 text-verified" />
+          ) : (
+            <ShieldQuestion className="h-4 w-4" />
+          )}
+          {actions && !changed && trustLabel}
+          {changed && (
+            <span className="text-xs font-medium">{t("verify.reverify")}</span>
+          )}
+        </Button>
+      </DialogTrigger>
+    </ControlHint>
+  );
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <ControlHint content={trustLabel}>
-        <DialogTrigger asChild>
-          <Button
-            variant="ghost"
-            data-testid="verify-trigger"
-            data-trust={
-              changed ? "changed" : verified ? "verified" : "unverified"
-            }
-            aria-label={trustLabel}
-            size={changed ? "default" : "icon"}
-            className={changed ? "gap-1.5 px-2.5" : undefined}
-          >
-            {changed ? (
-              <ShieldAlert className="h-4 w-4 text-destructive" />
-            ) : verified ? (
-              <ShieldCheck className="h-4 w-4 text-verified" />
-            ) : (
-              <ShieldQuestion className="h-4 w-4" />
-            )}
-            {changed && (
-              <span className="text-xs font-medium">
-                {t("verify.reverify")}
-              </span>
-            )}
-          </Button>
-        </DialogTrigger>
-      </ControlHint>
+      {(!actions || changed) && trigger}
+      {actions?.(changed ? null : trigger)}
       <DialogContent
         frame="panel"
         className="max-sm:h-[85dvh]"
