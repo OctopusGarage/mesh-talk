@@ -596,7 +596,6 @@
     video.playsInline = video.muted = true;
     video.disablePictureInPicture = true;
     video.setAttribute("aria-hidden", "true");
-    // Use a single native track so seeking and fullscreen follow the video clock.
     const expiryNote = "Three days later, the chat disappears for everyone.";
     const subtitles = {
       "reel-overview": [[35.4, 39.7, expiryNote]],
@@ -619,25 +618,29 @@
         [11.84, 18.3, expiryNote],
       ],
     };
-    // Native captions are laid out against the uncropped video in some engines.
-    // Keep the same track clock and wrap its active cue inside the focused view.
+    // One native track owns timing and seeks. A single caption follows the
+    // available space, including the phone layout and fullscreen changes.
     const narrow = matchMedia("(max-width: 720px)");
+    const summary = bar.querySelector(".clip-story").parentElement;
     const note = document.createElement("div");
     note.className = "window-caption";
     note.lang = "en";
     note.translate = false;
+    const explanation = document.createElement("p");
     let track;
     function renderNote() {
-      note.textContent = track.mode === "hidden" ? track.activeCues?.[0]?.text ?? "" : "";
+      const text = track.activeCues?.[0]?.text ?? "";
+      explanation.textContent = text;
+      note.hidden = !text;
     }
-    function updateTrack() {
-      if (!track) return;
-      const cropped = narrow.matches && stage.classList.contains("focused-view") &&
+    function placeNote() {
+      if (!note.isConnected) return;
+      const compact = narrow.matches && !stage.classList.contains("focused-view") &&
         document.fullscreenElement !== reel;
-      track.mode = cropped ? "hidden" : "showing";
-      renderNote();
+      const parent = compact ? summary : video.parentElement;
+      if (parent !== note.parentElement) parent.append(note);
     }
-    narrow.addEventListener("change", updateTrack);
+    narrow.addEventListener("change", placeNote);
     const cues = [];
     function clearCues() {
       for (const cue of cues) track.removeCue(cue);
@@ -648,14 +651,15 @@
       if (!subtitles[id] || !window.VTTCue || !video.addTextTrack) return;
       if (!track) {
         track = video.addTextTrack("subtitles", "English", "en");
+        track.mode = "hidden";
         track.oncuechange = renderNote;
       }
+      note.hidden = true;
+      note.replaceChildren(tabs[index].querySelector("svg").cloneNode(true), explanation);
       video.after(note);
-      updateTrack();
+      placeNote();
       for (const [start, end, source] of subtitles[id]) {
         const cue = new VTTCue(start, end, source);
-        cue.snapToLines = false;
-        cue.line = 20;
         track.addCue(cue);
         cues.push(cue);
       }
@@ -823,7 +827,7 @@
       change.catch(() => { expand.hidden = true; });
     };
     document.addEventListener("fullscreenchange", () => {
-      updateTrack();
+      placeNote();
       put(expand, document.fullscreenElement === reel ? "Exit full screen" : "Full screen");
     });
     reduced.addEventListener("change", () => {
@@ -874,7 +878,7 @@
     function focusView(view) {
       views.forEach((button, i) => button.setAttribute("aria-pressed", String(view === i)));
       stage.classList.toggle("focused-view", view > 0);
-      updateTrack();
+      placeNote();
       stage.style.setProperty("--view-x", view === 1 ? "0%" : view === columns ? "100%" : "50%");
     }
     views.forEach((button, i) => { button.onclick = () => focusView(i); });
@@ -958,8 +962,8 @@
       }
     }
     if ("ResizeObserver" in window) new ResizeObserver(centerTab).observe(strip);
-    // WebKit leaves clicked buttons unfocused. Keep subsequent arrow keys in the reel.
-    for (const button of [previous, next, ...tabs]) {
+    // WebKit leaves clicked buttons unfocused. Keep keyboard navigation and dismissal in the reel.
+    for (const button of [previous, next, toggle, ...tabs, ...views, ...sceneButtons]) {
       button.addEventListener("click", () => button.focus({ preventScroll: true }));
     }
     previous.onclick = () => select(index - 1);

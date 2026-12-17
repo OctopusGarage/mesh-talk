@@ -116,8 +116,10 @@ perspectives and automatic expiry. Advance the demo clock to the last four
 seconds and let the app close the conversation on all three devices. The
 countdown is a video annotation. Keep it separate from manual closure.
 
-Use the player's native subtitle track for short explanations of time jumps,
-custody and device roles. Keep the English cues in `site/site.js` aligned
+Use one hidden native subtitle track to time short explanations of time jumps,
+custody and device roles. Render its active cue once with the clip icon and
+accent. On narrow screens, share the story row with the cue so it never covers
+the miniature windows. Use the overlay for a magnified window and fullscreen. Keep the English cues in `site/site.js` aligned
 with the edited clips. The captions match the recorded English interface
 across all site languages. Localize the carousel titles and navigation.
 Avoid covering the message bubbles and controls. Check language switching,

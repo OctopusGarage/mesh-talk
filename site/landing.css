@@ -2232,21 +2232,71 @@ button:disabled {
 }
 .reel-tools button:hover { color:var(--signal); }
 .panel-focus { display:none; }
-.window-caption:not(:empty) {
-  position:absolute;
-  inset:18% 8px auto;
-  margin:auto;
+/* Keep the timed explanation readable over both light and dark recordings. */
+.window-caption {
+  display:flex;
+  align-items:center;
+  gap:.65em;
   width:fit-content;
-  border-radius:6px;
-  padding:4px 8px;
-  background:#071317e8;
-  color:white;
-  text-align:center;
-  text-wrap:balance;
-  font:500 .875rem/1.4 system-ui,sans-serif;
+  max-width:min(92%, 35em);
+  box-sizing:border-box;
+  margin-inline:auto;
+  padding:.6em .95em .6em .7em;
+  border-radius:1em;
+  color:#f7faf9;
+  background:linear-gradient(110deg, color-mix(in srgb,var(--accent) 12%,#0c191f),#0c161ef2 65%);
+  border:1px solid color-mix(in srgb,var(--accent) 32%,#17252b);
+  box-shadow:0 4px 16px #05131d30, inset 0 1px #ffffff0d;
+  font:500 clamp(.875rem,1.08vw,1rem)/1.4 var(--body);
+  text-align:left;
   pointer-events:none;
 }
+.window-caption svg {
+  flex:none;
+  box-sizing:content-box;
+  width:1.15em;
+  height:1.15em;
+  padding:.36em;
+  border-radius:50%;
+  color:var(--accent);
+  background:color-mix(in srgb,currentColor 14%, transparent);
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.8;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.window-caption p { margin:0; text-wrap:balance; }
+.reel-slide .window-caption {
+  position:absolute;
+  inset:15% 0 auto;
+}
+.reel:fullscreen .window-caption { font-size:clamp(.875rem,1.3vw,1.25rem); }
 @media (max-width:720px) {
+  /* The story and cue share a row so the frame stays still on cue changes. */
+  .reel-bar > div {
+    display:grid;
+    flex:1;
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto auto minmax(4.75rem,auto);
+    align-items:center;
+    justify-items:center;
+  }
+  .reel-bar button { align-self:flex-start; margin-top:1.6rem; }
+  .reel-bar :is(.clip-story,.window-caption) {
+    grid-area:3/1;
+    width:min(90vw,32rem);
+    margin:0;
+  }
+  .reel-bar .clip-story { align-content:center; }
+  .clip-story:has(+ .window-caption:not([hidden])) { visibility:hidden; }
+  .reel-bar .window-caption {
+    width:max-content;
+    max-width:min(90vw,23rem);
+    padding:.45em .75em;
+    font-size:.875rem;
+    box-shadow:none;
+  }
   .reel:not(:fullscreen) .panel-focus:not([hidden]) {
     display:flex;
     justify-content:center;
@@ -2493,6 +2543,7 @@ button:disabled {
 }
 @media (max-width:370px) {
   .reel-bar strong { min-height:3.9em; }
+  .reel-bar button { margin-top:2.25rem; }
   .clip-story { min-height:4.35em; }
 }
 

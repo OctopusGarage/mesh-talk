@@ -293,6 +293,38 @@ test("tour subtitles stay in English on localized pages and clear on dismissal",
   expect(result.first).toContain("The post office holds a copy");
 });
 
+test("the English cue follows the frame across resizing, seeking and dismissal", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(new URL("zh-hans/#tour-temporary/expiry", hosted.url).href);
+  await page.locator(".motion-toggle").click();
+  const video = page.locator(".reel video");
+  await expectClip(video, "temporary");
+  const caption = page.locator(".window-caption");
+  await expect(caption).toHaveText(
+    "Three days later, the chat disappears for everyone.",
+  );
+  await video.evaluate((v: HTMLVideoElement) => v.pause());
+  await expect(page.locator(".reel-slide .window-caption")).toBeVisible();
+  await expect(caption).toHaveCSS("animation-name", "none");
+  expect(
+    await video.evaluate((v: HTMLVideoElement) => v.textTracks[0].mode),
+  ).toBe("hidden");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".reel-bar .window-caption")).toBeVisible();
+  await video.evaluate((v: HTMLVideoElement) => {
+    v.currentTime = 6;
+  });
+  await expect(caption).toHaveText(
+    "This chat expires three days after creation.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(caption).toHaveCount(0);
+  await expect(page.locator(".clip-story")).toBeVisible();
+});
+
 test("tour arrows, drag and keyboard wrap without fetching media", async ({
   page,
 }) => {
@@ -790,7 +822,24 @@ test("workflows open the requested tour and the comparison stays usable on phone
     true,
   );
   await focus.first().click();
-  await expect(note).toBeEmpty();
+  const summary = page.locator(".reel-bar .window-caption");
+  await expect(summary).toHaveText(
+    "Each group member receives a separate copy.",
+  );
+  await expect(page.locator(".clip-story")).toBeHidden();
+  const bounds = await summary.boundingBox();
+  const arrow = await page.locator(".reel-bar button").first().boundingBox();
+  expect(bounds!.y).toBeGreaterThanOrEqual(arrow!.y + arrow!.height);
+  const frame = page.locator(".tour-clips");
+  const top = await frame.evaluate((el) => el.getBoundingClientRect().top);
+  await player.evaluate((video: HTMLVideoElement) => {
+    video.currentTime = 13;
+  });
+  await expect(summary).toBeHidden();
+  await expect(page.locator(".clip-story")).toBeVisible();
+  expect(
+    await frame.evaluate((el) => el.getBoundingClientRect().top),
+  ).toBeCloseTo(top, 0);
   await page.locator(".scenes button").first().click();
   await expect(focus.nth(3)).toBeHidden();
   await expect(page).toHaveURL(/#tour-files\/direct$/);
