@@ -115,7 +115,7 @@ it("opens only on demand, shows cached fallback status, closes the matching view
   const stage = i18n.t("earlyAccess.experimental");
   expect(host.querySelector("button")?.textContent).not.toContain(stage);
   expect(
-    host.querySelector('button svg[data-stage="experimental"]'),
+    document.querySelector('[role="dialog"] h2 svg[data-stage="experimental"]'),
   ).not.toBeNull();
   const dialog = document.querySelector('[role="dialog"]');
   expect(dialog).not.toBeNull();
@@ -399,6 +399,12 @@ it("requires a new open after the runtime becomes ready again", async () => {
   );
   expect(document.querySelector("[role=dialog]")).toBeNull();
   vi.mocked(invoke).mockClear();
+  const trigger = button("Nearby posts");
+  expect(trigger.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => trigger.focus());
+  expect(document.activeElement).toBe(trigger);
+  await click("Nearby posts");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
   await act(async () =>
     root.render(createElement(NearbyDialog, { ready: true })),
   );

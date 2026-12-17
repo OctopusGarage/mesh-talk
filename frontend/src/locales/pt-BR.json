@@ -464,6 +464,13 @@
     "hiddenChannels": "Canais ocultos ({{count}})",
     "restoreChannel": "Mostrar novamente",
     "you": "você · {{id}}",
+    "connection": {
+      "starting": "Iniciando…",
+      "searching": "Buscando…",
+      "reconnecting": "Reconectando…",
+      "no-network": "Sem rede",
+      "failed": "Indisponível"
+    },
     "nodeUnavailable": "Nó indisponível",
     "directMessages": "Mensagens diretas",
     "offlineContacts_one": "{{count}} offline",

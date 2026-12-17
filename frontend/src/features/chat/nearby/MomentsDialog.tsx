@@ -6,6 +6,7 @@ import { FeatureTrigger } from "../FeatureStage";
 const MomentsContents = deferredView(
   async () => (await import("./MomentsContents")).default,
   "reader",
+  "trigger",
 );
 export function MomentsDialog({ ready }: { ready: boolean }) {
   const [open, setOpen] = useState(false);

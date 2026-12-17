@@ -475,6 +475,7 @@
       ],
       "context_files": [
         "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/LinkedClipboard.tsx",
         "frontend/src/features/chat/LinkedViewDialog.tsx"
       ]
     },
@@ -976,6 +977,52 @@
       "context_json_sections": {
         "frontend/src/locales/en.json": ["moments", "nearby", "common"],
         "frontend/src/locales/zh-Hans.json": ["moments", "nearby", "common"]
+      }
+    },
+    {
+      "id": "MT-UX-067",
+      "name": "Identify sidebar shortcuts and read connection feedback",
+      "subject_file": "frontend/src/features/chat/Sidebar.tsx",
+      "min_score": 0.85,
+      "scenario": "Find Favorites, Drive, Moments and Nearby in narrow and wide sidebars. Inspect feature maturity, open and close each entry and distinguish discovery, connection loss and recovery in the identity footer.",
+      "rubric": [
+        "Keep a single primary icon per shortcut, full accessible names, keyboard and hover hints, and visible labels for touch and wider sidebars. Preserve dialog focus return and feature stage information.",
+        "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/deferredView.tsx",
+        "frontend/e2e/connection-recovery.spec.ts",
+        "frontend/src/features/chat/connectionState.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/favorites/FavoritesDialog.tsx",
+        "frontend/src/features/chat/drive/DriveDialog.tsx",
+        "frontend/src/features/chat/nearby/MomentsDialog.tsx",
+        "frontend/src/features/chat/nearby/NearbyDialog.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/e2e/person-presence.spec.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "sidebar",
+          "earlyAccess",
+          "redesign",
+          "presence",
+          "messageFavorites"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "sidebar",
+          "earlyAccess",
+          "redesign",
+          "presence",
+          "messageFavorites"
+        ]
       }
     }
   ]

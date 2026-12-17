@@ -13,7 +13,17 @@ test("no network uses the attention state in connection details", async ({
         __mockSetNetworkInterfaces: (interfaces: string[]) => void;
       }
     ).__mockSetNetworkInterfaces([]);
+    window.dispatchEvent(new Event("offline"));
   });
+  const profile = page.getByTestId("open-profile");
+  await expect(page.getByTestId("connection-status")).toHaveText("No network");
+  await expect(profile).toHaveAttribute(
+    "aria-description",
+    "No network connection",
+  );
+  await profile.focus();
+  await expect(page.getByRole("tooltip")).toHaveText("No network connection");
+  await page.keyboard.press("Escape");
   await openSidebarMenuAction(page, "sidebar-nav-connection");
   const status = page.getByTestId("diagnostics-status");
   await expect(status).toContainText("No network connection");

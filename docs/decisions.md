@@ -335,9 +335,9 @@ Measure the static import graph and the warmup cost together.
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
-entry points. Keep the feature name readable and disclose stage text on hover
-or deliberate keyboard focus. Returning focus after a dialog closes keeps
+opt-out. Show stage icons in the Drive, Moments and Nearby dialog titles.
+Keep one icon per sidebar shortcut and disclose the name and stage on
+hover or deliberate keyboard focus. Returning focus after a dialog closes keeps
 the hint hidden until a new hover or focus. Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
@@ -1070,9 +1070,12 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Favorites, Drive, Moments and Nearby in one row with localized short labels
-and full accessible names. Follow that order for Tab navigation and return focus
-to the trigger when each dialog closes. Keep creation controls above the scroll region. At
+Keep Favorites, Drive, Moments and Nearby in one row with full accessible names.
+Hide their short labels only in sidebars up to 270 CSS pixels wide with a fine
+pointer and hover. Keep labels on touch screens. Follow the shortcut order for
+Tab navigation and return focus to the trigger when each dialog closes. In the
+identity footer, omit the ready message and use one short line for discovery or
+connection issues. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
 window height minus 320 CSS pixels for conversations. Direct-message folding
 is session-local and does not change contact policy, pinning or offline

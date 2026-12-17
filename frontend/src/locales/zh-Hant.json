@@ -464,6 +464,13 @@
     "hiddenChannels": "已隱藏頻道（{{count}}）",
     "restoreChannel": "恢復",
     "you": "你 · {{id}}",
+    "connection": {
+      "starting": "啟動中",
+      "searching": "搜尋中",
+      "reconnecting": "重新連線中",
+      "no-network": "無網路",
+      "failed": "無法使用"
+    },
     "nodeUnavailable": "節點無法使用",
     "directMessages": "私訊",
     "offlineContacts_one": "{{count}} 位離線聯絡人",

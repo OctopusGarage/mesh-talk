@@ -464,6 +464,13 @@
     "hiddenChannels": "已隐藏频道（{{count}}）",
     "restoreChannel": "恢复",
     "you": "你 · {{id}}",
+    "connection": {
+      "starting": "启动中",
+      "searching": "搜索中",
+      "reconnecting": "重连中",
+      "no-network": "无网络",
+      "failed": "不可用"
+    },
     "nodeUnavailable": "节点不可用",
     "directMessages": "私信",
     "offlineContacts_one": "{{count}} 位离线联系人",

@@ -1,3 +1,4 @@
+import { FeatureStage } from "../FeatureStage";
 import { DriveAudience } from "./DriveAudience";
 import type { DrivePlacement } from "./drivePlacement";
 import { DriveLinks } from "./DriveLinks";
@@ -495,6 +496,7 @@ export default function Contents({
                   ? "meshDrive." + editor
                   : "meshDrive.title",
           )}
+          {!editor && <FeatureStage feature="drive" />}
         </DialogTitle>
         <DialogDescription className="break-words">
           {choosingRecipient || inspecting ? (

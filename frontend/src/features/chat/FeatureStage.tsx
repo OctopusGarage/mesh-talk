@@ -40,6 +40,7 @@ export function useStageHint(feature: EarlyFeature) {
 export function FeatureTrigger({
   feature,
   icon: Icon,
+  disabled,
   ...props
 }: ButtonProps & { feature: EarlyFeature; icon: LucideIcon }) {
   const { t } = useTranslation();
@@ -56,9 +57,13 @@ export function FeatureTrigger({
       }
       side="top"
     >
-      <DialogTrigger asChild>
+      <DialogTrigger
+        asChild
+        onClick={disabled ? (event) => event.preventDefault() : undefined}
+      >
         <Button
-          {...props}
+          {...(disabled ? {} : props)}
+          aria-disabled={disabled}
           variant="ghost"
           aria-label={t(featureStages[feature].title)}
           aria-description={label}
@@ -74,7 +79,6 @@ export function FeatureTrigger({
                   : "sidebar.nearbyShortcut",
             )}
           </span>
-          <FeatureStage feature={feature} />
         </Button>
       </DialogTrigger>
     </ControlHint>

@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { Dialog } from "@/components/ui/dialog";
 import { deferredView } from "../deferredView";
-import { Radio } from "lucide-react";
+import { Radar } from "lucide-react";
 import { FeatureTrigger } from "../FeatureStage";
 const NearbyContents = deferredView(
   async () => (await import("./NearbyContents")).default,
   "reader",
+  "trigger",
 );
 export function NearbyDialog({ ready }: { ready: boolean }) {
   const [open, setOpen] = useState(false);
@@ -15,7 +16,7 @@ export function NearbyDialog({ ready }: { ready: boolean }) {
     <Dialog open={open && ready} onOpenChange={setOpen}>
       <FeatureTrigger
         feature="forum"
-        icon={Radio}
+        icon={Radar}
         disabled={!ready}
         {...NearbyContents.intent}
       />

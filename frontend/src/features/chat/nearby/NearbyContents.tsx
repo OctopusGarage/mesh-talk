@@ -1,3 +1,4 @@
+import { FeatureStage } from "../FeatureStage";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -318,6 +319,7 @@ export default function NearbyContents({ onRetry }: { onRetry: () => void }) {
                   : "nearby.compose"
                 : "nearby.title",
           )}
+          {!savedOpen && !draft && <FeatureStage feature="forum" />}
         </DialogTitle>
         <DialogDescription className="sr-only">
           {t("nearby.audience")}

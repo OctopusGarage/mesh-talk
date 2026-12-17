@@ -464,6 +464,13 @@
     "hiddenChannels": "非表示のチャンネル（{{count}}）",
     "restoreChannel": "復元",
     "you": "あなた · {{id}}",
+    "connection": {
+      "starting": "起動中",
+      "searching": "検索中",
+      "reconnecting": "再接続中",
+      "no-network": "接続なし",
+      "failed": "利用不可"
+    },
     "nodeUnavailable": "ノードが利用できません",
     "directMessages": "ダイレクトメッセージ",
     "offlineContacts_one": "オフライン {{count}}人",

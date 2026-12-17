@@ -253,6 +253,13 @@ export function Sidebar() {
     reconnecting,
   });
 
+  const connectionHint =
+    connection === "ready"
+      ? undefined
+      : connection === "reconnecting"
+        ? t("sidebar.connection.reconnecting")
+        : t(CONNECTION_LABEL[connection]);
+
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a
   // grace period (discovery's startup burst gets a fair chance), still nobody is online around
   // us. Dismissible per session; also always reachable from the diagnostics Troubleshoot tab.
@@ -450,7 +457,7 @@ export function Sidebar() {
         <SearchDialog />
         <div
           data-testid="sidebar-shortcuts"
-          className="mt-1 grid grid-flow-col gap-0.5"
+          className="mt-1 grid grid-flow-col auto-cols-fr gap-0.5"
         >
           <FavoritesDialog key={sessionScope} />
           {owner && (
@@ -727,58 +734,65 @@ export function Sidebar() {
 
       <div className="border-t px-2.5 py-1.5 text-[11px] text-muted-foreground">
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            data-testid="open-profile"
-            onClick={() => setProfileOpen(true)}
-            title={t("profile.open")}
-            className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="sr-only">{t("profile.open")}</span>
-            <span className="relative shrink-0">
-              <IdentityGlyph
-                seed={myAccountId || myId || username}
-                size={34}
-                title={displayName}
-              />
-              {(!ready || invisible !== undefined) && (
-                <PresenceDot
-                  status={ready && !invisible ? "online" : "offline"}
-                  size="md"
-                  className="pointer-events-none absolute -bottom-0.5 -right-0.5"
+          <ControlHint content={connectionHint ?? t("profile.open")}>
+            <button
+              type="button"
+              data-testid="open-profile"
+              onClick={() => setProfileOpen(true)}
+              aria-description={connectionHint}
+              className="flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="sr-only">{t("profile.open")}</span>
+              <span className="relative shrink-0">
+                <IdentityGlyph
+                  seed={myAccountId || myId || username}
+                  size={34}
+                  title={displayName}
                 />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span
-                data-testid="sidebar-own-name"
-                className="block truncate text-sm font-semibold text-foreground"
-              >
-                {displayName}
-              </span>
-              <span className="flex items-center gap-1.5">
-                {connection === "starting" || connection === "searching" ? (
-                  <Radar
-                    aria-hidden="true"
-                    className="h-3.5 w-3.5 shrink-0 text-signal"
+                {(!ready || invisible !== undefined) && (
+                  <PresenceDot
+                    status={ready && !invisible ? "online" : "offline"}
+                    size="md"
+                    className="pointer-events-none absolute -bottom-0.5 -right-0.5"
                   />
-                ) : connection === "no-network" || connection === "failed" ? (
-                  <WifiOff aria-hidden="true" className="size-3.5 shrink-0" />
-                ) : null}
-                <span
-                  data-testid="connection-status"
-                  className={cn(
-                    "min-w-0 flex-1 line-clamp-2 [overflow-wrap:anywhere]",
-                    connection === "failed" && "text-destructive",
-                    connection === "no-network" && "text-attention",
-                  )}
-                  title={t(CONNECTION_LABEL[connection])}
-                >
-                  {t(CONNECTION_LABEL[connection])}
-                </span>
+                )}
               </span>
-            </span>
-          </button>
+              <span className="min-w-0 flex-1">
+                <span
+                  data-testid="sidebar-own-name"
+                  className="block truncate text-sm font-semibold text-foreground"
+                >
+                  {displayName}
+                </span>
+                {connection !== "ready" && (
+                  <span className="flex items-center gap-1.5">
+                    {connection === "starting" || connection === "searching" ? (
+                      <Radar
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 shrink-0 text-signal"
+                      />
+                    ) : connection === "no-network" ||
+                      connection === "failed" ? (
+                      <WifiOff
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0"
+                      />
+                    ) : null}
+                    <span
+                      data-testid="connection-status"
+                      className={cn(
+                        "min-w-0 flex-1 truncate",
+                        connection === "failed" && "text-destructive",
+                        connection === "no-network" && "text-attention",
+                      )}
+                    >
+                      {t(`sidebar.connection.${connection}`)}
+                    </span>
+                  </span>
+                )}
+              </span>
+            </button>
+          </ControlHint>
           {ready && myAccountId && (
             <PersonalStatus
               key={sessionScope}

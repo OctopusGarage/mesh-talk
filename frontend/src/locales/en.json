@@ -464,6 +464,13 @@
     "hiddenChannels": "Hidden channels ({{count}})",
     "restoreChannel": "Restore",
     "you": "you · {{id}}",
+    "connection": {
+      "starting": "Starting…",
+      "searching": "Searching…",
+      "reconnecting": "Reconnecting…",
+      "no-network": "No network",
+      "failed": "Unavailable"
+    },
     "nodeUnavailable": "Node unavailable",
     "directMessages": "Direct messages",
     "offlineContacts_one": "{{count}} offline contact",

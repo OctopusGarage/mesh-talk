@@ -15,6 +15,7 @@ import {
 export function deferredView<P extends object>(
   load: () => Promise<ComponentType<P>>,
   frame?: DialogFrame,
+  dialogOwner: "fallback" | "trigger" = "fallback",
 ) {
   type View = ComponentType<P>;
   let ready: View | undefined;
@@ -73,6 +74,28 @@ export function deferredView<P extends object>(
           {label} {retry}
         </div>
       );
+    // Shortcut dialogs already own a trigger. Reuse that root so cancelling
+    // loading restores focus, while the shared guard protects a newer view.
+    const fallback = (
+      <DialogContent
+        frame={frame}
+        aria-describedby={undefined}
+        onCloseAutoFocus={
+          dialogOwner === "trigger"
+            ? undefined
+            : (event) => event.preventDefault()
+        }
+      >
+        <DialogHeader>
+          <DialogTitle>{label}</DialogTitle>
+        </DialogHeader>
+        {retry}
+        <Button variant="ghost" onClick={cancelLoad}>
+          {t("common.cancel")}
+        </Button>
+      </DialogContent>
+    );
+    if (dialogOwner === "trigger") return fallback;
     return (
       <Dialog
         open
@@ -80,19 +103,7 @@ export function deferredView<P extends object>(
           if (!open) cancelLoad();
         }}
       >
-        <DialogContent
-          frame={frame}
-          aria-describedby={undefined}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
-          </DialogHeader>
-          {retry}
-          <Button variant="ghost" onClick={cancelLoad}>
-            {t("common.cancel")}
-          </Button>
-        </DialogContent>
+        {fallback}
       </Dialog>
     );
   }
