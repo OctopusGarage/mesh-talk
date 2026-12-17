@@ -5,6 +5,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import office, { accountClass } from "./office-core.mjs";
+import { officeVerifier } from "./office-wasm.mjs";
 
 process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
@@ -15,6 +16,20 @@ if (
   !env.ADMIN_TOKEN_HASH
 )
   throw Error("Incomplete office bindings");
+const verifier = process.env.MESH_TALK_OFFICE_VERIFIER ?? "js";
+if (verifier !== "js" && verifier !== "wasm")
+  throw Error("Unknown office verifier");
+let checkEnvelope;
+if (verifier === "wasm") {
+  const base = new URL(
+    "../../packages/web-protocol/generated/",
+    import.meta.url,
+  );
+  checkEnvelope = officeVerifier(
+    await import(new URL("mesh_talk_protocol.js", base).href),
+    readFileSync(new URL("mesh_talk_protocol_bg.wasm", base)),
+  );
+}
 mkdirSync(dir, { recursive: true, mode: 0o700 });
 const Account = accountClass(
   class {
@@ -22,6 +37,7 @@ const Account = accountClass(
       this.ctx = ctx;
     }
   },
+  checkEnvelope,
 );
 const accounts = new Map();
 for (const id of env.ACCOUNT_KEYS.split(",")) {
@@ -116,7 +132,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
   storage.setAlarm(Date.now() + 100);
 }
 env.MAIL = { getByName: (id) => accounts.get(id) };
-const server = createServer(async (req, res) => {
+export const server = createServer(async (req, res) => {
   try {
     if (!["OPTIONS", "POST"].includes(req.method)) {
       res.writeHead(405).end();

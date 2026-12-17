@@ -137,7 +137,7 @@ export async function buildPublicSite({
     files.push(name);
   }
   if (pwaWasm) {
-    const bindings = join(root, "tmp/pwa-wasm");
+    const bindings = join(root, "packages/web-protocol/generated");
     for (const file of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
       await cp(join(bindings, file), join(pwa, file));
       files.push(file);

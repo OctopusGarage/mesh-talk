@@ -26,6 +26,37 @@ const { Miniflare } = require("miniflare");
 export async function officeModules() {
   const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
   const path = join(modulesRoot, "services/public-post-office/worker.mjs");
+  const binding = join(
+    modulesRoot,
+    "packages/web-protocol/generated/mesh_talk_protocol_bg.wasm",
+  );
+  if (process.env.PWA_TEST_OFFICE_WASM === "bundle") {
+    // Exercise the actual cf output, including its hashed module specifier.
+    const dir = join(
+      modulesRoot,
+      "services/public-post-office/.cloudflare/output/v1/workers/default",
+    );
+    const { manifest } = JSON.parse(
+      await readFile(join(dir, "worker.config.json"), "utf8"),
+    );
+    const entries = Object.entries(manifest.modules);
+    assert.equal(entries.length, 1);
+    const [[asset, descriptor]] = entries;
+    assert.equal(descriptor.type, "wasm");
+    assert.match(asset, /^assets\/mesh_talk_protocol_bg-[\w-]+\.wasm$/);
+    const bundle = join(dir, "bundle");
+    assert.deepEqual(
+      await readFile(join(bundle, asset)),
+      await readFile(binding),
+    );
+    return {
+      modulesRoot: bundle,
+      modules: [
+        { type: "ESModule", path: join(bundle, manifest.mainModule) },
+        { type: "CompiledWasm", path: join(bundle, asset) },
+      ],
+    };
+  }
   const compare = process.env.PWA_TEST_OFFICE_WASM === "1";
   const { outputFiles } = await require("esbuild").build({
     entryPoints: [
@@ -40,17 +71,7 @@ export async function officeModules() {
     external: ["cloudflare:workers", "node:crypto", "*.wasm"],
   });
   const modules = [{ type: "ESModule", path, contents: outputFiles[0].text }];
-  if (compare)
-    modules.push({
-      type: "CompiledWasm",
-      path: join(
-        modulesRoot,
-        "services/public-post-office/mesh_talk_protocol_bg.wasm",
-      ),
-      contents: await readFile(
-        join(modulesRoot, "tmp/pwa-wasm/mesh_talk_protocol_bg.wasm"),
-      ),
-    });
+  if (compare) modules.push({ type: "CompiledWasm", path: binding });
   return { modules, modulesRoot };
 }
 

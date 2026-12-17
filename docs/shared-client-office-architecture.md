@@ -186,24 +186,35 @@ The optional verifier exports the application protocol crate as a cdylib.
 This limits the first binding to the existing envelope shape, hash and signature
 rules. The normal site build still uses Web Crypto during the migration.
 Install the wasm32-unknown-unknown target for the compiler running Cargo and
-the wasm-bindgen CLI matching Cargo.lock. With the default Cargo target
-directory and the frontend Playwright Chromium installation, run from the root
+the wasm-bindgen CLI matching Cargo.lock. With the frontend Playwright Chromium installation and
+locked office dependencies installed, run from the repository root. Set
+`CARGO` and `WASM_BINDGEN` to explicit executable paths if needed.
 
 ```sh
-cargo rustc --locked -p mesh-talk-protocol --lib --target wasm32-unknown-unknown --release --crate-type cdylib
-wasm-bindgen --target web --out-dir tmp/pwa-wasm target/wasm32-unknown-unknown/release/mesh_talk_protocol.wasm
+npm run build:wasm --prefix packages/web-protocol
 node tools/help/build-site.mjs --pwa-wasm --out tmp/wasm-site
 node scripts/validation/pwa-wasm.mjs tmp/wasm-site
 PWA_TEST_OFFICE_WASM=1 npm test --prefix services/public-post-office
+MESH_TALK_OFFICE_VERIFIER=wasm npm run build --prefix services/public-post-office
+PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office
 ```
 
 The [local Worker comparison](../scripts/validation/pwa-office-wasm.mjs)
 loads the same generated binding as a precompiled Miniflare module. It runs
 both outer-envelope checks after the device signature check and before any
 custody transaction. A disagreement fails the request. It never runs a second
-write or schedules duplicate notifications. Keep production Worker and Node
-on the existing verifier until the host packaging, resource budgets and
-rollback have been exercised. Regenerate the binding after protocol changes.
+write or schedules duplicate notifications.
+
+The bundle test loads the actual Worker output, compares its hashed WASM
+asset byte for byte with the release binding and runs the custody suite.
+It also starts successive Node processes against one disposable SQLite
+directory with JS, WASM and then JS. Require identical signed receipts,
+one stored copy per event, a new Rust-verified deposit readable after rollback
+and rejection of invalid signatures across the switch.
+This tests a verifier rollback on one host. Moving a database between hosts
+still needs its own migration rehearsal. The Worker build adds approximately
+57 kB gzip including glue. Measure real request cost and hot account memory
+before changing the default. See [host selection](post-office-federation.md#office-envelope-verifier).
 
 The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
 covered by the generated shell hashes. It checks all six padding sizes, wrong

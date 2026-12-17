@@ -1,5 +1,8 @@
 {
   "name": "@mesh-talk/web-protocol",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "build:wasm": "node build-wasm.mjs"
+  }
 }

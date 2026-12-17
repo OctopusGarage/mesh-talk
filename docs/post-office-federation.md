@@ -507,7 +507,8 @@ before adding a route. The probe does not advance the chat cursor.
    listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
    and `npm run build`. The Worker uses a SQLite-backed Durable Object per
    admitted account. The static PWA and the Worker have
-   separate deployment lifecycles.
+   separate deployment lifecycles. For the shared Rust verifier, follow
+   [office envelope verifier](#office-envelope-verifier) before building.
    For the Cloudflare development PWA, set `MESH_TALK_OFFICE_DEVELOPMENT=1`
    when building or deploying. This selects `mesh-talk-public-post-office-dev`
    for both the Worker and its Durable Object binding. Use a separate office
@@ -1092,6 +1093,28 @@ loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
 WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
 and disable sensitive header logging. Stop the service before copying its
 SQLite directory. Restore the original secrets with the database.
+
+### Office envelope verifier
+
+Both public hosts default to the JS verifier. For the Rust verifier,
+[build and validate the shared binding](shared-client-office-architecture.md#building-the-browser-pilot)
+from the same checkout as the host. Regenerate it after protocol changes.
+Keep the generated glue and WASM together under `packages/web-protocol/generated/`.
+Treat that directory as executable application code, read-only to the service.
+
+- **Worker** — Set `MESH_TALK_OFFICE_VERIFIER=wasm` for every build, dry run
+  and deployment that rebuilds the bundle. Confirm the Worker manifest lists
+  the hashed WASM module. The setting applies at build time.
+- **Node** — Set the same variable in the process environment before
+  starting `server.mjs`. Include the generated directory in the deployment.
+  Missing or invalid bindings fail startup before opening the mail database.
+
+Only the outer envelope verifier changes. Keep the same origin, signing key,
+access rules, receipt format and storage. To roll back, set the variable to
+`js` and rebuild the Worker or stop and restart the single Node writer.
+Never switch verifiers in response to rejection of an individual envelope.
+
+### PWA app lock
 
 The PWA app lock is independent. Enable it in Settings and keep the local
 passkey available. A platform authenticator with PRF is required. Close other

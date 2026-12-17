@@ -42,6 +42,48 @@ test("office entry points build without the PWA source tree", async () => {
     assert.doesNotMatch(file.replaceAll("\\", "/"), /(?:^|\/)site\/pwa\//);
 });
 
+// Exercise the real Node entry on an ephemeral loopback port. Each run must
+// finish before the next verifier opens the same private SQLite directory.
+async function withNodeOffice(dir, verifier, run) {
+  const { spawn } = await import("node:child_process");
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { server } from "./server.mjs";
+    server.once("listening", () => process.send(server.address().port));`,
+      "server.mjs",
+      pathJoin(dir, "settings.json"),
+      pathJoin(dir, "host"),
+      "0",
+    ],
+    {
+      cwd: import.meta.dirname,
+      env: { ...process.env, MESH_TALK_OFFICE_VERIFIER: verifier },
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    },
+  );
+  const exited = once(child, "exit");
+  try {
+    const [port] = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(10000) }),
+      exited.then(() => {
+        throw Error("Node office exited before listening");
+      }),
+    ]);
+    assert.ok(Number.isInteger(port) && port > 0);
+    await run({
+      dispatchFetch(url, init) {
+        return fetch("http://127.0.0.1:" + port + new URL(url).pathname, init);
+      },
+    });
+  } finally {
+    child.kill();
+    await exited;
+  }
+}
+
 test("custody survives process replacement, retries and account revocation", async () => {
   const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
   let device = await crypto.subtle.generateKey("Ed25519", false, [
@@ -199,6 +241,64 @@ test("custody survives process replacement, retries and account revocation", asy
         ),
       ),
     );
+    if (process.env.PWA_TEST_OFFICE_WASM === "bundle") {
+      const worker = runtime;
+      await writeFile(
+        pathJoin(dir, "settings.json"),
+        JSON.stringify({
+          ADMIN_TOKEN_HASH: hash,
+          NODE_SIGNING_PKCS8: nodePkcs8,
+          ACCOUNT_KEYS: owner,
+          PWA_ORIGIN: "https://example.org",
+        }),
+        { mode: 0o600 },
+      );
+      let first;
+      const expected = [event];
+      try {
+        for (const verifier of ["js", "wasm", "js"]) {
+          await withNodeOffice(dir, verifier, async (node) => {
+            runtime = node;
+            if (!first)
+              assert.equal(
+                (
+                  await call(
+                    "grant",
+                    owner,
+                    { role: "device", certificate },
+                    true,
+                  )
+                ).status,
+                200,
+              );
+            const bad =
+              event.slice(0, -2) + (event.endsWith("00") ? "01" : "00");
+            const invalid = await signed("deposit", owner, { event: bad });
+            assert.equal((await call("deposit", owner, invalid)).status, 400);
+            const deposit = await signed("deposit", owner, { event });
+            const response = await call("deposit", owner, deposit);
+            assert.equal(response.status, first ? 200 : 201);
+            const receipt = await response.json();
+            first ??= receipt;
+            assert.deepEqual(receipt, first);
+            if (verifier === "wasm") {
+              const next = await makeEnvelope();
+              const proof = await signed("deposit", owner, { event: next });
+              assert.equal((await call("deposit", owner, proof)).status, 201);
+              expected.push(next);
+            }
+            const read = await signed("read", owner, { after: 0, batch: true });
+            const page = await (await call("read", owner, read)).json();
+            assert.deepEqual(
+              page.items.map((item) => item.event),
+              expected,
+            );
+          });
+        }
+      } finally {
+        runtime = worker;
+      }
+    }
     const accountRule = {
       role: "account",
       device: undefined,
