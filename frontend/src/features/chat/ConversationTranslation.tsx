@@ -125,6 +125,7 @@ function Options({
   const [languages, set] = useState<Record<string, boolean>>({});
   const [prepare, select] = useState("");
   const [error, fail] = useState<string | null>(null);
+  const [packHint, showPackHint] = useState("");
   const [reload, retry] = useState(0);
   const [reloading, setReloading] = useState(false);
   const targetControl = useRef<HTMLSelectElement>(null);
@@ -514,31 +515,34 @@ function Options({
             )
           )}
           {state.missing && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-auto w-full whitespace-normal py-2"
-              onClick={() => {
-                const button =
-                  conversation?.current?.querySelector<HTMLElement>(
-                    "[data-language-recovery]:enabled",
-                  );
-                if (!button) {
-                  restoreControl(
-                    targetControl.current?.matches(":enabled")
-                      ? targetControl.current
-                      : provider.current,
-                  );
-                  return;
-                }
-                button?.scrollIntoView({ block: "nearest" });
-                button?.focus({ preventScroll: true });
-              }}
-            >
-              <Download />
-              {t("translation.pack")} →
-            </Button>
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-auto w-full whitespace-normal py-2"
+                onClick={() => {
+                  const button =
+                    conversation?.current?.querySelector<HTMLElement>(
+                      "[data-language-recovery]:enabled",
+                    );
+                  if (!button) {
+                    showPackHint(target);
+                    return;
+                  }
+                  showPackHint("");
+                  restoreControl(button);
+                }}
+              >
+                <Download />
+                {t("translation.pack")} →
+              </Button>
+              {packHint && packHint === target && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("translation.packHint")}
+                </p>
+              )}
+            </>
           )}
           <label className={row}>
             {t("translation.direction")}

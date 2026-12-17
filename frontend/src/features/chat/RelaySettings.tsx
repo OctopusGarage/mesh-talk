@@ -147,10 +147,15 @@ export function RelaySettings({
           {config ? config.model || t("translation.relayDefault") : "OpenAI"}
         </span>
       </button>
-      <div hidden={!open} className="min-w-0 space-y-2 text-xs">
+      <div
+        aria-busy={testing}
+        hidden={!open}
+        className="min-w-0 space-y-2 text-xs"
+      >
         <label className="block">
           API URL
           <Input
+            disabled={testing}
             ref={url}
             aria-invalid={addressError}
             aria-describedby={addressError ? errorId : undefined}
@@ -173,6 +178,7 @@ export function RelaySettings({
         <label className="block">
           {t("translation.model")}
           <Input
+            disabled={testing}
             ref={model}
             autoComplete="off"
             spellCheck={false}
@@ -189,6 +195,7 @@ export function RelaySettings({
         <label className="block">
           API Key
           <Input
+            disabled={testing}
             ref={secret}
             onChange={() => {
               setKeyCleared(false);
@@ -239,6 +246,7 @@ export function RelaySettings({
           {removing ? (
             <>
               <Button
+                disabled={testing}
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -248,6 +256,7 @@ export function RelaySettings({
                 {t("common.cancel")}
               </Button>
               <Button
+                disabled={testing}
                 type="button"
                 variant="destructive"
                 size="sm"
@@ -259,6 +268,7 @@ export function RelaySettings({
           ) : (
             <>
               <Button
+                disabled={testing}
                 type="button"
                 className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal"
                 size="sm"
@@ -268,6 +278,7 @@ export function RelaySettings({
               </Button>
               {config && (
                 <Button
+                  disabled={testing}
                   variant="ghost"
                   size="sm"
                   type="button"

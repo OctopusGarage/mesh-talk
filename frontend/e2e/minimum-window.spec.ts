@@ -685,6 +685,12 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
         if (key === "session" || key === "storage") throw key;
         if (action === "save" && key === "needs-model") throw "model";
         if (action === "save" && key !== "test-key") throw "denied";
+        if (action === "save")
+          await new Promise<void>((resolve) =>
+            window.addEventListener("finish-test-save", () => resolve(), {
+              once: true,
+            }),
+          );
         relay = action === "save" ? { endpoint, model, revision: "r1" } : null;
       } else if (cmd !== "conversation_translation") {
         if (cmd === "translate_message") return [0, '{"en":true}'];
@@ -757,6 +763,10 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await model.fill("");
   await secret.fill("test-key");
   await submit.click();
+  for (const field of [url, model, secret]) await expect(field).toBeDisabled();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("finish-test-save")),
+  );
   await expect(panel.getByText(/127\.0\.0\.1:3425 receives/)).toBeVisible();
   await expect(secret).toBeHidden();
   await panel

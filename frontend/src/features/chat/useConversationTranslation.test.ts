@@ -1272,6 +1272,7 @@ it("runs comparisons independently, reuses each result and limits new services t
       if (service === "google" && input.text === "新消息") return slow;
       return [0, service + " result"];
     });
+  let comparison!: ReturnType<typeof useComparison>;
   function Message({
     at,
     text,
@@ -1282,7 +1283,9 @@ it("runs comparisons independently, reuses each result and limits new services t
     mine?: boolean;
   }) {
     const tx = useMessageTranslation(text, text, mine);
-    const { results } = useComparison(tx, text, text, mine, at, false);
+    const control = useComparison(tx, text, text, mine, at, false);
+    if (at === 300) comparison = control;
+    const { results } = control;
     return createElement(
       "span",
       { ref: tx.ref },
@@ -1357,6 +1360,12 @@ it("runs comparisons independently, reuses each result and limits new services t
     ).toBe(selected);
     act(() => button("translation.reveal").click());
     expect(host.textContent).toContain("translation.google");
+    act(() => button("translation.blind").click());
+    act(() => comparison.open());
+    await act(async () => comparison.dialog!.confirm(["relay"]));
+    expect(host.textContent).toContain("relay result");
+    expect(host.textContent).not.toContain("google result");
+    expect(host.querySelector("[aria-pressed=true]")).toBeNull();
     expect(requests).toHaveLength(4);
   } finally {
     release([0, "done"]);

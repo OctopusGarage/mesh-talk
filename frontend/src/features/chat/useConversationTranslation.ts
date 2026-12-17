@@ -707,7 +707,13 @@ export function useComparison(
     : "";
   const saved = entry && blindViews.get(entry);
   const view = saved?.signature === signature ? saved : undefined;
-  const blindOrder = current?.blindOrder ?? view?.order;
+  const order = current ? current.blindOrder : view?.order;
+  const participants = [primary, ...extra];
+  const blindOrder =
+    order?.length === participants.length &&
+    participants.every((s) => order.includes(s))
+      ? order
+      : undefined;
   const grouped = current?.grouped ?? !!view;
   return {
     available,
@@ -737,6 +743,7 @@ export function useComparison(
                   : undefined,
               ),
             confirm: (selected: Service[], blindOrder?: Service[]) => {
+              if (entry) blindViews.delete(entry);
               set({ key: current.key, services: selected, blindOrder });
               if (!tx.wanted) tx.request(true);
             },

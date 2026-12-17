@@ -19,6 +19,7 @@
     "hide": "Ocultar traducción",
     "notSaved": "No se guardó. Sigue activo",
     "pairHelp": "Selecciona «{{action}}» en el mensaje o borrador afectado.",
+    "packHint": "Busca el mensaje con el icono de descarga y pulsa Descargar allí.",
     "pack": "Este par de idiomas requiere una descarga.",
     "failed": "Traducción no disponible. Inténtalo de nuevo.",
     "unsupported": "Idioma no compatible",

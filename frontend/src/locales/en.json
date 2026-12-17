@@ -19,6 +19,7 @@
     "hide": "Hide translation",
     "notSaved": "Settings not saved. Current settings remain in effect.",
     "pairHelp": "Choose “{{action}}” on the affected message or draft.",
+    "packHint": "Scroll to the message with the download icon and select Download there.",
     "pack": "This language pair needs a download.",
     "failed": "Translation unavailable. Try again.",
     "unsupported": "Language not supported",
