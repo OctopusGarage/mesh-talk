@@ -6,6 +6,8 @@ or `tmp/`; put current guidance in its owning document.
 
 Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), or run a [desktop UI and UX polish cycle](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish). The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
 
+The [performance investigation workflow](prompts/recurring-optimization-goals.md#performance-investigation-workflow) covers desktop and post-office profiling, the [six Rust and process tools](prompts/recurring-optimization-goals.md#run-the-six-profiling-tools), comparable measurements and the handoff between sessions.
+
 For a fresh assessment of the current checkout, use the [codebase architecture and module depth goal](prompts/recurring-optimization-goals.md#codebase-architecture-and-module-depth).
 
 For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-optimization-goals.md#improve-discovery-in-ai-assistants-geo).
