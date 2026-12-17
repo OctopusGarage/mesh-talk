@@ -105,6 +105,68 @@ for (const locale of locales) {
     ).toBe(true);
     await chooser.selectOption(locale);
     await expectLanguage(page, locale);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [width, scale] of [
+      [1280, 100],
+      [320, 100],
+      [320, 200],
+    ]) {
+      await page.setViewportSize({ width, height: 800 });
+      const failures = await page.evaluate(async (size) => {
+        document.documentElement.style.fontSize = size + "%";
+        await document.fonts.ready;
+        const issues: string[] = [];
+        const row = document.querySelector<HTMLElement>(".scenes")!;
+        for (const clip of [
+          "calls",
+          "files",
+          "devices",
+          "offline",
+          "privacy",
+          "temporary",
+        ]) {
+          document
+            .querySelector<HTMLButtonElement>(`[data-clip="${clip}"]`)!
+            .click();
+          const buttons = row.querySelectorAll("button:not([hidden])");
+          if (buttons.length !== (clip === "calls" ? 3 : 2))
+            issues.push(clip + " missing chapters");
+          for (const button of buttons) {
+            const box = button.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const label = range.getBoundingClientRect();
+            if (
+              range.getClientRects().length !== 1 ||
+              label.left < box.left - 1 ||
+              label.right > box.right + 1 ||
+              box.height < 44 ||
+              box.left < -1 ||
+              box.right > innerWidth + 1
+            )
+              issues.push(clip + " / " + button.textContent);
+          }
+          const active = row.querySelector("[aria-current]")!;
+          const mark = getComputedStyle(row, "::before");
+          if (mark.content === "none") {
+            if (getComputedStyle(active).boxShadow === "none")
+              issues.push(clip + " missing highlight");
+          } else {
+            const box = active.getBoundingClientRect();
+            const left =
+              row.getBoundingClientRect().left +
+              new DOMMatrixReadOnly(mark.transform).m41;
+            if (
+              Math.abs(left - box.left) > 1 ||
+              Math.abs(parseFloat(mark.width) - box.width) > 1
+            )
+              issues.push(clip + " misaligned highlight");
+          }
+        }
+        return issues;
+      }, scale);
+      expect(failures, `${locale} at ${width}px and ${scale}%`).toEqual([]);
+    }
   });
 }
 

@@ -3169,6 +3169,11 @@ a full-page accessibility snapshot on each missing match. The
 players in the reel, requires exactly one with the expected source, then checks
 playback and visibility after rapid seeks and a switch.
 
+For compact localized controls, page overflow alone misses words split inside
+a button. Check the rendered text range against its button at desktop and
+narrow widths with enlarged text. The [tour language checks](../frontend/e2e/site-language.spec.ts)
+also verify the selected background when whole controls wrap.
+
 For native lazy images, bring the image into the viewport before asserting the
 selected resource. Offscreen prefetch distance varies by browser. Keep the
 [responsive preview checks](../frontend/e2e/site-audit.spec.ts) on real

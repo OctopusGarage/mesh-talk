@@ -424,6 +424,19 @@ test("scene links seek within one player and switching never moves the page", as
     .toBeGreaterThanOrEqual(15);
   const current = page.locator(".scenes [aria-current]");
   await expect(current).toHaveText("Group");
+  await expect
+    .poll(() =>
+      current.evaluate((button) => {
+        const row = button.parentElement!;
+        const highlight = getComputedStyle(row, "::before");
+        const right =
+          row.getBoundingClientRect().left +
+          new DOMMatrixReadOnly(highlight.transform).m41 +
+          parseFloat(highlight.width);
+        return Math.abs(right - button.getBoundingClientRect().right);
+      }),
+    )
+    .toBeLessThan(1);
   await page.locator(".scenes button").nth(1).click();
   await expect(current).toHaveText("Video");
   await expect

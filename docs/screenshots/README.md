@@ -48,7 +48,9 @@ same posters and MP4 files. Keep direct file links without JavaScript. A `#tour-
 Append a lowercase English scene slug to start at a specific chapter, such
 as `#tour-files/group` or `#tour-devices/reconnect`. Unknown chapters start
 at the beginning. A manual visit highlights the chapter without fetching
-media until playback. On narrow screens the numbered window selector crops
+media until playback. Keep each chapter label on one line in every locale.
+When enlarged text needs more room, wrap whole buttons and keep the highlight
+on the selected button. On narrow screens the numbered window selector crops
 the same recording and wraps its active English cue within the selected
 window. Return to the full composition when the recording changes layout.
 Request only the active MP4 after the stage becomes visible and selection settles.
