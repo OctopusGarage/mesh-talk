@@ -170,6 +170,7 @@
       "id": "desktop-site-call-configuration",
       "paths": [
         "src-tauri/src/privacy_commands.rs",
+        "src-tauri/src/settings.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/messaging.rs",
         "src-tauri/src/chat_commands/models.rs"

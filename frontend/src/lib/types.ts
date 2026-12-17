@@ -498,6 +498,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   origin_sharing_enabled: boolean;
   /** Preferred directly reachable post-office fingerprint; empty selects automatically with eligible alternatives. */
   bridge_hub_id: string;
+  call_turn_office?: string;
   /** Incoming-call ringtone id (see lib/ringtones.ts). Defaults to "classic". */
   ringtone: string;
   /** Preset name; custom means individual privacy controls differ from a preset. */

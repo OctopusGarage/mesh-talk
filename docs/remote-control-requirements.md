@@ -81,7 +81,13 @@ The relay never stores requests for offline delivery. These checks use local
 evidence. They do not propagate desktop unlink events across computers.
 To withdraw prepared access, stop sharing on the host.
 Each endpoint reads connection statistics once on entering sharing or
-viewing. Show the initial media route (direct or TURN) when available.
+viewing. Show TURN if either selected candidate is a relay. Otherwise show
+direct with a mapped address for a server-reflexive or peer-reflexive
+candidate, and direct for a host pair. Keep only the classification.
+This describes the initial WebRTC path, independent of signaling and any
+underlying VPN. A connection loss ends control and requires a new visit.
+See [office configuration](post-office-federation.md#one-to-one-call-deployment)
+for the opt-in issuer, fallback budget and managed overrides.
 Ignore late results and mark missing statistics as unknown in recent visits.
 The viewer supports fit and scrollable actual size. Only the selected
 device can answer. Recheck the linked-device

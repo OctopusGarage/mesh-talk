@@ -756,6 +756,7 @@ least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
 ```json
 {
   "urls": ["turn:office-e.example:3478?transport=udp"],
+  "stun_urls": ["stun:office-e.example:3478"],
   "shared_secret": "<site-managed coturn shared secret>",
   "allowed_devices": ["0123456789abcdef0123456789abcdef"]
 }
@@ -786,7 +787,24 @@ Check for a 486 on the answering side even if the caller sees only a
 timeout. Include both sides when sizing a shared pool and keep per-user
 and total limits finite. See the [remote control checks](remote-control-requirements.md#input-admission-and-verification).
 
-Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
+The optional `stun_urls` list accepts up to four STUN endpoints. Only
+advertise listeners that accept STUN binding requests. The office sends
+these separately from the authenticated TURN entry to enrolled devices.
+Older office binaries reject unknown fields. Upgrade the issuer before
+adding this key. The office itself does not run the STUN or TURN listener.
+
+On each desktop, open delivery settings and select **Call and remote
+control relay**. Verify the full fingerprint with the operator. This local
+account preference is independent of message delivery and survives a
+WebView reset. It requires a directly discoverable office, calls enabled,
+post-office sending enabled and physical-LAN-only mode off. No credentials
+are saved. A call waits up to three seconds for this optional issuer, then
+continues with host candidates if the service is unavailable. Changing the
+selection takes effect on subsequent connections. **System default** clears
+the selection. With no administrator configuration this means host routes only.
+
+Either administrator source below overrides the selection. Never configure
+both. For a managed deployment, set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
 verified device ID. A site without multicast can append a unicast discovery socket, for example `<device-id>@192.0.2.10:47478`. An explicit call then sends one ordinary signed-reply discovery query under the existing disclosure policy. The hint never replaces the device pin. An outgoing call commits account reply permission locally before publishing its authenticated offer. The offer owns network delivery. On a cold start, the desktop restores the current account’s authorized origin-sharing policy before exposing the runtime to calls. The unlocked client then waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials over a pinned Noise connection. Discovery and the credential exchange share an 18-second total budget. The office issues a credential to an enrolled
 device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes
 effect on office restart. Revoking a device stops new grants after restart;

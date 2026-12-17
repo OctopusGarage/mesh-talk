@@ -583,6 +583,42 @@ export function NetworkSettings({
                     </select>
                   }
                 />
+                <SettingsRow
+                  id="setting-call-turn-office"
+                  title={t("settings.callTurnOffice")}
+                  desc={t("settings.callTurnOfficeDesc")}
+                  control={
+                    <select
+                      id="setting-call-turn-office"
+                      className={`${SELECT_CLASS} w-48`}
+                      value={s.call_turn_office ?? ""}
+                      disabled={c.saving}
+                      onChange={(e) =>
+                        void c.update(
+                          { call_turn_office: e.target.value },
+                          "delivery",
+                        )
+                      }
+                    >
+                      <option value="">{t("settings.callTurnDefault")}</option>
+                      {s.call_turn_office &&
+                        !relays.some(
+                          (peer) => peer.user_id === s.call_turn_office,
+                        ) && (
+                          <option value={s.call_turn_office} disabled>
+                            {t("settings.bridgeHubUnavailable", {
+                              id: s.call_turn_office.slice(0, 8),
+                            })}
+                          </option>
+                        )}
+                      {relays.map((peer) => (
+                        <option key={peer.user_id} value={peer.user_id}>
+                          {peer.name} · {peer.user_id}
+                        </option>
+                      ))}
+                    </select>
+                  }
+                />
               </details>
               {availability.partialReceive && (
                 <p

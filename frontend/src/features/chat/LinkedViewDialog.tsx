@@ -136,7 +136,17 @@ export function LinkedViewDialog({
                       : `linkedView.${videoFailure ?? endReason ?? phase}`,
           )}
           {route && (
-            <> · {route === "turn" ? "TURN" : t("direct.directShort")}</>
+            <>
+              {" "}
+              ·{" "}
+              {route === "turn"
+                ? "TURN"
+                : t(
+                    route === "mapped"
+                      ? "direct.mappedShort"
+                      : "direct.directShort",
+                  )}
+            </>
           )}
           {phase === "viewing" && resolution && <> · {resolution}</>}
         </p>

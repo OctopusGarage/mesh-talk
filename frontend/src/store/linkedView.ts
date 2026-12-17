@@ -44,7 +44,7 @@ export type ViewState = {
   control?: boolean;
   requested?: boolean;
   stream?: MediaStream;
-  route?: "direct" | "turn";
+  route?: "direct" | "mapped" | "turn";
 };
 type Visit = {
   peer: string;
@@ -673,7 +673,13 @@ export class LinkedView {
         const remote = stats.get(pair?.remoteCandidateId)?.candidateType;
         if (!local || !remote) continue;
         this.route =
-          local === "relay" || remote === "relay" ? "turn" : "direct";
+          local === "relay" || remote === "relay"
+            ? "turn"
+            : [local, remote].some(
+                  (type) => type === "srflx" || type === "prflx",
+                )
+              ? "mapped"
+              : "direct";
         this.publish(this.phase, this.stream);
         return;
       }

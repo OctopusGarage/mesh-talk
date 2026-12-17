@@ -1154,10 +1154,16 @@ it("bounds completed visits, ignores stale clears and forgets visits on teardown
   expect(state()).toEqual({ owner: undefined, visits: [] });
 });
 
-it.each(["host", "relay", "late"])(
+it.each([
+  ["host", "direct"],
+  ["srflx", "mapped"],
+  ["prflx", "mapped"],
+  ["relay", "turn"],
+  ["late", undefined],
+])(
   "reports a selected %s route only during playback",
-  async (candidate) => {
-    const stats = selectedPair(candidate);
+  async (candidate, route) => {
+    const stats = selectedPair(candidate!);
     const { view, stream } = await startViewer(stats);
     view.firstFrame(stream);
     if (candidate === "late") view.close();
@@ -1168,7 +1174,7 @@ it.each(["host", "relay", "late"])(
         : {
             phase: "viewing",
             stream,
-            route: candidate === "relay" ? "turn" : "direct",
+            route,
           },
     );
     view.close();
@@ -1180,12 +1186,7 @@ it.each(["host", "relay", "late"])(
         startedAt: expect.any(Number),
         endedAt: expect.any(Number),
         outcome: "ended",
-        route:
-          candidate === "late"
-            ? undefined
-            : candidate === "relay"
-              ? "turn"
-              : "direct",
+        route,
       },
     ]);
   },

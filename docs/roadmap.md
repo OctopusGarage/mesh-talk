@@ -471,6 +471,11 @@ Physical LAN and cross-network acceptance remain open. Require explicit host aut
 visible session state and immediate local stop. Let the owner approve a
 specific PC before leaving home and reconnect without local confirmation.
 
+Desktop users can select a [trusted STUN and TURN issuer](post-office-federation.md#one-to-one-call-deployment).
+Verify mapped direct paths and automatic TURN selection across independent
+public networks. Package office and coturn provisioning together and evaluate
+recovery after a network change with fresh authorization checks.
+
 Evaluate live signaling through the public Cloudflare post office with a
 real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).
 Test both with direct connectivity blocked. Mailbox delivery alone cannot

@@ -1434,6 +1434,9 @@ legacy fallback when changing either side.
 
 Keep one-to-one signaling transient and addressed to authenticated devices.
 Use negotiated post-office directory support for one live federation hop.
+Pin the call ICE issuer locally per account. A synced message routing
+preference cannot authorize contacting a STUN or TURN provider. Fetch
+credentials only during setup and discard results after a policy change.
 Keep media in WebRTC with optional site-managed TURN credentials and no
 per-call changes to host routing tables. Group meetings reuse the sealed
 device-addressed envelope and independently require both devices to have

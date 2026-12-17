@@ -52,9 +52,11 @@ function RecentVisits({ owner }: { owner: string }) {
               {visit.route === "turn"
                 ? "TURN"
                 : t(
-                    visit.route === "direct"
-                      ? "direct.directShort"
-                      : "linkedView.unknownRoute",
+                    visit.route === "mapped"
+                      ? "direct.mappedShort"
+                      : visit.route === "direct"
+                        ? "direct.directShort"
+                        : "linkedView.unknownRoute",
                   )}
             </div>
             {t(`linkedView.${visit.outcome}`)}
@@ -102,7 +104,13 @@ function AccessStatus() {
         {activity && <strong className="mr-2">{activity}</strong>}
         {status.route && (
           <span className="mr-2">
-            {status.route === "turn" ? "TURN" : t("direct.directShort")}
+            {status.route === "turn"
+              ? "TURN"
+              : t(
+                  status.route === "mapped"
+                    ? "direct.mappedShort"
+                    : "direct.directShort",
+                )}
           </span>
         )}
         {status.phase === "choosing" ? (

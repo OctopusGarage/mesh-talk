@@ -517,6 +517,20 @@ it("edits discovery and delivery independently, including an unavailable preferr
     );
   }
   const hub = host.querySelector<HTMLSelectElement>("#setting-bridge-hub")!;
+  const issuer = host.querySelector<HTMLSelectElement>(
+    "#setting-call-turn-office",
+  )!;
+  expect(issuer.value).toBe("");
+  for (const value of ["office", ""]) {
+    act(() => {
+      issuer.value = value;
+      issuer.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      { call_turn_office: value },
+      "delivery",
+    );
+  }
   expect(hub.value).toBe("away");
   expect(hub.selectedOptions[0].disabled).toBe(true);
   act(() => {
