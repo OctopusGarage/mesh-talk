@@ -398,5 +398,18 @@
   "Group": "Group",
   "Direct": "Direct",
   "Reconnect": "Reconnect",
-  "Expiry": "Expiry"
+  "Expiry": "Expiry",
+  "Chat without internet": "Chat without internet",
+  "Share a folder with your team": "Share a folder with your team",
+  "Continue on another device": "Continue on another device",
+  "Catch up after reconnecting": "Catch up after reconnecting",
+  "Internet required on a LAN": "Internet required on a LAN",
+  "Relay storage for offline recipients": "Relay storage for offline recipients",
+  "Relay setup": "Relay setup",
+  "Calls need a live connection": "Calls need a live connection",
+  "Yes": "Yes",
+  "No": "No",
+  "Desktop features": "Desktop features",
+  "Nightly builds": "Nightly builds",
+  "Download requested": "Download requested"
 }

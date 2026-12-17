@@ -41,7 +41,7 @@
       targets: { x86_64: "x64", aarch64: "ARM64" },
     },
   };
-  const primary = document.querySelector("[data-download-primary]");
+  const actions = document.querySelectorAll(".package-action a");
   const status = document.querySelector("#release-status");
   const retry = document.querySelector("#release-retry");
   const notes = document.querySelector("#release-notes");
@@ -103,8 +103,13 @@
     );
 
   function refreshPrimary() {
-    const summary = document.querySelector("#hero-package");
+    for (const primary of actions) renderAction(primary);
+  }
+
+  function renderAction(primary) {
+    const summary = primary.parentElement.querySelector(".package-summary");
     summary.hidden = true;
+    primary.removeAttribute("data-requested");
     primary.removeAttribute("data-package");
     primary.href = "#download";
     put(
@@ -402,18 +407,25 @@
     // Keep the native link action: GitHub serves the ZIP as an attachment. The
     // page never buffers the archive or claims download/verification completed.
   });
-  primary.addEventListener("click", (event) => {
-    if (
-      primary.getAttribute("href") !== "#download" ||
-      !selectedPlatform ||
-      !canShowDialog ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
+  for (const primary of actions) {
+    primary.addEventListener("click", handleDownload);
+    primary.addEventListener("blur", () => {
+      if (primary.hasAttribute("data-requested")) renderAction(primary);
+    });
+  }
+
+  function handleDownload(event) {
+    const primary = event.currentTarget;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (primary.getAttribute("href") !== "#download") {
+      // Native installer downloads have no archive instructions dialog.
+      if (!primary.dataset.package) {
+        put(primary.parentElement.querySelector(".package-summary"), "Download requested");
+        primary.setAttribute("data-requested", "");
+      }
       return;
+    }
+    if (!selectedPlatform || !canShowDialog) return;
     if (
       [...packages.values()].some(
         (asset) => asset.os === selectedPlatform && asset.individual.length,
@@ -424,7 +436,7 @@
       return;
     event.preventDefault();
     showGuide(selectedPlatform, primary, false, true);
-  });
+  }
   dialog.addEventListener("close", () => opener?.focus());
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;

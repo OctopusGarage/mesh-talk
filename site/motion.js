@@ -61,24 +61,24 @@
   updateScroll();
 
   const precise = matchMedia("(hover: hover) and (pointer: fine)");
-  for (const card of document.querySelectorAll(".duet, .cap")) {
-    const paired = card.classList.contains("duet");
+  for (const card of document.querySelectorAll(".chat-window, .cap, .package-action")) {
+    const magnetic = card.classList.contains("package-action");
     card.addEventListener("pointermove", (event) => {
       if (preference.matches || !precise.matches) return;
       const box = card.getBoundingClientRect();
       const x = event.clientX - box.left;
       const y = event.clientY - box.top;
-      if (paired) {
-        card.style.setProperty("--rx", (0.5 - y / box.height) * 4 + "deg");
-        card.style.setProperty("--ry", (x / box.width - 0.5) * 4 + "deg");
+      if (magnetic) {
+        card.style.setProperty("--pull-x", (x / box.width - .5) * 5 + "px");
+        card.style.setProperty("--pull-y", (y / box.height - .5) * 5 + "px");
       } else {
         card.style.setProperty("--x", x + "px");
         card.style.setProperty("--y", y + "px");
       }
     });
     card.addEventListener("pointerleave", () => {
-      card.style.removeProperty("--rx");
-      card.style.removeProperty("--ry");
+      card.style.removeProperty("--pull-x");
+      card.style.removeProperty("--pull-y");
     });
   }
   if ("IntersectionObserver" in window && !location.hash) {
@@ -123,12 +123,43 @@
     ], 260);
   });
   const bar = document.querySelector(".reel-bar");
+  const scenes = document.querySelector(".scenes");
   bar.addEventListener("mesh-clip-change", () => {
+    play(scenes, [{ opacity: .4 }, { opacity: 1 }], 220);
     play(bar.querySelector("div"), [
       { opacity: .3, transform: "translateY(5px)" },
       { opacity: 1, transform: "none" },
     ], 240);
   });
+
+  const face = document.querySelector(".pack-sample strong svg");
+  document.querySelector(".pack-lab").addEventListener("click", (event) => {
+    if (event.target.closest("[data-face]"))
+      play(face, [{ opacity: .3, transform: "scale(.84)" }, { opacity: 1, transform: "none" }], 200);
+  });
+
+  // Hint once, leaving the actual comparison range untouched.
+  const panel = document.querySelector("#customization-panel");
+  if ("IntersectionObserver" in window && !preference.matches && CSS.registerProperty) {
+    const seam = panel.querySelector(".seam");
+    const hint = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || seam.hidden) return;
+      hint.disconnect();
+      play(panel, [
+        { "--nudge": "0%" }, { "--nudge": "7%" }, { "--nudge": "-4%" }, { "--nudge": "0%" },
+      ], 1250, 120, "ease-in-out");
+      play(seam, [{ scale: 1 }, { scale: 1.14 }, { scale: 1 }], 850);
+    }, { threshold: .5 });
+    const stopHint = () => {
+      hint.disconnect();
+      cancel(panel);
+      cancel(seam);
+    };
+    const theme = panel.closest("figure");
+    for (const event of ["pointerdown", "focusin", "input"])
+      theme.addEventListener(event, stopHint, true);
+    hint.observe(seam);
+  }
 
   const features = document.querySelectorAll(".cap-art");
   function illustrate(art) {

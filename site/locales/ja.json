@@ -398,5 +398,18 @@
   "Group": "グループ",
   "Direct": "個別",
   "Reconnect": "再接続",
-  "Expiry": "期限切れ"
+  "Expiry": "期限切れ",
+  "Chat without internet": "インターネットなしでチャット",
+  "Share a folder with your team": "チームにフォルダを共有",
+  "Continue on another device": "別の端末で続ける",
+  "Catch up after reconnecting": "再接続して未着のメッセージを受信",
+  "Internet required on a LAN": "LAN 内でもインターネットが必要",
+  "Relay storage for offline recipients": "オフラインの宛先向けに中継先で保管",
+  "Relay setup": "中継の設定",
+  "Calls need a live connection": "通話にはリアルタイム接続が必要",
+  "Yes": "はい",
+  "No": "いいえ",
+  "Desktop features": "デスクトップ機能",
+  "Nightly builds": "Nightly ビルド",
+  "Download requested": "ダウンロードをリクエストしました"
 }

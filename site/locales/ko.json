@@ -398,5 +398,18 @@
   "Group": "그룹",
   "Direct": "개인",
   "Reconnect": "재연결",
-  "Expiry": "만료"
+  "Expiry": "만료",
+  "Chat without internet": "인터넷 없이 채팅하기",
+  "Share a folder with your team": "팀과 폴더 공유하기",
+  "Continue on another device": "다른 기기에서 이어서 작업하기",
+  "Catch up after reconnecting": "다시 연결한 뒤 메시지 받기",
+  "Internet required on a LAN": "LAN에서 인터넷 필요",
+  "Relay storage for offline recipients": "오프라인 수신자를 위한 중계 저장",
+  "Relay setup": "중계 설정",
+  "Calls need a live connection": "통화에 실시간 연결 필요",
+  "Yes": "예",
+  "No": "아니요",
+  "Desktop features": "데스크톱 기능",
+  "Nightly builds": "Nightly 빌드",
+  "Download requested": "다운로드 요청됨"
 }

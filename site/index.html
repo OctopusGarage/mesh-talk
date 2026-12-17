@@ -176,10 +176,8 @@
             </p>
             <div class="hero__cta">
               <div class="package-action">
-              <a class="btn btn--primary" data-download-primary href="#download"
-                >Get Mesh-Talk <span aria-hidden="true">↗</span></a
-              >
-              <small id="hero-package" hidden></small>
+                <a class="btn btn--primary" data-download-primary href="#download">Get Mesh-Talk</a>
+                <small class="package-summary" role="status" id="hero-package" hidden></small>
               </div>
               <a class="btn btn--ghost" href="#tour"
                 >Explore the app <span aria-hidden="true">↓</span></a
@@ -191,7 +189,7 @@
             >
           </div>
           <div class="duet">
-            <span class="chat-window dawn" aria-hidden="true" lang="en">
+            <div class="chat-window dawn"><span class="window-content" aria-hidden="true" lang="en">
               <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#fox"/></svg>Maya Chen<i></i></span>
               <svg class="landscape" viewBox="0 0 260 330">
                 <circle cx="187" cy="83" r="32" fill="#ffefc0"/>
@@ -209,7 +207,9 @@
               </span>
               <span class="chat-input">＋　Message Maya<i>➤</i></span>
             </span>
-            <span class="chat-window dusk" aria-hidden="true" lang="en">
+              <a href="screenshots/tour-messages.mp4" data-tour="messages" aria-label="Text, voice &amp; video messages"></a>
+            </div>
+            <div class="chat-window dusk"><span class="window-content" aria-hidden="true" lang="en">
               <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#owl"/></svg>June Lee<i></i></span>
               <svg class="landscape" viewBox="0 0 260 330">
                 <path fill="#f9edda" d="M74 67a23 23 0 1 0 26 30A26 26 0 0 1 74 67"/>
@@ -226,7 +226,8 @@
               </span>
               <span class="chat-input">＋　Message June<i>➤</i></span>
             </span>
-            <a href="#tour-messages" aria-label="Text, voice &amp; video messages"></a>
+              <a href="screenshots/tour-files.mp4" data-tour="files" aria-label="Files &amp; folders in DMs and groups"></a>
+            </div>
           </div>
         </div>
       </section>
@@ -317,7 +318,9 @@
         <p class="product-principles">
           <a href="#intro-title"><b>No central server required</b></a>
           <a href="#security"><b>End-to-end encrypted</b></a>
-          <a href="https://github.com/OctopusGarage/mesh-talk"><b>Open source</b></a>
+          <a href="https://github.com/OctopusGarage/mesh-talk"><b>Open source</b><span translate="no"> · MIT</span></a>
+          <a href="architecture/index.html" translate="no">Rust + Tauri</a>
+          <a href="#download" translate="no">macOS · Windows · Linux</a>
         </p>
       </section>
       <section class="section features-section" id="features">
@@ -325,75 +328,84 @@
           <div class="section__head">
             <h2>Messaging and desktop features</h2>
           </div>
-          <div class="caps">
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i translate="no">#design · @Maya</i></div>
-              <b>DMs and channels</b>
-              <p>
-                One-to-one and group conversations with replies, reactions,
-                mentions, and search.
-              </p>
-              <a class="cap-guide" href="help/channels.html"
-                >Explore conversations <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i translate="no">Trail.pdf  ✓</i></div>
-              <b>Encrypted files</b>
-              <p>
-                Send media and files in encrypted chunks. Interrupted transfers
-                can resume when an authorized source retains the content and
-                receiving is approved.
-              </p>
-              <a class="cap-guide" href="help/send-files.html"
-                >Understand file sharing <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i translate="no">Mac ⇄ PC</i></div>
-              <b>Linked devices</b>
-              <p>
-                Link certified devices to one account. Choose which history,
-                file cards and attachment contents synchronize over reachable
-                device-to-device paths.
-              </p>
-              <a class="cap-guide" href="help/link-devices.html"
-                >Link your devices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i translate="no">Backup.zip + 🔑</i></div>
-              <b>Manual backup</b>
-              <p>
-                Export an encrypted backup with a separate recovery key for
-                restoring an account.
-              </p>
-              <a class="cap-guide" href="help/backup.html"
-                >Back up your account <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i translate="no">••••••   0:05</i></div>
-              <b>Privacy choices</b>
-              <p>
-                Choose notification, app lock, visibility, and local retention
-                settings.
-              </p>
-              <a class="cap-guide" href="help/privacy.html"
-                >Review privacy choices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i translate="no">@bot → #design</i></div>
-              <b>Bots and AI assistants</b>
-              <p>
-                Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
-              </p>
-              <a class="cap-guide" href="help/local-agent-access.html"
-                >Connect an assistant <span aria-hidden="true">↗</span></a
-              >
-            </div>
+          <div class="workflows">
+            <a href="screenshots/tour-overview.mp4" data-tour="overview"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-overview.webp" /><span>Chat without internet</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-files.mp4" data-tour="files"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-files.webp" /><span>Share a folder with your team</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-devices.mp4" data-tour="devices"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-devices.webp" /><span>Continue on another device</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-offline.mp4" data-tour="offline"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-offline.webp" /><span>Catch up after reconnecting</span><span aria-hidden="true">↗</span></a>
           </div>
+          <details class="feature-guides">
+            <summary>Desktop features</summary>
+            <div class="caps">
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i translate="no">#design · @Maya</i></div>
+                <b>DMs and channels</b>
+                <p>
+                  One-to-one and group conversations with replies, reactions,
+                  mentions, and search.
+                </p>
+                <a class="cap-guide" href="help/channels.html"
+                  >Explore conversations <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i translate="no">Trail.pdf  ✓</i></div>
+                <b>Encrypted files</b>
+                <p>
+                  Send media and files in encrypted chunks. Interrupted transfers
+                  can resume when an authorized source retains the content and
+                  receiving is approved.
+                </p>
+                <a class="cap-guide" href="help/send-files.html"
+                  >Understand file sharing <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i translate="no">Mac ⇄ PC</i></div>
+                <b>Linked devices</b>
+                <p>
+                  Link certified devices to one account. Choose which history,
+                  file cards and attachment contents synchronize over reachable
+                  device-to-device paths.
+                </p>
+                <a class="cap-guide" href="help/link-devices.html"
+                  >Link your devices <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i translate="no">Backup.zip + 🔑</i></div>
+                <b>Manual backup</b>
+                <p>
+                  Export an encrypted backup with a separate recovery key for
+                  restoring an account.
+                </p>
+                <a class="cap-guide" href="help/backup.html"
+                  >Back up your account <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i translate="no">••••••   0:05</i></div>
+                <b>Privacy choices</b>
+                <p>
+                  Choose notification, app lock, visibility, and local retention
+                  settings.
+                </p>
+                <a class="cap-guide" href="help/privacy.html"
+                  >Review privacy choices <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i translate="no">@bot → #design</i></div>
+                <b>Bots and AI assistants</b>
+                <p>
+                  Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
+                </p>
+                <a class="cap-guide" href="help/local-agent-access.html"
+                  >Connect an assistant <span aria-hidden="true">↗</span></a
+                >
+              </div>
+            </div>
+          </details>
           <p>
             <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
           </p>
@@ -688,10 +700,20 @@
       <div class="wrap route-compare">
         <details>
           <summary>Direct connection or post office?</summary>
-          <div>
-            <div><h3>Direct connection</h3><p>Reachable devices exchange messages directly. Group members can share retained copies.</p></div>
-            <div><h3>Post office</h3><p>An optional relay can hold encrypted copies for offline recipients. Storage is not delivery.</p><a href="help/post-offices.html">User guide</a></div>
-          </div>
+          <table>
+            <thead><tr><th scope="col">Features</th><th scope="col">Direct connection</th><th scope="col">Post office</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Same network</th><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Internet required on a LAN</th><td>No</td><td>No</td></tr>
+              <tr><th scope="row">Relay storage for offline recipients</th><td>No</td><td>Yes</td></tr>
+              <tr><th scope="row">Linked devices</th><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Relay setup</th><td>No</td><td>Yes</td></tr>
+              <tr><th scope="row">Calls need a live connection</th><td>Yes</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+          <p>Reachable devices exchange messages directly. Group members can share retained copies.</p>
+          <p>An optional relay can hold encrypted copies for offline recipients. Storage is not delivery.</p>
+          <a href="help/post-offices.html">User guide</a>
         </details>
       </div>
       <section class="section" id="how">
@@ -833,7 +855,7 @@
               <button class="btn btn--ghost">Reset</button>
               <output aria-live="polite"></output>
             </div>
-            <a href="#tour-offline">Offline group delivery via a post office</a>
+            <a href="screenshots/tour-offline.mp4" data-tour="offline">Offline group delivery via a post office</a>
           </div>
         </div>
         <div class="wrap recovery-layout">
@@ -1273,15 +1295,18 @@
               </p>
             </section>
           </div>
-          <p class="note">
-            Stable is recommended for everyday use. Want to try recent changes?
-            <a href="https://github.com/OctopusGarage/mesh-talk/releases"
-              >Browse Nightly prereleases.</a
-            >
-            Nightly builds may contain bugs. You can also choose Nightly under
-            More → About → Update channel in the app. Back up your local data
-            before trying Nightly or returning to an older Stable installation.
-          </p>
+          <details class="source-install">
+            <summary>Nightly builds</summary>
+            <p class="note">
+              Stable is recommended for everyday use. Want to try recent changes?
+              <a href="https://github.com/OctopusGarage/mesh-talk/releases"
+                >Browse Nightly prereleases.</a
+              >
+              Nightly builds may contain bugs. You can also choose Nightly under
+              More → About → Update channel in the app. Back up your local data
+              before trying Nightly or returning to an older Stable installation.
+            </p>
+          </details>
           <p class="note">
             Releases start without optional packs or animated sticker assets.
             Install packs later from the marketplace or a local ZIP. Desktop
@@ -1442,8 +1467,14 @@ make tauri-dev</code></pre>
       <section class="wrap closing">
         <h2>Ready to connect?</h2>
         <p>No central server required</p>
-        <a class="btn btn--primary" href="#download">Get Mesh-Talk</a>
-        <a class="btn btn--ghost" href="https://github.com/OctopusGarage/mesh-talk">GitHub</a>
+        <div class="package-action">
+          <a class="btn btn--primary" data-download-closing href="#download">Get Mesh-Talk</a>
+          <small class="package-summary" role="status" hidden></small>
+        </div>
+        <div class="closing-links">
+          <a href="#download">Other platforms and architectures</a>
+          <a href="https://github.com/OctopusGarage/mesh-talk">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
       </section>
     </main>
 

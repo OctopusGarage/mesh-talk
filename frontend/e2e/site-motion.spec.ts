@@ -376,6 +376,18 @@ test("scene links seek within one player and switching never moves the page", as
   await expect
     .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
     .toBeGreaterThanOrEqual(15);
+  const current = page.locator(".scenes [aria-current]");
+  await expect(current).toHaveText("Group");
+  await page.locator(".scenes button").nth(1).click();
+  await expect(current).toHaveText("Video");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThanOrEqual(7.5);
+  await page.locator(".scenes button").first().click();
+  await expect(current).toHaveText("Voice");
+  await expect
+    .poll(() => player.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeLessThan(7.5);
   await expect(page.locator(".reel-note")).toBeInViewport({ ratio: 1 });
   await page.evaluate(() => scrollBy({ top: 210, behavior: "instant" }));
   const before = await page.evaluate(() => scrollY);
@@ -426,7 +438,7 @@ test("clip fragments start muted and selection plays without another click", asy
   await expect(video).toHaveAttribute("src", /tour-devices.mp4$/);
   await page.locator(".motion-toggle").click();
   await expect(video).toHaveJSProperty("paused", true);
-  await page.locator(".duet").click();
+  await page.locator(".duet .dawn a").click();
   await expect(page).toHaveURL(/#tour-messages$/);
   await expect(video).toHaveCount(0);
 });
@@ -561,6 +573,11 @@ test("hero exchange has distinct themes and a complete reduced motion state", as
 }) => {
   await page.goto(hosted.url);
   const duet = page.locator(".duet");
+  await expect(duet.locator(".dawn a")).toHaveAttribute(
+    "href",
+    "#tour-messages",
+  );
+  await expect(duet.locator(".dusk a")).toHaveAttribute("href", "#tour-files");
   await expect(duet.locator(".file-card")).toHaveCount(2);
   const themes = await duet
     .locator(".chat-window")
@@ -692,4 +709,25 @@ test("blocked autoplay keeps the poster clean and allows a manual retry", async 
   await toggle.click();
   await expect(video).toHaveCSS("opacity", "1");
   await expect(toggle).toHaveText("Pause");
+});
+
+test("workflows open the requested tour and the comparison stays usable on phones", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(hosted.url + "#features");
+  await page.locator('.workflows a[href="#tour-files"]').click();
+  await expect(page.locator(".reel-strip [aria-pressed=true]")).toHaveAttribute(
+    "data-clip",
+    "files",
+  );
+  await page.locator('.workflows a[href="#tour-files"]').click();
+  await expect(page.locator(".tour-clips")).toBeInViewport();
+  await page.locator(".feature-guides summary").click();
+  await expect(page.locator(".cap").last()).toBeVisible();
+  await page.locator(".route-compare summary").click();
+  await expect(page.locator(".route-compare tbody tr")).toHaveCount(6);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
 });

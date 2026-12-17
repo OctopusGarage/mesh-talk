@@ -398,5 +398,18 @@
   "Group": "群聊",
   "Direct": "私聊",
   "Reconnect": "重新连接",
-  "Expiry": "到期"
+  "Expiry": "到期",
+  "Chat without internet": "断网也能聊天",
+  "Share a folder with your team": "给团队发送文件夹",
+  "Continue on another device": "换台设备继续工作",
+  "Catch up after reconnecting": "重连后接收离线消息",
+  "Internet required on a LAN": "局域网内需要外网",
+  "Relay storage for offline recipients": "中继为离线用户暂存消息",
+  "Relay setup": "需要配置中继",
+  "Calls need a live connection": "通话需要实时连接",
+  "Yes": "是",
+  "No": "否",
+  "Desktop features": "桌面功能",
+  "Nightly builds": "每夜构建版",
+  "Download requested": "已请求下载"
 }

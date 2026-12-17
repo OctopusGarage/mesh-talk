@@ -398,5 +398,18 @@
   "Group": "Grupo",
   "Direct": "Privado",
   "Reconnect": "Reconectar",
-  "Expiry": "Caducidad"
+  "Expiry": "Caducidad",
+  "Chat without internet": "Chatea sin internet",
+  "Share a folder with your team": "Comparte una carpeta con tu equipo",
+  "Continue on another device": "Continúa en otro dispositivo",
+  "Catch up after reconnecting": "Ponte al día al reconectar",
+  "Internet required on a LAN": "Se necesita internet en la LAN",
+  "Relay storage for offline recipients": "Almacenamiento en el relé para destinatarios sin conexión",
+  "Relay setup": "Configuración del relé",
+  "Calls need a live connection": "Las llamadas exigen conexión en tiempo real",
+  "Yes": "Sí",
+  "No": "No",
+  "Desktop features": "Funciones de escritorio",
+  "Nightly builds": "Versiones Nightly",
+  "Download requested": "Descarga solicitada"
 }

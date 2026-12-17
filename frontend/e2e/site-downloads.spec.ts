@@ -174,6 +174,11 @@ test("Windows offers the published standalone EXE alongside the archive", async 
   const download = observePackageRequest(page);
   await page.locator("[data-download-primary]").click();
   expect(await download).toBe(`${root}/download/v9.8.7/${filename}`);
+  await expect(page.locator("#hero-package")).toHaveText("Download requested");
+  await expect(page.locator("[data-download-closing]")).toHaveAttribute(
+    "href",
+    `${root}/download/v9.8.7/${filename}`,
+  );
   fixture.assets.pop(); // A missing signature must restore the archive fallback.
   await page.reload();
   await expect(page.locator("[data-download-primary]")).toHaveAttribute(
@@ -253,12 +258,21 @@ for (const [os, architecture, platform, target] of [
     ).toHaveAttribute("aria-selected", "true");
     const hero = page.locator("[data-download-primary]");
     await expect(hero).toHaveAttribute("href", new RegExp(`${target}\\.zip$`));
+    const closing = page.locator("[data-download-closing]");
+    await expect(closing).toHaveAttribute(
+      "href",
+      (await hero.getAttribute("href"))!,
+    );
+    await expect(page.locator(".closing .package-summary")).toHaveText(
+      await page.locator("#hero-package").innerText(),
+    );
+    const trigger = os === "macOS" ? closing : hero;
     const download = observePackageRequest(page);
-    await hero.click();
+    await trigger.click();
     expect(await download).toContain(target);
     await expect(page.locator(".install-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Got it", exact: true }).click();
-    await expect(hero).toBeFocused();
+    await expect(trigger).toBeFocused();
   });
 }
 

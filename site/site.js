@@ -749,6 +749,7 @@
       if (start !== undefined) {
         // Before loadedmetadata this sets the initial playback position.
         video.currentTime = start;
+        if (!video.paused) return;
       }
       const request = ++playback;
       video.play().then(() => {
@@ -779,6 +780,7 @@
       video.removeAttribute("src");
       video.load();
       video.remove();
+      syncScene();
     }
     function dismiss() {
       attempted = true;
@@ -813,7 +815,7 @@
       link.removeAttribute("role");
       link.removeAttribute("aria-pressed");
       toggle.hidden = true;
-      jumps.replaceChildren();
+      jumps.hidden = true;
       if (stage.contains(document.activeElement)) dismiss();
       else stop();
     };
@@ -822,25 +824,40 @@
       calls: [["Voice", 0], ["Video", 7.5], ["Group", 15]],
       files: [["Direct", 0], ["Group", 8.2]],
       devices: [["Offline", 0], ["Reconnect", 9]],
-      offline: [["Offline", 3.6], ["Reconnect", 9]],
+      offline: [["Offline", 0], ["Reconnect", 9]],
       privacy: [["Protected", 0], ["Expiry", 14.5]],
       temporary: [["New message", 0], ["Expiry", 11.84]],
     };
     const jumps = reel.querySelector(".scenes");
-    // Reuse the same localized buttons through automatic carousel loops.
-    const sceneButtons = [];
+    // Keep the controls mounted during rapid seeks and clip transitions.
+    const sceneButtons = Array.from({ length: Math.max(...Object.values(scenes).map(list => list.length)) }, (_, i) => {
+      const button = document.createElement("button");
+      button.onclick = () => play(scenes[tabs[index].dataset.clip][i][1]);
+      jumps.append(button);
+      return button;
+    });
+    function syncScene() {
+      const options = scenes[tabs[index].dataset.clip];
+      if (!options || video.seeking) return;
+      const time = video.isConnected ? video.currentTime : 0;
+      const current = options.findLastIndex(([, start]) => time >= start);
+      if (sceneButtons[current]?.hasAttribute("aria-current")) return;
+      jumps.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      sceneButtons[current]?.setAttribute("aria-current", "true");
+      jumps.style.setProperty("--scene", current);
+    }
+    video.ontimeupdate = video.onseeked = syncScene;
     function caption() {
       const slide = slides[index];
-      jumps.replaceChildren();
-      if (!slide.dataset.failed) {
-        const options = scenes[tabs[index].dataset.clip] ?? [];
-        for (const [i, [label, start]] of options.entries()) {
-          const jump = sceneButtons[i] ??= document.createElement("button");
-          put(jump, label);
-          jump.onclick = () => play(start);
-          jumps.append(jump);
-        }
-      }
+      const options = scenes[tabs[index].dataset.clip] ?? [];
+      jumps.hidden = !!slide.dataset.failed;
+      jumps.style.setProperty("--count", options.length || 1);
+      sceneButtons.forEach((button, i) => {
+        button.hidden = !options[i];
+        button.removeAttribute("aria-current");
+        if (options[i]) put(button, options[i][0]);
+      });
+      syncScene();
       bar.querySelector("small").textContent =
         String(index + 1).padStart(2, "0") + " / " + String(slides.length).padStart(2, "0");
       put(bar.querySelector(".clip-story"), stories[tabs[index].dataset.clip]);
@@ -856,7 +873,6 @@
       index = (n + slides.length) % slides.length;
       const key = tabs[index].dataset.clip;
       reel.style.setProperty("--accent", styles[key][1]);
-      if (updateAddress) bar.dispatchEvent(new Event("mesh-clip-change"));
       if (updateAddress) history.replaceState(history.state, "", "#tour-" + key);
       slides.forEach((slide, i) => {
         let offset = i - index;
@@ -868,6 +884,7 @@
         tabs[i].setAttribute("aria-pressed", String(!offset));
       });
       caption();
+      if (updateAddress) bar.dispatchEvent(new Event("mesh-clip-change"));
       toggle.hidden = !!slides[index].dataset.failed;
       updateMotion();
       schedule();
@@ -970,6 +987,17 @@
       if (i < 0) return;
       select(i, false);
       reel.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    // Native file links remain usable without scripting. A repeated fragment
+    // does not fire hashchange, so return to the existing player explicitly.
+    for (const link of document.querySelectorAll("a[data-tour]")) {
+      link.href = "#tour-" + link.dataset.tour;
+      link.addEventListener("click", (event) => {
+        if (link.hash !== location.hash || event.button || event.metaKey ||
+            event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        reel.scrollIntoView({ block: "start", behavior: "instant" });
+      });
     }
     window.addEventListener("hashchange", followClip);
     select(0, false);

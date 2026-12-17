@@ -42,8 +42,9 @@ switches and full-resolution viewer links.
 ## Landing page clips
 
 Use a light sender and a dark recipient for the illustrated hero exchange.
-Keep its final conversation readable with motion disabled. Link the illustration
-to the actual messaging recording. A `#tour-<clip>` link selects a clip.
+Keep its final conversation readable with motion disabled. Link the light window to
+messaging and the dark window to file transfers. Workflow cards reuse the
+same posters and MP4 files. Keep direct file links without JavaScript. A `#tour-<clip>` link selects a clip.
 Request only the active MP4 after the stage becomes visible and selection settles.
 Present the tour as silent moving images. Keep playback chrome, duration,
 progress and close controls off the artwork. Fade from cover to first frame.
@@ -53,7 +54,7 @@ Pause offscreen or in background tabs. Only resume automatic playback interrupte
 by visibility changes. Keep the scroll position fixed during clip changes and
 center the selected thumbnail inside its strip after resizing. When editing a
 recording, check the scene offsets and English cues together. Scene buttons seek
-within the same player. Release the player on dismissal and
+within the same player. Highlight the current scene on playback and seek. Release the player on dismissal and
 switches. Reduced motion and data saving default to manual playback. Preserve
 direct MP4 links without JavaScript.
 
@@ -62,6 +63,9 @@ conversation. Support both dragging the divider and adjusting the range by
 keyboard. Keep the selected theme available at full resolution. Match the
 default chat, comparison and verification captures to the page appearance.
 A successful theme selection also updates the illustrative sticker preview.
+Copy each pack's manifest wallpaper unchanged to `site/screenshots/theme-<id>`
+with its original extension when refreshing Messi, Barcelona and Argentina.
+The comparison hint runs once and yields to pointer and keyboard input.
 
 The two-person example keeps one note on the page. Normal messages appear
 immediately. Simulated verification reveals protected text for 30 seconds
