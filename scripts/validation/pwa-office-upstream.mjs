@@ -34,6 +34,7 @@ const binary = resolve(
   process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node",
 );
 const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
+const discover = process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
 const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
   "sign",
   "verify",
@@ -42,6 +43,7 @@ const account = hex(
   new Uint8Array(await crypto.subtle.exportKey("raw", accountKeys.publicKey)),
 );
 const mailbox = "4d544633" + "21".repeat(28);
+const otherMailbox = "4d544633" + "42".repeat(28);
 const admin = "Bearer " + randomUUID();
 
 async function awaitValue(get, description) {
@@ -79,7 +81,7 @@ async function stop(child) {
   }
 }
 
-try {
+fixture: try {
   const openssl = (...args) =>
     execFileSync("openssl", args, { cwd: dir, stdio: "ignore" });
   openssl(
@@ -169,39 +171,49 @@ try {
   const device = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)),
   );
-  const grants = join(dir, "grants.json");
-  await writeFile(
-    grants,
-    JSON.stringify([{ role: "bridge", account, device, mailbox }]),
-  );
-  const tcp = createServer().listen(0, "127.0.0.1");
-  await once(tcp, "listening");
-  const port = tcp.address().port;
-  await new Promise((resolve) => tcp.close(resolve));
-  const udp = createSocket("udp4").bind(0, "127.0.0.1");
-  await once(udp, "listening");
-  const discoveryPort = udp.address().port;
-  await new Promise((resolve) => udp.close(resolve));
-  const local = { url: "http://127.0.0.1:" + port };
-  async function start(extra = []) {
+  async function relayProfile(name) {
+    const grants = join(dir, name + "-grants.json");
+    await writeFile(
+      grants,
+      JSON.stringify([{ role: "bridge", account, device, mailbox }]),
+    );
+    const tcp = createServer().listen(0, "127.0.0.1");
+    await once(tcp, "listening");
+    const port = tcp.address().port;
+    await new Promise((resolve) => tcp.close(resolve));
+    const udp = createSocket("udp4").bind(0, "127.0.0.1");
+    await once(udp, "listening");
+    const discoveryPort = udp.address().port;
+    await new Promise((resolve) => udp.close(resolve));
+    return {
+      name,
+      grants,
+      port,
+      discoveryPort,
+      url: "http://127.0.0.1:" + port,
+    };
+  }
+  const local = await relayProfile("relay");
+  const { grants } = local;
+  async function start(extra = [], relay = local) {
     const child = spawn(
       binary,
       [
         "--name",
         "Upstream fixture",
         "--keystore",
-        join(dir, "relay/device"),
+        join(dir, relay.name, "device"),
         "--password",
         "temporary",
         "--post-office",
         "--port",
         "0",
         "--discovery-port",
-        String(discoveryPort),
+        String(relay.discoveryPort),
         "--office-http-port",
-        String(port),
+        String(relay.port),
         "--office-http-grants",
-        grants,
+        relay.grants,
         ...(gated ? ["--bridge"] : []),
         ...extra,
       ],
@@ -211,7 +223,7 @@ try {
     const identity = await awaitValue(async () => {
       assert.equal(child.exitCode, null, "Native relay exited during startup");
       try {
-        const res = await fetch(local.url + "/v1/identity", {
+        const res = await fetch(relay.url + "/v1/identity", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ client: "00".repeat(32) }),
@@ -222,7 +234,7 @@ try {
         return undefined;
       }
     }, "Native relay identity");
-    local.key = identity.publicKey;
+    relay.key = identity.publicKey;
     return child;
   }
   await stop(await start());
@@ -293,10 +305,14 @@ try {
         )),
       ],
     };
-    async function renew({ tamper = false, invalidAnnouncement = false } = {}) {
+    async function renew({
+      tamper = false,
+      invalidAnnouncement = false,
+      route = mailbox,
+    } = {}) {
       const lease = JSON.stringify({
         account,
-        mailbox,
+        mailbox: route,
         device,
         target: "ab".repeat(16),
         announce: invalidAnnouncement
@@ -313,7 +329,7 @@ try {
           ),
         ),
       });
-      const scope = { mailbox, device, certificate: hex(certificate) };
+      const scope = { mailbox: route, device, certificate: hex(certificate) };
       const challenge = await call("challenge", scope);
       assert.equal(challenge.status, 200);
       const { nonce } = await challenge.json();
@@ -321,7 +337,7 @@ try {
         "presence",
         account,
         device,
-        mailbox,
+        route,
         nonce,
         hex(await digest(text(packet))),
       );
@@ -333,10 +349,10 @@ try {
       });
       assert.equal(reply.status, tamper ? 403 : 200);
     }
-    return { device, renew };
+    return { device, renew, signing: keys, certificate: hex(certificate) };
   }
-  const phone = gated ? await enrollPhone() : undefined;
-  const wrongPhone = gated ? await enrollPhone() : undefined;
+  const phone = gated || discover ? await enrollPhone() : undefined;
+  const wrongPhone = gated && !discover ? await enrollPhone() : undefined;
   if (gated) {
     await writeFile(
       grants,
@@ -349,11 +365,15 @@ try {
     );
   }
 
-  async function deposit(post = call) {
+  async function deposit(
+    post = call,
+    route = mailbox,
+    author = { device, signing },
+  ) {
     const body = crypto.getRandomValues(new Uint8Array(540));
     const fields = new Uint8Array(108 + body.length);
-    fields.set(bytes(mailbox, 32));
-    fields.set(bytes(device, 32), 32);
+    fields.set(bytes(route, 32));
+    fields.set(bytes(author.device, 32), 32);
     fields.set(body.subarray(0, 8), 64);
     new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
     fields.set(body, 108);
@@ -362,7 +382,7 @@ try {
     const signature = new Uint8Array(
       await crypto.subtle.sign(
         "Ed25519",
-        signing.privateKey,
+        author.signing.privateKey,
         concat(domain, id),
       ),
     );
@@ -372,32 +392,39 @@ try {
       Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
       signature,
     );
-    const challenge = await post("challenge", { device, mailbox });
+    const scope = {
+      device: author.device,
+      mailbox: route,
+      certificate: author.certificate,
+    };
+    const challenge = await post("challenge", scope);
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
       "deposit",
       account,
-      device,
-      mailbox,
+      author.device,
+      route,
       nonce,
       hex(await digest(wire)),
     );
     const operation = await post("deposit", {
-      device,
-      mailbox,
+      ...scope,
       nonce,
       event: hex(wire),
       signature: hex(
         new Uint8Array(
-          await crypto.subtle.sign("Ed25519", signing.privateKey, text(proof)),
+          await crypto.subtle.sign(
+            "Ed25519",
+            author.signing.privateKey,
+            text(proof),
+          ),
         ),
       ),
     });
     assert.ok([200, 201].includes(operation.status), await operation.text());
     return hex(wire.subarray(0, 32));
   }
-  const first = await deposit();
   const settings = join(dir, "upstream.json");
   const upstream = {
     url: endpoint.office,
@@ -406,36 +433,50 @@ try {
     mailbox,
     ca_der: join(dir, "ca.der"),
     publish: true,
-    ...(phone ? { start_on_phone: phone.device } : {}),
+    ...(gated ? { start_on_phone: phone.device } : {}),
   };
   const scope = { account, device, mailbox };
-  const localPost = (action, body) =>
-    fetch(local.url + "/v1/" + action, {
+  const relayPost = (relay) => (action, body) =>
+    fetch(relay.url + "/v1/" + action, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...scope, ...body }),
       signal: AbortSignal.timeout(2000),
     });
-  async function read(post = localPost, after = 0) {
-    const challenge = await post("challenge", { device, mailbox });
+  const localPost = relayPost(local);
+  async function read(
+    post = localPost,
+    after = 0,
+    route = mailbox,
+    author = { device, signing },
+  ) {
+    const scope = {
+      device: author.device,
+      mailbox: route,
+      certificate: author.certificate,
+    };
+    const challenge = await post("challenge", scope);
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
     const proof = await officeRequestText(
       "read",
       account,
-      device,
-      mailbox,
+      author.device,
+      route,
       nonce,
       `page-v1:${after}`,
     );
     const signature = hex(
       new Uint8Array(
-        await crypto.subtle.sign("Ed25519", signing.privateKey, text(proof)),
+        await crypto.subtle.sign(
+          "Ed25519",
+          author.signing.privateKey,
+          text(proof),
+        ),
       ),
     );
     const result = await post("read", {
-      device,
-      mailbox,
+      ...scope,
       after,
       nonce,
       signature,
@@ -443,6 +484,154 @@ try {
     assert.equal(result.status, 200);
     return result.json();
   }
+  if (discover) {
+    const replica = await relayProfile("replica");
+    await stop(await start([], replica));
+    for (const relay of [local, replica]) {
+      await writeFile(
+        relay.grants,
+        JSON.stringify([
+          { role: "account", account },
+          { role: "account-bridge", account, device: relay.key },
+          { role: "revocation-source", account, key: endpoint.key },
+          ...[mailbox, otherMailbox].map((mailbox) => ({
+            role: "bridge",
+            account,
+            device,
+            mailbox,
+          })),
+        ]),
+      );
+      assert.equal(
+        (
+          await call(
+            "grant",
+            { role: "account-bridge", device: relay.key },
+            true,
+          )
+        ).status,
+        200,
+      );
+    }
+    assert.equal((await call("grant", { role: "account" }, true)).status, 200);
+    const { mailbox: _, ...config } = upstream;
+    await writeFile(settings, JSON.stringify({ ...config, discover: true }));
+    const connector = await start(["--office-upstream", settings]);
+    const secondConnector = await start(
+      ["--office-upstream", settings],
+      replica,
+    );
+    const secondPost = relayPost(replica);
+    await awaitValue(
+      () => endpoint.subscribed && endpoint.inventoryReads >= 2,
+      "Empty account inventory",
+    );
+    const prior = await deposit(localPost);
+    const unauthorized = await deposit(localPost, otherMailbox);
+    const incoming = await deposit(call, mailbox, phone);
+    if (gated) {
+      assert.equal(
+        (await read()).items.some((item) => item.id === incoming),
+        false,
+      );
+      await phone.renew();
+    }
+    await awaitValue(async () => {
+      return (
+        (await read()).items.some((item) => item.id === incoming) &&
+        (await read(secondPost)).items.some((item) => item.id === incoming)
+      );
+    }, "Both LAN profiles discover a mailbox after signed phone activity");
+    const beforeBridgeDeposit = endpoint.inventoryReads;
+    const fromBridge = await deposit();
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === fromBridge);
+    }, "Mailbox wake after a different bridge commits custody");
+    assert.equal(endpoint.inventoryReads, beforeBridgeDeposit);
+    const outgoing = await deposit(localPost);
+    await awaitValue(async () => {
+      return (await read(call)).items.some((item) => item.id === outgoing);
+    }, "Local custody exported from the discovered route");
+    await awaitValue(async () => {
+      return (await read(secondPost)).items.some(
+        (item) => item.id === outgoing,
+      );
+    }, "Second LAN profile imports the first LAN profile's bridged envelope");
+    const reversed = await deposit(secondPost);
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === reversed);
+    }, "First LAN profile imports the second LAN profile's bridged envelope");
+    assert.deepEqual(
+      (await read(call)).items.map((item) => item.id),
+      [incoming, fromBridge, outgoing, reversed],
+    );
+    assert.deepEqual((await read(call, 0, otherMailbox, phone)).items, []);
+    assert.equal(endpoint.depositIds.includes(prior), false);
+    assert.equal(endpoint.depositIds.includes(unauthorized), false);
+
+    endpoint.blockUpgrade = true;
+    assert.equal(endpoint.disconnectBridges(), 2);
+    const duringDisconnect = await deposit(call, mailbox, phone);
+    await awaitValue(async () => {
+      return (
+        (await read()).items.some((item) => item.id === duringDisconnect) &&
+        (await read(secondPost)).items.some(
+          (item) => item.id === duringDisconnect,
+        )
+      );
+    }, "Both profiles recover custody over HTTPS after their live sockets disconnect");
+    await stop(secondConnector);
+    await stop(connector);
+    const previous = await deposit(call, mailbox, phone);
+    const another = await deposit(call, otherMailbox, phone);
+    if (gated) await phone.renew({ route: otherMailbox });
+    const resumed = await start(["--office-upstream", settings]);
+    await awaitValue(async () => {
+      const first = await read();
+      const second = await read(localPost, 0, otherMailbox);
+      return (
+        first.items.some((item) => item.id === previous) &&
+        second.items.some((item) => item.id === another)
+      );
+    }, "HTTPS recovery discovered a route and resumed an existing cursor");
+    const reply = await deposit(localPost, otherMailbox);
+    await awaitValue(async () => {
+      return (await read(call, 0, otherMailbox, phone)).items.some(
+        (item) => item.id === reply,
+      );
+    }, "Second mailbox forwarded independently");
+    assert.deepEqual(
+      (await read(call, 0, otherMailbox, phone)).items.map((item) => item.id),
+      [another, reply],
+    );
+    await stop(resumed);
+
+    endpoint.blockUpgrade = false;
+    const watching = await start(["--office-upstream", settings]);
+    const phoneScope = {
+      device: phone.device,
+      mailbox,
+      certificate: phone.certificate,
+    };
+    assert.equal((await localPost("challenge", phoneScope)).status, 200);
+    assert.equal(
+      (await call("revoke", { device: phone.device }, true)).status,
+      200,
+    );
+    await awaitValue(
+      async () => (await localPost("challenge", phoneScope)).status === 403,
+      "Signed account revocation reached the LAN office",
+    );
+    await stop(watching);
+    const parked = await start();
+    assert.equal((await localPost("challenge", phoneScope)).status, 403);
+    await stop(parked);
+    console.log(
+      "Native account discovery connected two LAN profiles, skipped earlier mail, recovered an independent mailbox over HTTPS and persisted revocation.",
+    );
+    break fixture;
+  }
+  const first = await deposit();
   await writeFile(
     settings,
     JSON.stringify({ ...upstream, key: "55".repeat(32) }),
@@ -603,7 +792,10 @@ try {
         ),
       ),
     );
-    const denied = await localPost("deny", { device: phone.device, signature });
+    const denied = await localPost("deny", {
+      device: phone.device,
+      signature,
+    });
     assert.equal(denied.status, 200);
     await stop(reopened);
     const upstreamRequests = endpoint.requests;

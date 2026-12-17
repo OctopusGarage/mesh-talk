@@ -2045,4 +2045,9 @@ HTTP. Commit the approving phone, historical exclusions and export boundary
 in one relay transaction. Resume that approval on restart. Lease renewals
 update directory presence through the live session and preserve the original
 lease expiry.
+For account discovery, require the local account and bridge grants and the
+public office's pinned revocation issuer. Use one inventory subscription.
+Schedule durable custody work only for mailboxes admitted by the current
+inventory. Apply signed device denials through the LAN denial owner before
+reconciling those routes. Retain absent cursors for one retention window.
 See the [implementation plan](shared-client-office-architecture.md).

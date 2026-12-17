@@ -1,4 +1,6 @@
 //! Exchange custody with one explicitly approved public mailbox.
+#[path = "office_upstream/account.rs"]
+mod account;
 #[path = "office_upstream/socket.rs"]
 mod socket;
 
@@ -56,33 +58,48 @@ struct Settings {
     url: String,
     key: String,
     account: String,
-    mailbox: String,
+    mailbox: Option<String>,
+    #[serde(default)]
+    discover: bool,
     ca_der: Option<PathBuf>,
     #[serde(default)]
     publish: bool,
     start_on_phone: Option<String>,
 }
 
+#[derive(Clone)]
 struct PhoneGate {
     key: String,
     phone: [u8; 32],
     office: Arc<Office>,
 }
 
-pub(super) struct OfficeUpstream {
+pub(super) enum OfficeConnector {
+    Mailbox(OfficeUpstream),
+    Account(account::AccountUpstream),
+}
+
+struct Remote {
     url: url::Url,
     key: [u8; 32],
     account: String,
-    mailbox: String,
-    mailbox_id: [u8; 32],
+    account_id: [u8; 32],
     device: DeviceIdentity,
     device_key: String,
+    client: reqwest::Client,
+    socket_tls: Connector,
+    admission: Option<tokio::sync::Mutex<Instant>>,
+}
+
+pub(super) struct OfficeUpstream {
+    remote: Arc<Remote>,
+    mailbox: String,
+    mailbox_id: [u8; 32],
     store: IndexedPostOffice,
     progress: OfficeIngress,
     publish: bool,
     gate: Option<PhoneGate>,
-    client: reqwest::Client,
-    socket_tls: Connector,
+    account_office: Option<Arc<Office>>,
 }
 
 #[derive(Deserialize)]
@@ -137,7 +154,7 @@ fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-impl OfficeUpstream {
+impl OfficeConnector {
     pub(super) fn open(
         path: &Path,
         device: DeviceIdentity,
@@ -151,9 +168,8 @@ impl OfficeUpstream {
             https_origin(&settings.url).map_err(|_| invalid("invalid office upstream origin"))?;
         let key = fixed_hex(&settings.key)?;
         let account = fixed_hex(&settings.account)?;
-        let mailbox_id = fixed_hex(&settings.mailbox)?;
-        if !RelayMailbox::is_federated_id(&ConversationId::new(mailbox_id)) {
-            return Err(invalid("office upstream requires a federated mailbox"));
+        if settings.discover == settings.mailbox.is_some() {
+            return Err(invalid("select discovery or an exact upstream mailbox"));
         }
         let device_key = hex::encode(device.public().ed25519_pub);
         let mut client = reqwest::Client::builder()
@@ -179,44 +195,61 @@ impl OfficeUpstream {
             .with_no_client_auth();
         let socket_tls = Connector::Rustls(Arc::new(config));
         let client = client.build().map_err(io::Error::other)?;
-        let progress = store
-            .office_ingress(key, account, mailbox_id)
-            .map_err(io::Error::other)?;
+        let remote = Arc::new(Remote {
+            url,
+            key,
+            account: settings.account,
+            account_id: account,
+            device,
+            device_key,
+            client,
+            socket_tls,
+            admission: settings
+                .discover
+                .then(|| tokio::sync::Mutex::new(Instant::now())),
+        });
         let gate = if let Some(phone) = settings.start_on_phone {
             if !settings.publish {
                 return Err(invalid("phone activation requires publication"));
             }
-            let office = local_office.ok_or(invalid("phone activation requires a LAN office"))?;
+            let office = local_office
+                .clone()
+                .ok_or(invalid("phone activation requires a LAN office"))?;
             let key = fixed_hex(&phone)?;
-            progress.export_activated(&key).map_err(io::Error::other)?;
             Some(PhoneGate {
                 key: phone,
                 phone: key,
                 office,
             })
         } else {
-            if settings.publish {
-                progress.enable_export().map_err(io::Error::other)?;
-            }
             None
         };
-        Ok(Self {
-            publish: settings.publish,
-            gate,
-            url,
-            key,
-            account: settings.account,
-            mailbox: settings.mailbox,
-            mailbox_id,
-            device,
-            device_key,
-            store,
-            progress,
-            client,
-            socket_tls,
-        })
+        if let Some(mailbox) = settings.mailbox {
+            let mailbox_id = fixed_hex(&mailbox)?;
+            if !RelayMailbox::is_federated_id(&ConversationId::new(mailbox_id))
+                || mailbox_id == account::CONTROL
+            {
+                return Err(invalid("office upstream requires a federated mailbox"));
+            }
+            let route =
+                OfficeUpstream::new(remote, store, mailbox_id, settings.publish, gate, None)?;
+            route.initialize_export()?;
+            return Ok(Self::Mailbox(route));
+        }
+        let office = local_office.ok_or(invalid("account discovery requires a LAN office"))?;
+        account::AccountUpstream::new(remote, store, office, settings.publish, gate)
+            .map(Self::Account)
     }
 
+    pub(super) async fn run(self, stop: watch::Receiver<bool>) {
+        match self {
+            Self::Mailbox(route) => route.run(stop).await,
+            Self::Account(account) => account.run(stop).await,
+        }
+    }
+}
+
+impl Remote {
     async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
         let target = self
             .url
@@ -256,10 +289,14 @@ impl OfficeUpstream {
         Ok(())
     }
 
-    async fn proof(&self, action: &str, payload: &str) -> io::Result<Value> {
+    async fn proof(&self, mailbox: &str, action: &str, payload: &str) -> io::Result<Value> {
+        if let Some(next) = &self.admission {
+            let mut next = next.lock().await;
+            sleep_until(*next).await;
+            *next = Instant::now() + Duration::from_millis(1100);
+        }
         self.verify_identity().await?;
-        let mut body =
-            json!({"account":self.account,"device":self.device_key,"mailbox":self.mailbox});
+        let mut body = json!({"account":self.account,"device":self.device_key,"mailbox":mailbox});
         let challenge = self.post("challenge", &body).await?;
         let nonce = challenge["nonce"]
             .as_str()
@@ -270,7 +307,7 @@ impl OfficeUpstream {
             action,
             &self.account,
             &self.device_key,
-            &self.mailbox,
+            mailbox,
             nonce,
             payload,
         );
@@ -278,11 +315,11 @@ impl OfficeUpstream {
         Ok(body)
     }
 
-    async fn subscribe(&self) -> io::Result<Socket> {
+    async fn subscribe(&self, mailbox: &str, directional: bool) -> io::Result<Socket> {
         let payload = hex::encode(Sha256::digest(SUBSCRIBE.as_bytes()));
-        let mut body = self.proof("presence-bridge", &payload).await?;
+        let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
         body["packet"] = json!(SUBSCRIBE);
-        if self.gate.is_some() {
+        if directional {
             body["directional"] = json!(true);
         }
         let mut url = self.url.join("/v1/wake").map_err(io::Error::other)?;
@@ -330,54 +367,104 @@ impl OfficeUpstream {
         Ok(socket)
     }
 
-    fn with_phone_authority<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        match &self.gate {
-            Some(gate) => {
-                gate.office
-                    .with_upstream_phone(&self.account, &self.mailbox, &gate.key, operation)
-            }
-            None => operation(),
+    async fn bridge_presence(&self, mailbox: &str, packet: &str) -> io::Result<Value> {
+        let payload = hex::encode(Sha256::digest(packet.as_bytes()));
+        let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
+        body["packet"] = json!(packet);
+        self.post("presence-bridge", &body).await
+    }
+}
+
+impl OfficeUpstream {
+    fn new(
+        remote: Arc<Remote>,
+        store: IndexedPostOffice,
+        mailbox_id: [u8; 32],
+        publish: bool,
+        gate: Option<PhoneGate>,
+        account_office: Option<Arc<Office>>,
+    ) -> io::Result<Self> {
+        let progress = store
+            .office_ingress(remote.key, remote.account_id, mailbox_id)
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            remote,
+            mailbox: hex::encode(mailbox_id),
+            mailbox_id,
+            store,
+            progress,
+            publish,
+            gate,
+            account_office,
+        })
+    }
+
+    fn initialize_export(&self) -> io::Result<()> {
+        if let Some(gate) = &self.gate {
+            self.progress
+                .export_activated(&gate.phone)
+                .map_err(io::Error::other)?;
+        } else if self.publish {
+            self.with_mail_authority(|| self.progress.enable_export().map_err(io::Error::other))?;
+        }
+        Ok(())
+    }
+
+    fn with_mail_authority<T>(&self, operation: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        if let Some(gate) = &self.gate {
+            gate.office.with_upstream_phone(
+                &self.remote.account,
+                &self.mailbox,
+                &gate.key,
+                operation,
+            )
+        } else if let Some(office) = &self.account_office {
+            office.with_upstream_account(&self.remote.account_id, &self.remote.key, operation)
+        } else {
+            operation()
         }
     }
 
-    fn check_phone_authority(&self) -> io::Result<()> {
+    fn check_mail_authority(&self) -> io::Result<()> {
         if self.gate.as_ref().is_some_and(|gate| {
             !gate
                 .office
-                .upstream_phone_allowed(&self.account, &self.mailbox, &gate.key)
+                .upstream_phone_allowed(&self.remote.account, &self.mailbox, &gate.key)
+        }) || self.account_office.as_ref().is_some_and(|office| {
+            !office.upstream_account_allowed(&self.remote.account_id, &self.remote.key)
         }) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         Ok(())
     }
 
-    async fn bridge_presence(&self, packet: &str) -> io::Result<Value> {
-        let payload = hex::encode(Sha256::digest(packet.as_bytes()));
-        let mut body = self.proof("presence-bridge", &payload).await?;
-        body["packet"] = json!(packet);
-        self.post("presence-bridge", &body).await
-    }
-
-    async fn refresh_gate(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<bool> {
-        let Some(gate) = &self.gate else {
+    async fn refresh_presence(
+        self: &Arc<Self>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> io::Result<bool> {
+        if self.gate.is_none() && self.account_office.is_none() {
             return Ok(true);
-        };
-        let upstream = Arc::clone(self);
-        let phone = gate.phone;
-        let ready = tokio::task::spawn_blocking(move || {
-            upstream.with_phone_authority(|| {
-                upstream
-                    .progress
-                    .export_activated(&phone)
-                    .map_err(io::Error::other)
+        }
+        let ready = if let Some(gate) = &self.gate {
+            let upstream = Arc::clone(self);
+            let phone = gate.phone;
+            tokio::task::spawn_blocking(move || {
+                upstream.with_mail_authority(|| {
+                    upstream
+                        .progress
+                        .export_activated(&phone)
+                        .map_err(io::Error::other)
+                })
             })
-        })
-        .await
-        .map_err(io::Error::other)??;
+            .await
+            .map_err(io::Error::other)??
+        } else {
+            true
+        };
         let reply = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(false),
-            reply = self.bridge_presence("{}") => reply?,
+            reply = self.remote.bridge_presence(&self.mailbox, "{}") => reply?,
         };
         let Some(packet) = reply["packet"].as_str() else {
             return Ok(ready);
@@ -385,16 +472,25 @@ impl OfficeUpstream {
         let packet = packet.to_owned();
         let accepted = packet.clone();
         let upstream = Arc::clone(self);
-        let office = gate.office.clone();
-        let phone = gate.phone;
         let result = tokio::task::spawn_blocking(move || {
-            office.activate_upstream_phone(
-                &upstream.account,
-                &upstream.mailbox,
-                &phone,
-                &upstream.progress,
-                &accepted,
-            )
+            if let Some(gate) = &upstream.gate {
+                return gate.office.activate_upstream_phone(
+                    &upstream.remote.account,
+                    &upstream.mailbox,
+                    &gate.phone,
+                    &upstream.progress,
+                    &accepted,
+                );
+            }
+            upstream.with_mail_authority(|| {
+                Ok(upstream.account_office.as_ref().and_then(|office| {
+                    office.forward_upstream_presence(
+                        &upstream.remote.account,
+                        &upstream.mailbox,
+                        &accepted,
+                    )
+                }))
+            })
         })
         .await
         .map_err(io::Error::other)??;
@@ -405,7 +501,7 @@ impl OfficeUpstream {
         tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(false),
-            result = self.bridge_presence(&response) => {
+            result = self.remote.bridge_presence(&self.mailbox, &response) => {
                 if let Err(error) = result
                     && error.kind() == io::ErrorKind::PermissionDenied
                 {
@@ -424,7 +520,7 @@ impl OfficeUpstream {
         field: &str,
         value: Value,
     ) -> io::Result<Value> {
-        let mut body = self.proof(action, payload).await?;
+        let mut body = self.remote.proof(&self.mailbox, action, payload).await?;
         body[field] = value.clone();
         if let Some(socket) = active {
             match socket.request(action, &body).await {
@@ -439,7 +535,7 @@ impl OfficeUpstream {
                     *active = None;
                     // The office may have consumed the proof and committed the
                     // original ID. Request a fresh nonce before retrying.
-                    body = self.proof(action, payload).await?;
+                    body = self.remote.proof(&self.mailbox, action, payload).await?;
                     body[field] = value;
                 }
                 Err(error) => {
@@ -450,7 +546,7 @@ impl OfficeUpstream {
                 }
             }
         }
-        self.post(action, &body).await
+        self.remote.post(action, &body).await
     }
 
     async fn page(&self, cursor: i64, socket: &mut Option<MailSocket>) -> io::Result<MailPage> {
@@ -500,7 +596,7 @@ impl OfficeUpstream {
                 .reject_trailing_bytes()
                 .deserialize(&wire)
                 .map_err(|_| invalid("invalid upstream event"))?;
-            self.with_phone_authority(|| {
+            self.with_mail_authority(|| {
                 self.store
                     .import_office_mail(&self.progress, &event, cursor, item.cursor)
                     .map_err(io::Error::other)
@@ -511,33 +607,38 @@ impl OfficeUpstream {
         Ok(cursor)
     }
 
+    async fn import_page(
+        self: &Arc<Self>,
+        stop: &mut watch::Receiver<bool>,
+        socket: &mut Option<MailSocket>,
+    ) -> io::Result<bool> {
+        let state = self.progress.clone();
+        let cursor = tokio::task::spawn_blocking(move || state.cursor())
+            .await
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)?;
+        let page = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(false),
+            page = self.page(cursor, socket) => page?,
+        };
+        let more = page.more;
+        let upstream = Arc::clone(self);
+        let receiver = stop.clone();
+        // Join any admitted custody work before releasing the relay lease.
+        tokio::task::spawn_blocking(move || upstream.import(cursor, page, receiver))
+            .await
+            .map_err(io::Error::other)??;
+        Ok(more && !*stop.borrow())
+    }
+
     async fn catch_up(
         self: &Arc<Self>,
         stop: &mut watch::Receiver<bool>,
         socket: &mut Option<MailSocket>,
     ) -> io::Result<()> {
-        let state = self.progress.clone();
-        let mut cursor = tokio::task::spawn_blocking(move || state.cursor())
-            .await
-            .map_err(io::Error::other)?
-            .map_err(io::Error::other)?;
-        loop {
-            let page = tokio::select! {
-                biased;
-                _ = stopped(stop) => return Ok(()),
-                page = self.page(cursor, socket) => page?,
-            };
-            let more = page.more;
-            let upstream = Arc::clone(self);
-            let receiver = stop.clone();
-            // Join any admitted custody work before releasing the relay lease.
-            cursor = tokio::task::spawn_blocking(move || upstream.import(cursor, page, receiver))
-                .await
-                .map_err(io::Error::other)??;
-            if !more || *stop.borrow() {
-                return Ok(());
-            }
-        }
+        while self.import_page(stop, socket).await? {}
+        Ok(())
     }
 
     async fn deposit(
@@ -574,14 +675,14 @@ impl OfficeUpstream {
             .as_str()
             .ok_or(invalid("missing custody signature"))?;
         let signed = custody_text(
-            &self.account,
+            &self.remote.account,
             &self.mailbox,
             receipt_id,
             &cursor.to_string(),
             &expires.to_string(),
         );
         if &fixed_hex::<32>(receipt_id)? != id
-            || !DeviceIdentity::verify(&self.key, signed.as_bytes(), &fixed_hex(signature)?)
+            || !DeviceIdentity::verify(&self.remote.key, signed.as_bytes(), &fixed_hex(signature)?)
         {
             return Err(invalid("invalid upstream custody receipt"));
         }
@@ -617,7 +718,7 @@ impl OfficeUpstream {
                 .map_err(io::Error::other)?
                 .map_err(io::Error::other)?;
             if !excluded {
-                self.check_phone_authority()?;
+                self.check_mail_authority()?;
                 tokio::select! {
                     biased;
                     _ = stopped(stop) => return Ok(false),
@@ -627,7 +728,7 @@ impl OfficeUpstream {
             let upstream = Arc::clone(self);
             let next = item.cursor;
             tokio::task::spawn_blocking(move || {
-                upstream.with_phone_authority(|| {
+                upstream.with_mail_authority(|| {
                     upstream
                         .progress
                         .advance_export(cursor, next, &id)
@@ -642,12 +743,12 @@ impl OfficeUpstream {
     }
 
     async fn session(self: &Arc<Self>, stop: &mut watch::Receiver<bool>) -> io::Result<()> {
-        self.check_phone_authority()?;
+        self.check_mail_authority()?;
         let mut changes = self.store.subscribe_changes();
         let subscription = tokio::select! {
             biased;
             _ = stopped(stop) => return Ok(()),
-            result = self.subscribe() => result,
+            result = self.remote.subscribe(&self.mailbox, self.gate.is_some()) => result,
         };
         let mut socket = match subscription {
             Ok(socket) => Some(MailSocket::new(socket)),
@@ -658,7 +759,7 @@ impl OfficeUpstream {
                 ) =>
             {
                 // A proxy can drop WSS while signed HTTPS reads still succeed.
-                if self.refresh_gate(stop).await? {
+                if self.refresh_presence(stop).await? {
                     self.catch_up(stop, &mut None).await?;
                     if self.publish {
                         while self.export_page(stop, &mut None).await? {}
@@ -672,7 +773,7 @@ impl OfficeUpstream {
             .gate
             .as_ref()
             .map(|gate| gate.office.subscribe_denials());
-        let mut armed = self.refresh_gate(stop).await?;
+        let mut armed = self.refresh_presence(stop).await?;
         if armed {
             self.catch_up(stop, &mut socket).await?;
         }
@@ -694,7 +795,7 @@ impl OfficeUpstream {
             if presence || changed {
                 let was_armed = armed;
                 if presence || !armed {
-                    armed = self.refresh_gate(stop).await?;
+                    armed = self.refresh_presence(stop).await?;
                 }
                 if armed && (changed || !was_armed) {
                     self.catch_up(stop, &mut socket).await?;
@@ -722,7 +823,7 @@ impl OfficeUpstream {
                         Some(receiver) => { let _ = receiver.changed().await; }
                         None => std::future::pending::<()>().await,
                     }
-                } => self.check_phone_authority()?,
+                } => self.check_mail_authority()?,
                 message = active.stream.next() => {
                     match message {
                         Some(Ok(Message::Text(message))) if message == "changed" => active.note_change(false),
@@ -820,13 +921,16 @@ mod tests {
                 DeviceIdentity::from_secret_bytes(ed, x),
             )
             .unwrap();
-            OfficeUpstream::open(
+            let OfficeConnector::Mailbox(upstream) = OfficeConnector::open(
                 &settings,
                 DeviceIdentity::from_secret_bytes(ed, x),
                 store,
                 None,
             )
-            .unwrap()
+            .unwrap() else {
+                panic!("expected a fixed upstream mailbox")
+            };
+            upstream
         };
         let make_item = |cursor, event: &Event| MailItem {
             cursor,
@@ -859,6 +963,25 @@ mod tests {
                 .export_excluded(first.id.as_bytes())
                 .unwrap()
         );
+        let registry = upstream
+            .store
+            .office_ingress([11; 32], [12; 32], account::CONTROL)
+            .unwrap();
+        registry
+            .reconcile_inventory(&[*first.conversation_id.as_bytes()])
+            .unwrap();
+        registry.reconcile_inventory(&[]).unwrap();
+        registry
+            .reconcile_inventory(&[*first.conversation_id.as_bytes()])
+            .unwrap();
+        assert_eq!(upstream.progress.cursor().unwrap(), 1);
+        assert!(
+            upstream
+                .progress
+                .export_excluded(first.id.as_bytes())
+                .unwrap()
+        );
+        drop(registry);
         let stale = MailPage {
             items: vec![make_item(2, &second)],
             more: false,

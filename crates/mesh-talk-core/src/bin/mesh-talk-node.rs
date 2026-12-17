@@ -939,7 +939,7 @@ async fn run_post_office(
         }
     };
     if let Some(path) = &args.office_upstream {
-        let connector = office_upstream::OfficeUpstream::open(
+        let connector = office_upstream::OfficeConnector::open(
             path,
             DeviceIdentity::from_secret_bytes(ed, x),
             store.clone(),

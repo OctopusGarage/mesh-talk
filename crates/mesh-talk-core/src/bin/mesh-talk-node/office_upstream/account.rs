@@ -1,0 +1,619 @@
+//! Account discovery owns an inventory stream and one writer for scoped mail.
+use super::{
+    IO_TIMEOUT, Office, OfficeIngress, OfficeUpstream, PhoneGate, Remote, fixed_hex, invalid,
+    stopped,
+};
+use futures_util::{SinkExt, StreamExt};
+use mesh_talk_core::{
+    eventlog::ConversationId,
+    postoffice::{IndexedPostOffice, office_ingress::MAX_ACCOUNT_ROUTES},
+};
+use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
+use rand_core::{OsRng, RngCore};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, HashSet},
+    future::pending,
+    io,
+    ops::Bound::{Excluded, Unbounded},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, watch},
+    time::{Instant, sleep, sleep_until, timeout},
+};
+use tokio_tungstenite::tungstenite::Message;
+
+pub(super) const CONTROL: [u8; 32] = {
+    let mut id = [0; 32];
+    id[0] = b'M';
+    id[1] = b'T';
+    id[2] = b'F';
+    id[3] = b'3';
+    id
+};
+const MAX_DENIALS: usize = 256;
+const RECOVER: Duration = Duration::from_secs(30);
+const RETRY: Duration = Duration::from_secs(5);
+const COALESCE: Duration = Duration::from_millis(150);
+
+type Mailbox = [u8; 32];
+
+pub(crate) struct AccountUpstream {
+    remote: Arc<Remote>,
+    control: String,
+    registry: OfficeIngress,
+    office: Arc<Office>,
+    store: IndexedPostOffice,
+    publish: bool,
+    gate: Option<PhoneGate>,
+}
+
+#[derive(Deserialize)]
+struct Inventory {
+    mailboxes: Vec<String>,
+    denied: Vec<Denial>,
+}
+
+#[derive(Deserialize)]
+struct Denial {
+    account: String,
+    device: String,
+    signature: String,
+}
+
+#[derive(Default)]
+struct Work {
+    inbound: bool,
+    outbound: bool,
+    presence: bool,
+}
+
+impl Work {
+    fn all(publish: bool) -> Self {
+        Self {
+            inbound: true,
+            outbound: publish,
+            presence: true,
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.inbound || self.outbound || self.presence
+    }
+}
+
+struct Route {
+    pending: Work,
+    transfer: Option<Arc<OfficeUpstream>>,
+    armed: bool,
+    stamp: Option<MailboxWatchToken>,
+    retry: Instant,
+}
+
+#[derive(Default)]
+struct Hints {
+    reconcile: bool,
+    discover: bool,
+    connected: bool,
+    denied: bool,
+    routes: BTreeMap<Mailbox, Work>,
+}
+
+#[derive(Default)]
+struct Wake {
+    hints: Mutex<Hints>,
+    changed: Notify,
+}
+
+impl Wake {
+    fn link(&self, connected: bool) {
+        let mut hints = self.hints.lock().expect("upstream wake");
+        if hints.connected != connected {
+            hints.connected = connected;
+            hints.reconcile = true;
+            self.changed.notify_one();
+        }
+    }
+
+    fn note(&self, message: &str) -> io::Result<()> {
+        let mut hints = self.hints.lock().expect("upstream wake");
+        match message.split_once('/') {
+            Some(("mail" | "presence" | "changed", mailbox)) => {
+                let id = mailbox_id(mailbox)?;
+                if message.starts_with("changed/") {
+                    hints.discover = true;
+                }
+                if hints.routes.len() == MAX_ACCOUNT_ROUTES && !hints.routes.contains_key(&id) {
+                    hints.routes.clear();
+                    hints.reconcile = true;
+                } else {
+                    let work = hints.routes.entry(id).or_default();
+                    if message.starts_with("presence/") {
+                        work.presence = true;
+                    } else {
+                        work.inbound = true;
+                    }
+                }
+            }
+            None if message == "changed" => hints.discover = true,
+            _ => return Err(invalid("invalid upstream inventory notification")),
+        }
+        self.changed.notify_one();
+        Ok(())
+    }
+
+    fn drain(&self) -> Hints {
+        let mut pending = self.hints.lock().expect("upstream wake");
+        let taken = std::mem::take(&mut *pending);
+        pending.connected = taken.connected;
+        pending.denied = taken.denied;
+        taken
+    }
+}
+
+fn mailbox_id(encoded: &str) -> io::Result<Mailbox> {
+    let id = fixed_hex(encoded)?;
+    if id == CONTROL || !RelayMailbox::is_federated_id(&ConversationId::new(id)) {
+        return Err(invalid("invalid mailbox in upstream inventory"));
+    }
+    Ok(id)
+}
+
+impl AccountUpstream {
+    pub(super) fn new(
+        remote: Arc<Remote>,
+        store: IndexedPostOffice,
+        office: Arc<Office>,
+        publish: bool,
+        gate: Option<PhoneGate>,
+    ) -> io::Result<Self> {
+        if !office.upstream_account_allowed(&remote.account_id, &remote.key) {
+            return Err(invalid(
+                "account discovery requires a local account grant, bridge grant and pinned revocation source",
+            ));
+        }
+        let registry = store
+            .office_ingress(remote.key, remote.account_id, CONTROL)
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            remote,
+            control: hex::encode(CONTROL),
+            registry,
+            office,
+            store,
+            publish,
+            gate,
+        })
+    }
+
+    pub(super) async fn run(self, mut stop: watch::Receiver<bool>) {
+        let wake = Wake::default();
+        let (retire, listener_stop) = watch::channel(false);
+        tokio::join!(self.listen(&wake, listener_stop), async {
+            self.write(&wake, &mut stop).await;
+            retire.send_replace(true);
+        });
+    }
+
+    async fn listen(&self, wake: &Wake, mut stop: watch::Receiver<bool>) {
+        let mut delay = Duration::from_secs(1);
+        while !*stop.borrow() {
+            let result = self.watch(wake, &mut stop, &mut delay).await;
+            if result.is_ok() {
+                return;
+            }
+            wake.link(false);
+            if result.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied) {
+                wake.hints.lock().expect("upstream wake").denied = true;
+                wake.changed.notify_one();
+                return;
+            }
+            let jitter = Duration::from_millis(u64::from(OsRng.next_u32() % 250));
+            tokio::select! {
+                _ = stopped(&mut stop) => return,
+                _ = sleep(delay + jitter) => {}
+            }
+            delay = (delay * 2).min(Duration::from_secs(60));
+        }
+    }
+
+    async fn watch(
+        &self,
+        wake: &Wake,
+        stop: &mut watch::Receiver<bool>,
+        delay: &mut Duration,
+    ) -> io::Result<()> {
+        let mut denials = self.office.subscribe_denials();
+        self.check_account()?;
+        let mut socket = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(()),
+            socket = self.remote.subscribe(&self.control, true) => socket?,
+        };
+        *delay = Duration::from_secs(1);
+        wake.link(true);
+        let heartbeat = Duration::from_secs(25);
+        let mut deadline = Instant::now() + heartbeat;
+        let mut awaiting = false;
+        loop {
+            tokio::select! {
+                biased;
+                _ = stopped(stop) => {
+                    let _ = timeout(Duration::from_secs(1), socket.close(None)).await;
+                    return Ok(());
+                }
+                _ = denials.changed() => self.check_account()?,
+                _ = sleep_until(deadline) => {
+                    if awaiting { return Err(io::ErrorKind::TimedOut.into()); }
+                    timeout(IO_TIMEOUT, socket.send(Message::Text("ping".into())))
+                        .await.map_err(io::Error::other)?.map_err(io::Error::other)?;
+                    awaiting = true;
+                    deadline = Instant::now() + IO_TIMEOUT;
+                }
+                message = socket.next() => {
+                    match message {
+                        Some(Ok(Message::Text(text))) if text == "heartbeat-v1" || text == "pong" => {}
+                        Some(Ok(Message::Text(text))) => wake.note(&text)?,
+                        Some(Ok(Message::Close(Some(frame)))) if u16::from(frame.code) == 1008 => {
+                            return Err(io::ErrorKind::PermissionDenied.into());
+                        }
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                        _ => return Err(io::ErrorKind::ConnectionReset.into()),
+                    }
+                    awaiting = false;
+                    deadline = Instant::now() + heartbeat;
+                }
+            }
+        }
+    }
+
+    fn check_account(&self) -> io::Result<()> {
+        if !self
+            .office
+            .upstream_account_allowed(&self.remote.account_id, &self.remote.key)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    }
+
+    async fn inventory(
+        &self,
+        routes: &mut BTreeMap<Mailbox, Route>,
+        reconcile: bool,
+        stop: &mut watch::Receiver<bool>,
+    ) -> io::Result<()> {
+        let reply = tokio::select! {
+            biased;
+            _ = stopped(stop) => return Ok(()),
+            reply = self.remote.bridge_presence(&self.control, r#"{"discover":true}"#) => reply?,
+        };
+        let snapshot: Inventory = serde_json::from_value(reply)
+            .map_err(|_| invalid("invalid upstream account inventory"))?;
+        if snapshot.mailboxes.len() > MAX_ACCOUNT_ROUTES || snapshot.denied.len() > MAX_DENIALS {
+            return Err(invalid("oversized upstream inventory"));
+        }
+        let ids = snapshot
+            .mailboxes
+            .iter()
+            .map(|s| mailbox_id(s))
+            .collect::<io::Result<Vec<_>>>()?;
+        let distinct: HashSet<_> = ids.iter().copied().collect();
+        if distinct.len() != ids.len()
+            || snapshot.denied.iter().any(|d| {
+                d.account != self.remote.account
+                    || fixed_hex::<32>(&d.device).is_err()
+                    || fixed_hex::<64>(&d.signature).is_err()
+            })
+        {
+            return Err(invalid("invalid upstream inventory scope"));
+        }
+        let registry = self.registry.clone();
+        let office = self.office.clone();
+        let local_ids = ids.clone();
+        let account = self.remote.account_id;
+        let issuer = self.remote.key;
+        let ending = stop.clone();
+        tokio::task::spawn_blocking(move || {
+            for denial in snapshot.denied {
+                if *ending.borrow() {
+                    return Ok(());
+                }
+                office
+                    .record_denial(&denial.account, &denial.device, &denial.signature)
+                    .map_err(|status| match status.as_u16() {
+                        403 => io::Error::from(io::ErrorKind::PermissionDenied),
+                        _ => io::Error::other("could not persist upstream device denial"),
+                    })?;
+            }
+            office.with_upstream_account(&account, &issuer, || {
+                registry
+                    .reconcile_inventory(&local_ids)
+                    .map_err(io::Error::other)
+            })
+        })
+        .await
+        .map_err(io::Error::other)??;
+        routes.retain(|id, _| distinct.contains(id));
+        for id in ids {
+            let route = routes.entry(id).or_insert_with(|| Route {
+                pending: Work::all(self.publish),
+                transfer: None,
+                armed: self.gate.is_none(),
+                stamp: None,
+                retry: Instant::now(),
+            });
+            if reconcile {
+                route.pending = Work::all(self.publish);
+            }
+        }
+        Ok(())
+    }
+
+    async fn observe_local(&self, routes: &mut BTreeMap<Mailbox, Route>) -> io::Result<()> {
+        let scopes: Vec<_> = routes
+            .iter()
+            .filter(|(_, route)| route.armed)
+            .map(|(id, _)| ConversationId::new(*id))
+            .collect();
+        if scopes.is_empty() {
+            return Ok(());
+        }
+        let store = self.store.clone();
+        let stamps = tokio::task::spawn_blocking(move || {
+            let mut stamps = Vec::with_capacity(scopes.len());
+            for batch in scopes.chunks(64) {
+                stamps.extend(store.mailbox_watch_snapshot(batch)?);
+            }
+            Ok::<_, mesh_talk_core::eventlog::LogError>(stamps)
+        })
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        for stamp in stamps {
+            if let Some(route) = routes.get_mut(stamp.conversation.as_bytes())
+                && route.stamp.as_ref() != Some(&stamp)
+            {
+                route.stamp = Some(stamp);
+                route.pending.outbound = true;
+            }
+        }
+        Ok(())
+    }
+
+    async fn transfer(
+        &self,
+        id: Mailbox,
+        route: &mut Route,
+        stop: &mut watch::Receiver<bool>,
+    ) -> io::Result<()> {
+        self.check_account()?;
+        if route.transfer.is_none() {
+            let remote = self.remote.clone();
+            let store = self.store.clone();
+            let office = self.office.clone();
+            let publish = self.publish;
+            let gate = self.gate.clone();
+            let transfer = tokio::task::spawn_blocking(move || {
+                let route = OfficeUpstream::new(remote, store, id, publish, gate, Some(office))?;
+                route.initialize_export()?;
+                Ok::<_, io::Error>(Arc::new(route))
+            })
+            .await
+            .map_err(io::Error::other)??;
+            route.transfer = Some(transfer);
+        }
+        let transfer = route
+            .transfer
+            .as_ref()
+            .expect("discovered transfer initialized");
+        if route.pending.presence {
+            if transfer.check_mail_authority().is_err() {
+                route.armed = false;
+                route.pending = Work::default();
+                return Ok(());
+            }
+            let was_armed = route.armed;
+            route.armed = transfer.refresh_presence(stop).await?;
+            route.pending.presence = false;
+            if route.armed && !was_armed {
+                route.pending.inbound = true;
+                route.pending.outbound = self.publish;
+            }
+        }
+        if !route.armed || *stop.borrow() {
+            route.pending = Work::default();
+            return Ok(());
+        }
+        if route.pending.inbound {
+            route.pending.inbound = transfer.import_page(stop, &mut None).await?;
+        }
+        if route.pending.outbound {
+            route.pending.outbound = transfer.export_page(stop, &mut None).await?;
+        }
+        Ok(())
+    }
+
+    async fn write(&self, wake: &Wake, stop: &mut watch::Receiver<bool>) {
+        let mut local = self.store.subscribe_changes();
+        let mut denials = self.office.subscribe_denials();
+        let mut routes = BTreeMap::<Mailbox, Route>::new();
+        let mut previous = CONTROL;
+        let mut reconcile = true;
+        let mut refresh = true;
+        let mut refresh_at = Instant::now();
+        let mut observe = false;
+        let mut observe_at = Instant::now();
+        while !*stop.borrow() && self.check_account().is_ok() {
+            let hints = wake.drain();
+            if hints.denied {
+                break;
+            }
+            let now = Instant::now();
+            if self.publish && !routes.is_empty() && local.has_changed().unwrap_or(false) {
+                local.borrow_and_update();
+                if !observe {
+                    observe = true;
+                    observe_at = now + COALESCE;
+                }
+            }
+            if hints.discover || hints.reconcile {
+                refresh = true;
+                refresh_at = now;
+                reconcile |= hints.reconcile;
+            }
+            for (id, hint) in hints.routes {
+                if let Some(route) = routes.get_mut(&id) {
+                    route.pending.inbound |= hint.inbound && route.armed;
+                    route.pending.presence |= hint.presence;
+                } else {
+                    refresh = true;
+                    refresh_at = now;
+                }
+            }
+            if refresh && now >= refresh_at {
+                match self
+                    .inventory(&mut routes, reconcile || !hints.connected, stop)
+                    .await
+                {
+                    Ok(()) => {
+                        reconcile = false;
+                        refresh = !hints.connected;
+                        refresh_at = Instant::now() + RECOVER;
+                        observe = self.publish;
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => break,
+                    Err(_) => {
+                        reconcile = true;
+                        refresh_at = Instant::now() + RETRY;
+                    }
+                }
+                continue;
+            }
+            // A failed authoritative refresh defers custody until the account can
+            // see current membership and apply signed revocations.
+            let ready = !reconcile && (!refresh || !hints.connected);
+            if ready && observe && now >= observe_at {
+                if self.observe_local(&mut routes).await.is_ok() {
+                    observe = false;
+                } else {
+                    observe_at = Instant::now() + RETRY;
+                }
+            }
+            if ready && let Some((id, route)) = next_route(&mut routes, previous, now) {
+                previous = id;
+                if let Err(error) = self.transfer(id, route, stop).await {
+                    if error.kind() == io::ErrorKind::PermissionDenied {
+                        // Recheck account authority and retire denied mailbox work.
+                        refresh = true;
+                        reconcile = true;
+                        refresh_at = Instant::now() + RETRY;
+                    }
+                    route.retry = Instant::now() + RETRY;
+                }
+                continue;
+            }
+            let retry = ready
+                .then(|| {
+                    routes
+                        .values()
+                        .filter(|r| r.pending.any())
+                        .map(|r| r.retry)
+                        .min()
+                })
+                .flatten();
+            let deadline = [
+                refresh.then_some(refresh_at),
+                (ready && observe).then_some(observe_at),
+                retry,
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            tokio::select! {
+                biased;
+                _ = stopped(stop) => return,
+                _ = wake.changed.notified() => {}
+                _ = denials.changed() => {
+                    for route in routes.values_mut() {
+                        if route.transfer.as_ref().is_some_and(|route| route.check_mail_authority().is_err()) {
+                            route.armed = false;
+                            route.pending = Work::default();
+                        }
+                    }
+                }
+                _ = local.changed(), if self.publish && !routes.is_empty() => {
+                    if !observe {
+                        observe = true;
+                        observe_at = Instant::now() + COALESCE;
+                    }
+                }
+                _ = async { match deadline {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => pending::<()>().await,
+                }} => {
+                    if refresh && !hints.connected && Instant::now() >= refresh_at {
+                        reconcile = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn next_route(
+    routes: &mut BTreeMap<Mailbox, Route>,
+    previous: Mailbox,
+    now: Instant,
+) -> Option<(Mailbox, &mut Route)> {
+    let ready = |route: &Route| route.pending.any() && route.retry <= now;
+    let id = *routes
+        .range((Excluded(previous), Unbounded))
+        .chain(routes.range(..=previous))
+        .find(|(_, route)| ready(route))?
+        .0;
+    routes.get_mut(&id).map(|route| (id, route))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_blocked_upgrades_leave_https_mailbox_work_eligible() {
+        let wake = Wake::default();
+        wake.link(false);
+        assert!(!wake.drain().reconcile);
+        wake.link(true);
+        assert!(wake.drain().reconcile);
+        wake.link(false);
+        assert!(wake.drain().reconcile);
+        wake.link(false);
+        assert!(!wake.drain().reconcile);
+    }
+
+    #[test]
+    fn notification_bursts_coalesce_and_reconcile_at_capacity() {
+        let wake = Wake::default();
+        let mut id = CONTROL;
+        id[4] = 1;
+        let first = hex::encode(id);
+        wake.note(&format!("mail/{first}")).unwrap();
+        wake.note(&format!("presence/{first}")).unwrap();
+        assert!(
+            wake.note(&format!("mail/{}", hex::encode(CONTROL)))
+                .is_err()
+        );
+        let hints = wake.drain();
+        assert_eq!(hints.routes.len(), 1);
+        assert!(hints.routes[&id].inbound && hints.routes[&id].presence);
+        for n in 0..=MAX_ACCOUNT_ROUTES as u16 {
+            id[5..7].copy_from_slice(&n.to_be_bytes());
+            wake.note(&format!("mail/{}", hex::encode(id))).unwrap();
+        }
+        let hints = wake.drain();
+        assert!(hints.reconcile && hints.routes.is_empty());
+    }
+}

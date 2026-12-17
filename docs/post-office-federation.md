@@ -709,7 +709,7 @@ A configured scope keeps one socket and one page in flight. Idle traffic
 consists of an application heartbeat, with reconciliation driven by mail
 notifications and reconnects. A blocked WSS upgrade triggers an HTTPS
 catch-up under the same bounded reconnect schedule. The leased profile
-retains up to 64 scoped import checkpoints.
+retains up to 512 scoped import checkpoints.
 
 Set `"publish": true` to authorize publication for that fixed mailbox.
 On first enablement the relay records its local cursor and the retained
@@ -721,7 +721,7 @@ exchange at a time. Signed HTTPS handles oversized requests, blocked
 upgrades, and retry after socket loss. The outbound cursor advances after a receipt
 signed by the pinned office or after skipping an excluded envelope.
 A lost receipt results in resubmission of the same sealed envelope.
-The leased profile caps outbound checkpoints at 64 scopes and retained
+The leased profile caps outbound checkpoints at 512 scopes and retained
 historical exclusion IDs at the relay event count limit.
 
 Add `"start_on_phone": "<device public key>"` with publication enabled
@@ -741,6 +741,34 @@ historical exclusions, restart after a lost custody receipt, HTTPS fallback
 and revocation against an empty native profile. Set
 `PWA_TEST_UPSTREAM_PHONE=1` to verify the signed phone gate against the
 same two hosts.
+
+### Discover account mailboxes from a native office
+
+Set `"discover": true` instead of `mailbox` in the upstream settings.
+Grant the LAN office identity `account-bridge` access on both offices. The
+LAN office also needs an `account` grant and a `revocation-source` pin for
+the selected public office. Set `publish` and optionally `start_on_phone`
+to apply the same activation policy independently to each discovered
+mailbox.
+
+The native connector owns one account inventory WSS subscription. It
+refreshes the pinned inventory at startup, on directory changes and on
+reconnect. Each mailbox transfer uses separately signed HTTPS requests. The Worker
+rechecks that the route is still active when an account bridge reads or
+deposits mail.
+LAN commits wake the existing scoped mailbox watch and schedule one page
+per direction in turn. Phone lease hints schedule presence renewal for that
+mailbox when the LAN bridge directory is enabled. A failed WSS upgrade uses HTTPS inventory and catch-up under a
+30-second reconciliation deadline. The connector paces account challenges
+at least 1.1 seconds apart and parks between work, notices and deadlines.
+
+The public inventory bounds active membership at 256 mailboxes. An absent
+route pauses transfers and retains its cursors through a relay retention
+window. The leased profile bounds active and absent membership at 512.
+Signed device denials use the same persistent owner as the LAN HTTP
+endpoint. Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
+with `PWA_TEST_UPSTREAM_DISCOVER=1` to exercise two LAN profiles
+and a local Worker instance.
 
 ### Exchange custody with a native office
 

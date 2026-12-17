@@ -81,6 +81,7 @@ export async function prepareOffice(tls, listen) {
     deposits: 0,
     depositIds: [],
     presenceReads: 0,
+    inventoryReads: 0,
     presenceReplies: 0,
   };
   const keys = await crypto.subtle.generateKey("Ed25519", true, [
@@ -105,6 +106,12 @@ export async function prepareOffice(tls, listen) {
         JSON.parse(body).packet === "{}"
       )
         endpoint.presenceReads++;
+      if (
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(body).packet === '{"discover":true}'
+      )
+        endpoint.inventoryReads++;
       if (req.method === "POST" && req.url === "/v1/read" && endpoint.trackRead)
         endpoint.trackRead(JSON.parse(body).after);
       if (
@@ -174,6 +181,12 @@ export async function prepareOffice(tls, listen) {
     handleProtocols: (protocols) =>
       protocols.has("mt-mail-v2") ? "mt-mail-v2" : false,
   });
+  const bridges = new Set();
+  endpoint.disconnectBridges = () => {
+    const count = bridges.size;
+    for (const socket of bridges) socket.terminate();
+    return count;
+  };
   server.on("upgrade", async (req, socket, head) => {
     try {
       if (endpoint.blockUpgrade) return socket.destroy();
@@ -183,6 +196,10 @@ export async function prepareOffice(tls, listen) {
       );
       if (!response.webSocket) return socket.destroy();
       ws.handleUpgrade(req, socket, head, (client) => {
+        if (req.url === "/v1/wake") {
+          bridges.add(client);
+          client.once("close", () => bridges.delete(client));
+        }
         const remote = response.webSocket;
         let dropReceipt;
         client.on("message", (data) => {

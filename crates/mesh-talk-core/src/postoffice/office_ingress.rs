@@ -4,8 +4,10 @@ use crate::{
     storage::profile::context::{ProfileStorage, RELAY_EVENTS},
 };
 use rusqlite::{OptionalExtension, params};
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
+pub const MAX_ACCOUNT_ROUTES: usize = 256;
+const MAX_SCOPES: i64 = 512;
 const MAX_CURSOR: i64 = (1 << 53) - 1;
 
 #[derive(Clone)]
@@ -39,6 +41,10 @@ impl OfficeIngress {
                     scope BLOB PRIMARY KEY REFERENCES office_export_checkpoint(scope),
                     phone BLOB NOT NULL CHECK(length(phone)=32)
                 ) STRICT, WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS office_account_inventory(
+                    scope BLOB PRIMARY KEY CHECK(length(scope)=96),
+                    absent_since INTEGER CHECK(absent_since>=0)
+                ) STRICT, WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS office_export_exclusion(
                     scope BLOB NOT NULL REFERENCES office_export_checkpoint(scope),
                     id BLOB NOT NULL CHECK(length(id)=32),
@@ -56,6 +62,61 @@ impl OfficeIngress {
             Ok(())
         })?;
         Ok(Self { profile, scope })
+    }
+
+    /// The pinned account inventory owns membership. An absent route keeps
+    /// its boundary for one retention window so reconnection can resume it.
+    pub fn reconcile_inventory(&self, mailboxes: &[[u8; 32]]) -> Result<(), LogError> {
+        if mailboxes.len() > MAX_ACCOUNT_ROUTES {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let active: HashSet<_> = mailboxes.iter().copied().collect();
+        if active.len() != mailboxes.len() {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let now = super::network::unix_now() as i64;
+        let cutoff = now.saturating_sub(super::MAX_RELAY_AGE.as_secs() as i64);
+        let owner = &self.scope[..64];
+        self.profile.database().transaction(|db| {
+            let mut statement = db.prepare_cached(
+                "SELECT scope,absent_since FROM office_account_inventory WHERE substr(scope,1,64)=?1",
+            )?;
+            let rows = statement.query_map([owner], |row| {
+                Ok((row.get::<_, [u8; 96]>(0)?, row.get::<_, Option<i64>>(1)?))
+            })?.collect::<Result<Vec<_>, _>>()?;
+            let mut new = active.clone();
+            for (scope, absent) in rows {
+                let mailbox: [u8; 32] = scope[64..].try_into().expect("mailbox scope");
+                if new.remove(&mailbox) {
+                    if absent.is_some() {
+                        db.execute("UPDATE office_account_inventory SET absent_since=NULL WHERE scope=?1", [scope.as_slice()])?;
+                    }
+                } else if absent.is_some_and(|since| since <= cutoff) {
+                    for table in ["office_export_echo", "office_export_exclusion",
+                        "office_export_activation", "office_export_checkpoint",
+                        "office_ingress_checkpoint", "office_account_inventory"] {
+                        db.prepare_cached(&format!("DELETE FROM {table} WHERE scope=?1"))?
+                            .execute([scope.as_slice()])?;
+                    }
+                } else if absent.is_none() {
+                    db.execute("UPDATE office_account_inventory SET absent_since=?2 WHERE scope=?1",
+                        params![scope.as_slice(), now])?;
+                }
+            }
+            for mailbox in new {
+                let mut scope = self.scope;
+                scope[64..].copy_from_slice(&mailbox);
+                let inserted = db.execute(
+                    "INSERT INTO office_account_inventory(scope)
+                     SELECT ?1 WHERE (SELECT count(*) FROM office_account_inventory)< ?2",
+                    params![scope.as_slice(), MAX_SCOPES],
+                )?;
+                if inserted != 1 {
+                    return Err(LogError::RelayCapacityUnavailable);
+                }
+            }
+            Ok(())
+        })
     }
 
     pub fn cursor(&self) -> Result<i64, LogError> {
@@ -115,8 +176,13 @@ impl OfficeIngress {
                 "INSERT INTO office_export_checkpoint(scope,cursor)
                  SELECT ?1,coalesce((SELECT max(commit_ordinal)+1 FROM retained_events
                    WHERE domain=?2 AND conversation=?3),0)
-                 WHERE (SELECT count(*) FROM office_export_checkpoint)<64",
-                params![self.scope.as_slice(), RELAY_EVENTS.0.as_slice(), mailbox],
+                 WHERE (SELECT count(*) FROM office_export_checkpoint)< ?4",
+                params![
+                    self.scope.as_slice(),
+                    RELAY_EVENTS.0.as_slice(),
+                    mailbox,
+                    MAX_SCOPES
+                ],
             )?;
             if created == 0 {
                 return Err(LogError::RelayCapacityUnavailable);
@@ -229,9 +295,12 @@ impl OfficeIngress {
         let valid: bool = db
             .prepare_cached(
                 "SELECT coalesce((SELECT cursor=?2 FROM office_ingress_checkpoint WHERE scope=?1),
-                   ?2=0 AND (SELECT count(*) FROM office_ingress_checkpoint)<64)",
+                   ?2=0 AND (SELECT count(*) FROM office_ingress_checkpoint)< ?3)",
             )?
-            .query_row(params![self.scope.as_slice(), previous], |row| row.get(0))?;
+            .query_row(
+                params![self.scope.as_slice(), previous, MAX_SCOPES],
+                |row| row.get(0),
+            )?;
         if !valid {
             return Err(LogError::StaleCursor);
         }
@@ -247,10 +316,10 @@ impl OfficeIngress {
         let written = if previous == 0 {
             db.prepare_cached(
                 "INSERT INTO office_ingress_checkpoint(scope,cursor)
-                     SELECT ?1,?2 WHERE (SELECT COUNT(*) FROM office_ingress_checkpoint)<64
+                     SELECT ?1,?2 WHERE (SELECT COUNT(*) FROM office_ingress_checkpoint)< ?3
                      ON CONFLICT(scope) DO NOTHING",
             )?
-            .execute(params![self.scope.as_slice(), cursor])?
+            .execute(params![self.scope.as_slice(), cursor, MAX_SCOPES])?
         } else {
             db.prepare_cached(
                 "UPDATE office_ingress_checkpoint SET cursor=?2 WHERE scope=?1 AND cursor=?3",

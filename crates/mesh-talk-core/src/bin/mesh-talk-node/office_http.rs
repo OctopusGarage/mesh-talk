@@ -434,55 +434,11 @@ async fn handler(
     if action == "deny" {
         let account = field(&body, "account")?;
         let device = field(&body, "device")?;
-        let source = office
-            .accounts
-            .sources
-            .get(&decode::<32>(account)?)
-            .ok_or(StatusCode::FORBIDDEN)?;
-        decode::<32>(device)?;
-        if account
-            .bytes()
-            .chain(device.bytes())
-            .any(|b| b.is_ascii_uppercase())
-            || !DeviceIdentity::verify(
-                source,
-                format!("mesh-talk-office-deny-v1\n{account}\n{device}").as_bytes(),
-                &decode(field(&body, "signature")?)?,
-            )
-        {
-            return Err(StatusCode::FORBIDDEN);
-        }
-        let pair = (account.to_owned(), device.to_owned());
+        let signature = field(&body, "signature")?;
+        let (account, device, signature) =
+            (account.to_owned(), device.to_owned(), signature.to_owned());
         return tokio::task::spawn_blocking(move || {
-            let _writer = office.denial_writer.lock().expect("denial writer");
-            let denied = office.accounts.denied.lock().expect("device exclusions");
-            if !denied.contains(&pair) {
-                if denied.len() >= 256 {
-                    return Err(StatusCode::INSUFFICIENT_STORAGE);
-                }
-                drop(denied);
-                let file = office.exclusions.join(format!("{}.{}", pair.0, pair.1));
-                std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(file)
-                    .and_then(|f| f.sync_all())
-                    .or_else(|e| {
-                        if e.kind() == std::io::ErrorKind::AlreadyExists {
-                            Ok(())
-                        } else {
-                            Err(e)
-                        }
-                    })
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-                office
-                    .accounts
-                    .denied
-                    .lock()
-                    .expect("device exclusions")
-                    .insert(pair);
-                office.denial_change.send_replace(());
-            }
+            office.record_denial(&account, &device, &signature)?;
             Ok(Json(json!({"denied":true})))
         })
         .await
@@ -714,6 +670,90 @@ impl Office {
                 .contains(&(scope.account.clone(), scope.mailbox.clone())))
             && !self.revoked.contains(scope)
     }
+    pub(super) fn upstream_account_allowed(&self, account: &[u8; 32], issuer: &[u8; 32]) -> bool {
+        let device = self.identity.public().ed25519_pub;
+        self.public_custody.is_none()
+            && self.accounts.allowed.contains(account)
+            && self.accounts.bridges.contains(&(*account, device))
+            && self.accounts.sources.get(account) == Some(issuer)
+            && !self.accounts.revoked(&Scope {
+                account: hex::encode(account),
+                device: hex::encode(device),
+                mailbox: String::new(),
+            })
+    }
+
+    pub(super) fn with_upstream_account<T>(
+        &self,
+        account: &[u8; 32],
+        issuer: &[u8; 32],
+        operation: impl FnOnce() -> std::io::Result<T>,
+    ) -> std::io::Result<T> {
+        let _writer = self.denial_writer.lock().expect("denial writer");
+        if !self.upstream_account_allowed(account, issuer) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        operation()
+    }
+
+    pub(super) fn record_denial(
+        &self,
+        account: &str,
+        device: &str,
+        signature: &str,
+    ) -> Result<(), Error> {
+        let account_key = decode::<32>(account)?;
+        decode::<32>(device)?;
+        let source = self
+            .accounts
+            .sources
+            .get(&account_key)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        if account
+            .bytes()
+            .chain(device.bytes())
+            .any(|b| b.is_ascii_uppercase())
+            || !DeviceIdentity::verify(
+                source,
+                format!("mesh-talk-office-deny-v1\n{account}\n{device}").as_bytes(),
+                &decode(signature)?,
+            )
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let pair = (account.to_owned(), device.to_owned());
+        let _writer = self.denial_writer.lock().expect("denial writer");
+        let denied = self.accounts.denied.lock().expect("device exclusions");
+        if denied.contains(&pair) {
+            return Ok(());
+        }
+        if denied.len() >= 256 {
+            return Err(StatusCode::INSUFFICIENT_STORAGE);
+        }
+        drop(denied);
+        let file = self.exclusions.join(format!("{account}.{device}"));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(file)
+            .and_then(|f| f.sync_all())
+            .or_else(|e| {
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        self.accounts
+            .denied
+            .lock()
+            .expect("device exclusions")
+            .insert(pair);
+        self.denial_change.send_replace(());
+        Ok(())
+    }
+
     pub(super) fn upstream_phone_allowed(&self, account: &str, mailbox: &str, phone: &str) -> bool {
         let id = Scope {
             account: account.into(),
@@ -755,6 +795,22 @@ impl Office {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
         operation()
+    }
+
+    pub(super) fn forward_upstream_presence(
+        &self,
+        account: &str,
+        mailbox: &str,
+        packet: &str,
+    ) -> Option<Value> {
+        let actor = Scope {
+            account: account.into(),
+            device: hex::encode(self.identity.public().ed25519_pub),
+            mailbox: mailbox.into(),
+        };
+        self.presence(&actor, packet, None)
+            .ok()
+            .map(|Json(result)| result)
     }
 
     pub(super) fn activate_upstream_phone(

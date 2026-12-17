@@ -408,10 +408,12 @@ export function accountClass(Base, checks) {
           .toArray().length > 0
       );
     }
-    invalidateRoutes(mailbox, kind = "changed") {
+    invalidateRoutes(mailbox, kind = "changed", origin) {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
-          const hint = this.ctx.getTags(socket).includes("directional")
+          const tags = this.ctx.getTags(socket);
+          if (origin && tags.includes("device/" + origin)) continue;
+          const hint = tags.includes("directional")
             ? kind
             : "changed";
           this.sendSocket(socket, mailbox ? hint + "/" + mailbox : "changed");
@@ -513,6 +515,11 @@ export function accountClass(Base, checks) {
         return [200, {}];
       }
       if (!mailboxId(b.mailbox)) return [400, {}];
+      if (
+        b.mailbox === control &&
+        (!this.bridge(b) || !["challenge", "presence-bridge"].includes(action))
+      )
+        return [403, {}];
       if (action === "grant") {
         if (b.role !== "bridge") {
           if (b.role !== "device" || !(await certified(b))) return [403, {}];
@@ -733,6 +740,16 @@ export function accountClass(Base, checks) {
             .toArray().length
         )
           return [403, {}];
+        if (
+          (action === "read" || action === "deposit") &&
+          this.bridge(b) &&
+          !sql.exec(
+            "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
+            b.mailbox,
+            Date.now(),
+          ).toArray().length
+        )
+          return [403, {}];
         // Register only authenticated phone activity. A bridge cannot create
         // forwarding work by replaying an envelope it just imported.
         if (
@@ -944,7 +961,6 @@ export function accountClass(Base, checks) {
         answer[0] < 300 &&
         (discovered ||
           ((answer[0] === 201 || action === "presence") &&
-            !this.bridge(b) &&
             accountAccess() &&
             sql
               .exec(
@@ -957,6 +973,7 @@ export function accountClass(Base, checks) {
         this.invalidateRoutes(
           b.mailbox,
           discovered ? "changed" : action === "presence" ? "presence" : "mail",
+          b.device,
         );
       if (action === "mobile" && answer[0] === 202) {
         let data;
