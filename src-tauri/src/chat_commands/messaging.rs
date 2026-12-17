@@ -64,7 +64,7 @@ pub async fn call_ice_servers(
         return Ok(Vec::new());
     };
     let office = if use_preference {
-        let Some(id) = &preferred else {
+        let Some((id, _)) = &preferred else {
             return Ok(Vec::new());
         };
         Some(std::ffi::OsString::from(id))
@@ -133,19 +133,32 @@ pub async fn call_ice_servers(
                     })
                     .await?;
             }
-            let request = node.call_turn_credentials(office);
-            // A saved office can be offline. Bound opportunistic discovery so a
-            // local session does not wait for the managed cold-start deadline.
-            let reply = if use_preference {
-                tokio::time::timeout(std::time::Duration::from_secs(3), request)
-                    .await
-                    .unwrap_or(None)
+            if let Some((_, alternate)) = preferred.as_ref().filter(|_| use_preference) {
+                // One setup budget, no polling. ICE checks the actual candidate
+                // pairs, so a responsive issuer with a blocked relay cannot win by itself.
+                let fetch = |id: String| {
+                    let node = node.clone();
+                    async move {
+                        if id.is_empty() {
+                            return None;
+                        }
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(3),
+                            node.call_turn_credentials(&id),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    }
+                };
+                let (primary, secondary) =
+                    tokio::join!(fetch(office.to_owned()), fetch(alternate.clone()));
+                available_ice_servers([primary, secondary])
             } else {
-                request.await
-            };
-            match reply {
-                Some(raw) => parse_call_ice_servers(&raw)?,
-                None => Vec::new(),
+                match node.call_turn_credentials(office).await {
+                    Some(raw) => parse_call_ice_servers(&raw)?,
+                    None => Vec::new(),
+                }
             }
         }
         _ => return Err(invalid_ice_config()),
@@ -168,13 +181,27 @@ pub async fn call_ice_servers(
         .await
 }
 
-fn preferred_call_office(config: &crate::settings::AppSettings) -> Option<String> {
+fn available_ice_servers(replies: [Option<String>; 2]) -> Vec<CallIceServer> {
+    replies
+        .into_iter()
+        .flatten()
+        .filter_map(|raw| parse_call_ice_servers(&raw).ok())
+        .flat_map(|servers| servers.into_iter().take(2))
+        .collect()
+}
+
+fn preferred_call_office(config: &crate::settings::AppSettings) -> Option<(String, String)> {
     (config.calls_enabled
         && !config.physical_lan_only
         && config.post_office_enabled
         && config.post_office_send_enabled
         && !config.call_turn_office.is_empty())
-    .then(|| config.call_turn_office.clone())
+    .then(|| {
+        (
+            config.call_turn_office.clone(),
+            config.alternate_turn_office.clone(),
+        )
+    })
 }
 
 #[derive(serde::Deserialize, Serialize)]
@@ -749,6 +776,25 @@ mod call_ice_tests {
     use super::*;
 
     #[test]
+    fn call_ice_config_scopes_dual_issuers_to_independent_replies() {
+        let valid = |id| {
+            Some(format!(
+                r#"[{{"urls":["turn:{id}"],"username":"u","credential":"p"}},{{"urls":["stun:{id}"]}}]"#
+            ))
+        };
+        let both = available_ice_servers([valid("a"), valid("b")]);
+        assert_eq!(both.len(), 4);
+        assert_eq!(both[2].urls, ["turn:b"]);
+        for unavailable in [None, Some("invalid".into())] {
+            assert_eq!(
+                available_ice_servers([unavailable, valid("b")])[0].urls,
+                ["turn:b"]
+            );
+        }
+        assert!(available_ice_servers([None, None]).is_empty());
+    }
+
+    #[test]
     fn call_ice_config_scopes_explicit_local_consent() {
         let mut config = crate::settings::AppSettings {
             bridge_hub_id: "a".repeat(32),
@@ -756,7 +802,10 @@ mod call_ice_tests {
         };
         assert_eq!(preferred_call_office(&config), None);
         config.call_turn_office = "b".repeat(32);
-        assert_eq!(preferred_call_office(&config), Some("b".repeat(32)));
+        assert_eq!(
+            preferred_call_office(&config),
+            Some(("b".repeat(32), String::new()))
+        );
         config.physical_lan_only = true;
         assert_eq!(preferred_call_office(&config), None);
         config.physical_lan_only = false;

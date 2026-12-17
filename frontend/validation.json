@@ -49,6 +49,10 @@
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
+            "name": "Only a visible viewer may retry one interrupted established visit. Stop, revocation and teardown cancel recovery. Recheck membership and verify control afresh.",
+            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+          },
+          {
             "name": "Retain at most 20 completed visits in memory for the active local user. Record only device, direction, times, highest enabled access, initial route and outcome. Ignore stale route results. Release input before waiting for a peer stop. Only the same grant and visit can update a retained connection loss to a confirmed peer stop. Clear on request and runtime teardown.",
             "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
           },

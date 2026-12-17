@@ -175,6 +175,7 @@
       "id": "post-office-service-installers",
       "paths": [
         "scripts/install-post-office-macos.sh",
+        "scripts/install-post-office-turn.py",
         "scripts/install-post-office-windows.ps1",
         "scripts/diagnostics/post-office-installer.test.mjs",
         "docs/post-office-macos-service.md",

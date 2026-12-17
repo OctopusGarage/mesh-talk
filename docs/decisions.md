@@ -1434,7 +1434,12 @@ legacy fallback when changing either side.
 
 Keep one-to-one signaling transient and addressed to authenticated devices.
 Use negotiated post-office directory support for one live federation hop.
-Pin the call ICE issuer locally per account. A synced message routing
+A visible desktop viewer may retry one interrupted visit with a new
+identity and fresh checks. Never transfer input authority or queued actions
+across visits. See [remote recovery](remote-control-requirements.md#attended-viewing-prototype).
+
+Pin up to two call ICE issuers locally per account. Let WebRTC check actual
+candidate pairs instead of rating a relay by its credential response time. A synced message routing
 preference cannot authorize contacting a STUN or TURN provider. Fetch
 credentials only during setup and discard results after a policy change.
 Keep media in WebRTC with optional site-managed TURN credentials and no

@@ -473,8 +473,9 @@ specific PC before leaving home and reconnect without local confirmation.
 
 Desktop users can select a [trusted STUN and TURN issuer](post-office-federation.md#one-to-one-call-deployment).
 Verify mapped direct paths and automatic TURN selection across independent
-public networks. Package office and coturn provisioning together and evaluate
-recovery after a network change with fresh authorization checks.
+public networks. The [Linux installer](post-office-release.md#linux-office-with-coturn)
+provisions both services. Desktop setup can consult two trusted offices.
+The foreground viewer can retry one interrupted visit with fresh authorization.
 
 Evaluate live signaling through the public Cloudflare post office with a
 real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).

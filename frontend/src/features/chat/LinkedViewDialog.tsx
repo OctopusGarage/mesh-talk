@@ -10,6 +10,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { linkedDeadline } from "@/store/linkedControl";
 import { LinkedView, type ViewState } from "@/store/linkedView";
 
 export function LinkedViewDialog({
@@ -31,6 +32,8 @@ export function LinkedViewDialog({
 }) {
   const { t } = useTranslation();
   const session = useRef<LinkedView | null>(null);
+  const cancelPending = useRef<() => void>(() => {});
+  const [recovering, setRecovering] = useState(false);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
   const [attempt, setAttempt] = useState(0);
@@ -48,21 +51,89 @@ export function LinkedViewDialog({
       setState({ phase: "ended" });
       return;
     }
-    const view = new LinkedView(
-      peer,
-      owner,
-      host,
-      setState,
-      undefined,
-      requestInput,
-    );
-    session.current = view;
-    setActualSize(false);
-    setState({ phase: host ? "waiting" : "connecting" });
-    if (!view.start()) setState({ phase: "failed" });
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unwatch: (() => void) | undefined;
+    let pending: (() => void) | undefined;
+    const cancel = () => {
+      clearTimeout(timer);
+      unwatch?.();
+      unwatch = undefined;
+      if (pending) window.removeEventListener("online", pending);
+      pending = undefined;
+      document.removeEventListener("visibilitychange", cancel);
+      setRecovering(false);
+    };
+    cancelPending.current = cancel;
+    const start = (input: boolean, retry: boolean) => {
+      let watching = false;
+      let controlling = false;
+      const view = new LinkedView(
+        peer,
+        owner,
+        host,
+        (next) => {
+          if (disposed || session.current !== view) return;
+          setState(next);
+          if (next.phase === "viewing") {
+            watching = true;
+            controlling = !!next.control;
+          }
+          if (
+            host ||
+            retry ||
+            !watching ||
+            next.endReason !== "connectionLost" ||
+            document.hidden
+          )
+            return;
+          // The previous visit has already released all input and media. A new
+          // session must repeat membership, local verification and host admission.
+          const deadline = linkedDeadline(30000);
+          const resume = () => {
+            if (pending !== resume) return;
+            if (navigator.onLine === false && deadline.remaining() > 0) {
+              clearTimeout(timer);
+              timer = setTimeout(cancel, deadline.remaining());
+              return;
+            }
+            cancel();
+            if (
+              !disposed &&
+              !revoked.current &&
+              !document.hidden &&
+              deadline.remaining() > 0 &&
+              session.current === view
+            ) {
+              start(controlling, true);
+            }
+          };
+          setRecovering(true);
+          unwatch = view.watchRecovery(() => {
+            cancel();
+            setState({ phase: "ended", endReason: "peerEnded" });
+          });
+          pending = resume;
+          timer = setTimeout(resume, 2500);
+          window.addEventListener("online", resume);
+          document.addEventListener("visibilitychange", cancel);
+        },
+        undefined,
+        input,
+      );
+      session.current = view;
+      setActualSize(false);
+      setState({ phase: host ? "waiting" : "connecting" });
+      if (!view.start()) setState({ phase: "failed" });
+      else if (retry && input) void view.verify();
+    };
+    start(requestInput, false);
     return () => {
+      disposed = true;
+      cancel();
+      const view = session.current;
       session.current = null;
-      view.close();
+      view?.close();
     };
   }, [owner, peer, host, allowed, requestInput, attempt]);
   useLayoutEffect(() => {
@@ -96,6 +167,7 @@ export function LinkedViewDialog({
     );
   }, [control, host, stream]);
   const stop = () => {
+    cancelPending.current();
     session.current?.close();
     dismiss();
   };
@@ -123,17 +195,19 @@ export function LinkedViewDialog({
         </DialogDescription>
         <p role="status">
           {t(
-            control
-              ? "linkedView.controlActive"
-              : requested && supportsLinkedInputHost()
-                ? "linkedView.request"
-                : phase === "viewing" && requestInput
-                  ? "linkedView.readOnly"
-                  : phase === "waiting" && supportsLinkedInputHost()
-                    ? "linkedView.waitingControl"
-                    : phase === "connecting"
-                      ? "call.connecting"
-                      : `linkedView.${videoFailure ?? endReason ?? phase}`,
+            recovering
+              ? "linkedView.reconnectingVisit"
+              : control
+                ? "linkedView.controlActive"
+                : requested && supportsLinkedInputHost()
+                  ? "linkedView.request"
+                  : phase === "viewing" && requestInput
+                    ? "linkedView.readOnly"
+                    : phase === "waiting" && supportsLinkedInputHost()
+                      ? "linkedView.waitingControl"
+                      : phase === "connecting"
+                        ? "call.connecting"
+                        : `linkedView.${videoFailure ?? endReason ?? phase}`,
           )}
           {route && (
             <>

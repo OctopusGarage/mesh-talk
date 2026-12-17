@@ -129,7 +129,7 @@ impl RelayScope {
             let msg: ViewSignal<'_> = serde_json::from_slice(raw).ok()?;
             let valid = match msg.kind {
                 "offer" | "answer" => msg.sdp.is_some_and(|s| !s.is_empty()),
-                "stop" => msg.sdp.is_none(),
+                "stop" | "interrupted" => msg.sdp.is_none(),
                 _ => false,
             };
             return (valid && msg.id.len() == 36 && uuid::Uuid::parse_str(msg.id).is_ok())
@@ -997,6 +997,8 @@ mod tests {
         );
         let payload = VIEW_OFFER;
         assert!(RelayScope::parse(br#"linked-view/1 {"type":"offer"}"#).is_none());
+        assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc"}"#).is_some());
+        assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc","sdp":"x"}"#).is_none());
         let scope = RelayScope::parse(payload).unwrap();
         assert!(!scope.admits(&node, &peer.public(), Some(&proof)));
         certify_view_peer(&node, &peer);

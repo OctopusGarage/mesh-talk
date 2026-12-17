@@ -141,6 +141,8 @@ pub struct AppSettings {
     pub bridge_hub_id: String,
     #[serde(default)]
     pub call_turn_office: String,
+    #[serde(default)]
+    pub alternate_turn_office: String,
     /// The incoming-call ringtone id (see frontend `lib/ringtones.ts`). A cosmetic UI
     /// preference; the backend only stores it. Defaults to the classic phone ring.
     #[serde(default = "default_ringtone")]
@@ -210,6 +212,7 @@ impl Default for AppSettings {
             origin_sharing_enabled: false,
             bridge_hub_id: String::new(),
             call_turn_office: String::new(),
+            alternate_turn_office: String::new(),
             ringtone: default_ringtone(),
             privacy_level: PrivacyLevel::Balanced,
             notification_preview: true,
@@ -290,6 +293,7 @@ struct AccountSettings {
     origin_sharing_enabled: bool,
     bridge_hub_id: String,
     call_turn_office: String,
+    alternate_turn_office: String,
     ringtone: String,
     privacy_level: PrivacyLevel,
     notification_preview: bool,
@@ -335,6 +339,7 @@ impl From<&AppSettings> for AccountSettings {
             origin_sharing_enabled: value.origin_sharing_enabled,
             bridge_hub_id: value.bridge_hub_id.clone(),
             call_turn_office: value.call_turn_office.clone(),
+            alternate_turn_office: value.alternate_turn_office.clone(),
             ringtone: value.ringtone.clone(),
             privacy_level: value.privacy_level,
             notification_preview: value.notification_preview,
@@ -380,6 +385,7 @@ impl AccountSettings {
             origin_sharing_enabled: self.origin_sharing_enabled,
             bridge_hub_id: self.bridge_hub_id.clone(),
             call_turn_office: self.call_turn_office.clone(),
+            alternate_turn_office: self.alternate_turn_office.clone(),
             ringtone: self.ringtone.clone(),
             privacy_level: self.privacy_level,
             notification_preview: self.notification_preview,
@@ -1244,18 +1250,22 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
         ));
     }
     settings.bridge_hub_id = hub.to_ascii_lowercase();
-    if !settings.call_turn_office.is_empty()
-        && (settings.call_turn_office.len() != 32
-            || !settings
-                .call_turn_office
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit()))
-    {
-        return Err(CommandError::InvalidInput(
-            "Invalid call relay fingerprint".into(),
-        ));
+    for id in [
+        &mut settings.call_turn_office,
+        &mut settings.alternate_turn_office,
+    ] {
+        if !id.is_empty() && (id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(CommandError::InvalidInput(
+                "Invalid call relay fingerprint".into(),
+            ));
+        }
+        id.make_ascii_lowercase();
     }
-    settings.call_turn_office.make_ascii_lowercase();
+    if settings.call_turn_office.is_empty()
+        || settings.call_turn_office == settings.alternate_turn_office
+    {
+        settings.alternate_turn_office.clear();
+    }
     Ok(settings)
 }
 
@@ -1264,6 +1274,8 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
+    next.alternate_turn_office
+        .clone_from(&previous.alternate_turn_office);
     next.call_turn_office.clone_from(&previous.call_turn_office);
     next.assistance = previous.assistance;
     next.peer_mailbox = previous.peer_mailbox.clone();
@@ -3013,6 +3025,7 @@ mod tests {
             bridge_discovery_enabled: true,
             bridge_hub_id: "0123456789abcdef0123456789abcdef".into(),
             call_turn_office: "a".repeat(32),
+            alternate_turn_office: "b".repeat(32),
             ..AccountSettings::default()
         };
         config_store::write_account(&alice_path, &alice).unwrap();
@@ -3028,6 +3041,16 @@ mod tests {
         assert!(!other.bridge_discovery_enabled);
         assert!(other.bridge_hub_id.is_empty());
         assert!(other.call_turn_office.is_empty());
+        assert!(other.alternate_turn_office.is_empty());
+        assert_eq!(saved.alternate_turn_office, "b".repeat(32));
+        let mut duplicate = saved.with_global(&GlobalSettings::default());
+        duplicate.alternate_turn_office = "A".repeat(32);
+        assert!(
+            normalize_settings(duplicate)
+                .unwrap()
+                .alternate_turn_office
+                .is_empty()
+        );
         let local = saved.with_global(&GlobalSettings::default());
         assert_eq!(local.call_turn_office, "a".repeat(32));
         assert_eq!(

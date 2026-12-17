@@ -304,6 +304,10 @@ it.each(["replace", "clear", "revoke"])(
     const outcomes = () =>
       useLinkedActivity.getState().visits.map((v) => v.outcome);
     expect(outcomes()).toEqual(["connectionLost"]);
+    expect(calls.signal).toHaveBeenCalledWith(
+      "viewer",
+      expect.stringContaining('"type":"interrupted"'),
+    );
     const stopVisit = (from: string, visit: string) => {
       const frame = {
         from,
@@ -899,6 +903,35 @@ it("preserves explicit cancellation even when a TURN allocation failed", async (
   expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
   expect(pc.onicecandidateerror).toBeNull();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("only treats a matching prepared interruption as network loss during playback", async () => {
+  const { view, play, pc } = await startViewer();
+  play();
+  const visit = JSON.parse(
+    vi.mocked(calls.signal).mock.calls[0][1].slice("linked-view/1 ".length),
+  ).id;
+  const interrupt = (id: string) =>
+    dispatchLinkedView({
+      from: "viewer",
+      payload: "linked-view/1 " + JSON.stringify({ type: "interrupted", id }),
+    });
+  interrupt(id);
+  expect(pc.close).not.toHaveBeenCalled();
+  interrupt(visit);
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    endReason: "connectionLost",
+  });
+  expect(pc.close).toHaveBeenCalledOnce();
+  const cancel = vi.fn();
+  const unwatch = view.watchRecovery(cancel);
+  frame("stop", "other", visit);
+  frame("stop", "viewer", id);
+  expect(cancel).not.toHaveBeenCalled();
+  frame("stop", "viewer", visit);
+  expect(cancel).toHaveBeenCalledOnce();
+  unwatch();
 });
 
 it.each(["disconnected", "failed"])(

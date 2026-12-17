@@ -84,3 +84,46 @@ mailboxes between relays, follow the [federation deployment guide](https://githu
 The owner may need to set the GHCR package visibility to public before
 anonymous `docker pull` works. Private package pulls require registry
 authentication.
+
+## Linux office with coturn
+
+Use a fresh Linux host with Docker Compose v2 supporting `up --wait`, Python 3,
+and a public IPv4 address assigned to a host interface. This profile starts
+two containers on the host network. Use verified, immutable image references
+of the form `registry/repository@sha256:…`. The office image must support
+`--turn-issuer-config` and `stun_urls`. Use a coturn image with
+`turnserver` on PATH and CLI and DTLS off by default (configuration tested
+with coturn 4.19.2). Enroll the full device IDs of both computers.
+
+```sh
+sudo python3 scripts/install-post-office-turn.py \
+  --ip "$PUBLIC_IPV4" --device "$VIEWER_ID" --device "$HOST_ID" \
+  --office-image "$OFFICE_IMAGE" --turn-image "$COTURN_IMAGE"
+```
+
+The installer creates a new private `/srv/mesh-talk-turn` directory, starts
+Compose and checks the office TCP listener and a STUN binding reply locally.
+It refuses to overwrite existing data. Use `--prepare-only --directory PATH`
+to inspect the files in a separate new directory without starting services
+or assigning container ownership. Treat even preview files as private.
+The office uses UID 10001 and coturn uses UID 10002. Only the office gets
+the persistent identity directory. Both read the same generated REST secret
+from separate read-only files. Do not publish either file.
+
+Allow the office ports described above for intended clients and UDP and TCP
+3478 for ICE. Keep the host firewall in place. This single-host profile
+permits allocation peers only on the same relay address (UDP 49160–49259).
+Both PCs must share a reachable relay. It allows eight allocations per
+username and 64 total. Review limits before increasing the device count.
+For distinct relays with cross-site transit, follow the
+[site configuration](post-office-federation.md#one-to-one-call-deployment).
+The installer does not configure DNS, a public directory or firewall rules.
+
+In the installation directory as root, use
+`docker compose -f compose.json logs --tail 50` for startup diagnostics and
+`docker compose -f compose.json up -d --wait` to restart after a failed
+installation. Use `docker compose -f compose.json down` to stop both
+containers while retaining identity and custody. Back up the whole directory
+privately. After changing the issuer allowlist, restart the office and allow
+existing grants to expire. Verify both desktop fingerprints and test a visit
+with direct routes blocked. Local probes alone cannot establish WAN reachability.

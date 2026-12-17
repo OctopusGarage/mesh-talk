@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  statSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -617,4 +618,49 @@ test("macOS rejects incomplete or conflicting network membership before changing
     assert.notEqual(result.status, 0, kind);
     assert.ok(!existsSync(path.join(f.home, ".local")), kind);
   }
+});
+
+test("TURN deployment isolates secrets and never overwrites a previous installation", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "office-turn-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dest = path.join(dir, "deployment");
+  const image = "example.org/office@sha256:" + "a".repeat(64);
+  const prepare = (...args) => spawnSync("python3", [
+    path.join(root, "scripts/install-post-office-turn.py"),
+    "--prepare-only", "--directory", dest,
+    "--office-image", image, "--turn-image", image,
+    "--device", "a".repeat(32), "--device", "b".repeat(32),
+    "--ip", "8.8.8.8", ...args,
+  ], { encoding: "utf8" });
+  for (const args of [["--ip", "127.0.0.1"], ["--device", "invalid"], ["--turn-image", "turn:latest"]]) {
+    assert.notEqual(prepare(...args).status, 0);
+    assert.equal(existsSync(dest), false);
+  }
+  const result = prepare();
+  assert.equal(result.status, 0, result.stderr);
+  const read = (name) => readFileSync(path.join(dest, name), "utf8");
+  if (process.platform !== "win32") {
+    for (const name of ["issuer.json", "turn.conf", "data/password"]) {
+      assert.equal(statSync(path.join(dest, name)).mode & 0o777, 0o600);
+    }
+  }
+  const issuer = JSON.parse(read("issuer.json"));
+  assert.deepEqual(issuer.allowed_devices, ["a".repeat(32), "b".repeat(32)]);
+  assert.deepEqual(issuer.stun_urls, ["stun:8.8.8.8:3478"]);
+  assert.deepEqual(issuer.urls, ["turn:8.8.8.8:3478?transport=udp", "turn:8.8.8.8:3478?transport=tcp"]);
+  assert.match(issuer.shared_secret, /^[0-9a-f]{64}$/);
+  assert.ok(read("turn.conf").includes("static-auth-secret=" + issuer.shared_secret));
+  assert.match(read("turn.conf"), /denied-peer-ip=0.0.0.0-255.255.255.255/);
+  assert.match(read("turn.conf"), /allowed-peer-ip=8.8.8.8/);
+  const compose = read("compose.json");
+  const { office, turn } = JSON.parse(compose).services;
+  assert.ok(office.command.includes("--turn-issuer-config"));
+  assert.equal(turn.volumes.length, 1);
+  assert.ok(!compose.includes(issuer.shared_secret));
+  assert.ok(!result.stdout.includes(issuer.shared_secret));
+  const password = read("data/password");
+  assert.notEqual(password.trim(), issuer.shared_secret);
+  assert.notEqual(prepare().status, 0);
+  assert.equal(read("data/password"), password);
+  assert.equal(JSON.parse(read("issuer.json")).shared_secret, issuer.shared_secret);
 });

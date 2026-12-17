@@ -30,7 +30,18 @@ prepared host can keep its original permission and deadline.
 A matching stop from the selected computer ends the visit without offering
 a retry. Do not infer whether the user declined, revoked or closed the window.
 A disconnected or failed WebRTC connection releases input and media immediately
-and offers a manual retry. Never reconnect in the background. Distinguish
+and offers a manual retry. After playback has started the visible viewer
+also attempts one fresh visit after 2.5 seconds, or when the network comes
+online within 30 seconds if offline. A prepared host can signal
+`interrupted` for that visit over authenticated signaling. The frame has
+only an ID and type. Older receivers may ignore it. A matching stop, local
+close, visibility change, new visit, revocation or runtime teardown cancels
+pending recovery. No polling runs. Never retry a failed setup, a failed
+verification, a user stop or a playback error automatically. Do not repeat
+the automatic retry until the user starts another attempt. Always release
+old input first. A control visit requires fresh controller authentication.
+A downgraded session reconnects read-only. The host grant deadline never
+moves. An attended host still needs to approve the fresh request. Distinguish
 the one-minute setup timeout from the ten-minute visit limit, including when
 a resumed WebView processes an event before the overdue timer. These outcomes
 use the existing visit deadline and connection events. They add no idle work or signaling fields.
@@ -85,7 +96,7 @@ viewing. Show TURN if either selected candidate is a relay. Otherwise show
 direct with a mapped address for a server-reflexive or peer-reflexive
 candidate, and direct for a host pair. Keep only the classification.
 This describes the initial WebRTC path, independent of signaling and any
-underlying VPN. A connection loss ends control and requires a new visit.
+underlying VPN. A connection loss ends control before recovery creates a new visit.
 See [office configuration](post-office-federation.md#one-to-one-call-deployment)
 for the opt-in issuer, fallback budget and managed overrides.
 Ignore late results and mark missing statistics as unknown in recent visits.

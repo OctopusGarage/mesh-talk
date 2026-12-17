@@ -524,10 +524,25 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
 
 it.each(["playback", "disconnect"] as const)(
   "clears dimensions and offers an explicit retry after %s failure",
-  checkViewerRetry,
+  (failure) => checkViewerRetry(failure),
 );
 
-async function checkViewerRetry(failure: "playback" | "disconnect") {
+it.each(["recover", "hide", "offline", "expired", "unlinked"] as const)(
+  "bounds foreground recovery on %s",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      await checkViewerRetry("disconnect", mode);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+async function checkViewerRetry(
+  failure: "playback" | "disconnect",
+  mode?: "recover" | "hide" | "offline" | "expired" | "unlinked",
+) {
   vi.spyOn(calls, "iceServers").mockResolvedValue([]);
   vi.spyOn(calls, "signal").mockResolvedValue();
   vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("host")]);
@@ -591,6 +606,37 @@ async function checkViewerRetry(failure: "playback" | "disconnect") {
   expect(document.body.textContent).toContain(message);
   expect(document.body.textContent).not.toContain("1280 × 720");
   expect(track.stop).toHaveBeenCalledOnce();
+  if (mode) {
+    expect(document.body.textContent).toContain("Reconnecting");
+    if (mode === "hide")
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    if (mode === "unlinked")
+      vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([]);
+    if (mode === "offline" || mode === "expired")
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(mode === "expired" ? 31000 : 2600);
+    });
+    if (mode === "offline") {
+      expect(connection.addTransceiver).toHaveBeenCalledTimes(1);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+      });
+    }
+    expect(connection.addTransceiver).toHaveBeenCalledTimes(
+      mode === "recover" || mode === "offline" ? 2 : 1,
+    );
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(connection.addTransceiver).toHaveBeenCalledTimes(
+      mode === "recover" || mode === "offline" ? 2 : 1,
+    );
+    return;
+  }
   const retry = [...document.querySelectorAll("button")].find(
     (b) => b.textContent === "Retry",
   )!;

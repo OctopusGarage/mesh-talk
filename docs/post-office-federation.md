@@ -798,8 +798,13 @@ control relay**. Verify the full fingerprint with the operator. This local
 account preference is independent of message delivery and survives a
 WebView reset. It requires a directly discoverable office, calls enabled,
 post-office sending enabled and physical-LAN-only mode off. No credentials
-are saved. A call waits up to three seconds for this optional issuer, then
-continues with host candidates if the service is unavailable. Changing the
+are saved. Optionally select **Second trusted relay**. Each setup asks both
+pins concurrently with a three-second budget. Each may supply one TURN
+and one STUN entry. The browser checks the resulting candidate pairs, so
+a fast credential response alone cannot select a blocked relay. Missing or
+invalid replies are skipped independently. If neither responds, host routes
+remain available. Clearing the first pin clears both. This affects media,
+not mailbox or signaling routing. See [Linux setup](post-office-release.md#linux-office-with-coturn). Changing the
 selection takes effect on subsequent connections. **System default** clears
 the selection. With no administrator configuration this means host routes only.
 

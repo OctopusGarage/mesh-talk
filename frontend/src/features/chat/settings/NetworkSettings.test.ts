@@ -531,6 +531,22 @@ it("edits discovery and delivery independently, including an unavailable preferr
       "delivery",
     );
   }
+  expect(host.querySelector("#setting-alternate-turn-office")).toBeNull();
+  controller.settings!.call_turn_office = "other";
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  const alternate = host.querySelector<HTMLSelectElement>(
+    "#setting-alternate-turn-office",
+  )!;
+  act(() => {
+    alternate.value = "office";
+    alternate.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { alternate_turn_office: "office" },
+    "delivery",
+  );
   expect(hub.value).toBe("away");
   expect(hub.selectedOptions[0].disabled).toBe(true);
   act(() => {

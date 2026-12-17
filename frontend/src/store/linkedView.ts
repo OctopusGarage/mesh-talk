@@ -83,16 +83,29 @@ export function clearLinkedActivity(owner: string) {
     useLinkedActivity.setState({ owner: undefined, visits: [] });
 }
 
-const slot: { active?: LinkedView } = {};
+const slot: {
+  active?: LinkedView;
+  pending?: { peer: string; id: string; cancel: () => void };
+} = {};
 
 export function dispatchLinkedView({ from, payload }: CallSignalEvent) {
   if (!payload.startsWith(LINKED_PREFIX)) return false;
   if (slot.active?.peer === from && payload.length <= 65536)
     slot.active.receive(payload.slice(LINKED_PREFIX.length));
+  else if (slot.pending?.peer === from && payload.length <= 65536) {
+    try {
+      const msg = JSON.parse(payload.slice(LINKED_PREFIX.length));
+      if (msg?.id === slot.pending.id && msg.type === "stop")
+        slot.pending.cancel();
+    } catch {
+      // Malformed frames have no authority over a pending visit.
+    }
+  }
   return true;
 }
 
 export function stopLinkedView() {
+  slot.pending?.cancel();
   slot.active?.close("ended", false);
   useLinkedActivity.setState({ owner: undefined, visits: [] });
 }
@@ -251,8 +264,18 @@ export class LinkedView {
     private readonly requestInput = false,
   ) {}
 
+  watchRecovery(cancel: () => void) {
+    const pending = { peer: this.peer, id: this.id, cancel };
+    slot.pending?.cancel();
+    slot.pending = pending;
+    return () => {
+      if (slot.pending === pending) slot.pending = undefined;
+    };
+  }
+
   start() {
     if (slot.active || this.abort.signal.aborted) return false;
+    slot.pending?.cancel();
     slot.active = this;
     this.limit(SETUP_MS);
     if (!this.host) {
@@ -424,6 +447,14 @@ export class LinkedView {
       return;
     }
     if (typeof msg?.id !== "string" || !/^[a-f0-9-]{36}$/.test(msg.id)) return;
+    if (
+      !this.host &&
+      this.phase === "viewing" &&
+      msg.id === this.id &&
+      msg.type === "interrupted" &&
+      msg.sdp === undefined
+    )
+      return this.close("failed", false, "connectionLost");
     if (msg.id === this.id && msg.type === "stop")
       return this.close("ended", false, "peerEnded");
     if (typeof msg.sdp !== "string" || !msg.sdp) return;
@@ -737,6 +768,12 @@ export class LinkedView {
       }));
     }
     this.publish(phase, undefined, endReason);
-    if (notify && this.id) void this.send("stop").catch(() => {});
+    if (notify && this.id) {
+      const interruptedVisit =
+        this.prepared &&
+        this.startedAt !== undefined &&
+        endReason === "connectionLost";
+      void this.send(interruptedVisit ? "interrupted" : "stop").catch(() => {});
+    }
   }
 }

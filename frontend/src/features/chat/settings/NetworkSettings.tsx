@@ -583,42 +583,78 @@ export function NetworkSettings({
                     </select>
                   }
                 />
-                <SettingsRow
-                  id="setting-call-turn-office"
-                  title={t("settings.callTurnOffice")}
-                  desc={t("settings.callTurnOfficeDesc")}
-                  control={
-                    <select
-                      id="setting-call-turn-office"
-                      className={`${SELECT_CLASS} w-48`}
-                      value={s.call_turn_office ?? ""}
-                      disabled={c.saving}
-                      onChange={(e) =>
-                        void c.update(
-                          { call_turn_office: e.target.value },
-                          "delivery",
-                        )
-                      }
-                    >
-                      <option value="">{t("settings.callTurnDefault")}</option>
-                      {s.call_turn_office &&
-                        !relays.some(
-                          (peer) => peer.user_id === s.call_turn_office,
-                        ) && (
-                          <option value={s.call_turn_office} disabled>
-                            {t("settings.bridgeHubUnavailable", {
-                              id: s.call_turn_office.slice(0, 8),
-                            })}
-                          </option>
+                {(["call_turn_office", "alternate_turn_office"] as const).map(
+                  (field) => {
+                    const primary = field === "call_turn_office";
+                    if (!primary && !s.call_turn_office) return null;
+                    const id = primary
+                      ? "setting-call-turn-office"
+                      : "setting-alternate-turn-office";
+                    const selected = s[field] ?? "";
+                    const choices = relays.filter(
+                      (peer) => primary || peer.user_id !== s.call_turn_office,
+                    );
+                    return (
+                      <SettingsRow
+                        key={field}
+                        id={id}
+                        title={t(
+                          primary
+                            ? "settings.callTurnOffice"
+                            : "settings.alternateTurnOffice",
                         )}
-                      {relays.map((peer) => (
-                        <option key={peer.user_id} value={peer.user_id}>
-                          {peer.name} · {peer.user_id}
-                        </option>
-                      ))}
-                    </select>
-                  }
-                />
+                        desc={
+                          primary ? t("settings.callTurnOfficeDesc") : undefined
+                        }
+                        control={
+                          <select
+                            id={id}
+                            className={`${SELECT_CLASS} w-48`}
+                            value={selected}
+                            disabled={c.saving}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              void c.update(
+                                {
+                                  [field]: value,
+                                  ...(primary &&
+                                  s.alternate_turn_office &&
+                                  (!value || value === s.alternate_turn_office)
+                                    ? { alternate_turn_office: "" }
+                                    : {}),
+                                },
+                                "delivery",
+                              );
+                            }}
+                          >
+                            <option value="">
+                              {t(
+                                primary
+                                  ? "settings.callTurnDefault"
+                                  : "settings.noAlternateTurnOffice",
+                              )}
+                            </option>
+                            {selected &&
+                              !choices.some(
+                                (peer) => peer.user_id === selected,
+                              ) && (
+                                <option value={selected} disabled>
+                                  {t("settings.bridgeHubUnavailable", {
+                                    id: selected.slice(0, 8),
+                                  })}
+                                </option>
+                              )}
+                            {choices.map((peer) => (
+                              <option key={peer.user_id} value={peer.user_id}>
+                                {peer.name} · {peer.user_id}
+                              </option>
+                            ))}
+                          </select>
+                        }
+                      />
+                    );
+                  },
+                )}
               </details>
               {availability.partialReceive && (
                 <p
