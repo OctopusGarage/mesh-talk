@@ -647,12 +647,13 @@ html[data-os="macos"] [data-titlebar-inset] {
       color: hsl(var(--foreground));
     }
 
-    .sidebar-shortcut > svg {
+    .sidebar-shortcut > svg,
+    .sidebar-shortcut-icon > svg:first-child {
       width: 1.125rem;
       height: 1.125rem;
     }
 
-    .sidebar-shortcut > span {
+    .sidebar-shortcut > span:last-child {
       display: none;
     }
   }

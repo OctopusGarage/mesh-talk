@@ -986,7 +986,7 @@
       "min_score": 0.85,
       "scenario": "Find Favorites, Drive, Moments and Nearby in narrow and wide sidebars. Inspect feature maturity, open and close each entry and distinguish discovery, connection loss and recovery in the identity footer.",
       "rubric": [
-        "Keep a single primary icon per shortcut, full accessible names, keyboard and hover hints, and visible labels for touch and wider sidebars. Preserve dialog focus return and feature stage information.",
+        "Keep one centered primary icon per shortcut, with a small upper-right eye for Drive and flask for Moments and Nearby. Keep Favorites unmarked. Preserve full accessible names, keyboard and hover hints, and visible labels for touch and wider sidebars. Preserve dialog focus return and feature stage information.",
         "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
       ],
       "context_files": [

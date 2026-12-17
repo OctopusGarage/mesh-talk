@@ -7,15 +7,25 @@ import { featureStages, type EarlyFeature } from "./featureStages";
 
 const marks = { experimental: FlaskConical, preview: Eye };
 
-export function FeatureStage({ feature }: { feature: EarlyFeature }) {
+export function FeatureStage({
+  feature,
+  badge = false,
+}: {
+  feature: EarlyFeature;
+  badge?: boolean;
+}) {
   const stage = featureStages[feature].stage;
   const Mark = marks[stage];
   return (
     <Mark
       aria-hidden="true"
       data-stage={stage}
-      strokeWidth={1.75}
-      className="size-3.5! shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground"
+      strokeWidth={badge ? 2.6 : 1.75}
+      className={
+        badge
+          ? "pointer-events-none absolute -right-2 -top-1 size-2.5! text-muted-foreground"
+          : "size-3.5! shrink-0 text-muted-foreground group-hover:text-foreground group-focus-visible:text-foreground"
+      }
     />
   );
 }
@@ -69,7 +79,10 @@ export function FeatureTrigger({
           aria-description={label}
           className="sidebar-shortcut group"
         >
-          <Icon aria-hidden="true" />
+          <span className="sidebar-shortcut-icon relative inline-flex">
+            <Icon aria-hidden="true" />
+            <FeatureStage feature={feature} badge />
+          </span>
           <span className="max-w-full truncate">
             {t(
               feature === "moments"

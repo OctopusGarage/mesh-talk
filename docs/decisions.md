@@ -336,9 +336,10 @@ Measure the static import graph and the warmup cost together.
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
 opt-out. Show stage icons in the Drive, Moments and Nearby dialog titles.
-Keep one icon per sidebar shortcut and disclose the name and stage on
-hover or deliberate keyboard focus. Returning focus after a dialog closes keeps
-the hint hidden until a new hover or focus. Use the same icons in settings.
+Center each shortcut icon independently of its small upper-right stage badge.
+Disclose the name and stage on hover or deliberate keyboard focus. Returning
+focus after a dialog closes keeps the hint hidden until a new hover or focus.
+Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
 

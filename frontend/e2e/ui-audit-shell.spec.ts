@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import { enterChat, BOB, CAROL } from "./helpers/session";
@@ -9,6 +10,35 @@ import {
 } from "./helpers/ui-audit";
 
 test.use({ viewport: { width: 1100, height: 760 } });
+
+async function expectStageBadges(page: Page) {
+  const shortcuts = page.getByTestId("sidebar-shortcuts");
+  await expect(shortcuts.locator("svg:not([data-stage])")).toHaveCount(4);
+  const badges = shortcuts.locator("svg[data-stage]");
+  await expect(badges).toHaveCount(3);
+  for (const badge of await badges.all()) {
+    await expect(badge).toBeVisible();
+    await expect(badge).toHaveAttribute("aria-hidden", "true");
+    const bounds = await badge.evaluate((mark) => {
+      const button = mark.closest("button")!.getBoundingClientRect();
+      const icon = mark.previousElementSibling!.getBoundingClientRect();
+      const box = mark.getBoundingClientRect();
+      return {
+        size: box.width,
+        inside: box.top >= button.top && box.right <= button.right,
+        corner:
+          box.top < icon.top && box.left < icon.right && box.right > icon.right,
+        offset: Math.abs(
+          icon.left + icon.width / 2 - button.left - button.width / 2,
+        ),
+      };
+    });
+    expect(bounds.size).toBe(10);
+    expect(bounds.inside).toBe(true);
+    expect(bounds.corner).toBe(true);
+    expect(bounds.offset).toBeLessThan(1);
+  }
+}
 
 test("app shell stays fixed while inner panes retain their scroll areas", async ({
   page,
@@ -227,10 +257,10 @@ for (const language of [
     const shortcuts = page.getByTestId("sidebar-shortcuts");
     const buttons = shortcuts.getByRole("button");
     await expect(buttons).toHaveCount(4);
-    await expect(shortcuts.locator("svg")).toHaveCount(4);
+    await expectStageBadges(page);
     for (const button of await buttons.all()) {
       await expect(button).toHaveAccessibleName(/.+/);
-      await expect(button.locator("span")).toBeHidden();
+      await expect(button.locator("span:last-child")).toBeHidden();
       await expectMinTargetSize(button, 40, "compact shortcut");
     }
     await expect(page.getByTestId("connection-status")).toHaveCount(0);
@@ -298,6 +328,7 @@ test("Favorites keeps its name and hint as the sidebar resizes", async ({
   const handle = page.getByTestId("sidebar-resize-handle");
   for (let i = 0; i < 4; i++) await handle.press("ArrowRight");
   await expect(favorites.locator("span")).toBeVisible();
+  await expectStageBadges(page);
   await sidebar.screenshot({ path: test.info().outputPath("wide.png") });
 });
 
@@ -336,7 +367,10 @@ test.describe("touch sidebar", () => {
       localStorage.setItem("mesh-talk-sidebar-width", "230"),
     );
     await enterChat(page);
-    const labels = page.getByTestId("sidebar-shortcuts").locator("button span");
+    await expectStageBadges(page);
+    const labels = page
+      .getByTestId("sidebar-shortcuts")
+      .locator("button > span:last-child");
     await expect(labels).toHaveCount(4);
     for (const label of await labels.all()) {
       await expect(label).toBeVisible();
@@ -368,7 +402,7 @@ test("shortcut hints explain feature stages on hover and focus without changing 
   ]) {
     const action = sidebar.getByRole("button", { name, exact: true });
     await expect(action).toHaveText(label);
-    await expect(action.locator("svg")).toHaveCount(1);
+    await expect(action.locator(`svg[data-stage="${stage}"]`)).toBeVisible();
     await action.click();
     const dialog = page.getByRole("dialog", { name, exact: true });
     await expect(dialog).toBeVisible();

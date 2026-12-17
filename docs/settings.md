@@ -87,7 +87,9 @@ Register a distinct user-facing feature in
 its stage helps someone decide whether to try it. Use the same small stage icon in the
 catalog and in the feature dialog title for sidebar shortcuts. A flask marks experimental features and
 an eye marks previews. Reveal the name and explanation on hover or keyboard
-focus. Keep explanations visible in the catalog on touch devices. Keep sidebar shortcuts free of secondary icons.
+focus. Keep explanations visible in the catalog on touch devices.
+Use a small upper-right stage badge on sidebar shortcuts without shifting
+the primary icon or label.
 Keep implementation details and individual actions under their parent.
 For choices such as expiry and recall, explain the actual consequences.
 Include localized guidance, the actual initial availability and the owning guide's acceptance criteria. The catalog is static.
