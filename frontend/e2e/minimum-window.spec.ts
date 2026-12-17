@@ -976,6 +976,7 @@ test("compare translations only on confirmation, retry one service and reveal bl
   );
   await expect(panel).toHaveCount(0);
   await expect(results).toHaveCount(0);
+  await expect(page.getByTestId("conversation-more")).toBeFocused();
 });
 
 test("comparison retry names the online recipient, preserves focus and excludes history", async ({
@@ -1061,9 +1062,27 @@ test("blind comparison conceals sources from the first result and sends a reject
       }
     ).__TAURI_INTERNALS__;
     const invoke = api.invoke.bind(api);
-    let retry = false;
+    let retry = false,
+      replaced = false;
     api.invoke = async (cmd, args) => {
-      if (cmd === "conversation_translation")
+      if (cmd === "configure_translation_relay") replaced = true;
+      if (
+        cmd === "conversation_translation" &&
+        replaced &&
+        (args as { peer: string }).peer !== "defaults"
+      ) {
+        document.body.dataset.refreshing = "yes";
+        await new Promise<void>((done) =>
+          window.addEventListener("continue-reload", () => done(), {
+            once: true,
+          }),
+        );
+        document.body.dataset.refreshing = "done";
+      }
+      if (
+        cmd === "conversation_translation" ||
+        cmd === "configure_translation_relay"
+      )
         return {
           enabled: false,
           target: "ja",
@@ -1073,9 +1092,9 @@ test("blind comparison conceals sources from the first result and sends a reject
           native_available: false,
           inherited: false,
           relay: {
-            revision: "one",
+            revision: replaced ? "two" : "one",
             endpoint: "http://127.0.0.1:3425",
-            model: "unavailable-model",
+            model: replaced ? "new-model" : "unavailable-model",
           },
         };
       if (cmd === "translate_message") {
@@ -1137,4 +1156,15 @@ test("blind comparison conceals sources from the first result and sends a reject
   await remove.press("Enter");
   await cancel.press("Escape");
   await expect(remove).toBeFocused();
+  await editor.evaluate((el) => el.setAttribute("data-instance", "original"));
+  await editor.getByLabel("Model (optional)").fill("new-model");
+  await editor.getByLabel("API Key", { exact: true }).fill("synthetic");
+  await editor.getByRole("button", { name: "Test & save" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-refreshing", "yes");
+  await expect(editor).toHaveAttribute("data-instance", "original");
+  await page.evaluate(() => window.dispatchEvent(new Event("continue-reload")));
+  await expect(page.locator("body")).toHaveAttribute("data-refreshing", "done");
+  await expect(editor).toHaveAttribute("data-instance", "original");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
 });

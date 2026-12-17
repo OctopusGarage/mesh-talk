@@ -49,12 +49,15 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
+const ConversationRoot =
+  createContext<React.RefObject<HTMLElement | null> | null>(null);
 export function ConversationMain({
   scope,
   ...props
 }: ComponentProps<"main"> & {
   scope: Parameters<typeof useConversationTranslation>[0];
 }) {
+  const root = useRef<HTMLElement>(null);
   const session = useTranslationSession(scope);
   const translation = useConversationTranslation(scope);
   const key = scope && !translation && session ? JSON.stringify(scope) : "";
@@ -66,7 +69,9 @@ export function ConversationMain({
           key && session ? { scope: key, cache: session.cache, display } : null
         }
       >
-        <main {...props} />
+        <ConversationRoot.Provider value={root}>
+          <main ref={root} {...props} />
+        </ConversationRoot.Provider>
       </TranslationRestoreContext.Provider>
     </TranslationContext.Provider>
   );
@@ -109,6 +114,7 @@ function Options({
   onSetup?: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const conversation = useContext(ConversationRoot);
   const visibilityId = useId();
   const defaultsId = useId();
   const openRelayEditor = useContext(OpenRelayEditor);
@@ -514,9 +520,18 @@ function Options({
               variant="outline"
               className="h-auto w-full whitespace-normal py-2"
               onClick={() => {
-                const button = document.querySelector<HTMLElement>(
-                  "main [data-language-recovery]",
-                );
+                const button =
+                  conversation?.current?.querySelector<HTMLElement>(
+                    "[data-language-recovery]:enabled",
+                  );
+                if (!button) {
+                  restoreControl(
+                    targetControl.current?.matches(":enabled")
+                      ? targetControl.current
+                      : provider.current,
+                  );
+                  return;
+                }
                 button?.scrollIntoView({ block: "nearest" });
                 button?.focus({ preventScroll: true });
               }}
@@ -843,10 +858,18 @@ export function ConversationMore({
 }) {
   const state = useContext(TranslationContext);
   const { t } = useTranslation();
+  const internal = useRef<HTMLButtonElement>(null);
+  const more = triggerRef ?? internal;
   function closePicker(event: Event) {
     preserveMovedFocus(event);
     const focus = state?.pickerReturn?.current;
-    if (!focus || !state) return;
+    if (!focus || !state) {
+      if (!event.defaultPrevented && document.activeElement === document.body) {
+        event.preventDefault();
+        more.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     state.pickerReturn.current = undefined;
     if (!event.defaultPrevented) {
       event.preventDefault();
@@ -855,6 +878,16 @@ export function ConversationMore({
   }
   const [open, setOpen] = useState(false);
   const [setup, showSetup] = useState(false);
+  const returnFromSetup = useRef<(() => void) | undefined>(undefined);
+  // Consume the request once. Reloading host policy may temporarily clear
+  // the context while the settings dialog is still saving.
+  useLayoutEffect(() => {
+    if (!state?.editingRelay) return;
+    returnFromSetup.current = state.relayReturn.current;
+    state.relayReturn.current = undefined;
+    state.editRelay(false);
+    showSetup(true);
+  }, [state]);
   function onSetup() {
     setOpen(false);
     if (state?.picking) state.pickTarget(false);
@@ -873,7 +906,7 @@ export function ConversationMore({
           <Button
             variant="ghost"
             size="icon"
-            ref={triggerRef}
+            ref={more}
             data-testid="conversation-more"
             aria-description={
               state?.missing
@@ -923,24 +956,21 @@ export function ConversationMore({
           </PopoverContent>
         )}
       </Popover>
-      {(setup || state?.editingRelay) && (
+      {setup && (
         <OpenRelayEditor.Provider value={true}>
           <SettingsDialog
             open
-            onOpenChange={(open) => {
-              showSetup(open);
-              if (!open) state?.editRelay(false);
-            }}
+            onOpenChange={showSetup}
             initialTarget={{
               category: "appearance",
               controlId: "setting-chat-translation",
             }}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              const focus = state?.relayReturn.current;
-              if (state) state.relayReturn.current = undefined;
+              const focus = returnFromSetup.current;
+              returnFromSetup.current = undefined;
               if (focus) focus();
-              else triggerRef?.current?.focus({ preventScroll: true });
+              else more.current?.focus({ preventScroll: true });
             }}
           />
         </OpenRelayEditor.Provider>
