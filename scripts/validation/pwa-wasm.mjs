@@ -45,6 +45,32 @@ try {
     const author = new Uint8Array(
       await crypto.subtle.exportKey("raw", keys.publicKey),
     );
+    const device = crypto.getRandomValues(new Uint8Array(32));
+    const certificate = new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        keys.privateKey,
+        js.join(js.text("mesh-talk-device-cert-v1"), author, device),
+      ),
+    );
+    const changed = device.slice();
+    changed[0] ^= 1;
+    for (const verifier of [js, wasm]) {
+      for (const [issuer, subject, proof, expected] of [
+        [author, device, certificate, true],
+        [author, changed, certificate, false],
+        [author, device, new Uint8Array(64), false],
+        [author.slice(1), device, certificate, false],
+        [author, device.slice(1), certificate, false],
+        [author, device, certificate.slice(1), false],
+      ]) {
+        if (
+          (await verifier.verifyCertificate(issuer, subject, proof)) !==
+          expected
+        )
+          throw Error("Unexpected device certificate verdict");
+      }
+    }
     const mailbox = new Uint8Array(32);
     mailbox.set(js.text("MTF3"));
     for (const bucket of js.buckets) {

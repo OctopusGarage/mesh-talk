@@ -1,3 +1,4 @@
+import { verifyCertificate } from "./envelope.js";
 import { gatewayChallenge } from "./recipient.js";
 import { loadDevice, saveBinding, savedBinding } from "./device.js";
 
@@ -114,21 +115,7 @@ export async function enroll(text: string, verified: () => void) {
       "Desktop returned a certificate for a different account or device",
     );
   }
-  const issuer = await crypto.subtle.importKey(
-    "raw",
-    account,
-    "Ed25519",
-    false,
-    ["verify"],
-  );
-  if (
-    !(await crypto.subtle.verify(
-      "Ed25519",
-      issuer,
-      bytes(cert.signature, 64),
-      join(utf8("mesh-talk-device-cert-v1"), account, ed),
-    ))
-  ) {
+  if (!(await verifyCertificate(account, ed, bytes(cert.signature, 64)))) {
     throw new Error("Account signature verification failed");
   }
   await saveBinding({

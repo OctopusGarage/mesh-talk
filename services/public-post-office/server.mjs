@@ -19,13 +19,13 @@ if (
 const verifier = process.env.MESH_TALK_OFFICE_VERIFIER ?? "js";
 if (verifier !== "js" && verifier !== "wasm")
   throw Error("Unknown office verifier");
-let checkEnvelope;
+let checks;
 if (verifier === "wasm") {
   const base = new URL(
     "../../packages/web-protocol/generated/",
     import.meta.url,
   );
-  checkEnvelope = officeVerifier(
+  checks = officeVerifier(
     await import(new URL("mesh_talk_protocol.js", base).href),
     readFileSync(new URL("mesh_talk_protocol_bg.wasm", base)),
   );
@@ -37,7 +37,7 @@ const Account = accountClass(
       this.ctx = ctx;
     }
   },
-  checkEnvelope,
+  checks,
 );
 const accounts = new Map();
 for (const id of env.ACCOUNT_KEYS.split(",")) {

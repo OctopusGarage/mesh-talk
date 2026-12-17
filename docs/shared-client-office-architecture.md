@@ -185,7 +185,12 @@ Keep their installed URLs and the v4 device store layout stable.
 Hash the emitted bytes before substituting the revision and shell manifest.
 Keep the repair page and its script outside the cache so they can recover
 a corrupted install. Use Node 22+ with the locked tools/help dependencies.
-Keep classic entry points free of module imports. The application entry and durable outbox still live under site/pwa. Declarations next to the typed consumers expose
+Keep classic entry points free of module imports.
+The application entry and queue orchestration still live under site/pwa.
+[Message storage](../pwa/src/message-storage.ts) owns encrypted records,
+draft revision checks and standalone preference writes. The outbox retains
+the single IndexedDB commit for queued ciphertext and ratchet advancement.
+Declarations next to the typed consumers expose
 only the JS operations they use. Remove each temporary declaration as its
 implementation moves. New typed scripts must have unique flat output names.
 Build the site into `tmp/site` before running
@@ -194,8 +199,11 @@ The virtual authenticator checks local lock rotation and the separate
 office passkey registration and assertion flows.
 
 The optional verifier exports the application protocol crate as a cdylib.
-This limits the first binding to the existing envelope shape, hash and signature
-rules. The normal site build still uses Web Crypto during the migration.
+It checks the envelope shape, hash and signature and verifies device certificates
+with the same account implementation as the native HTTP office. A certificate
+alone grants no access. The host still enforces the account allowlist, device
+revocations, mailbox grants and proof of possession.
+The normal site build still uses Web Crypto during the migration.
 Install the wasm32-unknown-unknown target for the compiler running Cargo and
 the wasm-bindgen CLI matching Cargo.lock. With the frontend Playwright Chromium installation and
 locked office dependencies installed, run from the repository root. Set
@@ -212,8 +220,9 @@ PWA_TEST_OFFICE_WASM=bundle npm test --prefix services/public-post-office
 
 The [local Worker comparison](../scripts/validation/pwa-office-wasm.mjs)
 loads the same generated binding as a precompiled Miniflare module. It runs
-both outer-envelope checks after the device signature check and before any
-custody transaction. A disagreement fails the request. It never runs a second
+both certificate checks during device admission and both outer-envelope
+checks after the request signature check, before any custody transaction.
+A disagreement fails the request. It never runs a second
 write or schedules duplicate notifications.
 
 The bundle test loads the actual Worker output, compares its hashed WASM
@@ -224,13 +233,14 @@ one stored copy per event, a new Rust-verified deposit readable after rollback
 and rejection of invalid signatures across the switch.
 This tests a verifier rollback on one host. Moving a database between hosts
 still needs its own migration rehearsal. The Worker build adds approximately
-57 kB gzip including glue. Measure real request cost and hot account memory
+58 kB gzip including glue. Measure real request cost and hot account memory
 before changing the default. See [host selection](post-office-federation.md#office-envelope-verifier).
 
 The [browser comparison](../scripts/validation/pwa-wasm.mjs) loads only files
-covered by the generated shell hashes. It checks all six padding sizes, wrong
+covered by the generated shell hashes. It checks valid and mismatched device
+certificates, fixed key lengths, all six padding sizes, wrong
 destinations, truncation, trailing bytes and modified headers or signatures.
-The pilot adds about 130 KiB of WASM (54 KiB gzip) and 5 KiB of glue before
+The pilot adds about 131 KiB of WASM (55 KiB gzip) and 6 KiB of glue before
 compression on a release build. Installation caches these assets. Initialization
 waits for the first verification. Measure cold start, memory, recovery and
 real installed upgrades on mobile before enabling it by default. Rebuild

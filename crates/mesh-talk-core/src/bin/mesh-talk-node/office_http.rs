@@ -690,11 +690,7 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
     ) else {
         return false;
     };
-    DeviceIdentity::verify(
-        &account,
-        &[b"mesh-talk-device-cert-v1".as_slice(), &account, &device].concat(),
-        &signature,
-    )
+    mesh_talk_protocol::mailbox::browser::verify_certificate(&account, &device, &signature)
 }
 impl Office {
     fn paired_mailbox(&self, scope: &Scope) -> bool {

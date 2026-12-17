@@ -3,11 +3,11 @@ import { createExchangePair } from "./wire.js";
 // Static and current ratchet private keys stay in non-extractable CryptoKeys.
 import { hex, join, utf8 } from "./wire.js";
 
-import type { Bytes } from "./wire.js";
+import type { Bytes, WrappedExchange } from "./wire.js";
 
 export interface Ratchet {
   root: Bytes;
-  local: CryptoKeyPair;
+  local: CryptoKeyPair & { storage?: WrappedExchange };
   remote: string | null;
   outgoing: Bytes | null;
   incoming: Bytes | null;

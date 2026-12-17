@@ -7,3 +7,8 @@ export function verifyEvent(
   author: Bytes,
   signature: Bytes,
 ): Promise<boolean>;
+export function verifyCertificate(
+  account: Bytes,
+  device: Bytes,
+  signature: Bytes,
+): Promise<boolean> | false;

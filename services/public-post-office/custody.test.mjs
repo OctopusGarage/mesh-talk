@@ -241,6 +241,22 @@ test("custody survives process replacement, retries and account revocation", asy
         ),
       ),
     );
+    async function rejectInvalidCertificates() {
+      for (const invalid of [
+        { certificate: "00".repeat(64) },
+        { certificate: certificate.slice(2) },
+        { certificate, device: "53".repeat(32) },
+      ]) {
+        const denied = await call(
+          "grant",
+          owner,
+          { role: "device", ...invalid },
+          true,
+        );
+        assert.equal(denied.status, 403);
+      }
+    }
+    await rejectInvalidCertificates();
     if (process.env.PWA_TEST_OFFICE_WASM === "bundle") {
       const worker = runtime;
       await writeFile(
@@ -259,6 +275,7 @@ test("custody survives process replacement, retries and account revocation", asy
         for (const verifier of ["js", "wasm", "js"]) {
           await withNodeOffice(dir, verifier, async (node) => {
             runtime = node;
+            await rejectInvalidCertificates();
             if (!first)
               assert.equal(
                 (
@@ -282,6 +299,19 @@ test("custody survives process replacement, retries and account revocation", asy
             first ??= receipt;
             assert.deepEqual(receipt, first);
             if (verifier === "wasm") {
+              // A fresh grant exercises positive certificate verification
+              // without recreating the original grant after restart.
+              const grant = await call(
+                "grant",
+                owner,
+                {
+                  role: "device",
+                  certificate,
+                  mailbox: "4d544633" + "a5".repeat(28),
+                },
+                true,
+              );
+              assert.equal(grant.status, 200);
               const next = await makeEnvelope();
               const proof = await signed("deposit", owner, { event: next });
               assert.equal((await call("deposit", owner, proof)).status, 201);

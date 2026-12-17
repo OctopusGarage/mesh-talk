@@ -10,6 +10,7 @@
         "pwa/src/root-setup.ts",
         "pwa/src/enroll.ts",
         "pwa/src/device.ts",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
@@ -31,6 +32,7 @@
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "pwa/src/device.ts"
       ],
@@ -100,6 +102,7 @@
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/app.js",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
@@ -346,6 +349,7 @@
       "context_files": [
         "site/pwa/app.js",
         "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js"
       ],
       "min_score": 0.85,
@@ -367,6 +371,7 @@
       "subject_file": "site/pwa/app.js",
       "context_files": [
         "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "pwa/src/connection.ts",
         "pwa/src/recipient.ts",
@@ -396,6 +401,7 @@
         "pwa/src/routes.ts",
         "pwa/src/office.ts",
         "pwa/src/connection.ts",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "pwa/src/envelope.js",
         "pwa/src/wire.js",
@@ -447,6 +453,7 @@
         "pwa/src/routes.ts",
         "pwa/src/connection.ts",
         "pwa/src/recipient.ts",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "pwa/src/device.ts",
         "pwa/src/office.ts"
@@ -675,6 +682,7 @@
       "subject_file": "pwa/src/privacy.ts",
       "context_files": [
         "pwa/worker/sw.ts",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "pwa/src/offline.ts",
         "site/pwa/index.html",
@@ -698,6 +706,7 @@
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
         "site/pwa/outbox.js",
         "site/pwa/app.js",
         "site/pwa/chat.css",

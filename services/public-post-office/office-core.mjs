@@ -8,6 +8,7 @@ import {
   text,
   verify,
   verifyEnvelope,
+  verifyCertificate,
 } from "../../packages/web-protocol/envelope.js";
 
 const retention = 7 * 86400000;
@@ -196,22 +197,6 @@ async function signCustody(env, action, body, status, value) {
   }
 }
 
-async function certified(b) {
-  return (
-    typeof b.certificate === "string" &&
-    /^[a-f0-9]{128}$/.test(b.certificate) &&
-    verify(
-      bytes(b.account, 32),
-      bytes(b.certificate, 64),
-      join(
-        text("mesh-talk-device-cert-v1"),
-        bytes(b.account, 32),
-        bytes(b.device, 32),
-      ),
-    )
-  );
-}
-
 function pruneAlerts(sql) {
   if (!sql.exec("SELECT 1 FROM account_access").toArray().length) {
     sql.exec(
@@ -220,7 +205,22 @@ function pruneAlerts(sql) {
   }
 }
 
-export function accountClass(Base, checkEnvelope = verifyEnvelope) {
+export function accountClass(
+  Base,
+  checks = { verifyEnvelope, verifyCertificate },
+) {
+  function certified(b) {
+    return (
+      typeof b.certificate === "string" &&
+      /^[a-f0-9]{128}$/.test(b.certificate) &&
+      checks.verifyCertificate(
+        bytes(b.account, 32),
+        bytes(b.device, 32),
+        bytes(b.certificate, 64),
+      )
+    );
+  }
+
   return class extends Base {
     constructor(ctx, env) {
       super(ctx, env);
@@ -663,7 +663,8 @@ export function accountClass(Base, checkEnvelope = verifyEnvelope) {
         ))
       )
         return [403, {}];
-      if (wire && !(await checkEnvelope(wire, b.mailbox))) return [400, {}];
+      if (wire && !(await checks.verifyEnvelope(wire, b.mailbox)))
+        return [400, {}];
       // Arm reclamation before admitting new mail, including process replacement
       // immediately after the SQLite commit.
       if (wire)

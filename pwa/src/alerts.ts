@@ -1,7 +1,7 @@
 import { loadDevice, savedBinding } from "./device.js";
 import { federatedMailbox } from "./mailbox.js";
 import { mailRequest } from "./office.js";
-import { localPreference } from "./outbox.js";
+import { localPreference } from "./message-storage.js";
 import { hex } from "./wire.js";
 import type { PublicDevice } from "./device.js";
 import type { MobileReply, Office } from "./office-request.js";

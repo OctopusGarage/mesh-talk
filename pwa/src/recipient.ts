@@ -1,3 +1,4 @@
+import { verifyCertificate } from "./envelope.js";
 import { contact, identityReply } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
 import { bytes, utf8, join, hex, unhex, fingerprint, verify } from "./wire.js";
@@ -144,11 +145,7 @@ export async function verifyRecipient(
   const announcement = announcementBytes(record, ed, x, account);
   if (
     !(await verify(ed, bytes(record.sig, 64), announcement)) ||
-    !(await verify(
-      account,
-      bytes(cert.signature, 64),
-      join(utf8("mesh-talk-device-cert-v1"), account, ed),
-    ))
+    !(await verifyCertificate(account, ed, bytes(cert.signature, 64)))
   ) {
     throw new Error("Recipient signature verification failed");
   }

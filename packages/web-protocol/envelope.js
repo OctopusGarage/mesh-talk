@@ -34,6 +34,16 @@ export async function verify(publicKey, signature, message) {
   return crypto.subtle.verify("Ed25519", key, signature, message);
 }
 
+export function verifyCertificate(account, device, signature) {
+  if (account.length !== 32 || device.length !== 32 || signature.length !== 64)
+    return false;
+  return verify(
+    account,
+    signature,
+    join(text("mesh-talk-device-cert-v1"), account, device),
+  );
+}
+
 export const buckets = Object.freeze([512, 2048, 8192, 32768, 57344, 61440]);
 const eventDomain = text("mesh-talk-event-v1");
 

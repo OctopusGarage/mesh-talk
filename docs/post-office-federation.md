@@ -1109,10 +1109,10 @@ Treat that directory as executable application code, read-only to the service.
   starting `server.mjs`. Include the generated directory in the deployment.
   Missing or invalid bindings fail startup before opening the mail database.
 
-Only the outer envelope verifier changes. Keep the same origin, signing key,
-access rules, receipt format and storage. To roll back, set the variable to
+This selects both outer envelope and account device certificate verification.
+Keep the same origin, signing key, access rules, receipt format and storage. To roll back, set the variable to
 `js` and rebuild the Worker or stop and restart the single Node writer.
-Never switch verifiers in response to rejection of an individual envelope.
+Never switch verifiers in response to rejection of an envelope or certificate.
 
 ### PWA app lock
 

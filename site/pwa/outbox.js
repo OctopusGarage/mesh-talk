@@ -1,5 +1,14 @@
-import { unlockKey } from "./privacy.js";
-import { restoreExchangePair } from "./wire.js";
+import {
+  result,
+  committed,
+  storageKey,
+  protect,
+  unprotect,
+  checkpoint,
+  restore,
+  localPreference,
+} from "./message-storage.js";
+export { localPreference, saveDraft } from "./message-storage.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
@@ -21,85 +30,6 @@ import {
 } from "./message.js";
 import { startRatchet } from "./ratchet.js";
 import { fingerprint, hex, unhex, utf8 } from "./wire.js";
-
-function result(request) {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-function committed(tx) {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = resolve;
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Local message transaction aborted"));
-  });
-}
-async function storageKey(db) {
-  const name = "message-storage-key";
-  const saved = await result(
-    db.transaction("identity").objectStore("identity").get(name),
-  );
-  if (saved) return unlockKey(saved);
-  const candidate = await crypto.subtle.generateKey(
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
-  const tx = db.transaction("identity", "readwrite"),
-    done = committed(tx);
-  const store = tx.objectStore("identity");
-  const existing = await result(store.get(name));
-  if (!existing) store.add(candidate, name);
-  await done;
-  return existing ?? candidate;
-}
-async function protect(key, scope, value) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encrypted = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: utf8(scope) },
-    key,
-    utf8(JSON.stringify(value)),
-  );
-  return { iv, encrypted };
-}
-async function unprotect(key, scope, record) {
-  const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: record.iv, additionalData: utf8(scope) },
-    key,
-    record.encrypted,
-  );
-  return JSON.parse(new TextDecoder().decode(plain));
-}
-async function checkpoint(key, scope, state, next, inbox) {
-  const { local, root, outgoing, incoming, skipped, ...counters } = state;
-  const sealed = await protect(key, scope, {
-    ...counters,
-    root: hex(root),
-    outgoing: outgoing && hex(outgoing),
-    incoming: incoming && hex(incoming),
-    skipped: Array.from(skipped, ([id, mk]) => [id, hex(mk)]),
-    next,
-    inbox,
-  });
-  return { local: local.storage ?? local, ...sealed };
-}
-async function restore(key, scope, record) {
-  const { root, outgoing, incoming, skipped, next, inbox, ...counters } =
-    await unprotect(key, scope, record);
-  return {
-    state: {
-      ...counters,
-      local: await restoreExchangePair(record.local),
-      root: unhex(root, 32),
-      outgoing: outgoing && unhex(outgoing, 32),
-      incoming: incoming && unhex(incoming, 32),
-      skipped: new Map(skipped.map(([id, mk]) => [id, unhex(mk, 32)])),
-    },
-    next,
-    inbox,
-  };
-}
 
 // Order the visible window by send time before eviction. Stable ties keep
 // the existing order. Mailbox cursors and ratchet processing stay in wire order.
@@ -425,45 +355,6 @@ async function rebaseDrafts(db, key, device, peer, account, current, office) {
       office: office.key,
     };
   return replacements;
-}
-
-// Draft content uses the same non-exportable key as pending messages.
-// A compare-and-swap prevents an older window clearing another writer's text.
-export async function saveDraft(name, previous, text, quote = "") {
-  const keep = !!(text || quote);
-  const db = await openDatabase();
-  try {
-    const revision = keep
-      ? hex(crypto.getRandomValues(new Uint8Array(16)))
-      : undefined;
-    const sealed =
-      keep &&
-      (await protect(await storageKey(db), name, { text, quote, revision }));
-    const tx = db.transaction("identity", "readwrite"),
-      done = committed(tx);
-    const store = tx.objectStore("identity");
-    const old = await result(store.get(name));
-    if (old?.revision !== previous) {
-      await done;
-      throw new DOMException("Draft changed in another window", "VersionError");
-    }
-    if (keep) {
-      if (
-        !old &&
-        (await result(
-          store.count(IDBKeyRange.bound("draft/", "draft/\uffff")),
-        )) >= 32
-      ) {
-        await done;
-        throw new DOMException("Draft limit reached", "ConstraintError");
-      }
-      store.put({ ...sealed, revision }, name);
-    } else store.delete(name);
-    await done;
-    return revision;
-  } finally {
-    db.close();
-  }
 }
 
 export async function queueText(
@@ -1687,26 +1578,6 @@ export async function replies(
     return updated;
   }
   return history;
-}
-
-export async function localPreference(name, value) {
-  const db = await openDatabase();
-  try {
-    const key = await storageKey(db);
-    if (value === undefined) {
-      const record = await result(
-        db.transaction("identity").objectStore("identity").get(name),
-      );
-      return record && (await unprotect(key, name, record));
-    }
-    const record = await protect(key, name, value);
-    const tx = db.transaction("identity", "readwrite"),
-      done = committed(tx);
-    tx.objectStore("identity").put(record, name);
-    await done;
-  } finally {
-    db.close();
-  }
 }
 
 // Each office gets only the paired phone's authenticated ciphertext. The
