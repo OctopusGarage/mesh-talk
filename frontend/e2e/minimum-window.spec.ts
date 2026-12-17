@@ -268,6 +268,13 @@ test("repeated switches through personal storage, a DM and a group reuse the tra
     let requests = 0;
     api.invoke = async (cmd, args) => {
       if (cmd === "conversation_translation") {
+        if (
+          (args as { peer: string }).peer === bob &&
+          document.body.dataset.pausePolicy === "fail"
+        ) {
+          delete document.body.dataset.pausePolicy;
+          throw new Error("settings unavailable");
+        }
         const paused =
           (args as { peer: string }).peer === bob &&
           document.body.dataset.pausePolicy === "yes";
@@ -315,6 +322,17 @@ test("repeated switches through personal storage, a DM and a group reuse the tra
     );
   }
 
+  const message = page.getByText("hey, welcome to the mesh");
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide translation" }).click();
+  await expect(result).toHaveCount(0);
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  await openBobDm(page);
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: /Translate to Japanese/ }).click();
+  await expect(result).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
+
   // Keep the host response pending so an eventual retranslation cannot mask a blank frame.
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await expect(result).toHaveCount(0);
@@ -327,8 +345,26 @@ test("repeated switches through personal storage, a DM and a group reuse the tra
     "yes",
   );
   await expect(result).toBeVisible();
+  await page.getByTestId("conversation-more").click();
+  const entry = page.getByTestId("translation-menu");
+  await expect(entry).toBeDisabled();
+  await expect(entry).toContainText("Chat translation");
   await page.evaluate(() => window.dispatchEvent(new Event("resume-policy")));
+  await expect(entry).toBeEnabled();
   await expect(result).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
+  await page.keyboard.press("Escape");
+  await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+  await page.evaluate(() => {
+    document.body.dataset.pausePolicy = "fail";
+  });
+  await openBobDm(page);
+  await page.getByTestId("conversation-more").click();
+  await expect(entry).toHaveAttribute("aria-description", /unavailable/);
+  await entry.click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(page.getByTestId("translation-provider")).toBeVisible();
+  await expect(result).toBeVisible();
   await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
 });
 

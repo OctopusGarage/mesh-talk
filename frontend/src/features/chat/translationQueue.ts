@@ -58,9 +58,24 @@ export class TranslationCache {
     { key: string; status: number; text: string; installation: undefined }
   >();
   private units = 0;
+  private hidden = new Set<string>();
+
+  isHidden(scope: string, id: string) {
+    return this.hidden.has(JSON.stringify([scope, id]));
+  }
+
+  setHidden(scope: string, id: string, hide: boolean) {
+    const key = JSON.stringify([scope, id]);
+    this.hidden.delete(key);
+    if (!hide) return;
+    if (this.hidden.size >= 2048)
+      this.hidden.delete(this.hidden.values().next().value!);
+    this.hidden.add(key);
+  }
 
   clear() {
     this.entries.clear();
+    this.hidden.clear();
     this.units = 0;
   }
 

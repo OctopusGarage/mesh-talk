@@ -52,9 +52,7 @@ export function ConversationMain({
     <TranslationContext.Provider value={translation}>
       <TranslationRestoreContext.Provider
         value={
-          display && session
-            ? { scope: key, cache: session.cache, display }
-            : null
+          key && session ? { scope: key, cache: session.cache, display } : null
         }
       >
         <main {...props} />
@@ -525,7 +523,24 @@ function preserveMovedFocus(event: Event) {
 function TranslationMenuItem() {
   const state = useContext(TranslationContext);
   const { t, i18n } = useTranslation();
-  if (!state) return null;
+  const loading = useContext(TranslationRestoreContext);
+  if (!state)
+    return loading ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid="translation-menu"
+        disabled
+        aria-busy="true"
+        aria-description={t("common.loading")}
+      >
+        <Languages className="size-4" />
+        <span className="min-w-0">{t("translation.title")}</span>
+        <span aria-hidden="true" className="ml-auto">
+          …
+        </span>
+      </Button>
+    ) : null;
   const name = languageName(state.target, i18n.language);
   const label = t("translation.translate", { language: name });
   const active = !state.retryLoad && (state.enabled || state.preview);

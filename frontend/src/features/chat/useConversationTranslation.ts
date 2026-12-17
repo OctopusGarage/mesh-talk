@@ -76,7 +76,7 @@ type Session = ReturnType<typeof useTranslationSession>;
 export const TranslationRestoreContext = createContext<{
   cache: TranslationCache;
   scope: string;
-  display: Display;
+  display: Display | undefined;
 } | null>(null);
 
 export function useConversationTranslation(
@@ -106,7 +106,6 @@ export function useConversationTranslation(
   const [recent, remember] = useState<string[]>([]);
   // Only mounted failures hold a token. Session hide choices retain IDs, never message text.
   const [missing, markMissing] = useState(new Set<symbol>());
-  const [hidden, setHidden] = useState(new Set<string>());
   const [reload, retry] = useState(0);
   const [installation, installed] = useState(0);
   const prepared = useCallback(() => installed((n) => n + 1), []);
@@ -120,7 +119,6 @@ export function useConversationTranslation(
   const [visible, show] = useState(true);
   const lifetime = useRef(0);
   useEffect(() => {
-    setHidden(new Set());
     setPicker("");
   }, [key]);
   useEffect(() => {
@@ -251,8 +249,6 @@ export function useConversationTranslation(
         visible,
         recent,
         missing: active?.provider !== "google" && missing.size > 0,
-        hidden,
-        setHidden,
         markMissing,
       }
     : null;
@@ -347,8 +343,15 @@ export function useMessageTranslation(
     eligibleText(text)
       ? JSON.stringify([scope, online, target, enabled, mine, kind, id, text])
       : "";
+  const hidden =
+    !draft &&
+    scope &&
+    id &&
+    (context?.cache ?? restore?.cache)?.isHidden(scope, id);
   const restored =
-    display && enabled && lookup ? restore?.cache.get(lookup) : undefined;
+    display && enabled && lookup && !hidden
+      ? restore?.cache.get(lookup)
+      : undefined;
   const key = context ? lookup : "";
   // One manual request belongs to one exact message, provider and target.
   // Returning to a previous combination must not resurrect permission to send.
@@ -384,10 +387,7 @@ export function useMessageTranslation(
   const manual = choice?.key === key && choice.show;
   const download = manual && !online ? choice.download : undefined;
   const consumed = useRef<symbol | undefined>(undefined);
-  const wanted =
-    choice?.key === key
-      ? choice.show
-      : enabled && (draft || !context?.hidden.has(id));
+  const wanted = choice?.key === key ? choice.show : enabled && !hidden;
   const cache =
     kind === "message" && id && key && wanted ? context?.cache : undefined;
   const cached = cache?.get(key);
@@ -522,17 +522,8 @@ export function useMessageTranslation(
     manual,
     result: key && wanted ? current : restored,
     request: (show: boolean) => {
-      if (!draft && id)
-        context?.setHidden((old) => {
-          if (old.has(id) === !show) return old;
-          const next = new Set(old);
-          if (show) next.delete(id);
-          else {
-            if (next.size >= 2048) next.delete(next.values().next().value!);
-            next.add(id);
-          }
-          return next;
-        });
+      if (!draft && id && context)
+        context.cache?.setHidden(context.scope, id, !show);
       choose({
         key,
         show,

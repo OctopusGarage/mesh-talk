@@ -139,8 +139,6 @@ it("debounces drafts, drops stale translations after a target change and cancels
             recent: [],
             missing: false,
             markMissing: vi.fn(),
-            hidden: new Set<string>(),
-            setHidden: vi.fn(),
             installation: 0,
             prepared: vi.fn(),
             picking: false,
@@ -240,8 +238,6 @@ it("limits automatic translation to the selected side and allows manual translat
               recent: [],
               missing: false,
               markMissing: vi.fn(),
-              hidden: new Set<string>(),
-              setHidden: vi.fn(),
               installation: 0,
               prepared: vi.fn(),
               picking: false,
@@ -559,12 +555,16 @@ it("keeps hidden results across row remounts and scopes missing language warning
     );
   }
   function List({ row }: { row: boolean }) {
-    const value = useConversationTranslation({
-      owner: "u",
-      account: "a",
-      generation: 1,
-      peer: "bob",
-    });
+    const session = useTranslationSession("u", "a", 1);
+    const value = useConversationTranslation(
+      {
+        owner: "u",
+        account: "a",
+        generation: 1,
+        peer: "bob",
+      },
+      session,
+    );
     return createElement(
       TranslationContext.Provider,
       { value },

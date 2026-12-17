@@ -664,8 +664,9 @@ out or switching accounts drops the cache. While local settings reload, up to
 confirmed service, direction and target. Only a fresh policy can start work.
 A failed read removes the restored display. Changes to device defaults clear
 display hints. A hit cannot grant permission to translate or show hidden text.
-The active chat remembers up to 2,048 hidden message IDs
-in memory, evicting the oldest first and clearing on chat switch or lock.
+The unlocked session remembers up to 2,048 hidden message IDs across chats,
+scoped by conversation and evicting the oldest first. Hiding applies during
+settings reads too. Choose Translate again to reveal a hidden result.
 Missing-language indicators follow individual mounted failures.
 The virtualized list supplies the row bound and owns scroll
 anchoring. One native job runs at a time. Manual requests take priority over
