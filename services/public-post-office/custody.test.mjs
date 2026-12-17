@@ -1101,7 +1101,7 @@ test("custody survives process replacement, retries and account revocation", asy
               await route.round(bridgeWork("local"));
               assert.deepEqual(
                 calls.filter((x) => /read|deposit|presence/.test(x)),
-                ["native.test/v1/read", "native.test/v1/read"],
+                ["native.test/v1/read"],
               );
               calls.length = 0;
               await route.round(bridgeWork("presence"));
