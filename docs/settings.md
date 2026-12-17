@@ -707,6 +707,17 @@ original. Recognition may skip short phrases or mistake their language.
 
 ### Translate before sending
 
+In **More → Chat translation**, choose **Draft translation** independently
+of automatic message translation. The same choices are available in device
+defaults. Existing preview users keep Auto-preview. Other chats start with Off.
+
+* **Off** hides the translation icon and draft language. A shortcut can still
+  translate once using the saved language without changing the mode.
+* **Manual** shows the icon beside Send for eligible text. Typing alone sends
+  nothing to the translation service.
+* **Auto-preview** translates as you type. A ready preview replaces the
+  whole-draft action. Selecting part of the draft still offers manual translation.
+
 **Draft language** follows the message target until you select a different
 language. For example, read messages in Japanese and write replies in English.
 This uses the primary service even when comparison is enabled.
@@ -719,7 +730,7 @@ This uses the primary service even when comparison is enabled.
 * Change or clear the binding under **Settings → Shortcuts → Translate draft**.
   It applies only to this account on this device and never registers globally.
   An existing screenshot shortcut takes precedence over the default.
-* With **Preview draft translation** enabled, a ready preview can be applied
+* With **Auto-preview** enabled, a ready preview can be applied
   using **Tab** or **Use translation**. Press **Escape** to dismiss it before
   tabbing away. Shift+Tab keeps its normal navigation behavior.
 * Press **Escape** to cancel a pending replacement. Editing or leaving the

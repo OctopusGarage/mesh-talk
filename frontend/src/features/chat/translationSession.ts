@@ -25,8 +25,17 @@ export type Policy = {
   target: string;
   draft_target?: string | null;
   direction: "both" | "incoming" | "outgoing";
+  manual_draft?: boolean;
   preview: boolean;
 };
+
+export function draftMode(policy: Partial<Policy>) {
+  return policy.preview
+    ? "autoPreview"
+    : policy.manual_draft
+      ? "manual"
+      : "off";
+}
 
 export type RelayInfo = {
   name?: string;

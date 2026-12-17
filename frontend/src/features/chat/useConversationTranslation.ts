@@ -183,6 +183,7 @@ export function useConversationTranslation(scope: Scope | null) {
                 enabled,
                 target,
                 draft_target: setting.draft_target,
+                manual_draft: setting.manual_draft,
                 direction,
                 preview,
                 provider,

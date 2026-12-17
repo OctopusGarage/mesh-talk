@@ -24,7 +24,12 @@ import {
   useMessageTranslation,
 } from "./useConversationTranslation";
 import { eligibleText, languageName } from "./translationQueue";
-import { isRelay, profile, profileLabel } from "./translationSession";
+import {
+  draftMode,
+  isRelay,
+  profile,
+  profileLabel,
+} from "./translationSession";
 
 type Range = { start: number; end: number };
 type Snapshot = { scope: string; text: string };
@@ -63,6 +68,7 @@ export function useDraftEditor({
   const provider = context?.provider ?? "system";
   const config = profile(context ?? undefined, provider);
   const target = context?.draft_target || context?.target;
+  const mode = context ? draftMode(context) : "off";
   const allowed =
     enabled &&
     context &&
@@ -71,13 +77,7 @@ export function useDraftEditor({
       ? !!config
       : provider === "google" || context.native_available !== false);
   const scope = allowed
-    ? JSON.stringify([
-        context.scope,
-        provider,
-        config?.revision,
-        target,
-        context.preview,
-      ])
+    ? JSON.stringify([context.scope, provider, config?.revision, target, mode])
     : "";
   const [intent, setIntent] = useState<Intent>();
   const [dismissed, dismiss] = useState<Snapshot>();
@@ -314,7 +314,7 @@ export function useDraftEditor({
     context?.visible &&
     !composing &&
     (!ready || selection) &&
-    (waiting || eligibleText(candidate)) ? (
+    (waiting || (mode !== "off" && eligibleText(candidate))) ? (
       <Button
         type="button"
         size="icon"
@@ -348,6 +348,7 @@ export function useDraftEditor({
       if (waiting) cancel();
     },
     selectionChanged(el: HTMLTextAreaElement) {
+      if (mode === "off" && !invalid && !selection) return;
       const { selectionStart: start, selectionEnd: end } = el;
       if (invalid) reject(false);
       if (start === end) {

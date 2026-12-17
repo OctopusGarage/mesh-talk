@@ -2008,6 +2008,10 @@ Unmounting any chat view must preserve them. Restore exact automatic results
 during policy reads, but require current approval for new work. Never cache authorization,
 drafts or expiring messages. Drop results on lock and account changes.
 Keep draft language optional and inherit the message target by default.
+Draft translation has three modes independent of reading. Off hides the action
+but allows a one-time shortcut. Manual reveals the action without granting
+automatic uploads. Auto-preview retains the existing preview grant. Older
+profiles without a manual preference continue to follow their preview flag.
 A composer shortcut or icon authorizes one translation of the selection or
 draft using the primary service. Automatic preview remains a separate grant.
 Tab accepts a ready preview. Neither action sends a message. Reuse a matching

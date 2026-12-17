@@ -3,6 +3,7 @@ import { isTauri } from "@/lib/platform";
 import { SettingsDialog } from "./SettingsDialog";
 import { RelayProfiles } from "./RelaySettings";
 import {
+  draftMode,
   services,
   relaySlots,
   profile,
@@ -274,6 +275,7 @@ function Options({
     select(code);
   };
   const readingLanguage = (!preparingDraft && prepare) || target;
+  const mode = draftMode(state);
   const draftLanguage = (preparingDraft && prepare) || state.draft_target;
   const rank = (code: string) =>
     state.recent.includes(code) ? state.recent.indexOf(code) : 3;
@@ -391,18 +393,16 @@ function Options({
         " · " +
         t("translation." + attempted.direction)
       );
+    if (attempted.preview !== undefined || attempted.manual_draft !== undefined)
+      return (
+        t("translation.inputMode") +
+        " · " +
+        t("translation." + draftMode(attempted))
+      );
     return (
-      t(
-        attempted.preview === undefined
-          ? "translation.auto"
-          : "translation.preview",
-      ) +
+      t("translation.auto") +
       " · " +
-      t(
-        (attempted.preview ?? attempted.enabled)
-          ? "translation.on"
-          : "translation.off",
-      )
+      t(attempted.enabled ? "translation.on" : "translation.off")
     );
   }
   const row = "flex items-center justify-between gap-3 py-1.5";
@@ -612,67 +612,85 @@ function Options({
               )}
             </>
           )}
-          <label className={row}>
-            {t("translation.direction")}
-            <Choice
-              display={t("translation." + state.direction)}
-              value={state.direction}
-              onChange={(e) =>
-                void update({
-                  direction: e.target.value as Policy["direction"],
-                })
-              }
-            >
-              {(["both", "incoming", "outgoing"] as const).map((dir) => (
-                <option key={dir} value={dir}>
-                  {t("translation." + dir)}
-                </option>
-              ))}
-            </Choice>
-          </label>
+          {state.enabled && (
+            <label className={row}>
+              {t("translation.direction")}
+              <Choice
+                display={t("translation." + state.direction)}
+                value={state.direction}
+                onChange={(e) =>
+                  void update({
+                    direction: e.target.value as Policy["direction"],
+                  })
+                }
+              >
+                {(["both", "incoming", "outgoing"] as const).map((dir) => (
+                  <option key={dir} value={dir}>
+                    {t("translation." + dir)}
+                  </option>
+                ))}
+              </Choice>
+            </label>
+          )}
           {!defaults && state.enabled && <ComparisonSettings state={state} />}
           <label className={row + " border-t pt-3"}>
-            {t("translation.draftTarget")}
+            {t("translation.inputMode")}
             <Choice
-              data-draft-target=""
-              ref={draftControl}
-              disabled={!names.length}
-              display={
-                draftLanguage
-                  ? languageName(draftLanguage, i18n.language)
-                  : t("translation.followTarget")
-              }
-              value={draftLanguage ?? ""}
-              onChange={(e) => {
-                const code = e.target.value;
-                if (!code || languages[code]) {
-                  fail(null);
-                  void update({ draft_target: code || null });
-                } else chooseLanguage(code, true);
+              data-draft-mode=""
+              aria-describedby={visibilityId}
+              display={t("translation." + mode)}
+              value={mode}
+              onChange={(event) => {
+                const value = event.target.value;
+                void update({
+                  manual_draft: value === "manual",
+                  preview: value === "autoPreview",
+                });
               }}
             >
-              <option value="">{t("translation.followTarget")}</option>
-              {state.draft_target && !(state.draft_target in languages) && (
-                <option value={state.draft_target}>
-                  {languageName(state.draft_target, i18n.language)}
-                </option>
-              )}
-              {names.map(({ code, label }) => (
-                <option key={code} value={code}>
-                  {label}
-                  {languages[code] ? "" : " ↓ " + t("translation.download")}
+              {(["off", "manual", "autoPreview"] as const).map((value) => (
+                <option key={value} value={value}>
+                  {t("translation." + value)}
                 </option>
               ))}
             </Choice>
           </label>
-          <label className={row}>
-            {t("translation.preview")}
-            <Switch
-              aria-describedby={visibilityId}
-              checked={state.preview}
-              onCheckedChange={(preview) => void update({ preview })}
-            />
-          </label>
+          {(mode !== "off" || state.pickingDraft) && (
+            <label className={row}>
+              {t("translation.draftTarget")}
+              <Choice
+                data-draft-target=""
+                ref={draftControl}
+                disabled={!names.length}
+                display={
+                  draftLanguage
+                    ? languageName(draftLanguage, i18n.language)
+                    : t("translation.followTarget")
+                }
+                value={draftLanguage ?? ""}
+                onChange={(e) => {
+                  const code = e.target.value;
+                  if (!code || languages[code]) {
+                    fail(null);
+                    void update({ draft_target: code || null });
+                  } else chooseLanguage(code, true);
+                }}
+              >
+                <option value="">{t("translation.followTarget")}</option>
+                {state.draft_target && !(state.draft_target in languages) && (
+                  <option value={state.draft_target}>
+                    {languageName(state.draft_target, i18n.language)}
+                  </option>
+                )}
+                {names.map(({ code, label }) => (
+                  <option key={code} value={code}>
+                    {label}
+                    {languages[code] ? "" : " ↓ " + t("translation.download")}
+                  </option>
+                ))}
+              </Choice>
+            </label>
+          )}
         </>
       )}
       {!defaults && (
@@ -733,8 +751,8 @@ function Options({
                   {languageName(state.draft_target, i18n.language)} ·{" "}
                 </>
               )}
-              {t("translation.preview")}{" "}
-              {t(state.preview ? "translation.on" : "translation.off")}
+              {t("translation.inputMode")}{" "}
+              {t("translation." + draftMode(state))}
             </>
           ) : (
             t(reloading ? "common.loading" : "translation.failed")
@@ -796,7 +814,7 @@ function DefaultSummary({
   const config = profile(profiles, policy.provider);
   const host = config && new URL(config.endpoint).host;
   const google = policy.provider === "google";
-  const active = policy.enabled || policy.preview;
+  const active = policy.enabled || draftMode(policy) !== "off";
   const service = isRelay(policy.provider)
     ? profileLabel(profiles, policy.provider, t)
     : google
@@ -825,8 +843,7 @@ function DefaultSummary({
               {languageName(policy.draft_target, i18n.language)} ·{" "}
             </>
           )}
-          {t("translation.preview")}{" "}
-          {t(policy.preview ? "translation.on" : "translation.off")}
+          {t("translation.inputMode")} {t("translation." + draftMode(policy))}
         </p>
       )}
       {google && current !== "google" && <p>{t("translation.onlineNotice")}</p>}
@@ -905,19 +922,21 @@ function TranslationMenuItem({
       </Button>
     ) : null;
   const menuLanguage =
-    (!state.enabled && state.preview && state.draft_target) || state.target;
+    (!state.enabled && draftMode(state) !== "off" && state.draft_target) ||
+    state.target;
   const name = languageName(menuLanguage, i18n.language);
   const label = t("translation.translate", { language: name });
-  const active = !state.retryLoad && (state.enabled || state.preview);
+  const active =
+    !state.retryLoad && (state.enabled || draftMode(state) !== "off");
   const description = state.retryLoad
     ? t("translation.failed")
     : [
         t("translation.auto") +
           " · " +
           t(state.enabled ? "translation.on" : "translation.off"),
-        t("translation.preview") +
+        t("translation.inputMode") +
           " · " +
-          t(state.preview ? "translation.on" : "translation.off"),
+          t("translation." + draftMode(state)),
         state.draft_target && state.draft_target !== state.target
           ? [
               t("translation.target"),
@@ -966,7 +985,9 @@ function TranslationMenuItem({
               {state.enabled && (
                 <MessageSquare data-translation-auto="" className="size-3.5" />
               )}
-              {state.preview && <PencilLine className="size-3.5" />}
+              {draftMode(state) !== "off" && (
+                <PencilLine className="size-3.5" />
+              )}
               {active && (
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   {menuLanguage.toUpperCase()}

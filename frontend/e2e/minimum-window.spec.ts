@@ -512,14 +512,14 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(provider).toHaveValue("system");
       await expect(provider).not.toHaveAccessibleDescription(/With Google/);
       await expect(panel.getByRole("switch")).toHaveCount(
-        platform === "Macintosh" ? 2 : 0,
+        platform === "Macintosh" ? 1 : 0,
       );
       const reset = panel.getByRole("button", {
         name: "Use device defaults",
         exact: true,
       });
       await expect(reset).toHaveAccessibleDescription(
-        /Preview draft translation On/,
+        /Draft translation Auto-preview/,
       );
       expect(
         await reset.evaluate((el) => {
@@ -596,8 +596,9 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(provider).toHaveAccessibleDescription(/With Google/);
       await expect(provider).toBeFocused();
       const toggles = panel.getByRole("switch");
+      const mode = panel.locator("[data-draft-mode]");
       await expect(toggles.first()).not.toBeChecked();
-      await expect(toggles.last()).not.toBeChecked();
+      await expect(mode).toHaveValue("off");
       await expect(page.locator("body")).not.toHaveAttribute(
         "data-online-purpose",
         /.+/,
@@ -607,18 +608,20 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await target.selectOption("ja");
       await expect(target).toHaveValue("ja");
       await expect(target).toBeFocused();
+      await expect(panel.locator("option[value=incoming]")).toHaveCount(0);
+      await expect(panel.locator("[data-draft-target]")).toHaveCount(0);
+      await toggles.first().focus();
+      await page.keyboard.press("Space");
+      await expect(toggles.first()).toBeFocused();
       const direction = panel.getByRole("combobox").nth(2);
       await direction.focus();
       await direction.selectOption("incoming");
       await expect(direction).toBeFocused();
-      await toggles.first().focus();
-      await page.keyboard.press("Space");
-      await expect(toggles.first()).toBeFocused();
       await expect(page.locator("body")).toHaveAttribute(
         "data-online-purpose",
         /incoming|outgoing/,
       );
-      await expect(toggles.last()).not.toBeChecked();
+      await expect(mode).toHaveValue("off");
       expect(
         await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
       ).toBe(0);
@@ -628,10 +631,10 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
         /messages · On.*translation · Off/,
       );
       expect(await header.innerText()).toBe(originalHeader);
-      await toggles.last().click();
+      await mode.selectOption("autoPreview");
       await expect(translationEntry).toHaveAttribute(
         "aria-description",
-        /messages · On.*translation · On/,
+        /messages · On.*translation · Auto-preview/,
       );
       await expect(
         translationEntry.locator("[data-translation-auto]"),
@@ -642,7 +645,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       ).toHaveCount(0);
       await expect(translationEntry).toHaveAttribute(
         "aria-description",
-        /messages · Off.*translation · On/,
+        /messages · Off.*translation · Auto-preview/,
       );
       await expect(translationEntry).toContainText("JA");
       expect(
@@ -657,7 +660,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       );
       await expect(provider).toHaveValue("system");
       await expect(panel.getByRole("switch")).toHaveCount(
-        platform === "Macintosh" ? 2 : 0,
+        platform === "Macintosh" ? 1 : 0,
       );
       await provider.selectOption("google");
       await toggles.first().click();
@@ -677,7 +680,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(page.getByTestId("conversation-more")).toBeFocused();
       await page.getByTestId("conversation-more").click();
       await translationEntry.click();
-      await toggles.last().click();
+      await mode.selectOption("autoPreview");
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       const editor = page.getByTestId("composer-input");
@@ -705,7 +708,8 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(provider).toHaveValue(
         platform === "Macintosh" ? "relay" : "google",
       );
-      await expect(panel.getByRole("combobox").nth(2)).toHaveValue("incoming");
+      await expect(panel.locator("option[value=incoming]")).toHaveCount(0);
+      await expect(mode).toHaveValue("autoPreview");
       await expect(editor).toHaveValue("keep this draft");
     });
   });
@@ -1486,7 +1490,7 @@ for (const preview of [false, true]) {
         ).__TAURI_INTERNALS__;
         const invoke = api.invoke.bind(api);
         let policy = {
-          enabled: false,
+          enabled: true,
           preview,
           provider: "google",
           target: "ja",
@@ -1515,6 +1519,8 @@ for (const preview of [false, true]) {
           if (cmd === "translate_message") {
             if (input.mode === 1)
               return [0, JSON.stringify({ en: true, ja: true, fr: true })];
+            if (["incoming", "outgoing"].includes(input.online?.purpose ?? ""))
+              return [1, ""];
             calls.push(
               [input.online?.purpose, input.text, input.target].join(":"),
             );
@@ -1549,8 +1555,8 @@ for (const preview of [false, true]) {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await expect(button).toHaveCount(0);
       await input.fill("你好");
-      await expect(button).toHaveAccessibleName(/English.*Google/);
       if (preview) {
+        await expect(button).toHaveAccessibleName(/English.*Google/);
         const apply = page.getByRole("button", {
           name: "Use translation",
           exact: true,
@@ -1630,6 +1636,8 @@ for (const preview of [false, true]) {
         await expect(input).toHaveValue("你好 @Alice");
         return;
       }
+      // A legacy preview-off profile stays quiet even with message translation on.
+      await expect(button).toHaveCount(0);
       await input.press("Tab");
       await expect(input).not.toBeFocused();
       await expect(requests).not.toHaveAttribute("data-draft-requests", /.+/);
@@ -1650,6 +1658,28 @@ for (const preview of [false, true]) {
       await expect(
         page.getByRole("alert").filter({ hasText: "Keep links" }),
       ).toBeVisible();
+      await input.fill("单次");
+      await translate();
+      await expect(input).toHaveValue("Hello");
+      await expect(button).toHaveCount(0);
+      await input.fill("手动");
+      await page.getByTestId("conversation-more").click();
+      await page.getByTestId("translation-menu").click();
+      const mode = page.locator("[data-draft-mode]");
+      await expect(mode).toHaveValue("off");
+      await expect(page.locator("[data-draft-target]")).toHaveCount(0);
+      await mode.focus();
+      await mode.press("m");
+      await expect(mode).toHaveValue("manual");
+      await expect(mode).toBeFocused();
+      await expect(page.locator("[data-draft-target]")).toHaveValue("en");
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await expect(button).toHaveAccessibleName(/English.*Google/);
+      await expect(requests).toHaveAttribute(
+        "data-draft-requests",
+        "draft_once:单次:en",
+      );
       const long = "x".repeat(3999);
       await input.fill(long + "你好");
       await input.press("End");
@@ -1665,7 +1695,7 @@ for (const preview of [false, true]) {
       await expect(input).toHaveValue("Hi Hello!");
       await expect(requests).toHaveAttribute(
         "data-draft-requests",
-        "draft_once:你好:en|draft_once:你好:en",
+        "draft_once:单次:en|draft_once:你好:en|draft_once:你好:en",
       );
       for (const hidden of [true, false]) {
         await page.evaluate((hidden) => {
@@ -1733,8 +1763,17 @@ for (const preview of [false, true]) {
       await expect(input).toBeFocused();
       await expect(requests).toHaveAttribute(
         "data-draft-requests",
-        "draft_once:你好:en|draft_once:你好:en|draft_once:慢翻译:en|draft_once:慢取消:en|draft_once:失败:en|draft_once:你好:fr",
+        "draft_once:单次:en|draft_once:你好:en|draft_once:你好:en|draft_once:慢翻译:en|draft_once:慢取消:en|draft_once:失败:en|draft_once:你好:fr",
       );
+      await page.getByTestId("conversation-more").click();
+      await page.getByTestId("translation-menu").click();
+      await expect(mode).toHaveValue("manual");
+      await mode.selectOption("off");
+      await expect(page.locator("[data-draft-target]")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      await input.fill("关闭后");
+      await expect(button).toHaveCount(0);
       await expectNoHorizontalOverflow(page, "draft action");
     },
   );

@@ -71,11 +71,17 @@ pub(crate) struct Policy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     draft_target: Option<String>,
     direction: Direction,
+    // Legacy profiles only have preview. Showing the manual control never
+    // authorizes background requests to an online service.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    manual_draft: bool,
     preview: bool,
 }
 impl Policy {
-    fn valid_targets(&self) -> bool {
-        valid_target(&self.target) && self.draft_target.as_deref().is_none_or(valid_target)
+    fn valid_policy(&self) -> bool {
+        !(self.preview && self.manual_draft)
+            && valid_target(&self.target)
+            && self.draft_target.as_deref().is_none_or(valid_target)
     }
 }
 impl Default for Policy {
@@ -87,6 +93,7 @@ impl Default for Policy {
             target: "en".into(),
             draft_target: None,
             direction: Direction::Both,
+            manual_draft: false,
             preview: false,
         }
     }
@@ -166,15 +173,15 @@ fn update(
         || !settings
             .overrides
             .iter()
-            .all(|(id, p)| valid_peer(id) && p.valid_targets() && p.compare.len() <= 2)
+            .all(|(id, p)| valid_peer(id) && p.valid_policy() && p.compare.len() <= 2)
         || !settings.defaults.compare.is_empty()
-        || !settings.defaults.valid_targets()
+        || !settings.defaults.valid_policy()
         || settings.relay.as_ref().is_some_and(|c| !c.valid())
         || settings
             .relays
             .iter()
             .any(|(slot, c)| slot.relay_index().is_none() || *slot == Provider::Relay || !c.valid())
-        || policy.as_ref().is_some_and(|p| !p.valid_targets())
+        || policy.as_ref().is_some_and(|p| !p.valid_policy())
         || (reset && policy.is_some())
     {
         return Err(invalid());
@@ -591,6 +598,75 @@ mod tests {
         assert!(!allowed(&off, parallel(false)));
     }
     #[test]
+    fn draft_modes_preserve_old_profiles_and_never_grant_preview_for_manual() {
+        use online::Purpose::*;
+        for preview in [true, false] {
+            let legacy: Policy = serde_json::from_value(serde_json::json!({
+                "enabled":true,"preview":preview,"target":"en","direction":"both"
+            }))
+            .unwrap();
+            assert_eq!(legacy.preview, preview);
+            assert!(!legacy.manual_draft);
+        }
+        let mut prefs = Preferences::default();
+        let peer = "d".repeat(32);
+        let manual = Policy {
+            provider: Provider::Google,
+            manual_draft: true,
+            ..Default::default()
+        };
+        update(&mut prefs, "defaults".into(), Some(manual.clone()), false).unwrap();
+        let mut saved: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        let inherited = update(&mut saved, peer.clone(), None, false)
+            .unwrap()
+            .policy;
+        assert!(inherited.manual_draft);
+        assert!(!online::authorized(
+            &inherited,
+            Provider::Google,
+            "en",
+            Draft
+        ));
+        assert!(online::authorized(
+            &inherited,
+            Provider::Google,
+            "en",
+            DraftOnce
+        ));
+        assert!(
+            update(
+                &mut saved,
+                peer.clone(),
+                Some(Policy {
+                    preview: true,
+                    ..manual.clone()
+                }),
+                false
+            )
+            .is_err()
+        );
+        let off = update(
+            &mut saved,
+            peer.clone(),
+            Some(Policy {
+                manual_draft: false,
+                ..manual
+            }),
+            false,
+        )
+        .unwrap()
+        .policy;
+        assert!(!off.manual_draft && !off.preview);
+        assert!(
+            update(&mut saved, peer, None, true)
+                .unwrap()
+                .policy
+                .manual_draft
+        );
+    }
+
+    #[test]
     fn explicit_draft_is_scoped_to_the_primary_and_its_input_language() {
         use online::Purpose::*;
         let mut prefs = Preferences::default();
@@ -653,6 +729,7 @@ mod tests {
         for id in 0..2048 {
             let mut policy = Policy {
                 enabled: true,
+                manual_draft: true,
                 target: "a".repeat(32),
                 draft_target: Some("b".repeat(32)),
                 ..Default::default()
