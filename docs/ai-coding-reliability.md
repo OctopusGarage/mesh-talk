@@ -3274,6 +3274,12 @@ children, original watchdogs and verified completion receipts. Confirm the probe
 were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
 
+For a restart test that reopens persistent state, keep one executable for
+the lifetime of that profile. A concurrent Cargo build can replace a shared
+debug path with a different KDF profile. The [PWA enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)
+copies the gateway into its private directory before pairing. Only an explicit
+upgrade test should switch binaries during recovery.
+
 Check name, App identity and source SHA alone do not establish execution scope.
 A documentation eligibility decision is not product-test evidence, even when its
 required job succeeds. Consumers must also validate the event, trusted repository,

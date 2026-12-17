@@ -3028,12 +3028,49 @@ async fn account_history_worker_reaches_original_archive_while_source_keeps_appe
     outcome.expect("append-only source changes must preserve forward cursor progress");
 }
 
+// Cold history and document exchanges can hit the five-second admission
+// backoff. Establish an idle pair before starting the publication deadline.
+// Neither host has periodic account repair to mask a missed wake.
+async fn idle_publication_pair(
+    source: &Arc<Node>,
+    receiver: &Arc<Node>,
+) -> tokio::task::JoinSet<()> {
+    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let receiver_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    sibling_peer(receiver, source, source_listener.local_addr().unwrap());
+    sibling_peer(source, receiver, receiver_listener.local_addr().unwrap());
+    let mut servers = tokio::task::JoinSet::new();
+    // Exercise one publication direction. A second cold history consumer
+    // would race the measured receiver for the same account admission slots.
+    servers.spawn(
+        source
+            .clone()
+            .run_inbound_connections_for_test(source_listener),
+    );
+    servers.spawn(
+        receiver
+            .clone()
+            .run_inbound_connections_for_test(receiver_listener),
+    );
+    servers.spawn(source.clone().run_account_wake_loop());
+    servers.spawn(receiver.clone().run_account_history_loop_with_tick(None));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !receiver.device_sync_status().iter().any(|status| {
+            status.phase == SyncPhase::UpToDate && status.document_phase == SyncPhase::UpToDate
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cold sibling setup must settle before testing publication");
+    servers
+}
+
 #[tokio::test]
 async fn phone_history_reaches_an_idle_sibling_before_periodic_repair() {
     use crate::node::{
         BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
     };
-    use tokio::net::TcpListener;
     let (_dir, source, receiver) = sibling_nodes();
     let own = source.account_id();
     let other = Account::generate().account_id();
@@ -3050,31 +3087,18 @@ async fn phone_history_reaches_an_idle_sibling_before_periodic_repair() {
         )
         .encode(),
     };
-    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let receiver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    sibling_peer(&receiver, &source, source_listener.local_addr().unwrap());
-    sibling_peer(&source, &receiver, receiver_listener.local_addr().unwrap());
-    let source_server = tokio::spawn(source.clone().run_accept_loop(source_listener));
-    let receiver_server = tokio::spawn(receiver.clone().run_accept_loop(receiver_listener));
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    let before = source.account_wake_token_for_test();
     let outcome = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if [&source, &receiver].iter().all(|node| {
-                node.device_sync_status()
-                    .iter()
-                    .any(|status| status.phase == SyncPhase::UpToDate)
-            }) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
         source
             .publish_phone_history(std::slice::from_ref(&row))
             .unwrap();
         source.publish_phone_history(&[row]).unwrap();
+        let published = source.account_wake_token_for_test();
+        assert_eq!(published.1, before.1 + 1);
         loop {
             let rows = receiver.account_history(&other, 8).unwrap();
-            if !rows.is_empty() {
+            if !rows.is_empty() && receiver.received_wake_for_test(&source, published) {
                 assert_eq!(rows.len(), 1);
                 assert!(rows[0].from_me);
                 assert_eq!(rows[0].text, b"phone copy");
@@ -3085,41 +3109,22 @@ async fn phone_history_reaches_an_idle_sibling_before_periodic_repair() {
         }
     })
     .await;
-    source_server.abort();
-    receiver_server.abort();
-    let _ = source_server.await;
-    let _ = receiver_server.await;
+    servers.shutdown().await;
     outcome.expect(
-        "phone history publication must wake the certified sibling before its ten-second retry",
+        "phone history publication must wake the certified sibling within five seconds without periodic repair",
     );
 }
 
 #[tokio::test]
 async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
-    use tokio::net::TcpListener;
     let (_dir, source, receiver) = sibling_nodes();
     for node in [&source, &receiver] {
         node.set_device_sync_category(SyncCategory::Appearance, true)
             .unwrap();
     }
-    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let receiver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    sibling_peer(&receiver, &source, source_listener.local_addr().unwrap());
-    sibling_peer(&source, &receiver, receiver_listener.local_addr().unwrap());
-    let source_server = tokio::spawn(source.clone().run_accept_loop(source_listener));
-    let receiver_server = tokio::spawn(receiver.clone().run_accept_loop(receiver_listener));
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    let before = source.account_wake_token_for_test();
     let outcome = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if [&source, &receiver].iter().all(|node| {
-                node.device_sync_status()
-                    .iter()
-                    .any(|status| status.phase == SyncPhase::UpToDate)
-            }) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
         source
             .set_account_preference(
                 SyncCategory::Appearance,
@@ -3127,24 +3132,24 @@ async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
                 Some("dark".into()),
             )
             .unwrap();
+        let published = source.account_wake_token_for_test();
+        assert!(published.1 > before.1);
         loop {
-            if receiver
-                .account_preferences(SyncCategory::Appearance)
-                .iter()
-                .any(|record| record.value.as_deref() == Some("dark"))
+            if receiver.received_wake_for_test(&source, published)
+                && receiver
+                    .account_preferences(SyncCategory::Appearance)
+                    .iter()
+                    .any(|record| record.value.as_deref() == Some("dark"))
             {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await;
-    source_server.abort();
-    receiver_server.abort();
-    let _ = source_server.await;
-    let _ = receiver_server.await;
+    servers.shutdown().await;
     outcome.expect(
-        "local preference publication must wake the certified sibling before its ten-second retry",
+        "local preference publication must wake the certified sibling within five seconds without periodic repair",
     );
 }
 

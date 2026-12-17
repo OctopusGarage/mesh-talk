@@ -180,6 +180,17 @@ impl Node {
             self.account_wake.revision.load(Ordering::Acquire),
         )
     }
+    #[cfg(test)]
+    pub(super) fn received_wake_for_test(&self, source: &Node, token: ([u8; 16], u64)) -> bool {
+        self.account_wake
+            .received
+            .lock()
+            .unwrap()
+            .seen
+            .get(&wake_identity(&source.identity.public()))
+            .is_some_and(|&(epoch, revision)| epoch == token.0 && revision >= token.1)
+    }
+
     pub(super) fn pending_control_wakes(&self) -> Vec<ControlWakeHint> {
         let own = self.account_id();
         let devices = self.linked_devices();

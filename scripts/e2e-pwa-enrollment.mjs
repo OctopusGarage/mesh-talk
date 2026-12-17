@@ -5,7 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, X509Certificate } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { request } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
@@ -594,9 +594,18 @@ try {
   const digest = createHash("sha256").update(root).digest("hex");
   const lanKeys = generateKeyPairSync("ed25519");
   if (endpoint) endpoint.lanKeys = lanKeys;
+  // Cargo can replace the debug binary between launches, including with a
+  // different test KDF. Restart this profile with its original executable.
+  const executable =
+    process.platform === "win32" ? "mesh-talk-node.exe" : "mesh-talk-node";
+  const gatewayBinary = join(dir, executable);
+  await copyFile(
+    resolve(process.env.MESH_TALK_NODE || join("target", "debug", executable)),
+    gatewayBinary,
+  );
   async function startGateway() {
     child = spawn(
-      resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
+      gatewayBinary,
       [
         "--name",
         "Browser test",
