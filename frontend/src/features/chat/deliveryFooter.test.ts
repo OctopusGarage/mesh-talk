@@ -416,3 +416,17 @@ it("keeps times collapsed and separates the two clocks", async () => {
     new Date(0).toISOString(),
   );
 });
+
+it("shows delayed local arrival and suppresses estimates when clocks disagree", async () => {
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const m = { ...base, fromMe: false, wallClock: 1000000, receivedAt: 1300001 };
+  expect(render(m)).toContain("delayed-message");
+  expect(render({ ...m, receivedAt: 1000010 })).not.toContain(
+    "delayed-message",
+  );
+  const skew = renderToStaticMarkup(
+    createElement(MessageTimes, { message: { ...m, receivedAt: 999999 } }),
+  );
+  expect(skew).toContain(i18n.t("message.delivery.skew"));
+  expect(skew).not.toContain("≈");
+});

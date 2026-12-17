@@ -202,6 +202,7 @@ export async function refreshDeliveryStatuses(
     }
     const ids = [...requested];
     const projection = new Map<string, "awaiting" | "delivered">();
+    const custodyTimes = new Map<string, number>();
     const timings = new Map<string, ChatMessage["deliveryTiming"]>();
     const observations = new Map<string, ChatMessage["deliveryObservation"]>();
     const custody = new Map<string, ChatMessage["deliveryCustody"]>();
@@ -225,6 +226,7 @@ export async function refreshDeliveryStatuses(
             row.custody === "recipient_registered_office")
         ) {
           custody.set(row.id, row.custody);
+          if (row.custody_at) custodyTimes.set(row.id, row.custody_at);
         }
         const fact = row.observation;
         if (
@@ -271,6 +273,7 @@ export async function refreshDeliveryStatuses(
           observations,
           custody,
           timings,
+          custodyTimes,
         );
         if (next === message) continue;
         messages ??= currentMessages.slice();
@@ -285,6 +288,7 @@ export async function refreshDeliveryStatuses(
           observations,
           custody,
           timings,
+          custodyTimes,
         );
         if (message === intent.message) continue;
         intents ??= { ...state.intents };

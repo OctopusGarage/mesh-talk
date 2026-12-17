@@ -355,9 +355,12 @@ export function applyProjection(
   observations = new Map<string, ChatMessage["deliveryObservation"]>(),
   custody = new Map<string, ChatMessage["deliveryCustody"]>(),
   timings = new Map<string, ChatMessage["deliveryTiming"]>(),
+  custodyTimes = new Map<string, number>(),
 ): ChatMessage {
   if (!message.fromMe || !message.id) return message;
   const projected = statuses.get(message.id);
+  const custodyAt =
+    projected === "awaiting" ? custodyTimes.get(message.id) : message.custodyAt;
   const deliveryTiming = message.deliveryTiming ?? timings.get(message.id);
   const delivery = message.delivery === "delivered" ? "delivered" : projected;
   const deliveryObservation =
@@ -376,6 +379,7 @@ export function applyProjection(
       ? custody.get(message.id)
       : undefined;
   if (
+    message.custodyAt === custodyAt &&
     message.deliveryTiming === deliveryTiming &&
     message.deliveryCustody === deliveryCustody &&
     message.delivery === delivery &&
@@ -385,6 +389,7 @@ export function applyProjection(
   return {
     ...message,
     delivery,
+    custodyAt,
     deliveryTiming,
     deliveryObservation,
     deliveryCustody,

@@ -46,6 +46,7 @@ export interface ChatMessage {
   protection?: import("@/lib/types").MessageProtection | null;
   /** Authenticated absolute send-time deadline; null/absent means keep. */
   expiresAtMs?: number | null;
+  custodyAt?: number;
   deliveryTiming?: { confirmed_at: number; receipt_received_at: number };
   receivedAt?: number;
   receivedVia?: import("@/lib/types").ReceivedVia;

@@ -41,8 +41,27 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
     dateStyle: "medium",
     timeStyle: "medium",
   });
+  const confirmed = m.fromMe ? m.deliveryTiming?.confirmed_at : m.receivedAt;
+  const returned = m.fromMe ? m.deliveryTiming?.receipt_received_at : undefined;
+  const valid = (ms?: number): ms is number =>
+    typeof ms === "number" &&
+    Number.isSafeInteger(ms) &&
+    ms > 0 &&
+    ms <= 8640000000000000;
+  const skew =
+    valid(confirmed) &&
+    valid(m.wallClock) &&
+    (confirmed < m.wallClock || (valid(returned) && returned < confirmed));
+  const duration = (ms: number) =>
+    "≈ " +
+    new Intl.NumberFormat(i18n.language, {
+      style: "unit",
+      unit: ms >= 60000 ? "minute" : "second",
+      maximumFractionDigits: 1,
+    }).format(ms / (ms >= 60000 ? 60000 : 1000));
   const rows = [
     [t("message.delivery.sentTime"), m.wallClock],
+    [t("message.delivery.officeTime"), m.fromMe ? m.custodyAt : undefined],
     [t("message.delivery.localTime"), !m.fromMe ? m.receivedAt : undefined],
     [
       t("message.delivery.confirmTime"),
@@ -69,6 +88,29 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
             </dd>
           </div>
         ) : null,
+      )}
+      {skew ? (
+        <div>
+          <dt>{t("message.delivery.skew")}</dt>
+        </div>
+      ) : (
+        valid(confirmed) &&
+        valid(m.wallClock) && (
+          <>
+            {confirmed - m.wallClock >= 1000 && (
+              <div className="flex justify-between gap-3">
+                <dt>{t("message.delivery.elapsed")}</dt>
+                <dd>{duration(confirmed - m.wallClock)}</dd>
+              </div>
+            )}
+            {valid(returned) && returned - confirmed >= 1000 && (
+              <div className="flex justify-between gap-3">
+                <dt>{t("message.delivery.returnDelay")}</dt>
+                <dd>{duration(returned - confirmed)}</dd>
+              </div>
+            )}
+          </>
+        )
       )}
     </dl>
   );

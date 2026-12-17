@@ -52,6 +52,17 @@ export function DeliveryFooter({
     seconds == null
       ? ""
       : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const received = message.receivedAt;
+  const late =
+    !message.fromMe &&
+    !message.recalled &&
+    received != null &&
+    received <= 8640000000000000 &&
+    message.wallClock > 0 &&
+    received >= message.wallClock &&
+    (received - message.wallClock > 300000 ||
+      new Date(received).toDateString() !==
+        new Date(message.wallClock).toDateString());
   const delayed =
     !message.fromMe &&
     message.arrivalKind === "catch_up" &&
@@ -147,7 +158,21 @@ export function DeliveryFooter({
           <span>{remaining}</span>
         </span>
       )}
-      {delayed && (
+      {late && (
+        <span data-testid="delayed-message" title={receiptDetail}>
+          {delayed
+            ? t("conversation.delayedMessage")
+            : t("message.delivery.localTime")}{" "}
+          {new Date(received).toLocaleString(undefined, {
+            ...(new Date(received).toDateString() !==
+            new Date(message.wallClock).toDateString()
+              ? { dateStyle: "short" }
+              : {}),
+            timeStyle: "short",
+          })}
+        </span>
+      )}
+      {!late && delayed && (
         <span
           title={receiptDetail}
           aria-label={receiptDetail}

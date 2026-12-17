@@ -46,6 +46,7 @@ pub enum DeliveryCustody {
 
 #[derive(Clone, Eq, PartialEq)]
 struct CustodyEvidence {
+    recorded_at: u64,
     original: EventId,
     device: PublicIdentity,
     relay: PublicIdentity,
@@ -203,7 +204,9 @@ impl DeliveryObservations {
             self.custody.remove(&oldest);
         }
         let (observed, facts) = self.custody.entry(id).or_insert_with(|| (now, Vec::new()));
-        if facts.contains(&fact) {
+        if facts.iter().any(|old| {
+            old.original == fact.original && old.device == fact.device && old.relay == fact.relay
+        }) {
             return false;
         }
         if facts.len() == 2 {
@@ -372,6 +375,7 @@ impl Node {
             && observations.remember_custody(
                 logical,
                 CustodyEvidence {
+                    recorded_at: super::node::now_millis(),
                     original: destination.event.id,
                     device: destination.device.clone(),
                     relay: relay.clone(),
@@ -389,6 +393,17 @@ impl Node {
         peer: &str,
         ids: &[EventId],
     ) -> BTreeMap<EventId, DeliveryCustody> {
+        self.account_delivery_custody_details(peer, ids)
+            .into_iter()
+            .map(|(id, (kind, _))| (id, kind))
+            .collect()
+    }
+
+    pub fn account_delivery_custody_details(
+        &self,
+        peer: &str,
+        ids: &[EventId],
+    ) -> BTreeMap<EventId, (DeliveryCustody, u64)> {
         if peer == self.account_id() || self.runtime_work.is_closed() {
             return BTreeMap::new();
         }
@@ -462,11 +477,14 @@ impl Node {
                 });
                 (
                     id,
-                    if registered {
-                        DeliveryCustody::RecipientRegisteredOffice
-                    } else {
-                        DeliveryCustody::PostOffice
-                    },
+                    (
+                        if registered {
+                            DeliveryCustody::RecipientRegisteredOffice
+                        } else {
+                            DeliveryCustody::PostOffice
+                        },
+                        facts[0].recorded_at,
+                    ),
                 )
             })
             .collect();

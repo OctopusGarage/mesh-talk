@@ -215,6 +215,13 @@ The message time disclosure uses existing account-authorized status batches
 of at most 256 identifiers and local reception metadata. Missing facts stay
 absent. Opening details creates no network requests or timer.
 
+For newly received private messages the signed confirmation and local reception
+share one acceptance timestamp, including journal recovery. Older senders of
+receipts may have confirmed later. Treat cross-clock durations as estimates.
+Hide durations for inverted clocks. Highlight local arrivals over five minutes
+late or on a later local date. Office storage observations follow the existing
+session and permission lifetime, independently of recipient confirmation.
+
 ### Person presence contract
 
 **Online** is this client's presentation of eligible public availability, with

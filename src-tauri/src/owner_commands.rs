@@ -689,6 +689,8 @@ pub struct MessageStatus {
     id: String,
     status: mesh_talk_core::node::DeliveryStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    custody_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     timing: Option<mesh_talk_core::node::DeliveryTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observation: Option<mesh_talk_core::node::DeliveryObservation>,
@@ -729,7 +731,9 @@ pub async fn owner_delivery_statuses(
     admission
         .with_runtime(|runtime| {
             let timings = runtime.handle().account_delivery_timings(&account, &ids);
-            let custody = runtime.handle().account_delivery_custody(&account, &ids);
+            let custody = runtime
+                .handle()
+                .account_delivery_custody_details(&account, &ids);
             Ok(runtime
                 .handle()
                 .account_delivery_observations(&account, &ids)
@@ -737,10 +741,11 @@ pub async fn owner_delivery_statuses(
                 .map(|(id, status, observation)| MessageStatus {
                     id: hex::encode(id.as_bytes()),
                     status,
+                    custody_at: custody.get(&id).map(|(_, at)| *at),
                     timing: timings.get(&id).copied(),
                     observation,
                     custody: (status == mesh_talk_core::node::DeliveryStatus::Awaiting)
-                        .then(|| custody.get(&id).copied())
+                        .then(|| custody.get(&id).map(|(kind, _)| *kind))
                         .flatten(),
                     file_progress: runtime.handle().outgoing_file_progress(id).map(|progress| {
                         OutgoingFileStatus {
@@ -7456,6 +7461,7 @@ mod tests {
         let base = super::MessageStatus {
             id: "message".into(),
             status: mesh_talk_core::node::DeliveryStatus::Awaiting,
+            custody_at: None,
             timing: None,
             observation: None,
             custody: None,

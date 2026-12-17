@@ -63,6 +63,7 @@ pub(crate) trait DeliveryReceivedProjection {
         original: &Event,
         entry: &ReceivedEntry,
         owner: Option<(&PublicIdentity, &str)>,
+        received_at: u64,
     ) -> Result<(), LogError>;
 }
 #[cfg(test)]
@@ -85,6 +86,7 @@ impl DeliveryReceivedProjection for ReceivedLog {
         _: &Event,
         entry: &ReceivedEntry,
         _: Option<(&PublicIdentity, &str)>,
+        _: u64,
     ) -> Result<(), LogError> {
         self.record_durable(entry)
     }
@@ -114,6 +116,7 @@ impl DeliveryReceivedProjection for super::received_store::ReceivedStore {
         original: &Event,
         entry: &ReceivedEntry,
         owner: Option<(&PublicIdentity, &str)>,
+        received_at: u64,
     ) -> Result<(), LogError> {
         let (device, account) =
             owner.ok_or_else(|| invalid("incoming transcript requires bound delivery owner"))?;
@@ -122,7 +125,7 @@ impl DeliveryReceivedProjection for super::received_store::ReceivedStore {
             entry,
             device,
             account,
-            super::node::now_millis(),
+            received_at,
         );
         self.record_durable_with_reception(entry, &metadata)
     }
@@ -1867,6 +1870,10 @@ impl DeliveryStore {
                     self.profile
                         .as_ref()
                         .map(|(_, p)| (&p.device, p.account.as_str())),
+                    // The signed acceptance clock survives WAL recovery.
+                    receipt
+                        .as_ref()
+                        .map_or_else(super::node::now_millis, |r| r.destination.event.wall_clock),
                 )?;
                 // Persist/schedule the receipt only after plaintext durability.
                 if let Some(receipt) = receipt {
@@ -1908,6 +1915,7 @@ impl DeliveryStore {
                 original,
                 received,
                 file,
+                receipt,
                 ..
             } => {
                 log.append_durable((**original).clone())?;
@@ -1926,7 +1934,9 @@ impl DeliveryStore {
                 });
                 let metadata = super::reception_effects::ReceptionMetadata {
                     from_device: original.author.user_id(),
-                    received_at: super::node::now_millis(),
+                    received_at: receipt
+                        .as_ref()
+                        .map_or_else(super::node::now_millis, |r| r.destination.event.wall_clock),
                     arrival_kind: super::reception_effects::ArrivalKind::Live,
                     own_device,
                     batch_id: None,
