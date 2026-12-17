@@ -69,6 +69,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const [reload, retry] = useState(0);
   const [installation, installed] = useState(0);
   const prepared = useCallback(() => installed((n) => n + 1), []);
+  const pickerReturn = useRef<(() => void) | undefined>(undefined);
   const [picker, setPicker] = useState("");
   const [loadError, setLoadError] = useState("");
   const [saving, save] = useState(false);
@@ -79,6 +80,7 @@ export function useConversationTranslation(scope: Scope | null) {
   const [visible, show] = useState(true);
   const lifetime = useRef(0);
   useEffect(() => {
+    pickerReturn.current = undefined;
     setPicker("");
   }, [key]);
   useEffect(() => {
@@ -95,7 +97,11 @@ export function useConversationTranslation(scope: Scope | null) {
     const changed = () => show(!document.hidden);
     changed();
     document.addEventListener("visibilitychange", changed);
-    const load = () => {
+    const load = (relayChanged = false) => {
+      if (relayChanged) {
+        displays?.delete(key);
+        set((current) => (current?.provider === "relay" ? null : current));
+      }
       // A refreshed policy may use a different service. Never replay a failed
       // consent decision, even through a previously rendered retry callback.
       const revision = ++lifetime.current;
@@ -192,7 +198,7 @@ export function useConversationTranslation(scope: Scope | null) {
         revision: setting.relay?.revision,
         change,
       });
-      refreshDefaults.forEach((load) => load());
+      refreshDefaults.forEach((load) => load(true));
       if (current === lifetime.current) set({ ...value, scope: key });
     } finally {
       if (current === lifetime.current) save(false);
@@ -221,7 +227,11 @@ export function useConversationTranslation(scope: Scope | null) {
         installation,
         prepared,
         picking: picker === key,
-        pickTarget: (open: boolean) => setPicker(open ? key : ""),
+        pickTarget: (open: boolean, returnFocus?: () => void) => {
+          if (open) pickerReturn.current = returnFocus;
+          setPicker(open ? key : "");
+        },
+        pickerReturn,
         saving,
         failed: !!failedSave,
         attempted: failedSave?.patch,

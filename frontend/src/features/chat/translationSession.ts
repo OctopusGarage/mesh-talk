@@ -15,7 +15,7 @@ export type RelayChange =
 export type Display = Pick<Policy, "provider" | "target" | "direction"> & {
   relay?: RelayInfo | null;
 };
-export const refreshDefaults = new Set<() => void>();
+export const refreshDefaults = new Set<(relayChanged?: boolean) => void>();
 
 export type Identity = { owner: string; account: string; generation: number };
 type Session = Identity & {

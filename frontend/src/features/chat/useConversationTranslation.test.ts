@@ -147,6 +147,7 @@ it("debounces drafts, drops stale translations after a target change and cancels
             installation: 0,
             prepared: vi.fn(),
             picking: false,
+            pickerReturn: { current: undefined },
             pickTarget: vi.fn(),
             retryLoad: undefined,
             retrySave: undefined,
@@ -246,6 +247,7 @@ it("limits automatic translation to the selected side and allows manual translat
               installation: 0,
               prepared: vi.fn(),
               picking: false,
+              pickerReturn: { current: undefined },
               pickTarget: vi.fn(),
               retryLoad: undefined,
               retrySave: undefined,
@@ -1105,6 +1107,97 @@ it("retries the exact paused relay draft explicitly without applying it", async 
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retires visible and late relay translations before a delayed policy reload", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private notify: (entries: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.notify([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  let finish!: (v: unknown) => void;
+  let reload!: (v: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const reading = new Promise((resolve) => {
+    reload = resolve;
+  });
+  const initial = {
+    provider: "relay",
+    relay: {
+      endpoint: "https://example.org/v1",
+      model: "demo",
+      revision: "old",
+    },
+    enabled: true,
+    preview: true,
+    target: "en",
+    direction: "both",
+    inherited: true,
+  };
+  const next = { ...initial, enabled: false, preview: false, relay: null };
+  let replaced = false;
+  vi.mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) => {
+      if (cmd === "configure_translation_relay") {
+        replaced = true;
+        return next;
+      }
+      if (cmd === "conversation_translation")
+        return replaced ? reading : initial;
+      return (args as { text: string }).text === "明天见"
+        ? [0, "old result"]
+        : pending;
+    });
+  let defaults!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  const user = { owner: "u", account: "a", generation: 1 };
+  function Row({ text }: { text: string }) {
+    const tx = useMessageTranslation(text, text);
+    return createElement(
+      "span",
+      { ref: tx.ref },
+      tx.result?.text ?? (tx.autoPending ? "waiting" : ""),
+    );
+  }
+  function Screen() {
+    defaults = useConversationTranslation({ ...user, peer: "defaults" })!;
+    const value = useConversationTranslation({ ...user, peer: "bob" });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement(Row, { text: "明天见" }),
+      createElement(Row, { text: "稍后见" }),
+    );
+  }
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(TranslationSessionProvider, user, createElement(Screen)),
+      ),
+    );
+    expect(host.textContent).toBe("old resultwaiting");
+    await act(async () => defaults.configureRelay!({ action: "remove" }));
+    expect(host.textContent).toBe("");
+    await act(async () => finish([0, "late result"]));
+    expect(host.textContent).toBe("");
+    await act(async () => reload(next));
+    expect(host.textContent).toBe("");
+  } finally {
+    act(() => root.unmount());
     vi.unstubAllGlobals();
   }
 });

@@ -668,6 +668,16 @@ export function ConversationMore({
 }) {
   const state = useContext(TranslationContext);
   const { t } = useTranslation();
+  function closePicker(event: Event) {
+    preserveMovedFocus(event);
+    const focus = state?.pickerReturn?.current;
+    if (!focus || !state) return;
+    state.pickerReturn.current = undefined;
+    if (!event.defaultPrevented) {
+      event.preventDefault();
+      focus();
+    }
+  }
   const [open, setOpen] = useState(false);
   return (
     <Popover
@@ -697,7 +707,7 @@ export function ConversationMore({
       {state?.picking ? (
         <PopoverContent
           align="end"
-          onCloseAutoFocus={preserveMovedFocus}
+          onCloseAutoFocus={closePicker}
           data-testid="translation-options"
           onOpenAutoFocus={(event) => {
             const panel = event.target as HTMLElement;
@@ -718,7 +728,7 @@ export function ConversationMore({
       ) : (
         <PopoverContent
           align="end"
-          onCloseAutoFocus={preserveMovedFocus}
+          onCloseAutoFocus={closePicker}
           data-testid="conversation-actions"
           className="flex w-60 flex-col [&_button]:h-auto [&_button]:min-h-9 [&_button]:w-full [&_button]:min-w-0 [&_button]:shrink-0 [&_button]:justify-start [&_button]:gap-2.5 [&_button]:px-2.5 [&_button]:py-2 [&_button]:text-left [&_button]:leading-snug [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]"
         >
@@ -738,7 +748,8 @@ export function DraftTranslation({
   focusEditor?: () => void;
   apply: (v: string) => void;
 }) {
-  const { result, target, request, pending, downloading, changeTarget } =
+  const context = useContext(TranslationContext);
+  const { result, target, request, pending, downloading } =
     useMessageTranslation("draft", text, true, "draft");
   const { t, i18n } = useTranslation();
   const recovery = useRef<HTMLButtonElement>(null);
@@ -784,7 +795,7 @@ export function DraftTranslation({
             ref={recovery}
             type="button"
             className="text-signal underline"
-            onClick={changeTarget}
+            onClick={() => context?.pickTarget(true, focusEditor)}
           >
             {t("translation.target")}
           </button>

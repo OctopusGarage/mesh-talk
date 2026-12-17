@@ -558,6 +558,24 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await page.keyboard.press("Escape");
       await expect(panel).toBeHidden();
       await expect(page.getByTestId("conversation-more")).toBeFocused();
+      await page.getByTestId("conversation-more").click();
+      await translationEntry.click();
+      await toggles.last().click();
+      await page.keyboard.press("Escape");
+      await page.keyboard.press("Escape");
+      const editor = page.getByTestId("composer-input");
+      await editor.fill("keep this draft");
+      const correction = page
+        .getByTestId("composer")
+        .getByRole("button", { name: "Translate to", exact: true });
+      await correction.focus();
+      await correction.press("Enter");
+      await expect(target).toBeFocused();
+      await target.press((await target.inputValue()) === "ja" ? "Home" : "End");
+      await expect(target).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(editor).toBeFocused();
+      await expect(editor).toHaveValue("keep this draft");
     });
   });
 }
