@@ -4,7 +4,7 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: [main]
+    branches: [main, "maintenance/v*"]
   pull_request:
   schedule:
     - cron: "0 6 * * 1" # Preserve the former weekly full-health Rust run.

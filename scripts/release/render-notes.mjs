@@ -54,7 +54,7 @@ export function releaseHighlights(
       sections.at(-1).end = index;
     const title = line.match(/^ {0,3}##[ \t]+(.*?)[ \t]*$/)?.[1];
     const candidate = title?.match(
-      /^(?:([0-9]+\.[0-9]+\.[0-9]+)|\[([0-9]+\.[0-9]+\.[0-9]+)\]\([^\r\n]*\))(?:[ \t]+\(\d{4}-\d{2}-\d{2}\))?$/,
+      /^(?:([0-9]+\.[0-9]+\.[0-9]+(?:\.[1-9][0-9]*)?)|\[([0-9]+\.[0-9]+\.[0-9]+(?:\.[1-9][0-9]*)?)\]\([^\r\n]*\))(?:[ \t]+\(\d{4}-\d{2}-\d{2}\))?$/,
     );
     if (candidate && (candidate[1] ?? candidate[2]) === version)
       sections.push({ start: index + 1, end: null });

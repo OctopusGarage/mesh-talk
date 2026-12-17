@@ -506,6 +506,33 @@ native and hosted acceptance. The Windows launch-failure unit regression also
 checks that application resources and renderer IPC remain usable after the SDK
 cannot launch an installer.
 
+## Stable hotfixes
+
+For a fix based on a published Stable, create a maintenance branch such as
+`maintenance/v0.4.9.1` at the immutable `v0.4.9` tag. Open a reviewed fix PR
+against it. Run `node scripts/release/version.mjs prepare 0.4.9.1` there.
+The optional positive revision lives in `[workspace.metadata.hotfix]` in the
+root Cargo manifest. Cargo, npm and native packages keep the three-part base.
+Public tags, release notes, asset names, About and signed comments use all four
+components. Compare the SemVer base first and the revision numerically second.
+The installer API receives build metadata only during SemVer parsing. Signature
+verification uses the exact public identity. Never publish a Nightly from this branch.
+
+Clients through 0.4.9 require manual download. The native package version is
+unchanged. Verify same-version replacement and subsequent upgrades separately on
+each supported platform before publishing. Never claim native installability
+from a successful tag check. A later ordinary release supersedes all revisions
+of an earlier base. Forward-port the fix and release support to main.
+
+After review and merge, require workspace CI, Gitleaks and CodeQL on the exact
+maintenance push. Review the resulting commit on main by adding
+`.github/hotfix.json` with just `{"tag":"v0.4.9.1","sha":"FULL_COMMIT_SHA"}`
+in a separate PR. Only then dispatch Prepare Stable Draft from main. The
+maintenance tip must match that approval and descend from the base tag.
+Keep the approval through publication and next-target maintenance. A moved
+tip or changed source requires renewed review. The existing signed asset,
+attestation, draft and explicit publication gates still apply.
+
 ## Version ownership and lifecycle
 
 The root `Cargo.toml` field `[workspace.package].version` is the single authoritative numeric

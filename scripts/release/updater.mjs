@@ -43,7 +43,7 @@ export function updaterConfig(env) {
   if (pubkey && env.GITHUB_REF) {
     assert.ok(
       env.GITHUB_REF === "refs/heads/main" ||
-        /^refs\/tags\/v\d+\.\d+\.\d+$/.test(env.GITHUB_REF),
+        /^refs\/tags\/v\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/.test(env.GITHUB_REF),
       "updater signing requires a trusted main or Stable tag source",
     );
   }
@@ -62,7 +62,7 @@ export function updaterConfig(env) {
 export function updaterName(tag, target) {
   assert.match(
     tag,
-    /^v\d+\.\d+\.\d+(?:-nightly\.[1-9]\d*\.[1-9]\d*)?$/,
+    /^v\d+\.\d+\.\d+(?:\.[1-9]\d*|-nightly\.[1-9]\d*\.[1-9]\d*)?$/,
     "invalid updater build identity",
   );
   assert.ok(Object.hasOwn(targets, target), "unsupported updater target");

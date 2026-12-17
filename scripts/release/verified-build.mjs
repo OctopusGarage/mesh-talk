@@ -31,7 +31,7 @@ function readActions(endpoint) {
 export async function resolveVerifiedBuild({ repo, sha, tag, currentRunId, read = readActions }) {
   assert.match(repo ?? "", /^[\w.-]+\/[\w.-]+$/);
   assert.match(sha ?? "", /^[a-f\d]{40}$/);
-  assert.match(tag ?? "", /^v\d+\.\d+\.\d+$/);
+  assert.match(tag ?? "", /^v\d+\.\d+\.\d+(?:\.[1-9]\d*)?$/);
   if (currentRunId !== undefined) assert.ok(positiveInteger(Number(currentRunId)), "invalid current run ID");
   const prefix = `repos/${repo}/actions`;
   const runs = collection(await read(`${prefix}/workflows/release.yml/runs?head_sha=${sha}&per_page=100`), "workflow_runs")

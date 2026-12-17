@@ -221,6 +221,7 @@ export function ConversationRow({
       aria-label={`${listPosition} / ${listSize}`}
       className={cn(
         "conversation-row group relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left",
+        !channel && !personal && "isolate",
         isActive || actionsOpen ? "bg-signal/10" : "hover:bg-accent/45",
       )}
     >
@@ -255,7 +256,11 @@ export function ConversationRow({
         data-virtual-index={navIndex}
         data-testid={`conversation-row-${conv.id}`}
         aria-current={isActive ? "true" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left focus-visible:outline-none"
+        className={cn(
+          "flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left focus-visible:outline-none",
+          // Extend the DM target to the row edges, beneath the avatar and menu.
+          !channel && !personal && "after:absolute after:inset-0 after:-z-10",
+        )}
       >
         {personal && (
           <span
