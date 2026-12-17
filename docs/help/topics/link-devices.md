@@ -332,7 +332,9 @@ After verifying access, tap **Retry** in that chat on the original route.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
-local HTTP grant. Revoke its grants separately at any configured post office.
+local HTTP grant. Ask the public office operator to revoke the device too.
+Linked offices receive the signed exclusion when reachable. Revoke access
+separately on independent offices.
 A fresh one-time invitation is required to authorize the device again.
 
 When you link this phone, it checks offices recommended by your computer
@@ -381,9 +383,9 @@ After an interruption, reopen the same app and chat. Keep the existing pairing
 and avoid sending the same text again.
 
 An office can hold a separate encrypted copy of new outgoing texts for your
-paired computer. In the chat, tap **… → Computer sync access → Copy grant**. Only share it with your trusted office operator.
-They must authorize this mailbox separately and connect it to the computer’s
-native office. Once both copies are stored, the computer can catch up even
+paired computer. With an account bridge, this works across chats automatically.
+Only for restricted offices, tap **… → Computer sync access → Copy grant**.
+Share it privately with your office operator to connect the sync mailbox. Once both copies are stored, the computer can catch up even
 while the phone is offline. Keep history sync enabled on that computer.
 
 Without this route, after **Delivered**, the phone can copy your outgoing office texts into

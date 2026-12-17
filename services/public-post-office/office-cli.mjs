@@ -1,7 +1,14 @@
 // Run on a host with HTTPS access to both post offices. The bridge has a
 // scoped transport credential and never receives mailbox decryption keys.
-import { readFile, open, rename, unlink } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import {
+  readFile,
+  open,
+  rename,
+  unlink,
+  opendir,
+  stat,
+} from "node:fs/promises";
+import { basename, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -55,14 +62,20 @@ export async function bridgeSettings(path) {
   const device = { signing: { privateKey: key, publicKey } };
   const { account, mailbox, local, remote } = config;
   unhex(account, 32);
+  if (
+    config.discover === true &&
+    mailbox === undefined &&
+    local.key !== remote.key
+  )
+    return { config, device, statePath: localPath(config.cursorFile) };
   unhex(mailbox, 32);
   if (!mailbox.startsWith("4d544633") || local.key === remote.key)
     throw Error("Expected one federated mailbox and two distinct offices");
   return { config, device, statePath: localPath(config.cursorFile) };
 }
-async function bridge(path, watch) {
+export async function bridge(path, watch) {
   const { config, device, statePath } = await bridgeSettings(path);
-  const { account, mailbox, local, remote } = config;
+  const { mailbox, remote } = config;
   // Bound sustained work below the 60 challenge/minute limit. A short burst
   // can drain immediately. Queue only operation admission, never network I/O.
   const admissions = [];
@@ -78,6 +91,15 @@ async function bridge(path, watch) {
       await delay(admissions[0] + 60001 - now);
     }
   };
+  if (config.discover === true) {
+    if (mailbox !== undefined || config.startOnPhone)
+      throw Error("Account discovery cannot override a pinned mailbox");
+    return discover(config, device, statePath, watch);
+  }
+  return transfer(config, device, statePath, watch);
+}
+async function transfer(config, device, statePath, watch) {
+  const { account, mailbox, local, remote } = config;
   const sources = [account, mailbox, local.key, remote.key];
   const gated = Object.hasOwn(config, "startOnPhone");
   if (gated) {
@@ -168,8 +190,9 @@ async function bridge(path, watch) {
   const activated = Promise.withResolvers();
   if (!gated || state.active === true) activated.resolve();
   async function round() {
-    const starting = gated && state.active !== true;
-    if (starting && state.approved !== true) {
+    const starting =
+      (gated || config.discover === true) && state.active !== true;
+    if (starting && gated && state.approved !== true) {
       try {
         if (!(await forwardPresence())) return false;
       } catch (error) {
@@ -255,6 +278,7 @@ async function bridge(path, watch) {
     }
     return full;
   }
+  if (config.discover === true) return { round, cursor: () => state.outbound };
   if (!watch) return round();
   // One writer services both sources. Keep one pending bit, even under a
   // burst, and never hold up a remote wake behind a quiet local request.
@@ -330,6 +354,196 @@ async function bridge(path, watch) {
   ]);
 }
 
+// A single inventory socket per account wakes a serialized writer. Bound
+// local long polls independently of the number of conversations.
+async function discover(config, device, path, watch) {
+  const { account, local, remote } = config,
+    control = "4d544633" + "00".repeat(28);
+  const valid = (id) =>
+    typeof id === "string" && /^4d544633[a-f0-9]{56}$/.test(id);
+  const skip = new Set(config.exclude ?? []);
+  if (![...skip].every(valid)) throw Error("Invalid exclusions");
+  const routes = new Map(),
+    pending = new Set(),
+    polling = new Set(),
+    sent = new Set();
+  const sleepers = new Set();
+  let busy,
+    wake,
+    inventory = true;
+  function resumePolls() {
+    for (const done of sleepers) done();
+    sleepers.clear();
+  }
+  function changed(id) {
+    if (!id) inventory = true;
+    else if (valid(id) && !skip.has(id) && pending.size < 256) pending.add(id);
+    wake?.();
+  }
+  async function refresh() {
+    const reply = await mailRequest(
+      remote,
+      device,
+      account,
+      control,
+      "presence-bridge",
+      '{"discover":true}',
+    );
+    if (
+      !Array.isArray(reply.mailboxes) ||
+      reply.mailboxes.length > 256 ||
+      !reply.mailboxes.every(valid) ||
+      !Array.isArray(reply.denied) ||
+      reply.denied.length > 256
+    )
+      throw Error("Invalid account inventory");
+    const unavailable = new Set();
+    for (const notice of reply.denied) {
+      if (notice.account !== account || !/^[a-f0-9]{64}$/.test(notice.device))
+        throw Error("Wrong account");
+      for (const target of [local, ...(config.revocationTargets ?? [])]) {
+        const key = target.url + notice.device;
+        if (sent.has(key) || unavailable.has(target.url)) continue;
+        try {
+          const url = new URL("/v1/deny", target.url);
+          if (url.protocol !== "https:") throw Error();
+          const r = await fetch(url, {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.timeout(5000),
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(notice),
+          });
+          if (!r.ok || !(await r.json()).denied) throw Error();
+          sent.add(key);
+        } catch {
+          if (!watch) throw Error("Revocation delivery failed");
+          unavailable.add(target.url);
+          retryInventory();
+        }
+      }
+    }
+    const active = new Set(reply.mailboxes);
+    // Retain recent local cursors across a public restart or a migration
+    // from individual bridge jobs. transfer() validates the entire scope
+    // before it may use a saved cursor. Never scan unrelated file contents.
+    const prefix = basename(path) + ".";
+    for await (const entry of await opendir(dirname(path))) {
+      if (active.size >= 256) break;
+      if (!entry.isFile() || !entry.name.startsWith(prefix)) continue;
+      const id = entry.name.slice(prefix.length);
+      if (!valid(id) || active.has(id)) continue;
+      const info = await stat(path + "." + id);
+      if (info.mtimeMs > Date.now() - 7 * 86400000) active.add(id);
+    }
+    for (const id of routes.keys()) if (!active.has(id)) routes.delete(id);
+    for (const id of active) changed(id);
+  }
+  let retry;
+  function retryInventory() {
+    if (!retry)
+      retry = setTimeout(() => {
+        retry = undefined;
+        changed();
+      }, 30000);
+  }
+  async function run(id) {
+    if (!routes.has(id)) {
+      if (routes.size >= 256) {
+        retryInventory();
+        return;
+      }
+      routes.set(
+        id,
+        await transfer(
+          { ...config, mailbox: id, presence: true },
+          device,
+          path + "." + id,
+          false,
+        ),
+      );
+    }
+    if (await routes.get(id).round()) changed(id);
+  }
+  async function writer() {
+    do {
+      if (inventory) {
+        inventory = false;
+        try {
+          await refresh();
+        } catch (error) {
+          if (!watch || error.status === 403) throw error;
+          retryInventory();
+        }
+      }
+      const [id] = pending;
+      if (id) {
+        pending.delete(id);
+        busy = id;
+        try {
+          await run(id);
+        } catch (error) {
+          if (!watch || error.status === 403) throw error;
+          retryInventory();
+        } finally {
+          busy = undefined;
+          resumePolls();
+        }
+      } else if (watch && !inventory)
+        await new Promise((resolve) => {
+          wake = resolve;
+        });
+      wake = undefined;
+    } while (watch || pending.size);
+  }
+  if (!watch) return writer();
+  async function poll() {
+    for (;;) {
+      const id = [...routes.keys()].find(
+        (k) => busy !== k && !polling.has(k) && !pending.has(k),
+      );
+      if (!id) {
+        await new Promise((resolve) => sleepers.add(resolve));
+        continue;
+      }
+      const route = routes.get(id);
+      routes.delete(id);
+      routes.set(id, route);
+      polling.add(id);
+      try {
+        const cursor = route.cursor();
+        const { items } = await mailRequest(
+          local,
+          device,
+          account,
+          id,
+          "watch",
+          cursor,
+        );
+        if (items.length && route.cursor() === cursor) changed(id);
+      } catch {
+        await delay(5000);
+      } finally {
+        polling.delete(id);
+      }
+    }
+  }
+  async function subscribe() {
+    let wait = 1000;
+    for (;;) {
+      try {
+        await listen(remote, device, account, control, changed, () => {
+          wait = 1000;
+        });
+      } catch (error) {
+        if (error.status === 403) throw error;
+      }
+      await delay(wait);
+      wait = Math.min(wait * 2, 60000);
+    }
+  }
+  await Promise.all([subscribe(), writer(), poll(), poll()]);
+}
 export async function listen(office, device, account, mailbox, changed, ready) {
   const proof = await mailProof(
     office,
@@ -387,6 +601,11 @@ export function watchSocket(socket, changed, ready) {
     socket.onmessage = (event) => {
       if (event.data === "heartbeat-v1") enabled = true;
       else if (event.data === "changed") changed();
+      else if (
+        typeof event.data === "string" &&
+        /^changed\/4d544633[a-f0-9]{56}$/.test(event.data)
+      )
+        changed(event.data.slice(8));
       else if (event.data !== "pong") return;
       idle();
     };

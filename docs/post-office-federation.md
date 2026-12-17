@@ -531,9 +531,8 @@ For public account admission, POST
 `{"role":"account","account":"<64 lowercase hex account signing public key>"}`
 to `/v1/grant` with operator bearer authorization once per allowlisted account.
 POST that same body to `/v1/revoke` to remove the account rule. Independent
-restricted grants remain valid. Device revocations are local to each office.
-Account admission never configures a bridge. Native forwarding still requires
-a bridge for each applicable mailbox.
+restricted grants remain valid. Authorize the transport separately using
+[account bridge setup](#automatic-account-bridge).
 
 For restricted access, authorize the phone by POSTing the grant JSON to
 `/v1/grant` with the operator's bearer authorization header. This checks the
@@ -549,7 +548,7 @@ Without an account rule or delegation each phone needs its own grant. An operato
 that account for that exact mailbox. This includes previously certified
 devices. Require individual grants if that scope is too broad. Each request
 still requires proof of possession. Revoking desktop access is independent.
-Use the public revoke endpoint for a lost phone. On native offices add
+Use the public revoke endpoint for a lost phone. On independent native offices add
 `{"role":"revoked","account":"…","device":"…","mailbox":"…"}` for each
 affected mailbox and restart. Removing the last consenting bridge for a
 mailbox ends delegated access. Explicit grants remain independent.
@@ -559,9 +558,9 @@ mailbox ends delegated access. Explicit grants remain independent.
 For a linked phone, **Show computer sync grant** exports a second device grant
 in the same format. This mailbox connects the phone and its paired computer
 across conversations. Account rules cover this mailbox. On restricted offices,
-approve it separately from contact grants. For public delivery, authorize
-a separate bridge for that
-mailbox at both ends. Follow the [bridge setup](#exchange-custody-with-a-native-office)
+approve it separately from contact grants. An account bridge automatically
+discovers this mailbox on deposit. Only restricted deployments require
+a separate bridge for that mailbox at both ends. Follow the [bridge setup](#exchange-custody-with-a-native-office)
 with a dedicated key and cursor file, no presence forwarding and no
 `startOnPhone`. Run the watcher independently of the user's computer.
 Revoke the device and bridge grants separately when retiring this route.
@@ -613,6 +612,58 @@ To also exercise the real bridge, supply `PWA_LIVE_OFFICE_URL` and
 fixture. Its isolated native office grants one extra random mailbox. Only
 synthetic envelopes for this mailbox cross the public boundary. Browser chat
 and enrollment credentials remain inside the local test topology.
+
+### Automatic account bridge
+
+Run one watcher on an independent host with trusted HTTPS access to both
+offices. Create a separate transport key with `node office-cli.mjs keygen
+bridge-key.json`. Add the account rule for certified phones and the following
+transport rule at each end (native grants file and authenticated public
+`/v1/grant`). Never copy the operator token or account private key to the bridge.
+
+```json
+{"role":"account-bridge","account":"<account public key>","device":"<transport public key>"}
+```
+
+Use `node office-cli.mjs watch account.json` with this private configuration.
+All keys are lowercase hex. Only include additional LAN targets that accept
+signed exclusions from this public office.
+
+```json
+{
+  "discover": true,
+  "account": "<account public key>",
+  "keyFile": "bridge-key.json",
+  "cursorFile": "account-cursor",
+  "local": { "url": "https://office.local:8878", "key": "<LAN office public key>" },
+  "remote": { "url": "https://office.example", "key": "<public office public key>" },
+  "revocationTargets": [{ "url": "https://second.local:8878" }]
+}
+```
+
+Only authenticated phone presence or a deposit registers an opaque mailbox.
+The watcher recovers the inventory after reconnect and uses a single WSS
+subscription for changes. No contact name or message key is needed. Up to
+256 routes are tracked for seven days after activity, with two rotating LAN
+long polls and one writer sharing 54 remote admissions per minute. Additional
+busy chats share capacity. First use skips retained LAN envelopes before
+importing public mail. Keep the private per-mailbox cursor files across
+restarts. Recent files also restore active watches after a migration.
+Stop old jobs before transferring validated cursors. During a staged migration
+`exclude` can list mailbox IDs still owned by separate jobs. Never run two
+writers for one route. The restricted alternative below remains supported.
+
+For device revocation, configure each receiving native office with
+`{"role":"revocation-source","account":"…","key":"<public office signing key>"}`.
+Restart after configuring the pin. The public operator posts
+`{"account":"…","device":"…"}` to `/v1/revoke`. The watcher forwards signed
+device exclusions to its LAN office and additional targets. A disconnected
+target retries after 30 seconds. The local `grants.denials` directory beside
+`grants.json` must survive upgrades. Exclusions are permanent for that key.
+Re-enroll a replacement with a fresh device key. This is one-way propagation.
+An offline office can continue to accept an old credential until the notice
+arrives. Desktop gateway access and independent offices require separate
+revocation. Removing an account rule does not revoke individual credentials.
 
 ### Exchange custody with a native office
 

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
 import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
 import { once } from "node:events";
 import test from "node:test";
-import { watchSocket } from "./office-cli.mjs";
+import { bridge as runBridge, watchSocket } from "./office-cli.mjs";
 import { Miniflare } from "miniflare";
 import { bytes, digest, hex, join, text } from "../../site/pwa/envelope.js";
 
@@ -178,6 +178,270 @@ test("custody survives process replacement, retries and account revocation", asy
     );
     assert.equal((await call("grant", owner, accountRule, true)).status, 200);
     const secondBox = "4d544633" + "17".repeat(28);
+    // Neither endpoint has an explicit mailbox grant for this bridge.
+    const transport = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const raw = async (format, key) =>
+      hex(new Uint8Array(await crypto.subtle.exportKey(format, key)));
+    const transportKey = await raw("raw", transport.publicKey);
+    const policy = {
+      role: "account-bridge",
+      device: transportKey,
+      mailbox: undefined,
+    };
+    assert.equal((await call("grant", owner, policy, true)).status, 200);
+    const { mailRequest, mailProof } = await import("../../site/pwa/office.js");
+    const remote = { url: "https://office.test", key: owner },
+      control = "4d544633" + "00".repeat(28);
+    const query = () =>
+      mailRequest(
+        remote,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"discover":true}',
+      );
+    const originalFetch = globalThis.fetch;
+    let localUrl;
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(url);
+      if (u.hostname === "office.test")
+        return runtime.dispatchFetch(u.href, init);
+      if (u.hostname === "native.test" && localUrl)
+        return originalFetch(localUrl + u.pathname, init);
+      return originalFetch(url, init);
+    };
+    try {
+      assert.deepEqual((await query()).mailboxes, []);
+      const proof = await mailProof(
+        remote,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"subscribe":true}',
+      );
+      const subscription = await runtime.dispatchFetch(
+        "https://office.test/v1/wake",
+        {
+          headers: {
+            Upgrade: "websocket",
+            "Sec-WebSocket-Protocol":
+              "mt-wake-v1, " +
+              Buffer.from(JSON.stringify(proof)).toString("base64url"),
+          },
+        },
+      );
+      assert.equal(subscription.status, 101);
+      const wake = subscription.webSocket;
+      const message = () =>
+        once(wake, "message", { signal: AbortSignal.timeout(5000) });
+      const greeting = message();
+      wake.accept();
+      assert.equal((await greeting)[0].data, "heartbeat-v1");
+      const discovered = message();
+      const old = mailbox;
+      mailbox = secondBox;
+      const wire = await makeEnvelope();
+      const envelope = await signed("deposit", owner, {
+        certificate,
+        event: wire,
+      });
+      assert.equal((await call("deposit", owner, envelope)).status, 201);
+      assert.equal((await discovered)[0].data, "changed/" + secondBox);
+      assert.deepEqual((await query()).mailboxes, [secondBox]);
+      const revoked = message();
+      mailbox = old;
+      const victim = "44".repeat(32);
+      assert.equal(
+        (await call("revoke", owner, { device: victim }, true)).status,
+        200,
+      );
+      assert.equal((await revoked)[0].data, "changed");
+      wake.close();
+      const notice = (await query()).denied.find((x) => x.device === victim);
+      assert.ok(
+        await crypto.subtle.verify(
+          "Ed25519",
+          nodeKeys.publicKey,
+          bytes(notice.signature, 64),
+          text(["mesh-talk-office-deny-v1", owner, victim].join("\n")),
+        ),
+      );
+      if (process.env.MESH_TALK_NODE) {
+        const { spawn } = await import("node:child_process");
+        const { createServer } = await import("node:net");
+        const port = createServer().listen(0, "127.0.0.1");
+        await once(port, "listening");
+        const http = port.address().port;
+        await new Promise((done) => port.close(done));
+        localUrl = "http://127.0.0.1:" + http;
+        const save = (name, data) =>
+          writeFile(pathJoin(dir, name), JSON.stringify(data), { mode: 0o600 });
+        await save("rules.json", [
+          { role: "account", account: owner },
+          { role: "account-bridge", account: owner, device: transportKey },
+          { role: "revocation-source", account: owner, key: owner },
+        ]);
+        await save("key.json", {
+          publicKey: transportKey,
+          pkcs8: await raw("pkcs8", transport.privateKey),
+        });
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const child = spawn(
+            process.env.MESH_TALK_NODE,
+            [
+              "--name",
+              "Test",
+              "--keystore",
+              pathJoin(dir, "relay/device"),
+              "--password",
+              "temporary",
+              "--post-office",
+              "--port",
+              "0",
+              "--discovery-port",
+              "0",
+              "--office-http-port",
+              String(http),
+              "--office-http-grants",
+              pathJoin(dir, "rules.json"),
+              "--pwa-origin",
+              "https://native.test",
+            ],
+            { stdio: ["ignore", "pipe", "inherit"] },
+          );
+          const exited = once(child, "exit");
+          try {
+            const post = (action, body) =>
+              originalFetch(localUrl + "/v1/" + action, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              });
+            let identity;
+            for (let i = 0; i < 100 && !identity; i++) {
+              try {
+                identity = await (
+                  await post("identity", { client: "11".repeat(32) })
+                ).json();
+              } catch {
+                await new Promise((r) => setTimeout(r, 100));
+              }
+            }
+            assert.ok(identity);
+            const local = {
+              url: "https://native.test",
+              key: identity.publicKey,
+            };
+            await save("ac.json", {
+              discover: true,
+              account: owner,
+              remote,
+              local,
+              cursorFile: "offset",
+              keyFile: "key.json",
+            });
+            const forged = { ...notice, device: pub };
+            assert.equal((await post("deny", forged)).status, 403);
+            const denied = () =>
+              post("challenge", {
+                account: owner,
+                device: pub,
+                certificate,
+                mailbox: secondBox,
+              });
+            if (attempt === 0) {
+              assert.equal((await denied()).status, 200);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const page = await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                secondBox,
+                "read",
+                0,
+              );
+              assert.deepEqual(
+                page.items.map((x) => x.event),
+                [wire],
+              );
+              const answer = await makeEnvelope();
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                mailbox,
+                "deposit",
+                Buffer.from(answer, "hex"),
+              );
+              const another = await signed("deposit", owner, {
+                certificate,
+                event: await makeEnvelope(),
+              });
+              assert.equal((await call("deposit", owner, another)).status, 201);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const before = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                mailbox,
+                "read",
+                0,
+                true,
+              );
+              assert.ok(!before.items.some((x) => x.event === answer));
+              const reply = await makeEnvelope();
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                mailbox,
+                "deposit",
+                Buffer.from(reply, "hex"),
+              );
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const after = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                mailbox,
+                "read",
+                0,
+                true,
+              );
+              assert.equal(
+                after.items.filter((x) => x.event === reply).length,
+                1,
+              );
+              await call("revoke", owner, {}, true);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+            }
+            assert.equal((await denied()).status, 403);
+          } finally {
+            if (child.exitCode === null) child.kill();
+            await exited;
+          }
+        }
+        console.log(
+          "Passed account bridge, new mailbox, prior mail exclusion, reply and durable native denial",
+        );
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      await runtime.dispose();
+      await rm(dir, { recursive: true, force: true });
+      runtime = start();
+      assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+      for (const account of roots)
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+    }
     for (const box of [mailbox, secondBox]) {
       const challenge = await call("challenge", owner, {
         certificate,

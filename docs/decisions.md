@@ -220,7 +220,11 @@ A phone pairs once with its computer. Offices can admit an account signing key
 across conversations. A signed device certificate and a fresh proof for the
 target mailbox still protect each request. A shared network or TLS root alone
 never grants access. Keep device exclusions independent from mailbox addresses
-and keep bridges scoped to their transport role. Preserve restricted deployments
+and keep bridges scoped to their transport role. Use a separate account bridge
+credential for automatic discovery. A single public wake stream drives a
+bounded set of independent cursor pairs. Replicate only operator-signed
+device exclusions to native offices that explicitly pin the issuer.
+Preserve restricted deployments
 and the pending application path. See
 [LAN office setup](post-office-federation.md#serve-a-local-office-over-https).
 

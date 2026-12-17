@@ -49,17 +49,30 @@ enum Rule {
 enum AccountRule {
     #[serde(rename = "account")]
     Allow { account: String },
+    #[serde(rename = "account-bridge")]
+    Bridge { account: String, device: String },
+    #[serde(rename = "revocation-source")]
+    Source { account: String, key: String },
     #[serde(rename = "revoke-device")]
     Revoke { account: String, device: String },
 }
 #[derive(Default)]
 struct Accounts {
+    bridges: HashSet<([u8; 32], [u8; 32])>,
+    sources: HashMap<[u8; 32], [u8; 32]>,
+    denied: Mutex<HashSet<(String, String)>>,
     allowed: HashSet<[u8; 32]>,
     revoked: HashSet<([u8; 32], [u8; 32])>,
 }
 impl Accounts {
     fn insert(&mut self, rule: AccountRule) -> Result<(), Error> {
         match rule {
+            AccountRule::Bridge { account, device } => {
+                self.bridges.insert((decode(&account)?, decode(&device)?));
+            }
+            AccountRule::Source { account, key } => {
+                self.sources.insert(decode(&account)?, decode(&key)?);
+            }
             AccountRule::Allow { account } => {
                 self.allowed.insert(decode(&account)?);
             }
@@ -74,6 +87,14 @@ impl Accounts {
             return true;
         };
         self.revoked.contains(&(account, device))
+            || self
+                .denied
+                .lock()
+                .expect("device exclusions")
+                .contains(&(scope.account.clone(), scope.device.clone()))
+    }
+    fn bridge(&self, scope: &Scope) -> bool {
+        matches!((decode(&scope.account),decode(&scope.device)),(Ok(a),Ok(d)) if self.bridges.contains(&(a,d)))
     }
     fn admits(&self, scope: &Scope) -> bool {
         decode(&scope.account).is_ok_and(|account| self.allowed.contains(&account))
@@ -81,6 +102,9 @@ impl Accounts {
     }
 }
 struct Office {
+    exclusions: std::path::PathBuf,
+    denial_change: tokio::sync::watch::Sender<()>,
+    denial_writer: Mutex<()>,
     accounts: Accounts,
     inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
@@ -206,6 +230,22 @@ pub(super) fn router(
             }
         }
     }
+    let exclusions = grants.with_extension("denials");
+    if !accounts.sources.is_empty() {
+        std::fs::create_dir_all(&exclusions)?;
+        for entry in std::fs::read_dir(&exclusions)? {
+            let name = entry?.file_name();
+            let Some((a, d)) = name.to_str().and_then(|n| n.split_once('.')) else {
+                continue;
+            };
+            if decode::<32>(a).is_ok() && decode::<32>(d).is_ok() {
+                accounts.revoked.insert((
+                    decode(a).map_err(|_| invalid())?,
+                    decode(d).map_err(|_| invalid())?,
+                ));
+            }
+        }
+    }
     Ok(Router::new()
         .route("/v1/{action}", post(handler))
         .route(
@@ -227,6 +267,9 @@ pub(super) fn router(
             phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
             watchers,
             accounts,
+            exclusions,
+            denial_writer: Mutex::new(()),
+            denial_change: tokio::sync::watch::channel(()).0,
             grants: allowed,
             devices,
             paired,
@@ -278,6 +321,10 @@ async fn events(
         .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let mut changes = office.store.subscribe_changes();
+    let mut denied = office.denial_change.subscribe();
+    if office.accounts.revoked(&primary) {
+        return Err(StatusCode::FORBIDDEN);
+    }
     let snapshot = move || {
         let store = office.store.clone();
         let scopes = scopes.clone();
@@ -312,7 +359,7 @@ async fn events(
                     last = now;
                 }
             };
-            tokio::select! {_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+            tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
         }))
 }
 
@@ -330,6 +377,63 @@ async fn handler(
         return Ok(Json(
             json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub),"accountAccess":!office.accounts.allowed.is_empty()}),
         ));
+    }
+    if action == "deny" {
+        let account = field(&body, "account")?;
+        let device = field(&body, "device")?;
+        let source = office
+            .accounts
+            .sources
+            .get(&decode::<32>(account)?)
+            .ok_or(StatusCode::FORBIDDEN)?;
+        decode::<32>(device)?;
+        if account
+            .bytes()
+            .chain(device.bytes())
+            .any(|b| b.is_ascii_uppercase())
+            || !DeviceIdentity::verify(
+                source,
+                format!("mesh-talk-office-deny-v1\n{account}\n{device}").as_bytes(),
+                &decode(field(&body, "signature")?)?,
+            )
+        {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let pair = (account.to_owned(), device.to_owned());
+        return tokio::task::spawn_blocking(move || {
+            let _writer = office.denial_writer.lock().expect("denial writer");
+            let denied = office.accounts.denied.lock().expect("device exclusions");
+            if !denied.contains(&pair) {
+                if denied.len() >= 256 {
+                    return Err(StatusCode::INSUFFICIENT_STORAGE);
+                }
+                drop(denied);
+                let file = office.exclusions.join(format!("{}.{}", pair.0, pair.1));
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(file)
+                    .and_then(|f| f.sync_all())
+                    .or_else(|e| {
+                        if e.kind() == std::io::ErrorKind::AlreadyExists {
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    })
+                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                office
+                    .accounts
+                    .denied
+                    .lock()
+                    .expect("device exclusions")
+                    .insert(pair);
+                office.denial_change.send_replace(());
+            }
+            Ok(Json(json!({"denied":true})))
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     let scope = request_scope(&body)?;
     // Requests for access use their own signed action. Even a valid application
@@ -350,7 +454,8 @@ async fn handler(
             return Err(StatusCode::FORBIDDEN);
         }
     }
-    let explicit = office.grants.contains(&scope);
+    let bridge = office.accounts.bridge(&scope);
+    let explicit = bridge || office.grants.contains(&scope);
     let account_access = office.accounts.admits(&scope);
     if !applying
         && !explicit
@@ -359,8 +464,10 @@ async fn handler(
         return Err(StatusCode::FORBIDDEN);
     }
     if action == "challenge" {
-        let account_access =
-            account_access && !applying && (!explicit || office.devices.contains(&scope));
+        let account_access = account_access
+            && !bridge
+            && !applying
+            && (!explicit || office.devices.contains(&scope));
         let mut nonces = office.challenges.lock().expect("mailbox challenge");
         let now = Instant::now();
         nonces.retain(|_, (_, expires)| *expires > now);
@@ -435,6 +542,9 @@ async fn handler(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
+    if bridge && !matches!(action.as_str(), "watch" | "read" | "deposit" | "presence") {
+        return Err(StatusCode::FORBIDDEN);
+    }
     if action == "events" {
         if field(&body, "packet")? != r#"{"subscribe":true}"#
             || (office.grants.contains(&scope) && !office.devices.contains(&scope))
@@ -479,7 +589,7 @@ async fn handler(
             .map(|s| s.try_acquire())
             .transpose()
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-        let capacity = if watcher.is_some() {
+        let capacity = if bridge || watcher.is_some() {
             &office.watch_capacity
         } else {
             &office.phone_capacity
@@ -497,6 +607,9 @@ async fn handler(
             let page = tokio::task::spawn_blocking(move || source.exchange(query, None, after))
                 .await
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+            if office.accounts.revoked(&scope) {
+                return Err(StatusCode::FORBIDDEN);
+            }
             if page.0["items"][0].is_object() {
                 return Ok(page);
             }
@@ -573,7 +686,9 @@ impl Office {
             || self.revoked.contains(&id)
             || self.accounts.revoked(&id)
             || (!self.devices.contains(&id) && !self.paired_mailbox(&id))
-            || (scope != &id && (!self.grants.contains(scope) || self.devices.contains(scope)))
+            || (scope != &id
+                && !self.accounts.bridge(scope)
+                && (!self.grants.contains(scope) || self.devices.contains(scope)))
             || lease.expires <= now
             || lease.expires > now + 15
             || decode::<16>(&lease.target).is_err()

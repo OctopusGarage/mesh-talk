@@ -13,6 +13,7 @@ import {
 const retention = 7 * 86400000;
 const limit = 128 * 1024;
 const maximumRows = 256;
+const control = "4d544633" + "00".repeat(28);
 const response = (body, status = 200, headers = {}) =>
   Response.json(body, {
     status,
@@ -156,6 +157,18 @@ export default {
       return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
     const [status, value] = await box.handle(action, body);
+    if (action === "presence-bridge" && status === 200 && value.denied) {
+      value.denied = await Promise.all(
+        value.denied.map(async (device) => ({
+          account: body.account,
+          device,
+          signature: await nodeSignature(
+            env,
+            ["mesh-talk-office-deny-v1", body.account, device].join("\n"),
+          ),
+        })),
+      );
+    }
     if (action === "deposit" && (status === 200 || status === 201)) {
       value.signature = await nodeSignature(
         env,
@@ -214,7 +227,7 @@ export function accountClass(Base) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.sql.exec(
-        "CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
+        "CREATE TABLE IF NOT EXISTS account_bridges(device TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS routes(mailbox TEXT PRIMARY KEY,expires INTEGER);CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS bridges(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox))",
@@ -261,6 +274,7 @@ export function accountClass(Base) {
         tags.push("phone");
       } else {
         if (
+          !this.bridge(b) &&
           !this.sql
             .exec(
               "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
@@ -270,6 +284,7 @@ export function accountClass(Base) {
             .toArray().length
         )
           return response({}, 403);
+        if (this.bridge(b) && b.mailbox === control) tags.push("inventory");
         for (const socket of this.ctx.getWebSockets(tag))
           socket.close(1000, "Replaced");
       }
@@ -289,6 +304,22 @@ export function accountClass(Base) {
     webSocketClose(socket) {
       socket.close(1000);
     }
+    bridge(b) {
+      return (
+        this.sql
+          .exec("SELECT 1 FROM account_bridges WHERE device=?", b.device)
+          .toArray().length > 0
+      );
+    }
+    invalidateRoutes(mailbox) {
+      for (const socket of this.ctx.getWebSockets("inventory")) {
+        try {
+          socket.send(mailbox ? "changed/" + mailbox : "changed");
+        } catch {
+          /* reconnect replays the inventory */
+        }
+      }
+    }
     async handle(action, b) {
       const sql = this.sql;
       if (action === "disable") {
@@ -299,6 +330,8 @@ export function accountClass(Base) {
           sql.exec("DELETE FROM paired_access");
           sql.exec("DELETE FROM revoked");
           sql.exec("DELETE FROM account_access");
+          sql.exec("DELETE FROM routes");
+          sql.exec("DELETE FROM account_bridges");
           sql.exec("DELETE FROM bridges");
           sql.exec("DELETE FROM grants");
           sql.exec("DELETE FROM challenge");
@@ -335,6 +368,21 @@ export function accountClass(Base) {
         return [200, {}];
       }
       if (!validId(b.device)) return [400, {}];
+      if (action === "grant" && b.role === "account-bridge") {
+        if (b.mailbox !== undefined) return [400, {}];
+        if (
+          sql.exec("SELECT 1 FROM revoked WHERE device=?", b.device).toArray()
+            .length
+        )
+          return [403, {}];
+        if (
+          !this.bridge(b) &&
+          sql.exec("SELECT COUNT(*) AS n FROM account_bridges").one().n >= 4
+        )
+          return [429, {}];
+        sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
+        return [200, {}];
+      }
       if (action === "revoke") {
         this.ctx.storage.transactionSync(() => {
           sql.exec("DELETE FROM directory WHERE device=?", b.device);
@@ -350,6 +398,7 @@ export function accountClass(Base) {
           sql.exec("DELETE FROM paired_access WHERE bridge=?", b.device);
           pruneAlerts(sql);
           this.leases.clear();
+          sql.exec("DELETE FROM account_bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM bridges WHERE device=?", b.device);
           sql.exec("DELETE FROM grants WHERE device=?", b.device);
           sql.exec("DELETE FROM challenge WHERE device=?", b.device);
@@ -359,6 +408,7 @@ export function accountClass(Base) {
           socket.close(1008, "Reauthorize");
         for (const socket of this.ctx.getWebSockets("device/" + b.device))
           socket.close(1008, "Revoked");
+        this.invalidateRoutes();
         return [200, {}];
       }
       if (!mailboxId(b.mailbox)) return [400, {}];
@@ -407,6 +457,7 @@ export function accountClass(Base) {
         return [200, {}];
       }
       const explicit = () =>
+        this.bridge(b) ||
         sql
           .exec(
             "SELECT 1 FROM grants WHERE device=? AND mailbox=?",
@@ -470,7 +521,7 @@ export function accountClass(Base) {
             readPage: 1,
             events: 1,
             multi: 1,
-            accountAccess: accountAccess(),
+            accountAccess: !this.bridge(b) && accountAccess(),
           },
         ];
       }
@@ -568,6 +619,7 @@ export function accountClass(Base) {
             : now + retention,
         );
       // All checks below and the mutation run in one synchronous storage turn.
+      let discovered = false;
       const answer = this.ctx.storage.transactionSync(() => {
         if (
           !allowed() ||
@@ -581,12 +633,46 @@ export function accountClass(Base) {
             .toArray().length
         )
           return [403, {}];
+        // Register only authenticated phone activity. A bridge cannot create
+        // forwarding work by replaying an envelope it just imported.
+        if (
+          (action === "presence" || action === "deposit") &&
+          !this.bridge(b) &&
+          accountAccess() &&
+          !sql
+            .exec(
+              "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
+              b.device,
+              b.mailbox,
+            )
+            .toArray().length
+        ) {
+          const prior = sql
+            .exec("SELECT expires FROM routes WHERE mailbox=?", b.mailbox)
+            .toArray()[0];
+          if (!prior || prior.expires <= now) {
+            sql.exec("DELETE FROM routes WHERE expires<=?", now);
+            if (
+              sql.exec("SELECT COUNT(*) AS n FROM routes").one().n >=
+              maximumRows
+            )
+              return [429, {}];
+            discovered = true;
+          }
+          if (discovered || prior.expires < now + retention - 3600000)
+            sql.exec(
+              "INSERT OR REPLACE INTO routes VALUES(?,?)",
+              b.mailbox,
+              now + retention,
+            );
+        }
         if (
           action === "directory" ||
           action === "mobile" ||
           action === "events"
         ) {
           if (
+            this.bridge(b) ||
             sql
               .exec(
                 "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
@@ -644,7 +730,27 @@ export function accountClass(Base) {
           return [202, {}];
         }
         if (packet) {
+          if (action === "presence-bridge" && packet.discover === true) {
+            if (!this.bridge(b) || b.mailbox !== control) return [403, {}];
+            return [
+              200,
+              {
+                mailboxes: sql
+                  .exec(
+                    "SELECT mailbox FROM routes WHERE expires>? ORDER BY expires DESC",
+                    now,
+                  )
+                  .toArray()
+                  .map((r) => r.mailbox),
+                denied: sql
+                  .exec("SELECT device FROM revoked")
+                  .toArray()
+                  .map((r) => r.device),
+              },
+            ];
+          }
           const bridge =
+            this.bridge(b) ||
             sql
               .exec(
                 "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
@@ -738,6 +844,21 @@ export function accountClass(Base) {
         enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
+      if (
+        answer[0] < 300 &&
+        (discovered ||
+          ((answer[0] === 201 || action === "presence") &&
+            !this.bridge(b) &&
+            accountAccess() &&
+            sql
+              .exec(
+                "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
+                b.mailbox,
+                now,
+              )
+              .toArray().length))
+      )
+        this.invalidateRoutes(b.mailbox);
       if (action === "mobile" && answer[0] === 202) {
         let data;
         try {
