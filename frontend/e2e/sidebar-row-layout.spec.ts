@@ -1,5 +1,11 @@
 import { test, expect } from "./tauri-mock";
-import { BOB, CHANNEL, enterChat, waitForChatShell } from "./helpers/session";
+import {
+  BOB,
+  CAROL,
+  CHANNEL,
+  enterChat,
+  waitForChatShell,
+} from "./helpers/session";
 
 test("short conversation names stay visible beside message times at minimum sidebar width", async ({
   page,
@@ -235,4 +241,39 @@ test("personal chat collapses independently, keeps a shortcut and retries a fail
   await page.mouse.move(400, 300);
   await expect(page.getByRole("tooltip")).toBeHidden();
   await expect(toggle).not.toBeFocused();
+});
+
+test("single-line direct messages open from both edges of the row", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId("offline-contacts-toggle").click();
+  const contact = page.getByTestId(`conversation-row-${CAROL.account}`);
+  const row = page.locator(".conversation-row").filter({ has: contact });
+  for (const edge of ["bottom", "top"]) {
+    await page.getByTestId(`conversation-row-${BOB.account}`).click();
+    await expect(contact).toBeVisible();
+    const box = await row.boundingBox();
+    await row.click({
+      position: { x: box!.width / 2, y: edge === "top" ? 4 : box!.height - 4 },
+    });
+    await expect(contact).toHaveAttribute("aria-current", "true");
+  }
+});
+
+test("DM avatar, name and menu retain their own pointer targets", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const contact = page.getByTestId(`conversation-row-${BOB.account}`);
+  await contact.getByText("bob", { exact: true }).hover();
+  await page.getByTestId(`contact-profile-${BOB.account}`).click();
+  await expect(page.getByTestId("member-profile-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await contact.hover();
+  await page.getByTestId(`conversation-actions-${BOB.account}`).click();
+  await expect(
+    page.getByTestId(`conversation-rename-${BOB.account}`),
+  ).toBeVisible();
+  await expect(contact).not.toHaveAttribute("aria-current", "true");
 });
