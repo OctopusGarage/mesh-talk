@@ -116,6 +116,7 @@ fn denied() -> io::Error {
 enum DialPurpose<'a> {
     DirectFile { account: &'a str, network: u64 },
     Ordinary,
+    ForcedProbe,
     Interactive,
     MailboxWatch,
     Forum { serving: bool },
@@ -1569,6 +1570,20 @@ impl Node {
         .await
     }
 
+    pub(super) async fn forced_private_probe_dial(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::ForcedProbe,
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
     pub(in crate::node) async fn privacy_dial_priority(
         &self,
         addr: std::net::SocketAddr,
@@ -1823,8 +1838,17 @@ impl Node {
                         !interactive && self.historical_route_candidate(candidate, expected, now)
                     };
                     let mut historical_attempt = if historical {
+                        use super::session_pool::{AuthenticationAdmission, AuthenticationPriority, HistoricalPacing};
+                        let pacing = if purpose == DialPurpose::Ordinary
+                            && priority == AuthenticationPriority::Ordinary
+                            && matches!(admission, AuthenticationAdmission::Backpressure)
+                        {
+                            HistoricalPacing::Speculative
+                        } else {
+                            HistoricalPacing::Standard
+                        };
                         Some(self.sessions.historical_authentication(&authentication_key,
-                            *self.network_changes.borrow(), std::time::Instant::now())?)
+                            *self.network_changes.borrow(), pacing, std::time::Instant::now())?)
                     } else { None };
                     let _historical = historical
                         .then(|| self.sessions.historical_dial())

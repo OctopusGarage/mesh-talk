@@ -85,7 +85,7 @@ struct Window {
     total: Cost,
     overflow: u64,
     unknown: u64,
-    work: [u64; Activity::WatchDelta as usize + 1],
+    work: [u64; ACTIVITY_COUNT],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -95,7 +95,7 @@ impl Window {
             total: Default::default(),
             overflow: 0,
             unknown: 0,
-            work: Default::default(),
+            work: [0; ACTIVITY_COUNT],
         }
     }
     fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64) {
@@ -183,6 +183,18 @@ impl fmt::Display for Summary {
                 write!(f, " drain_{label}={count}")?;
             }
         }
+        for (event, label) in [
+            (Activity::HistoricalSkip, "skipped"),
+            (Activity::HistoricalBackoff, "backoff"),
+            (Activity::HistoricalSpecFailed, "spec_failed"),
+            (Activity::HistoricalStandardFailed, "standard_failed"),
+            (Activity::HistoricalSuccess, "success"),
+        ] {
+            let count = w.work[event as usize];
+            if count != 0 {
+                write!(f, " historical_{label}={count}")?;
+            }
+        }
         let mut sites: Vec<_> = w.sites.iter().collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
@@ -249,7 +261,13 @@ pub(crate) enum Activity {
     Explicit,
     WatchError,
     WatchDelta,
+    HistoricalSkip,
+    HistoricalBackoff,
+    HistoricalSpecFailed,
+    HistoricalStandardFailed,
+    HistoricalSuccess,
 }
+const ACTIVITY_COUNT: usize = Activity::HistoricalSuccess as usize + 1;
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -316,11 +334,15 @@ mod tests {
         w.work[Activity::Capacity as usize] = 3;
         w.work[Activity::Stale as usize] = 4;
         w.work[Activity::WatchError as usize] = 5;
+        w.work[Activity::HistoricalSkip as usize] = 7;
+        w.work[Activity::HistoricalSpecFailed as usize] = 2;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
         assert!(!text.contains("drain_transport="));
+        assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));
+        assert!(!text.contains("historical_success="));
         assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
         assert!(text.contains("overflow=1") && !text.contains("private"));
         assert!(text.len() < 1536 && w.sites.is_empty());

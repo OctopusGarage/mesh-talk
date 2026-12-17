@@ -11,6 +11,9 @@ const CAPACITY: usize = 256;
 struct Entry<R> {
     routes: R,
     failures: u32,
+    // Valid only for a nonzero count. A reservation or local deferral can
+    // update eviction recency without shifting this remote observation.
+    last_failure: Instant,
     local_pause: Duration,
     next: Instant,
     touched: Instant,
@@ -62,6 +65,13 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         self.entries
             .get(key)
             .is_some_and(|entry| entry.routes == *routes && entry.failures > 0)
+    }
+
+    pub(super) fn failure_history(&self, key: &K, routes: &R) -> Option<(u32, Instant)> {
+        self.entries
+            .get(key)
+            .filter(|entry| entry.routes == *routes && entry.failures > 0)
+            .map(|entry| (entry.failures, entry.last_failure))
     }
 
     /// Remaining lifetime of a route-qualified hint; reading never renews it.
@@ -124,6 +134,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             Entry {
                 routes,
                 failures,
+                last_failure: now,
                 local_pause: Duration::ZERO,
                 next: now + delay,
                 touched: now,
@@ -148,11 +159,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             self.entries.remove(&oldest);
             evicted = Some(oldest);
         }
-        let failures = self
-            .entries
-            .get(&key)
-            .filter(|entry| entry.routes == routes)
-            .map_or(0, |entry| entry.failures);
+        let (failures, last_failure) = self.failure_history(&key, &routes).unwrap_or((0, now));
         // This counter intentionally survives clear/eviction: a late completion
         // must never acquire a replacement reservation with the same key/routes.
         self.generation = self.generation.checked_add(1)?;
@@ -162,6 +169,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             Entry {
                 routes,
                 failures,
+                last_failure,
                 local_pause: Duration::ZERO,
                 next: now
                     + Self::failure_delay(
@@ -261,6 +269,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             self.entries.remove(key);
         } else {
             entry.failures = entry.failures.saturating_add(1);
+            entry.last_failure = now;
             entry.next = now
                 + Self::failure_delay(
                     key,

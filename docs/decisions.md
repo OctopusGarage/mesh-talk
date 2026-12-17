@@ -591,7 +591,7 @@ work. Measure wall time and runner minutes independently. The
 
 ## Require current route evidence for direct DM delivery
 
-DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. Repeated failures on an unchanged endpoint stretch ordinary speculative recovery from five to at most twenty minutes while the bounded hint survives. This limits repeated idle authentication at the cost of slower rediscovery when no fresh evidence arrives. Protected operations retain their existing admission policy. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
 
 ## Keep chat reading layout local to the desktop profile
 

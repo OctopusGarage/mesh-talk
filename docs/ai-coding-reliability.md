@@ -1351,6 +1351,9 @@ a late completion must not cool or release its replacement, including after a
 route changes away and back. Bound retained reservations without evicting active
 or unexpired entries to admit new work. Start failure backoff from completion,
 and distinguish a successful clean protocol step from an unchanged phase name.
+Keep the last completed remote failure separate from reservation deadlines.
+Test that repeated scans, local pressure and cancellation cannot slide a longer
+speculative delay or impose it on protected receive work.
 Settled maintenance needs an explicit outcome, distinct from unfinished pages,
 blocked dependencies and failed cleanup. Subscribe before the first pass and
 retire only observations captured before admitted work; changes during that work

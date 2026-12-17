@@ -98,7 +98,35 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
         .network_changes
         .send_modify(|generation| *generation += 1);
     assert!(alice.historical_route_candidate(address, &expected, std::time::Instant::now()));
+    // The base delay has expired, but speculative work still owes ten minutes.
+    let key = alice.peer_endpoint_key(address, &expected);
+    let network = *alice.network_changes.borrow();
+    let now = std::time::Instant::now();
+    for age in [610, 305] {
+        let at = now - Duration::from_secs(age);
+        alice
+            .sessions
+            .historical_authentication(
+                &key,
+                network,
+                super::session_pool::HistoricalPacing::Speculative,
+                at,
+            )
+            .unwrap()
+            .complete(false, at);
+    }
     assert!(alice.privacy_dial(address, &expected).await.is_err());
+    assert_eq!(accepted.load(Ordering::SeqCst), 0);
+    assert!(
+        alice
+            .privacy_dial_with_admission(
+                address,
+                &expected,
+                super::session_pool::AuthenticationAdmission::Receive,
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
     let second = tokio::time::timeout(
         Duration::from_millis(200),

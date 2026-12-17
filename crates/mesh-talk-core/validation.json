@@ -1266,6 +1266,7 @@
             "dm_flush_skips_cached_recipient_after_relay_only_discovery",
             "mailbox_admission_diagnostics_classify_without_retaining_payloads",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
+            "historical_probe_backoff_preserves_ordinary_recovery_and_does_not_slide",
             "node::privacy_routing::tests::",
             "node::delivery_retry::tests::",
             "node::account_sync::tests::",
@@ -1434,7 +1435,7 @@
             "reference": "docs/network-design-reference.md"
           },
           {
-            "name": "A failed unchanged historical endpoint waits five minutes across background callers; cancellation and local pressure do not learn remote failure. Exact identity/endpoint, privacy/network generations, fresh discovery and successful authentication retain prompt recovery.",
+            "name": "A failed unchanged historical endpoint waits five minutes across background callers. Ordinary speculative probes back off to ten and then twenty minutes while the hint remains resident. Cancellation and local pressure do not learn remote failure. Exact identity/endpoint, privacy/network generations, fresh discovery and successful authentication retain prompt recovery.",
             "reference": "docs/network-design-reference.md"
           },
           {

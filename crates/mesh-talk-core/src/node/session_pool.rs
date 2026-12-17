@@ -252,6 +252,30 @@ type HistoricalRouteKey = ([u8; 32], [u8; 32], SocketAddr);
 type HistoricalAuthenticationRetries =
     super::delivery_retry::RetrySchedule<HistoricalRouteKey, (u64, u64)>;
 
+const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HistoricalPacing {
+    Standard,
+    Speculative,
+}
+
+fn historical_probe_deferred(
+    retries: &HistoricalAuthenticationRetries,
+    route: &HistoricalRouteKey,
+    generations: &(u64, u64),
+    now: Instant,
+) -> bool {
+    // Count actual failures only, anchored at completion. Do not extend
+    // cooldowns on a scan, admission miss, cancelled attempt or local pressure.
+    retries
+        .failure_history(route, generations)
+        .is_some_and(|(failures, at)| {
+            let multiplier = 1u32 << failures.saturating_sub(1).min(2);
+            now.saturating_duration_since(at) < HISTORICAL_REPAIR * multiplier
+        })
+}
+
 fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
     let mut address = key.address;
     address.set_ip(crate::transport::net::canonical_peer_ip(address.ip()));
@@ -263,6 +287,7 @@ fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
 pub(in crate::node) struct HistoricalAuthenticationAttempt<'a> {
     retries: &'a Mutex<HistoricalAuthenticationRetries>,
     key: HistoricalRouteKey,
+    pacing: HistoricalPacing,
     token: u64,
     completed: bool,
 }
@@ -273,6 +298,12 @@ impl HistoricalAuthenticationAttempt<'_> {
             .unwrap()
             .complete(&self.key, self.token, authenticated, now);
         self.completed = true;
+        use crate::storage::work_summary::{Activity, activity};
+        activity(match (authenticated, self.pacing) {
+            (true, _) => Activity::HistoricalSuccess,
+            (false, HistoricalPacing::Speculative) => Activity::HistoricalSpecFailed,
+            (false, HistoricalPacing::Standard) => Activity::HistoricalStandardFailed,
+        });
     }
 }
 impl Drop for HistoricalAuthenticationAttempt<'_> {
@@ -453,8 +484,8 @@ impl Default for SessionPool {
             capacity_diagnostics: Mutex::new(CapacityDiagnostics::default()),
             historical_authentication_retries: Mutex::new(
                 HistoricalAuthenticationRetries::with_failure_bounds(
-                    Duration::from_secs(300),
-                    Duration::from_secs(300),
+                    HISTORICAL_REPAIR,
+                    HISTORICAL_REPAIR,
                 ),
             ),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
@@ -523,22 +554,52 @@ impl SessionPool {
         claim().ok_or_else(|| DialFailure::Peer.transport())
     }
 
-    pub(in crate::node) fn historical_authentication(
+    /// Advisory skip before spawning periodic work. Admission repeats the
+    /// check after waiting on the exact endpoint and re-evaluating freshness.
+    pub(super) fn historical_probe_deferred(
         &self,
         key: &PeerEndpointKey,
         network: u64,
         now: Instant,
+    ) -> bool {
+        let retries = self.historical_authentication_retries.lock().unwrap();
+        historical_probe_deferred(
+            &retries,
+            &historical_route_key(key),
+            &(key.generation, network),
+            now,
+        )
+    }
+
+    pub(in crate::node) fn historical_authentication(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        pacing: HistoricalPacing,
+        now: Instant,
     ) -> Result<HistoricalAuthenticationAttempt<'_>, TransportError> {
         let route = historical_route_key(key);
-        let (token, _) = self
-            .historical_authentication_retries
-            .lock()
-            .unwrap()
-            .reserve(route, (key.generation, network), now)
+        let generations = (key.generation, network);
+        let mut retries = self.historical_authentication_retries.lock().unwrap();
+        if pacing == HistoricalPacing::Speculative
+            && historical_probe_deferred(&retries, &route, &generations, now)
+        {
+            let extended = retries.remaining(&route, &generations, now).is_none();
+            drop(retries);
+            if extended {
+                crate::storage::work_summary::activity(
+                    crate::storage::work_summary::Activity::HistoricalBackoff,
+                );
+            }
+            return Err(DialFailure::HistoricalCooldown.transport());
+        }
+        let (token, _) = retries
+            .reserve(route, generations, now)
             .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
         Ok(HistoricalAuthenticationAttempt {
             retries: &self.historical_authentication_retries,
             key: route,
+            pacing,
             token,
             completed: false,
         })
@@ -1734,6 +1795,7 @@ impl Node {
 
 #[cfg(test)]
 mod tests {
+    use super::HistoricalPacing::Speculative;
     use super::*;
 
     #[test]
@@ -1952,21 +2014,76 @@ mod tests {
     }
 
     #[test]
+    fn historical_probe_backoff_preserves_ordinary_recovery_and_does_not_slide() {
+        use HistoricalPacing::{Speculative, Standard};
+        let pool = SessionPool::default();
+        let key = historical_key();
+        let mut now = Instant::now();
+        let sec = Duration::from_secs;
+        for delay in [300, 600, 1200, 1200] {
+            let mut attempt = pool
+                .historical_authentication(&key, 1, Speculative, now)
+                .unwrap();
+            now += sec(10);
+            attempt.complete(false, now);
+            assert!(pool.historical_probe_deferred(&key, 1, now + sec(delay - 1)));
+            assert!(!pool.historical_probe_deferred(&key, 2, now));
+            let mut changed = key.clone();
+            changed.generation += 1;
+            assert!(!pool.historical_probe_deferred(&changed, 1, now));
+            assert!(
+                pool.historical_authentication(&key, 1, Standard, now + sec(299))
+                    .is_err()
+            );
+            if delay > 300 {
+                // A protected request can still recover at the ordinary deadline.
+                drop(
+                    pool.historical_authentication(&key, 1, Standard, now + sec(300))
+                        .unwrap(),
+                );
+                assert!(
+                    pool.historical_authentication(&key, 1, Speculative, now + sec(delay - 1))
+                        .is_err()
+                );
+            }
+            now += sec(delay);
+            assert!(!pool.historical_probe_deferred(&key, 1, now));
+        }
+        let mut attempt = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
+        attempt.complete(false, now);
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(1));
+        assert!(!pool.historical_probe_deferred(&key, 1, now));
+        assert!(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn failed_unchanged_historical_authentication_waits_for_sparse_repair() {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        let mut attempt = pool.historical_authentication(&key, 1, now).unwrap();
+        let mut attempt = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
         attempt.complete(false, now);
         for elapsed in [31, 60, 120, 299] {
             assert!(
-                pool.historical_authentication(&key, 1, now + Duration::from_secs(elapsed))
-                    .is_err(),
+                pool.historical_authentication(
+                    &key,
+                    1,
+                    Speculative,
+                    now + Duration::from_secs(elapsed)
+                )
+                .is_err(),
                 "unchanged failed historical endpoint retried after {elapsed}s"
             );
         }
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(301))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(301))
                 .is_ok(),
             "sparse repair must still recover an endpoint without new discovery"
         );
@@ -1977,18 +2094,24 @@ mod tests {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        drop(pool.historical_authentication(&key, 1, now).unwrap());
-        assert!(pool.historical_authentication(&key, 1, now).is_err());
+        drop(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .unwrap(),
+        );
+        assert!(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .is_err()
+        );
         let mut attempt = pool
-            .historical_authentication(&key, 1, now + Duration::from_secs(6))
+            .historical_authentication(&key, 1, Speculative, now + Duration::from_secs(6))
             .unwrap();
         attempt.complete(false, now + Duration::from_secs(6));
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(35))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(35))
                 .is_err()
         );
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(307))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(307))
                 .is_ok()
         );
     }
@@ -1998,14 +2121,17 @@ mod tests {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        let mut first = pool.historical_authentication(&key, 1, now).unwrap();
+        let mut first = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
         first.complete(false, now);
         let mapped = PeerEndpointKey {
             address: "[::ffff:127.0.0.1]:47479".parse().unwrap(),
             ..key.clone()
         };
         assert!(
-            pool.historical_authentication(&mapped, 1, now).is_err(),
+            pool.historical_authentication(&mapped, 1, Speculative, now)
+                .is_err(),
             "mapped addresses share the same failed endpoint"
         );
         for changed in [
@@ -2022,18 +2148,29 @@ mod tests {
                 ..key.clone()
             },
         ] {
-            assert!(pool.historical_authentication(&changed, 1, now).is_ok());
+            assert!(
+                pool.historical_authentication(&changed, 1, Speculative, now)
+                    .is_ok()
+            );
         }
         // A changed network replaces this route's reservation. The old guard
         // must not defer that replacement when it later retires.
-        let old = pool.historical_authentication(&key, 2, now).unwrap();
-        let mut newer = pool.historical_authentication(&key, 3, now).unwrap();
+        let old = pool
+            .historical_authentication(&key, 2, Speculative, now)
+            .unwrap();
+        let mut newer = pool
+            .historical_authentication(&key, 3, Speculative, now)
+            .unwrap();
         drop(old);
         newer.complete(true, now);
-        assert!(pool.historical_authentication(&key, 3, now).is_ok());
+        assert!(
+            pool.historical_authentication(&key, 3, Speculative, now)
+                .is_ok()
+        );
         pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(5));
         assert!(
-            pool.historical_authentication(&key, 3, now).is_ok(),
+            pool.historical_authentication(&key, 3, Speculative, now)
+                .is_ok(),
             "a real authenticated recovery clears earlier pacing"
         );
     }
@@ -2046,17 +2183,23 @@ mod tests {
         let mut held = Vec::new();
         for index in 0..256u64 {
             key.identity.ed25519_pub[..8].copy_from_slice(&index.to_le_bytes());
-            held.push(pool.historical_authentication(&key, 1, now).unwrap());
+            held.push(
+                pool.historical_authentication(&key, 1, Speculative, now)
+                    .unwrap(),
+            );
         }
         key.identity.ed25519_pub[..8].copy_from_slice(&256u64.to_le_bytes());
-        let error = pool.historical_authentication(&key, 1, now).err().unwrap();
+        let error = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .err()
+            .unwrap();
         assert!(
             local_capacity_busy(&error),
             "hint capacity is not a remote failure"
         );
         drop(held);
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(6))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(6))
                 .is_ok()
         );
     }

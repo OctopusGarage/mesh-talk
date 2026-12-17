@@ -826,6 +826,11 @@ reproduction; never describe a passing correctness test as performance acceptanc
    For historical endpoints, share one digest of the full device keys and IP set
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
+   Reuse bounded endpoint history across producers. Skip fully cooled speculative
+   work before launch and recheck at admission without a per-route timer.
+   Exercise 5/10/20-minute pacing, cancellation, receive admission after the
+   shared floor and immediate recovery on fresh discovery. Compare completed
+   attempts and CPU over multiple intervals. A skipped scan is not a saved dial.
    Reject exact peer-known IDs before per-item export lookup or body hydration;
    still validate the current view/owner and charge examined rows/cursor progress.
    Use the existing bounded SQLite statement cache for fixed hot queries. Rebind

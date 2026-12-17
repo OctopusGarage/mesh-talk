@@ -3110,6 +3110,11 @@ recipient delivery requires separate evidence.
 The desktop also admits Info on `mesh_talk::host_work` by default. The first
 observed activity after 30 seconds closes the current window. No timer runs.
 One background job at a time writes `host_work_v1` to the normal rotating sink.
+Sparse historical counters distinguish periodic device skips (`historical_skipped`)
+from endpoint admissions deferred beyond the shared floor (`historical_backoff`).
+Completed attempts contribute to `historical_spec_failed`,
+`historical_standard_failed` or `historical_success`. These aggregate counts
+contain no addresses or peer identifiers. Cancellations contribute no result.
 The host window covers only the desktop process. CPU percent uses one core.
 OS disk and I/O byte deltas remain separate and unavailable or reset counters
 read `unknown`. Work counts cover handled IPC dispatches and selected receive,

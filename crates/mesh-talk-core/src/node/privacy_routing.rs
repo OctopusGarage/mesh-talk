@@ -445,6 +445,28 @@ impl Node {
                         .generation
                         .load(std::sync::atomic::Ordering::Acquire);
                     let network = *self.network_changes.borrow();
+                    // A rotated, cooled prefix must not queue a child or
+                    // consume a launch slot ahead of a fresh suffix.
+                    let now = Instant::now();
+                    if !forced
+                        && all_historical
+                        && routes.iter().all(|address| {
+                            self.sessions.historical_probe_deferred(
+                                &self.peer_endpoint_key(*address, &peer.public),
+                                network,
+                                now,
+                            )
+                        })
+                    {
+                        crate::storage::work_summary::activity(
+                            crate::storage::work_summary::Activity::HistoricalSkip,
+                        );
+                        self.privacy
+                            .route_probe_cursor
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        advanced += 1;
+                        continue;
+                    }
                     let reservation = self
                         .privacy
                         .route_probe_retries
@@ -491,7 +513,13 @@ impl Node {
                     let node = self.clone();
                     reserved.push((key, token));
                     probes.spawn(work.track(async move {
-                        let result = node.privacy_dial(peer.addr, &peer.public).await.map(|_| ());
+                        let result = if forced {
+                            node.forced_private_probe_dial(peer.addr, &peer.public)
+                                .await
+                        } else {
+                            node.privacy_dial(peer.addr, &peer.public).await
+                        }
+                        .map(|_| ());
                         (key, token, position, result)
                     }));
                 }

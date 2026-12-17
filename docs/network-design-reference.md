@@ -3832,6 +3832,13 @@ Historical authentication failure pacing is shared by all background producers i
 match the complete signing/key-agreement identity and canonical endpoint, with
 privacy and network generations as recovery inputs. Only an actual failed
 TCP/Noise attempt parks the unchanged historical endpoint for five minutes.
+Ordinary speculative probes use 5, 10 and then 20 minutes from the last
+completed failure while the hint remains resident. The extra delay is advisory
+and may be reclaimed after the shared five-minute floor. A periodic scan skips
+a device before launch only when every candidate is historical and deferred.
+Admission checks again under the retry lock. Forced probes, receive, delivery
+and control paths keep their existing policies. With no new evidence, repeated
+failures can therefore delay a speculative retry by up to 15 extra minutes.
 Fresh evidence still interrupts that sparse recovery interval. Reservations, local capacity and cancellation do not learn
 remote failures. Changed generations, untried endpoints, current eligible signed
 discovery and explicit interactive call/link operations retain prompt admission;
