@@ -189,7 +189,11 @@ Hash the emitted bytes before substituting the revision and shell manifest.
 Keep the repair page and its script outside the cache so they can recover
 a corrupted install. Use Node 22+ with the locked tools/help dependencies.
 Keep classic entry points free of module imports.
-The remaining JS application entry lives under site/pwa.
+The [application entry](../pwa/src/app.ts) composes the typed modules.
+The generated module still loads at `./app.js`. The browser and office
+continue to consume the same JavaScript protocol adapters byte for byte.
+Only the TypeScript sources own application behavior. Keep the compatibility
+re-exports separate from the generated site.
 [Message storage](../pwa/src/message-storage.ts) owns encrypted records,
 draft revision checks and standalone preference writes. The [typed outbox](../pwa/src/outbox.ts) retains
 the single IndexedDB commit for queued ciphertext and ratchet advancement.

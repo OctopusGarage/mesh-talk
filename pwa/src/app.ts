@@ -49,8 +49,10 @@ import { deviceId, loadDevice, savedBinding } from "./device.js";
 // A scan is untrusted input. Never enroll from navigation alone.
 // Only an explicit reload of a chat retains its navigation context.
 const reloadChat =
-  performance.getEntriesByType("navigation")[0]?.type === "reload" &&
-  ["chat", "details"].includes(history.state?.view);
+  (
+    performance.getEntriesByType("navigation")[0] as
+      PerformanceNavigationTiming | undefined
+  )?.type === "reload" && ["chat", "details"].includes(history.state?.view);
 if (!reloadChat && history.state?.view === "chat")
   history.replaceState(null, "");
 if (history.state?.view === "details") history.replaceState(null, "");
@@ -64,7 +66,7 @@ if (notification) {
 }
 
 if (scan) history.replaceState(null, "", location.pathname + location.search);
-async function scannedInvitation(fragment) {
+async function scannedInvitation(fragment: string) {
   if (fragment.length > 2048) throw Error("Invalid desktop invitation");
   if (/^#link=(?:[a-f0-9]+\.){4}http:\/\//.test(fragment))
     throw Error("HTTPS required");
@@ -107,22 +109,158 @@ async function scannedInvitation(fragment) {
     },
   };
 }
-const $ = (id) => document.getElementById(id);
+function required<T>(value: T | null | undefined): T {
+  if (value == null) throw Error("Missing application context");
+  return value;
+}
+function httpStatus(error: unknown) {
+  return error && typeof error === "object" && "status" in error
+    ? error.status
+    : undefined;
+}
+import type { Contact } from "./recipient.js";
+import type { Binding } from "./device.js";
+import type { Office } from "./office-request.js";
+import type { View } from "./outbox.js";
+type Directory = NonNullable<Parameters<typeof directoryExchange>[2]>;
+type Draft = Pick<Editor, "text" | "quote" | "revision">;
+type Suggestion = Office & { root?: string };
+type OfficeChoice = { office?: Office; backups?: Office[]; backup?: Office };
+type Recent = Preview &
+  Partial<Pick<Reading, "incoming" | "unread">> & {
+    anchor?: { id: string; offset: number };
+  };
+type Recents = Array<[string, Recent]>;
+type Endpoint = Office | undefined;
+type Scan = Awaited<ReturnType<typeof scannedInvitation>>;
+interface Editor {
+  name: string;
+  peer: Contact;
+  generation: number;
+  revision?: string;
+  dirty?: boolean;
+  text?: string;
+  quote?: string;
+  saved?: string;
+  savedQuote?: string;
+  pendingRefresh?: boolean;
+  refreshing?: boolean;
+}
+type Preview = { id?: string; text: string; own: boolean; clock: number };
+type Reading = {
+  key: string;
+  last: Preview;
+  incoming: (string | undefined)[];
+  unread: (string | undefined)[];
+};
+type HistoryCheck = {
+  peer: Contact;
+  binding: Binding;
+  epoch: number;
+  id: string;
+  until: number;
+  request?: ReturnType<typeof verifySentHistory>;
+};
+function $(
+  id:
+    | "privacy-action"
+    | "privacy-cancel"
+    | "return"
+    | "find"
+    | "reload-contacts"
+    | "settings"
+    | "forwarding"
+    | "refresh"
+    | "later"
+    | "upgrade"
+    | "retry-launch"
+    | "scan"
+    | "install"
+    | "all-platforms"
+    | "rescan"
+    | "clear-search"
+    | "recent"
+    | "app-lock"
+    | "chats-tab"
+    | "people-tab"
+    | "prefs-tab"
+    | "new-chat"
+    | "older"
+    | "newer"
+    | "end-find"
+    | "greet"
+    | "latest"
+    | "deliver"
+    | "discard"
+    | "send"
+    | "quote-message"
+    | "copy-message"
+    | "cancel-action"
+    | "stop-scan"
+    | "close"
+    | "sync-access"
+    | "setup-offices"
+    | "refresh-offices"
+    | "verify-all"
+    | "use-backup"
+    | "deposit"
+    | "pull-mail"
+    | "grant-info"
+    | "history-grant"
+    | "copy-grant"
+    | "check-update"
+    | "apply-update"
+    | "repair"
+    | "copy-home"
+    | "share-home"
+    | "relink",
+): HTMLElementTagNameMap["button"];
+function $(
+  id: "chat-search" | "query" | "office-url" | "office-key" | "public-address",
+): HTMLElementTagNameMap["input"];
+function $(
+  id: "invitation" | "message-text" | "selection" | "grant-data",
+): HTMLElementTagNameMap["textarea"];
+function $(
+  id: "lock-delay" | "language" | "offices",
+): HTMLElementTagNameMap["select"];
+function $(
+  id: "privacy-gate" | "message-actions" | "camera" | "details",
+): HTMLElementTagNameMap["dialog"];
+function $(
+  id:
+    | "install-tip"
+    | "manual"
+    | "office-settings"
+    | "alerts"
+    | "manual-office"
+    | "public-link"
+    | "device-settings",
+): HTMLElementTagNameMap["details"];
+function $(
+  id: "pair" | "compose" | "office-form",
+): HTMLElementTagNameMap["form"];
+function $(id: "brand"): HTMLElementTagNameMap["img"];
+function $(id: string): HTMLElement;
+function $(id: string) {
+  const node = document.getElementById(id);
+  if (!node) throw Error("Missing element " + id);
+  return node;
+}
 const language = $("language");
 try {
   const choice = localStorage.getItem("mesh-talk.language");
-  if (["en", "zh-Hans"].includes(choice)) language.value = choice;
+  if (choice && ["en", "zh-Hans"].includes(choice)) language.value = choice;
 } catch {}
 const systemLocale = () =>
   navigator.languages?.find((code) => /^(zh|en)(-|$)/i.test(code)) ??
   navigator.language;
 let locale = language.value === "system" ? systemLocale() : language.value,
   zh = /^zh/i.test(locale);
-const t = (en, cn) => (zh ? cn : en);
-const captions = [...document.querySelectorAll("[data-zh]")].map((node) => [
-  node,
-  node.textContent,
-]);
+const t: Translate = (en, cn) => (zh ? cn : en);
+const captions = [...document.querySelectorAll<HTMLElement>("[data-zh]")].map(
+  (node) => [node, node.textContent ?? ""] as const,
+);
 const labels = Object.entries({
   dock: "主导航",
   "new-chat": "发起聊天",
@@ -135,7 +273,9 @@ const labels = Object.entries({
   "grant-data": "邮箱授权信息",
   "reply-list": "最近消息",
   "message-text": "消息",
-}).map(([id, cn]) => [$(id), $(id).getAttribute("aria-label"), cn]);
+}).map(
+  ([id, cn]) => [$(id), $(id).getAttribute("aria-label") ?? "", cn] as const,
+);
 const placeholders = [
   $("invitation").placeholder,
   $("message-text").placeholder,
@@ -145,7 +285,7 @@ function applyLanguage() {
   for (const [node, en] of captions) {
     // Leave populated previews, errors and dynamic actions to their owners.
     if (node.textContent === en || node.textContent === node.dataset.zh)
-      node.textContent = t(en, node.dataset.zh);
+      node.textContent = t(en, node.dataset.zh ?? en);
   }
   for (const [node, en, cn] of labels)
     node.setAttribute("aria-label", t(en, cn));
@@ -160,7 +300,7 @@ const dialog = $("details"),
 const retry = $("deliver"),
   refresh = $("refresh");
 const panel = routePanel(t, locale);
-let savedOffices = [];
+let savedOffices: Office[] = [];
 function updateNodes() {
   const peer = screen === "chat" ? recipient : undefined;
   panel.configure(
@@ -175,20 +315,20 @@ function updateNodes() {
 // One foreground timer owns both reads and recovery. A null step means
 // a refusal, invalid proof or other failure requires explicit user action.
 const recoveryDelays = [1500, 3000, 6000, 12000];
-let recoveryStep = null;
-let recipient,
-  linked,
-  screen,
-  timer,
+let recoveryStep: number | null = null;
+let recipient: Contact | undefined,
+  linked: Binding | undefined,
+  screen: string,
+  timer: number | undefined,
   reading = false,
   sending = false,
-  officeRoute,
-  backups = [],
-  backupOffice,
+  officeRoute: Endpoint,
+  backups: Office[] = [],
+  backupOffice: Endpoint,
   nextProbe = 0,
   routeEpoch = 0,
   delay = 5000;
-function rememberSheet(sheet) {
+function rememberSheet(sheet: HTMLDialogElement) {
   history.pushState({ ...history.state, sheet: sheet.id }, "");
   sheet.addEventListener(
     "close",
@@ -199,7 +339,7 @@ function rememberSheet(sheet) {
   );
 }
 const tools = chatTools($, t, field, rememberSheet, schedulePosition);
-let dayFormat, timeFormat;
+let dayFormat: Intl.DateTimeFormat, timeFormat: Intl.DateTimeFormat;
 function dateFormats() {
   dayFormat = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
@@ -210,7 +350,7 @@ function dateFormats() {
   });
 }
 dateFormats();
-let viewportFrame;
+let viewportFrame: number | undefined;
 function scheduleViewport() {
   if (!viewportFrame) viewportFrame = requestAnimationFrame(viewport);
 }
@@ -226,8 +366,10 @@ function viewport() {
     "--keyboard-gap",
     Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + "px",
   );
-  document.querySelector("main").style.height = viewport.height + "px";
-  document.querySelector("main").style.top = viewport.offsetTop + "px";
+  required(document.querySelector("main")).style.height =
+    viewport.height + "px";
+  required(document.querySelector("main")).style.top =
+    viewport.offsetTop + "px";
   if (pinned) messages.scrollTop = messages.scrollHeight;
   tools.update();
 }
@@ -238,7 +380,7 @@ window.addEventListener("pageshow", scheduleViewport);
 document.addEventListener("focusin", scheduleViewport);
 // A short standalone swipe starts inside the screen, leaving the outer
 // system gesture strip and interactive controls to their native owners.
-let edge;
+let edge: { x: number; y: number; at: number } | undefined;
 const chatView = $("chat");
 chatView.addEventListener(
   "touchstart",
@@ -247,7 +389,8 @@ chatView.addEventListener(
     if (
       !document.documentElement.hasAttribute("data-standalone") ||
       event.touches.length !== 1 ||
-      event.target.closest("input,textarea,button,a,select,dialog") ||
+      (event.target instanceof Element &&
+        event.target.closest("input,textarea,button,a,select,dialog")) ||
       !$("lookup").hidden ||
       sending
     )
@@ -290,12 +433,14 @@ chatView.addEventListener("touchend", (event) => {
     $("return").click();
 });
 // Root destinations share the verified directory. Switching tabs stays local.
-const destinations = [...$("destinations").children];
+const destinations = [
+  ...$("destinations").querySelectorAll<HTMLElement>(":scope > *"),
+];
 const rootViews = [$("choose"), $("choose"), $("preferences")];
 const searches = ["", ""],
   offsets = [0, 0, 0];
 let rootIndex = 0;
-function selectRoot(index, reset = false) {
+function selectRoot(index: number, reset = false) {
   if (screen !== "choose" || $("contacts").inert) return;
   const search = $("chat-search");
   if (reset) {
@@ -311,7 +456,7 @@ function selectRoot(index, reset = false) {
     if (i === index) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  $("destinations").style.setProperty("--tab", index);
+  $("destinations").style.setProperty("--tab", String(index));
   $("title").textContent = destinations[index].textContent.trim();
   $("preferences").hidden = index !== 2;
   $("new-chat").hidden = index === 2;
@@ -320,7 +465,7 @@ function selectRoot(index, reset = false) {
     $("settings").hidden =
       index === 2;
   if (index === 2) {
-    $("computer-name").textContent = new URL(linked.gateway).host;
+    $("computer-name").textContent = new URL(required(linked).gateway).host;
   } else {
     $("choose").classList.toggle("directory", index === 1);
     orderContacts();
@@ -343,17 +488,19 @@ $("new-chat").onclick = () => {
   tools.filter();
   $("chat-search").focus();
 };
-for (const button of $("preferences").querySelectorAll("[data-detail]")) {
+for (const button of $("preferences").querySelectorAll<HTMLElement>(
+  "[data-detail]",
+)) {
   button.onclick = () => {
-    const target = $(button.dataset.detail);
+    const target = $(required(button.dataset.detail));
     openDetails(button);
     if (target instanceof HTMLDetailsElement) target.open = true;
     target.scrollIntoView({ block: "nearest" });
   };
 }
 let returning = false,
-  returnDevice;
-function show(next) {
+  returnDevice: string | undefined;
+function show(next: string) {
   returning = screen === "chat" && next === "choose";
   if (screen === "choose" && next === "chat" && rootIndex !== 2) {
     offsets[rootIndex] = $("choose").scrollTop;
@@ -384,17 +531,19 @@ function show(next) {
   $("dock").hidden = next !== "choose";
   $("preferences").hidden = true;
   const chatting = next === "chat";
+  if (chatting && !recipient) throw Error("Choose a verified recipient first");
   $("return").hidden = !(chatting || (next === "link" && linked));
   $("brand").hidden = chatting;
   $("avatar").hidden = $("subtitle").hidden = $("find").hidden = !chatting;
   $("reload-contacts").hidden = next !== "choose";
-  $("title").textContent = chatting
-    ? recipient.name
-    : next === "choose"
-      ? t("Chats", "聊天")
-      : "Mesh Talk";
+  $("title").textContent =
+    chatting && recipient
+      ? recipient.name
+      : next === "choose"
+        ? t("Chats", "聊天")
+        : "Mesh Talk";
   $("title").dir = "auto";
-  document.querySelector("main").dataset.view = next;
+  required(document.querySelector("main")).dataset.view = next;
   contactView++;
   $("contacts").replaceChildren();
   $("recent").hidden = !recipient;
@@ -408,24 +557,25 @@ function show(next) {
     const initial = Array.from(recipient.name.trim())[0]?.toUpperCase() || "?";
     $("empty-avatar").textContent =
       $("avatar").textContent =
-      $("recent").querySelector(".avatar").textContent =
+      required($("recent").querySelector<HTMLElement>(".avatar")).textContent =
         initial;
-    $("recent").querySelector("strong").textContent = recipient.name;
+    required($("recent").querySelector("strong")).textContent = recipient.name;
     for (const avatar of [
       $("avatar"),
       $("empty-avatar"),
-      $("recent").querySelector(".avatar"),
+      required($("recent").querySelector<HTMLElement>(".avatar")),
     ])
       drawAvatar(avatar, recipient);
   }
-  $("peer-details").textContent = chatting
-    ? recipient.name +
-      t(" · Account ", " · 账号 ") +
-      recipient.account +
-      "\n" +
-      t("Device ", "设备 ") +
-      recipient.device
-    : "";
+  $("peer-details").textContent =
+    chatting && recipient
+      ? recipient.name +
+        t(" · Account ", " · 账号 ") +
+        recipient.account +
+        "\n" +
+        t("Device ", "设备 ") +
+        recipient.device
+      : "";
   $("relink").hidden = !linked || next === "link";
   $("sync-access").hidden = !chatting;
   $("office-settings").hidden = !chatting;
@@ -451,7 +601,7 @@ function show(next) {
     schedule();
   }
 }
-let presenceTimer;
+let presenceTimer: number | undefined;
 function connection() {
   clearTimeout(presenceTimer);
   panel.refresh();
@@ -459,7 +609,7 @@ function connection() {
     ? t("Direct chat", "私聊")
     : t("Offline", "离线");
 }
-function gatewayProblem({ path, status }) {
+function gatewayProblem({ path, status }: GatewayError) {
   const sending = path === "/v1/submit" || path === "/v1/account-chat";
   const suffix = " (" + status + ")";
   if (status === 403)
@@ -498,8 +648,9 @@ function gatewayProblem({ path, status }) {
   );
 }
 
-function describe(error, office = false) {
+function describe(error: unknown, office = false) {
   if (error instanceof GatewayError) return gatewayProblem(error);
+  if (!(error instanceof Error)) return String(error);
   if (office && error.name === "OperationError")
     return t(
       "Couldn’t verify encrypted data. Keep this chat linked and retry sync.",
@@ -541,38 +692,38 @@ function describe(error, office = false) {
       "请缩短消息或取消引用。",
     );
   if (!zh) return reason;
+  const translations: Record<string, string> = {
+    "Retry the saved message first": "发送已暂停，请先重试已保存的消息。",
+    "Post-office identity changed": "邮局身份验证失败，请核对签名公钥。",
+    "Enter an HTTPS origin for the post office":
+      "请输入邮局的 HTTPS 地址，不要包含路径。",
+    "Verify the post office first": "请先验证邮局。",
+    "HTTPS required": "此邀请使用 HTTP，请先在电脑端配置 HTTPS，再生成二维码。",
+    "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
+    "Update Mesh Talk on your computer to load contacts.":
+      "请更新电脑上的 Mesh Talk 以加载联系人。",
+    "Device unavailable through this gateway":
+      "暂时找不到对方。请确认对方在线，然后刷新联系人。",
+    "Invalid recipient delivery receipt":
+      "无法验证送达回执，消息仍保存在本机。",
+    "Invalid reply signature": "回复签名无效，未显示该消息。",
+    "Recipient signature verification failed":
+      "对方身份验证失败，请在电脑上核实联系人。",
+    "Desktop declined pairing. Request a fresh invitation.":
+      "邀请过期或已使用，请在电脑重新生成邀请。",
+    "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
+  };
   return (
-    {
-      "Retry the saved message first": "发送已暂停，请先重试已保存的消息。",
-      "Post-office identity changed": "邮局身份验证失败，请核对签名公钥。",
-      "Enter an HTTPS origin for the post office":
-        "请输入邮局的 HTTPS 地址，不要包含路径。",
-      "Verify the post office first": "请先验证邮局。",
-      "HTTPS required":
-        "此邀请使用 HTTP，请先在电脑端配置 HTTPS，再生成二维码。",
-      "Gateway identity changed": "电脑身份已变化，请核实后重新配对。",
-      "Update Mesh Talk on your computer to load contacts.":
-        "请更新电脑上的 Mesh Talk 以加载联系人。",
-      "Device unavailable through this gateway":
-        "暂时找不到对方。请确认对方在线，然后刷新联系人。",
-      "Invalid recipient delivery receipt":
-        "无法验证送达回执，消息仍保存在本机。",
-      "Invalid reply signature": "回复签名无效，未显示该消息。",
-      "Recipient signature verification failed":
-        "对方身份验证失败，请在电脑上核实联系人。",
-      "Desktop declined pairing. Request a fresh invitation.":
-        "邀请过期或已使用，请在电脑重新生成邀请。",
-      "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
-    }[reason] ||
+    translations[reason] ||
     (reason.startsWith("Could not reach")
       ? "无法连接电脑，请检查网络、本地网络权限及 HTTPS 证书，然后使用新邀请重试。"
       : reason)
   );
 }
 
-const identity = document.getElementById("device-id");
-const pair = document.getElementById("pair");
-const message = document.getElementById("pair-status");
+const identity = $("device-id");
+const pair = $("pair");
+const message = $("pair-status");
 let deviceReady = false;
 try {
   const missing = [];
@@ -597,7 +748,7 @@ try {
   }
 } catch (error) {
   message.textContent =
-    error.name === "NotSupportedError"
+    error instanceof Error && error.name === "NotSupportedError"
       ? "This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device."
       : "Device keys unavailable. Check browser storage and reload.";
 }
@@ -614,9 +765,12 @@ if (!deviceReady) {
     );
   identity.textContent = t("Unavailable", "不可用");
   pair.hidden = true;
-  document.getElementById("pair-intro").hidden = true;
+  $("pair-intro").hidden = true;
 }
-prepareOfflineLaunch($, t, deviceReady, (prepare = false) => {
+prepareOfflineLaunch($, t, deviceReady, canReload);
+function canReload(): boolean;
+function canReload(prepare: true): boolean | Promise<boolean>;
+function canReload(prepare = false) {
   if (prepare && editor?.dirty) return flushDraft().then(() => safe());
   return safe();
   function safe() {
@@ -637,16 +791,16 @@ prepareOfflineLaunch($, t, deviceReady, (prepare = false) => {
       !$("privacy-gate").open
     );
   }
-});
-function bind(binding) {
+}
+function bind(binding: Binding) {
   linked = binding;
   $("linked").textContent =
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
 }
 const readWindowMs = 5000;
-let deliveredCopy,
-  historyCheck,
+let deliveredCopy: { peer: Contact; id?: string } | undefined,
+  historyCheck: HistoryCheck | undefined,
   detailsSession = 0;
 async function checkSentCopy() {
   const label = $("history-sync");
@@ -679,7 +833,7 @@ async function checkSentCopy() {
     ) {
       // Share an in-flight check. Only a confirmed copy earns a short reuse
       // window. Missing, denied and offline results remain immediately retryable.
-      const entry = {
+      const entry: HistoryCheck = {
         peer,
         binding,
         id: copy.id,
@@ -715,7 +869,7 @@ async function checkSentCopy() {
   } catch (error) {
     if (!current()) return;
     label.textContent =
-      error.status === 403
+      httpStatus(error) === 403
         ? t(
             "My PC denied history sync. Check linked devices and contact access.",
             "电脑拒绝同步，请检查已关联设备和联系人权限。",
@@ -731,7 +885,7 @@ async function checkSentCopy() {
             );
   }
 }
-function openDetails(opener) {
+function openDetails(opener?: HTMLElement) {
   if (dialog.open || sending) return;
   clearTimeout(timer);
   showRoute();
@@ -749,7 +903,11 @@ function openDetails(opener) {
     history.pushState({ view: "details" }, "");
 }
 $("settings").onclick = $("forwarding").onclick = (event) =>
-  openDetails(event.currentTarget);
+  openDetails(
+    event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : undefined,
+  );
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
   $("setup-result").hidden = true;
@@ -807,11 +965,12 @@ $("return").onclick = () => {
   show("choose");
   loadContacts();
 };
-let unopenedRecent;
+let unopenedRecent: Contact | undefined;
 $("recent").onclick = async () => {
   if (sending) return;
   const target = recipient;
-  if (unopenedRecent === target && target) {
+  if (!target) return;
+  if (unopenedRecent === target) {
     try {
       await openChat(target, true);
     } catch (error) {
@@ -830,9 +989,11 @@ $("recent").onclick = async () => {
     if (recipient === target) status.textContent = describe(error);
   }
 };
-let scanned, displayedRoot, releaseRoot;
+let scanned: Scan | undefined,
+  displayedRoot: Scan["root"] | undefined,
+  releaseRoot: (() => void) | undefined;
 const manual = $("manual"),
-  linkButton = pair.querySelector("button");
+  linkButton = required(pair.querySelector("button"));
 function displayScan() {
   if (displayedRoot !== scanned?.root) {
     releaseRoot?.();
@@ -868,7 +1029,7 @@ function displayScan() {
     );
   }
   certificateHint($("gateway-certificate"), scanned?.tls, t);
-  $("pair-intro").querySelector("h1").textContent =
+  required($("pair-intro").querySelector("h1")).textContent =
     linked && scanned?.target
       ? t("Open the selected chat", "打开所选对话")
       : t("Link your phone", "连接电脑，开始聊天");
@@ -935,7 +1096,7 @@ $("scan").onclick = async () => {
 };
 pair.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const button = pair.querySelector("button");
+  const button = required(pair.querySelector("button"));
   if (!deviceReady || button.disabled) return;
   const pending = scanned;
   const target = pending?.target;
@@ -984,7 +1145,7 @@ pair.addEventListener("submit", async (event) => {
     });
     displayScan();
     message.textContent = "";
-    bind(await savedBinding());
+    bind(required(await savedBinding()));
     await localPreference(hintKey() + "/automatic", true).catch(() => {});
     if (target) await selectRecipient(target);
     else await loadContacts();
@@ -1003,7 +1164,7 @@ pair.addEventListener("submit", async (event) => {
           );
       connectionGuide($("pair-guide"), error, t, !!scanned?.root);
       if (scanned?.root && !error.status) {
-        $("root-setup").querySelector("details").open = true;
+        required($("root-setup").querySelector("details")).open = true;
         const more = document.createElement("details");
         const summary = document.createElement("summary");
         summary.textContent = t("Still unable to connect?", "仍然无法连接？");
@@ -1037,12 +1198,12 @@ pair.addEventListener("submit", async (event) => {
       message.scrollIntoView({ block: "nearest" });
   }
 });
-pair.querySelector("button").disabled = !deviceReady;
-function avatarTone(peer) {
+required(pair.querySelector("button")).disabled = !deviceReady;
+function avatarTone(peer: Contact) {
   return String(peer.account.charCodeAt(0) % 4);
 }
 let contactView = 0;
-const contactPeers = new WeakMap();
+const contactPeers = new WeakMap<Element, Contact>();
 const contactList = $("contacts"),
   reloadContacts = $("reload-contacts");
 // Keep the last opened chat as a shortcut. Only reorder the other rows
@@ -1053,10 +1214,12 @@ function orderContacts() {
   const names = directory
     ? new Intl.Collator(locale, { numeric: true, sensitivity: "base" })
     : null;
-  const rows = Array.from(contactList.children);
+  const rows = Array.from(
+    contactList.querySelectorAll<HTMLElement>(":scope > *"),
+  );
   rows.sort((left, right) => {
-    const a = contactPeers.get(left),
-      b = contactPeers.get(right);
+    const a = required(contactPeers.get(left)),
+      b = required(contactPeers.get(right));
     return names
       ? names.compare(a.name.trim(), b.name.trim())
       : (recents.get(chatKey(b))?.clock ?? 0) -
@@ -1068,8 +1231,8 @@ function orderContacts() {
 reloadContacts.onclick = loadContacts;
 // Never store live presence in contact snapshots. One deadline for the
 // visible list clears every expired observation without polling contacts.
-const onlineUntil = new Map();
-let expiry;
+const onlineUntil = new Map<string, number>();
+let expiry: number | undefined;
 function showOnline() {
   clearTimeout(expiry);
   const now = Date.now();
@@ -1077,11 +1240,14 @@ function showOnline() {
   for (const [id, until] of onlineUntil)
     if (until <= now) onlineUntil.delete(id);
   if (screen !== "choose") return;
-  for (const row of [$("recent"), ...contactList.children]) {
+  for (const row of [
+    $("recent"),
+    ...contactList.querySelectorAll<HTMLElement>(":scope > *"),
+  ]) {
     const peer = row === $("recent") ? recipient : contactPeers.get(row);
     const icon = row.querySelector(".avatar");
     if (!icon) continue;
-    const online = onlineUntil.has(peer?.account);
+    const online = !!peer && onlineUntil.has(peer.account);
     icon.classList.toggle("online", online);
     if (online) row.setAttribute("aria-description", t("Online", "在线"));
     else row.removeAttribute("aria-description");
@@ -1092,16 +1258,16 @@ function showOnline() {
       Math.max(1, Math.min(...onlineUntil.values()) - now),
     );
 }
-function observe(account, until) {
+function observe(account: string, until: number) {
   if (until > Date.now()) {
     if (onlineUntil.size >= 65)
-      onlineUntil.delete(onlineUntil.keys().next().value);
+      onlineUntil.delete(required(onlineUntil.keys().next().value));
     onlineUntil.set(account, Math.max(until, onlineUntil.get(account) ?? 0));
   }
 }
 window.addEventListener("offline", showOnline);
 document.addEventListener("visibilitychange", showOnline);
-function drawAvatar(element, peer) {
+function drawAvatar(element: HTMLElement, peer: Contact) {
   element.dataset.tone = avatarTone(peer);
   if (!peer.avatar) return;
   const image = document.createElement("img");
@@ -1113,7 +1279,7 @@ function drawAvatar(element, peer) {
 function directoryNodes() {
   return orderedOffices(backups, officeRoute).filter((o) => o.presence);
 }
-let leaseTimer,
+let leaseTimer: number | undefined,
   leaseGeneration = 0;
 function scheduleLease() {
   clearTimeout(leaseTimer);
@@ -1122,12 +1288,12 @@ function scheduleLease() {
   const ready = () =>
     generation === leaseGeneration &&
     peer === recipient &&
-    linked &&
+    !!linked &&
     !document.hidden &&
     navigator.onLine &&
     !$("privacy-gate").open &&
     screen !== "link";
-  if (!ready()) return;
+  if (!ready() || !linked) return;
   if (!peer) {
     const binding = linked;
     listener.sync([
@@ -1184,21 +1350,23 @@ async function loadContacts() {
   hint.hidden = false;
   hint.textContent = t("Loading contacts…", "正在加载联系人…");
   try {
-    let contacts,
+    let contacts: Contact[],
       fromOffice = false,
       cached = false;
-    const binding = linked;
+    const binding = required(linked);
     const key = "directory/" + hex(binding.certificate.signature);
     const guard = () => {
       if (binding !== linked || view !== contactView || document.hidden)
         throw new DOMException("Inactive", "AbortError");
     };
-    let local = await localPreference(key);
+    let local = await localPreference<Directory>(key);
     const previous =
-      local?.contacts ?? (await localPreference("verified-contacts")) ?? [];
+      local?.contacts ??
+      (await localPreference<Contact[]>("verified-contacts")) ??
+      [];
     const nodes = directoryNodes();
     try {
-      const online = new Set();
+      const online = new Set<string>();
       contacts = await listContacts(previous, online);
       guard();
       for (const id of online) observe(id, Date.now() + 10000);
@@ -1237,6 +1405,7 @@ async function loadContacts() {
     if (view !== contactView) return;
     const current = contacts.find((p) => p.account === recipient?.account);
     if (
+      recipient &&
       current?.avatarRevision &&
       BigInt(current.avatarRevision) >= BigInt(recipient.avatarRevision ?? -1)
     ) {
@@ -1244,7 +1413,7 @@ async function loadContacts() {
         avatar: current.avatar,
         avatarRevision: current.avatarRevision,
       });
-      const icon = $("recent").querySelector(".avatar");
+      const icon = required($("recent").querySelector<HTMLElement>(".avatar"));
       icon.querySelector("img")?.remove();
       drawAvatar(icon, recipient);
     }
@@ -1272,7 +1441,7 @@ async function loadContacts() {
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
       );
-    const counts = new Map();
+    const counts = new Map<string, number>();
     for (const { name } of peers)
       counts.set(name.trim(), (counts.get(name.trim()) ?? 0) + 1);
     for (const peer of peers) {
@@ -1299,7 +1468,7 @@ async function loadContacts() {
         summary.append(preview);
       }
       row.append(initial, summary);
-      if (counts.get(peer.name.trim()) > 1) {
+      if ((counts.get(peer.name.trim()) ?? 0) > 1) {
         const suffix = document.createElement("small");
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
@@ -1335,7 +1504,9 @@ async function loadContacts() {
           document.activeElement === $("return")
         ) {
           $("choose").scrollTop = offsets[rootIndex];
-          const previous = Array.from(contactList.children).find(
+          const previous = Array.from(
+            contactList.querySelectorAll<HTMLElement>(":scope > *"),
+          ).find(
             (row) =>
               contactPeers.get(row)?.device === returnDevice && !row.hidden,
           );
@@ -1348,7 +1519,7 @@ async function loadContacts() {
     }
   }
 }
-async function selectRecipient(id, expected) {
+async function selectRecipient(id: string, expected?: Contact) {
   if (sending) return;
   const info = $("recipient-status");
   info.textContent = t("Opening chat…", "正在打开对话…");
@@ -1381,8 +1552,8 @@ async function selectRecipient(id, expected) {
   }
 }
 // Only the current editor writes. Serialize changes with local queue commits.
-let editor,
-  draftTimer,
+let editor: Editor | undefined,
+  draftTimer: number | undefined,
   writes = Promise.resolve();
 const draftWarning = $("draft-warning");
 function flushDraft() {
@@ -1400,7 +1571,12 @@ function flushDraft() {
         if (owner === editor) draftWarning.textContent = "";
         return;
       }
-      owner.revision = await saveDraft(owner.name, owner.revision, text, quote);
+      owner.revision = await saveDraft(
+        owner.name,
+        owner.revision,
+        text ?? "",
+        quote,
+      );
       owner.savedQuote = quote;
       announceDraft(owner);
       owner.saved = text;
@@ -1419,7 +1595,7 @@ function flushDraft() {
 }
 window.addEventListener("pagehide", flushDraft);
 field.addEventListener("blur", flushDraft);
-async function restoreEditor(peer) {
+async function restoreEditor(peer: Contact) {
   await flushDraft();
   if (editor?.dirty)
     throw Error(
@@ -1430,17 +1606,17 @@ async function restoreEditor(peer) {
     );
   const name =
     "draft/" +
-    hex(linked.certificate.account_ed25519_pub) +
+    hex(required(linked).certificate.account_ed25519_pub) +
     "/" +
     chatKey(peer);
-  const saved = await localPreference(name);
+  const saved = await localPreference<Draft>(name);
   editor = { name, peer, generation: 0 };
   applyDraft(editor, saved);
   watchDraft();
 }
 
-function draftError(error) {
-  switch (error.name) {
+function draftError(error: unknown) {
+  switch (error instanceof Error ? error.name : undefined) {
     case "VersionError":
       return t(
         "Another window changed this draft. Copy your text before reopening.",
@@ -1463,7 +1639,7 @@ function draftError(error) {
       );
   }
 }
-function applyDraft(owner, saved) {
+function applyDraft(owner: Editor, saved: Draft | undefined) {
   clearEditError();
   const text = saved?.text ?? "",
     quote = saved?.quote ?? "";
@@ -1484,8 +1660,8 @@ function applyDraft(owner, saved) {
 }
 // Notifications carry only a revision. Re-read the encrypted record for the
 // current editor, never accept draft content or commit authority from a peer.
-let channel;
-function announceDraft(owner) {
+let channel: BroadcastChannel | undefined;
+function announceDraft(owner: Editor) {
   if (owner === editor) {
     try {
       channel?.postMessage(owner.revision ?? null);
@@ -1501,7 +1677,8 @@ function watchDraft() {
   try {
     channel = new BroadcastChannel("mesh-talk/" + editor.name);
     channel.onmessage = (event) => {
-      if ((editor.revision ?? null) !== event.data) void refreshDraft();
+      if (editor && (editor.revision ?? null) !== event.data)
+        void refreshDraft();
     };
   } catch {
     /* Revision checks also protect browsers without channels. */
@@ -1518,7 +1695,7 @@ async function refreshDraft() {
   owner.refreshing = true;
   try {
     const revision = owner.revision;
-    const saved = await localPreference(owner.name);
+    const saved = await localPreference<Draft>(owner.name);
     if (
       owner !== editor ||
       sending ||
@@ -1548,21 +1725,23 @@ window.addEventListener("pageshow", (event) => {
   }
 });
 
-const drafts = new Map();
-let recents = new Map(),
-  recentName,
-  readingState,
-  readingTimer;
+const drafts = new Map<string, string>();
+let recents = new Map<string, Recent>(),
+  recentName: string | undefined,
+  readingState: Reading | undefined,
+  readingTimer: number | undefined;
 async function loadRecents() {
-  const name = "recents/" + hex(linked.certificate.account_ed25519_pub);
+  const name =
+    "recents/" + hex(required(linked).certificate.account_ed25519_pub);
   if (recentName === name) return;
-  const list = await localPreference(name).catch(() => []);
+  const list = await localPreference<Recents>(name).catch(() => []);
   if (recentName === name) return;
   recentName = name;
   recents = new Map(list);
 }
 // A disposable, sealed projection. Never query other chats or advance receipts.
-function project(entry, peer = recipient) {
+function project(entry: Recent, peer = recipient) {
+  if (!peer) return;
   const key = chatKey(peer),
     name = recentName;
   if (!name || JSON.stringify(recents.get(key)) === JSON.stringify(entry))
@@ -1570,9 +1749,9 @@ function project(entry, peer = recipient) {
   remember(recents, peer, entry);
   void navigator.locks
     .request("mesh-talk-pwa/" + name, async () => {
-      const entries = new Map(await localPreference(name));
+      const entries = new Map(await localPreference<Recents>(name));
       const old = entries.get(key);
-      if (old?.clock > entry.clock) return;
+      if (old && old.clock > entry.clock) return;
       entries.delete(key);
       entries.set(key, entry);
       await localPreference(name, [...entries].slice(-32));
@@ -1581,7 +1760,9 @@ function project(entry, peer = recipient) {
 }
 function anchor() {
   const top = $("history").getBoundingClientRect().top;
-  for (const node of $("reply-list").children) {
+  for (const node of $("reply-list").querySelectorAll<HTMLElement>(
+    ":scope > *",
+  )) {
     if (!node.dataset.message) continue;
     const rect = node.getBoundingClientRect();
     if (rect.bottom > top)
@@ -1592,6 +1773,7 @@ function savePosition() {
   clearTimeout(readingTimer);
   if (
     screen !== "chat" ||
+    !recipient ||
     !readingState ||
     !$("lookup").hidden ||
     readingState.key !== chatKey(recipient)
@@ -1610,7 +1792,7 @@ function savePosition() {
 function showUnread() {
   const count = readingState?.unread.length ?? 0;
   $("latest").classList.toggle("unread", count > 0);
-  $("latest").querySelector("span").textContent = count
+  required($("latest").querySelector("span")).textContent = count
     ? t(count + " new", count + " 条新消息")
     : t("Latest", "最新消息");
 }
@@ -1627,16 +1809,16 @@ function schedulePosition() {
   readingTimer = setTimeout(savePosition, 200);
 }
 window.addEventListener("pagehide", savePosition);
-const chatKey = (peer) => peer.account + "/" + peer.device;
-function remember(map, peer, value) {
+const chatKey = (peer: Contact) => peer.account + "/" + peer.device;
+function remember<T>(map: Map<string, T>, peer: Contact, value: T) {
   map.delete(chatKey(peer));
   if (value) map.set(chatKey(peer), value);
-  if (map.size > 32) map.delete(map.keys().next().value);
+  if (map.size > 32) map.delete(required(map.keys().next().value));
 }
 // Read the existing bounded projection only. No per-chat history reads or clock timer.
-function previewTime(row, peer) {
+function previewTime(row: HTMLElement, peer?: Contact) {
   const last = peer && recents.get(chatKey(peer));
-  const clock = last?.clock;
+  const clock = last?.clock ?? 0;
   const count = last?.unread?.length ?? 0;
   let badge = row.querySelector(".unread-count");
   if (!count) badge?.remove();
@@ -1659,7 +1841,7 @@ function previewTime(row, peer) {
       : dayFormat.format(date);
   if (!stamp.parentNode) row.append(stamp);
 }
-function previewFor(peer) {
+function previewFor(peer: Contact) {
   const draft = drafts.get(chatKey(peer)),
     last = recents.get(chatKey(peer));
   return draft
@@ -1671,16 +1853,16 @@ function previewFor(peer) {
 // Reopening the same chat must not keep resetting its next network read.
 // Keep only the latest successful route. Explicit refresh, network recovery,
 // a changed route and queued sends bypass this short UI-only window.
-let lastRead;
-async function openChat(peer, restore = false, home = false) {
+let lastRead: { key: string; epoch: number; at: number } | undefined;
+async function openChat(peer: Contact, restore = false, home = false) {
   await loadRecents();
   const rows = home ? null : await openHistory(peer);
 
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
-    const choice = await localPreference(
+    const choice = await localPreference<OfficeChoice>(
       "route/" + peer.account + "/" + peer.device,
     );
-    const hints = await localPreference(hintKey());
+    const hints = await localPreference<Suggestion[]>(hintKey());
     await restoreEditor(peer);
     legacy.reset();
     dirty.clear();
@@ -1711,11 +1893,11 @@ async function openChat(peer, restore = false, home = false) {
   }
   show("chat");
   if (!document.hidden) void navigator.clearAppBadge?.().catch(() => {});
-  paint(rows, true, true);
+  paint(required(rows), true, true);
   if (!history.state?.preferences) checkOnOpen();
   discoverAccountOffices();
 }
-async function restoreRetry(peer) {
+async function restoreRetry(peer: Contact) {
   const via = officeRoute;
   const work = await pendingWork(peer, via);
   if (peer !== recipient || via !== officeRoute) return;
@@ -1747,7 +1929,8 @@ function checkOnOpen() {
     } else check();
   }
 }
-function paint(rows, bottom = false, opening = false) {
+function paint(rows: View, bottom = false, opening = false) {
+  if (!recipient) return;
   const changed =
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
@@ -1840,7 +2023,7 @@ function paint(rows, bottom = false, opening = false) {
     return;
   const focused = document.activeElement;
   const focusId = list.contains(focused)
-    ? focused.closest("li")?.dataset.message
+    ? focused?.closest("li")?.dataset.message
     : null;
   list.replaceChildren(...items);
   if (focusId) {
@@ -1865,16 +2048,24 @@ function paint(rows, bottom = false, opening = false) {
 function hintKey() {
   return (
     "paired-offices/" +
-    hex(linked.certificate.account_ed25519_pub) +
+    hex(required(linked).certificate.account_ed25519_pub) +
     "/" +
-    hex(linked.source.ed25519_pub)
+    hex(required(linked).source.ed25519_pub)
   );
 }
-const officeDownloads = [];
-let shownHints;
+const officeDownloads: Array<() => void> = [];
+let shownHints: string | undefined;
 // Only try pinned suggestions from the paired desktop. A successful
 // signed read is required even when an office advertises account access.
-let discovery;
+let discovery:
+  | {
+      peer: Contact;
+      binding: Binding;
+      epoch: number;
+      snapshot: string;
+      at: number;
+    }
+  | undefined;
 function discoverAccountOffices() {
   if (!active() || !recipient || !shownHints || !linked) return;
   const peer = recipient,
@@ -1904,7 +2095,8 @@ function discoverAccountOffices() {
     binding === linked &&
     epoch === routeEpoch &&
     snapshot === shownHints;
-  const candidates = JSON.parse(snapshot).filter(
+  const suggestions: Suggestion[] = JSON.parse(snapshot);
+  const candidates = suggestions.filter(
     (o) => !backups.some((b) => b.key === o.key),
   );
   if (!candidates.length) return;
@@ -1914,7 +2106,7 @@ function discoverAccountOffices() {
     // One setup pass, at most two simultaneous requests. No idle polling.
     async function probe() {
       while (current() && candidates.length) {
-        const { url, key } = candidates.shift();
+        const { url, key } = required(candidates.shift());
         try {
           const request = await officeRequest(
             peer,
@@ -1956,11 +2148,15 @@ $("setup-offices").onclick = () => {
   $("office-settings").open = true;
   $("suggested-offices").scrollIntoView({ block: "start" });
 };
-async function officeRequest(target, hint, current) {
+async function officeRequest(
+  target: Contact,
+  hint: Office & { accountOnly?: true },
+  current: () => boolean,
+) {
   const device = await loadDevice();
-  const { certificate } = await savedBinding();
+  const { certificate } = required(await savedBinding());
   const box = await federatedMailbox(device, target);
-  return (action) =>
+  return (action: "read" | "apply") =>
     mailRequest(
       {
         ...hint,
@@ -1993,11 +2189,13 @@ $("verify-all").onclick = async () => {
   const output = $("setup-result"),
     verified = [],
     issues = [];
+  if (!target || !snapshot) return;
   output.hidden = false;
   $("verify-all").disabled = true;
   try {
     await localPreference(hintKey() + "/automatic", true);
-    for (const { root, ...hint } of JSON.parse(snapshot)) {
+    const suggestions: Suggestion[] = JSON.parse(snapshot);
+    for (const { root, ...hint } of suggestions) {
       if (!current()) return;
       const host = new URL(hint.url).host;
       output.textContent = t("Checking ", "正在验证 ") + host;
@@ -2008,14 +2206,14 @@ $("verify-all").onclick = async () => {
         } catch (error) {
           if (
             !root ||
-            error.status !== 403 ||
+            httpStatus(error) !== 403 ||
             error instanceof ConnectionProblem
           )
             throw error;
           try {
             await request("apply");
           } catch (problem) {
-            if (problem.status !== 409) throw problem;
+            if (httpStatus(problem) !== 409) throw problem;
           }
           issues.push(
             host +
@@ -2070,7 +2268,7 @@ $("verify-all").onclick = async () => {
   }
 };
 
-function renderHints(hints = []) {
+function renderHints(hints: Suggestion[] = []) {
   for (const release of officeDownloads.splice(0)) release();
   shownHints = JSON.stringify(hints);
   const container = $("office-options");
@@ -2082,7 +2280,7 @@ function renderHints(hints = []) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = t("Connect · ", "接入 · ") + new URL(hint.url).host;
-    button.onclick = async () => {
+    const connect = async () => {
       stopHintRefresh();
       const target = recipient,
         epoch = routeEpoch;
@@ -2105,7 +2303,7 @@ function renderHints(hints = []) {
         } catch (error) {
           if (
             !root ||
-            error.status !== 403 ||
+            httpStatus(error) !== 403 ||
             error instanceof ConnectionProblem
           )
             throw error;
@@ -2117,7 +2315,8 @@ function renderHints(hints = []) {
           )
             return;
           const result = await request("apply");
-          if (result.pending !== true) throw error;
+          if (!result || !("pending" in result) || result.pending !== true)
+            throw error;
           if (
             target === recipient &&
             epoch === routeEpoch &&
@@ -2164,7 +2363,7 @@ function renderHints(hints = []) {
             }
           }
           officeStatus.textContent =
-            root && error.status === 409
+            root && httpStatus(error) === 409
               ? t(
                   "A request is pending. Ask the office operator to check it.",
                   "已有申请待处理，请联系邮局管理员。",
@@ -2176,23 +2375,23 @@ function renderHints(hints = []) {
         button.disabled = false;
       }
     };
+    button.onclick = connect;
     container.append(button, setup);
     if (root)
       readRoot(root, hint.url)
         .then((ca) => {
           if (!button.isConnected || !ca) return;
-          officeDownloads.push(
-            rootSetup(
-              setup,
-              ca,
-              t,
-              async () => {
-                if (!button.disabled) await button.onclick();
-                return "";
-              },
-              new URL(hint.url).hostname,
-            ),
+          const release = rootSetup(
+            setup,
+            ca,
+            t,
+            async () => {
+              if (!button.disabled) await connect();
+              return "";
+            },
+            new URL(hint.url).hostname,
           );
+          if (release) officeDownloads.push(release);
         })
         .catch(() => {
           setup.hidden = false;
@@ -2214,7 +2413,7 @@ function showRoute() {
       ? t("Automatic · My computer", "自动选路 · 我的电脑")
       : t("Using your computer", "正在使用你的电脑");
 }
-async function updateHints(offices) {
+async function updateHints(offices: unknown) {
   if (!Array.isArray(offices) || offices.length > 8)
     throw Error("Invalid office list");
   const hints = offices.flatMap((row) => {
@@ -2254,7 +2453,13 @@ async function updateHints(offices) {
 const hintStatus = $("hint-status");
 const refreshOffices = $("refresh-offices");
 let hintSession = 0,
-  hintRead;
+  hintRead:
+    | {
+        peer: Contact;
+        binding: Binding;
+        request: ReturnType<typeof accountChat>;
+      }
+    | undefined;
 function stopHintRefresh() {
   hintSession++;
   refreshOffices.disabled = false;
@@ -2262,6 +2467,7 @@ function stopHintRefresh() {
 }
 async function refreshSuggestions() {
   if (
+    !linked ||
     !recipient ||
     !dialog.open ||
     !$("office-settings").open ||
@@ -2308,7 +2514,7 @@ async function refreshSuggestions() {
 }
 refreshOffices.onclick = refreshSuggestions;
 // A lock wait, signing operation or earlier page can outlive its chat.
-function inboxGuard(peer, via, epoch) {
+function inboxGuard(peer: Contact, via: Endpoint, epoch: number) {
   return () => {
     if (
       !active() ||
@@ -2320,7 +2526,13 @@ function inboxGuard(peer, via, epoch) {
       throw new DOMException("Conversation suspended", "AbortError");
   };
 }
-async function renderReplies(peer, remote, office, foreground = false, guard) {
+async function renderReplies(
+  peer: Contact,
+  remote: boolean,
+  office?: Office,
+  foreground = false,
+  guard?: () => void,
+) {
   const epoch = routeEpoch;
   const rows = remote
     ? await panel.watch(office, () =>
@@ -2383,10 +2595,10 @@ async function renderReplies(peer, remote, office, foreground = false, guard) {
   }
 }
 let notified = false;
-const dirty = new Map();
-let directoryTimer;
+const dirty = new Map<string | undefined, Endpoint>();
+let directoryTimer: number | undefined;
 const legacy = legacyListener(() => invalidate(officeRoute));
-function invalidate(office) {
+function invalidate(office: Endpoint) {
   const pending = dirty.size;
   dirty.set(office?.key, office);
   notified = true;
@@ -2400,19 +2612,23 @@ function invalidate(office) {
     schedule();
 }
 // Keep only recently opened, independently authorized mailbox scopes in RAM.
-const subscriptions = new Map();
-const otherMail = new Map();
+type MailEntry = { peer: Contact; offices: Set<string> };
+const subscriptions = new Map<string, MailEntry>();
+const otherMail = new Map<
+  string,
+  { office: Office; mailbox: string; entry: MailEntry }
+>();
 let otherReading = false,
-  activeMailbox,
-  subscriptionOwner;
+  activeMailbox: string | undefined,
+  subscriptionOwner: string | undefined;
 async function drainOthers() {
   if (otherReading) return;
   otherReading = true;
   try {
     while (otherMail.size) {
-      const [key, { office, mailbox, entry }] = otherMail
-        .entries()
-        .next().value;
+      const [key, { office, mailbox, entry }] = required(
+        otherMail.entries().next().value,
+      );
       otherMail.delete(key);
       const peer = entry.peer;
       const guard = () => {
@@ -2463,7 +2679,9 @@ async function drainOthers() {
           peer,
         );
         if (screen === "choose") {
-          for (const row of contactList.children) {
+          for (const row of contactList.querySelectorAll<HTMLElement>(
+            ":scope > *",
+          )) {
             const contact = contactPeers.get(row);
             if (contact && chatKey(contact) === chatKey(peer))
               previewTime(row, peer);
@@ -2472,7 +2690,8 @@ async function drainOthers() {
           orderContacts();
         }
       } catch (error) {
-        if (error.name !== "AbortError") listener.retryRead(office, mailbox);
+        if (!(error instanceof Error && error.name === "AbortError"))
+          listener.retryRead(office, mailbox);
       }
     }
   } finally {
@@ -2483,7 +2702,7 @@ const listener = officeListener(
   (office, event, mailbox) => {
     if (mailbox && (mailbox !== activeMailbox || screen === "choose")) {
       const entry = subscriptions.get(mailbox);
-      if (entry?.offices.has(office.key)) {
+      if (office && entry?.offices.has(office.key)) {
         otherMail.set(office.key + mailbox, { office, mailbox, entry });
         void drainOthers();
       }
@@ -2523,7 +2742,11 @@ const listener = officeListener(
       schedule(1000);
   },
 );
-async function maintainLinks(peer, binding, current) {
+async function maintainLinks(
+  peer: Contact,
+  binding: Binding,
+  current: () => boolean,
+) {
   const device = { ...(await loadDevice()), certificate: binding.certificate };
   const box = await federatedMailbox(device, peer);
   if (!current() || binding !== linked) return;
@@ -2542,7 +2765,7 @@ async function maintainLinks(peer, binding, current) {
     offices: new Set(nodes.map((o) => o.key)),
   });
   if (subscriptions.size > 3)
-    subscriptions.delete(subscriptions.keys().next().value);
+    subscriptions.delete(required(subscriptions.keys().next().value));
   listener.sync([
     { scope: owner, url: binding.gateway, proof: () => desktopProof(binding) },
     ...nodes.map((office) => {
@@ -2556,9 +2779,9 @@ async function maintainLinks(peer, binding, current) {
         url: office.url,
         scope: owner + boxes.join(""),
         bias: addressScope(office.url) === "public" ? 180 : 60,
-        async proof(signal) {
+        async proof(signal: AbortSignal) {
           let multi = false;
-          const sign = (id) =>
+          const sign = (id: string) =>
             mailProof(
               { ...office, signal, multiplex: (value) => (multi = value) },
               device,
@@ -2574,7 +2797,7 @@ async function maintainLinks(peer, binding, current) {
                 .filter((id) => id !== mailbox)
                 .map((id) => sign(id).catch(() => undefined)),
             );
-            first.also = also.filter(Boolean);
+            first.also = also.filter((proof) => proof !== undefined);
           }
           return first;
         },
@@ -2593,7 +2816,7 @@ function suspendListener() {
   directoryTimer = undefined;
   notified = false;
 }
-async function readStandby(target, via, epoch) {
+async function readStandby(target: Contact, via: Endpoint, epoch: number) {
   const guard = inboxGuard(target, via, epoch);
   for (const [id, office] of dirty) {
     if (id === via?.key) continue;
@@ -2620,9 +2843,9 @@ async function readStandby(target, via, epoch) {
         await useBackup(office);
       }
     } catch (error) {
-      if (error.name === "AbortError") return;
+      if (error instanceof Error && error.name === "AbortError") return;
       listener.result(office, false);
-      listener.retryRead(office, office ? activeMailbox : undefined);
+      if (office && activeMailbox) listener.retryRead(office, activeMailbox);
       // An unavailable standby cannot fail the primary route.
     }
     break;
@@ -2686,7 +2909,12 @@ function schedule(readAfter = delay) {
             : Math.min(5000, readAfter),
     );
 }
-async function restoreDesktop(target, via, epoch, now) {
+async function restoreDesktop(
+  target: Contact,
+  via: Endpoint,
+  epoch: number,
+  now: boolean,
+) {
   if (!via || !backupOffice || (!now && Date.now() < nextProbe)) return;
   if (
     !now &&
@@ -2734,7 +2962,7 @@ async function restoreDesktop(target, via, epoch, now) {
   scheduleLease();
 }
 async function check(now = false) {
-  if (!active() || reading || sending) return;
+  if (!recipient || !active() || reading || sending) return;
   clearTimeout(timer);
   const target = recipient;
   const via = officeRoute;
@@ -2827,10 +3055,14 @@ async function check(now = false) {
         status.textContent = "";
     }
   } catch (error) {
-    if (error.name === "AbortError") return;
+    if (error instanceof Error && error.name === "AbortError") return;
     if (recipient === target && retry.hidden && !sending && active()) {
       connection();
-      if (error.retryRequired) {
+      if (
+        error instanceof Error &&
+        "retryRequired" in error &&
+        error.retryRequired
+      ) {
         retry.hidden = false;
         recoveryStep = null;
       }
@@ -2921,17 +3153,18 @@ function resize() {
 $("greet").onclick = () => {
   if (!field.value) {
     field.value = $("greet").textContent;
-    field.oninput();
+    editMessage();
   }
   field.focus();
 };
-let rejectedEdit;
+let rejectedEdit: string | undefined;
 function clearEditError() {
   if (rejectedEdit && status.textContent === rejectedEdit)
     status.textContent = "";
   rejectedEdit = undefined;
 }
-field.oninput = () => {
+field.oninput = editMessage;
+function editMessage() {
   clearEditError();
   if (recipient && editor) {
     editor.quote = $("quote").hidden ? "" : $("excerpt").textContent;
@@ -2943,7 +3176,7 @@ field.oninput = () => {
     draftTimer = setTimeout(flushDraft, 200);
   }
   resize();
-};
+}
 field.onkeydown = (event) => {
   if (
     event.key === "Enter" &&
@@ -2955,7 +3188,7 @@ field.onkeydown = (event) => {
     if (!$("send").disabled) $("compose").requestSubmit();
   }
 };
-async function send(text, automatic = false) {
+async function send(text?: string, automatic = false) {
   if (sending || !recipient) return;
   if (!automatic) recoveryStep = 0;
   let waitingForNetwork = false;
@@ -3004,13 +3237,15 @@ async function send(text, automatic = false) {
       writes = submit.catch(() => {});
       await submit;
       submission.committed();
-      if ($("quote").hidden) editor.quote = "";
+      if (editor && $("quote").hidden) editor.quote = "";
       queued = true;
       if (field.value === text) {
         field.value = "";
         drafts.delete(chatKey(target));
-        editor.text = editor.quote = "";
-        editor.dirty = false;
+        if (editor) {
+          editor.text = editor.quote = "";
+          editor.dirty = false;
+        }
         field.removeAttribute("data-saving");
         draftWarning.textContent = "";
       }
@@ -3043,7 +3278,7 @@ async function send(text, automatic = false) {
       !via && backupOffice
         ? async () => {
             try {
-              await gatewayChallenge(linked, 3000);
+              await gatewayChallenge(required(linked), 3000);
               return true;
             } catch (error) {
               if (!(await failover(error))) throw error;
@@ -3075,7 +3310,7 @@ async function send(text, automatic = false) {
     else if (
       error instanceof ConnectionProblem &&
       navigator.onLine &&
-      recoveryStep < recoveryDelays.length
+      (recoveryStep ?? 0) < recoveryDelays.length
     )
       status.textContent = t(
         "Reconnecting… Your message is saved.",
@@ -3110,17 +3345,17 @@ $("compose").onsubmit = (event) => {
   if (field.value.trim()) send(field.value);
 };
 connection();
-const officeStatus = document.getElementById("office-status");
+const officeStatus = $("office-status");
 function revealOfficeStatus() {
   if (dialog.open && $("office-settings").open)
     officeStatus.scrollIntoView({ block: "nearest" });
 }
-const urlField = document.getElementById("office-url"),
-  keyField = document.getElementById("office-key");
-const officePicker = document.getElementById("offices");
-async function selectOffice(office) {
+const urlField = $("office-url"),
+  keyField = $("office-key");
+const officePicker = $("offices");
+async function selectOffice(office: Office) {
   await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
-    const list = (await localPreference("office-list")) ?? [];
+    const list = (await localPreference<Office[]>("office-list")) ?? [];
     const next = [office, ...list.filter((o) => o.key !== office.key)].slice(
       0,
       8,
@@ -3130,18 +3365,21 @@ async function selectOffice(office) {
     showOffices(next, office);
   });
 }
-let selectedOffice;
+let selectedOffice: Endpoint;
 async function saveRoute() {
   const peer = recipient,
     binding = linked,
     nodes = directoryNodes();
-  await localPreference("route/" + recipient.account + "/" + recipient.device, {
+  if (!peer) return;
+  await localPreference("route/" + peer.account + "/" + peer.device, {
     office: officeRoute,
     backup: backupOffice,
     backups,
   });
   if (nodes.length && binding)
-    void localPreference("directory/" + hex(binding.certificate.signature))
+    void localPreference<Directory>(
+      "directory/" + hex(binding.certificate.signature),
+    )
       .then((snapshot) => {
         if (snapshot)
           return directoryExchange(nodes, peer, snapshot, () => {
@@ -3168,9 +3406,14 @@ async function useBackup(next = backupOffice) {
   scheduleLease();
   return next;
 }
-async function failover(error) {
+async function failover(error: unknown) {
   // A policy or identity failure never authorizes trying a different path.
-  if (!backupOffice || !(error instanceof ConnectionProblem) || error.status)
+  if (
+    !recipient ||
+    !backupOffice ||
+    !(error instanceof ConnectionProblem) ||
+    error.status
+  )
     return;
   const epoch = routeEpoch,
     target = recipient,
@@ -3196,9 +3439,10 @@ async function failover(error) {
     if (current()) return useBackup(candidate);
   }
 }
-async function enableOffice(office) {
+async function enableOffice(office: Office) {
   const peer = recipient,
     epoch = routeEpoch;
+  if (!peer) return;
   const pinned = officeRoute && (await hasOfficeWork(peer, officeRoute));
   if (peer !== recipient || epoch !== routeEpoch || sending) return;
   legacy.reset();
@@ -3216,7 +3460,8 @@ async function enableOffice(office) {
   try {
     await saveRoute();
     scheduleLease();
-    await restoreRetry(recipient);
+    if (peer !== recipient) return;
+    await restoreRetry(peer);
   } catch (error) {
     status.textContent = describe(error);
     return;
@@ -3224,9 +3469,11 @@ async function enableOffice(office) {
   if (retry.hidden) check();
   else schedule();
 }
-$("use-backup").onclick = () => enableOffice(selectedOffice);
+$("use-backup").onclick = () => {
+  if (selectedOffice) return enableOffice(selectedOffice);
+};
 
-function showOffices(list, office) {
+function showOffices(list: Office[], office: Office) {
   savedOffices = list;
   updateNodes();
   $("office-guide").hidden = true;
@@ -3242,49 +3489,47 @@ function showOffices(list, office) {
   officePicker.value = office.key;
   urlField.value = office.url;
   keyField.value = office.key;
-  document.getElementById("office-picker").hidden = list.length < 2;
+  $("office-picker").hidden = list.length < 2;
 }
 officePicker.addEventListener("change", async () => {
-  const list = await localPreference("office-list");
-  const office = list.find((row) => row.key === officePicker.value);
+  const list = await localPreference<Office[]>("office-list");
+  const office = list?.find((row) => row.key === officePicker.value);
   if (office) await selectOffice(office);
 });
-document
-  .getElementById("office-form")
-  .addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const office = { url: urlField.value.trim(), key: keyField.value.trim() };
-    const guide = $("office-guide");
-    guide.hidden = true;
-    const submit = event.currentTarget.querySelector("button");
-    officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
+$("office-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const office = { url: urlField.value.trim(), key: keyField.value.trim() };
+  const guide = $("office-guide");
+  guide.hidden = true;
+  const submit = required($("office-form").querySelector("button"));
+  officeStatus.textContent = t("Verifying office…", "正在验证邮局…");
+  officePicker.disabled =
+    submit.disabled =
+    urlField.readOnly =
+    keyField.readOnly =
+      true;
+  try {
+    await checkOffice(office);
+    await selectOffice(office);
+    officeStatus.textContent =
+      t("Verified post office at ", "已验证邮局 ") + office.url;
+  } catch (error) {
+    if (error instanceof ConnectionProblem) {
+      officeStatus.textContent = t(
+        "Post office verification failed.",
+        "邮局验证未完成。",
+      );
+      connectionGuide(guide, error, t);
+    } else officeStatus.textContent = describe(error, true);
+  } finally {
+    revealOfficeStatus();
     officePicker.disabled =
       submit.disabled =
       urlField.readOnly =
       keyField.readOnly =
-        true;
-    try {
-      await checkOffice(office);
-      await selectOffice(office);
-      officeStatus.textContent =
-        t("Verified post office at ", "已验证邮局 ") + office.url;
-    } catch (error) {
-      if (error instanceof ConnectionProblem) {
-        officeStatus.textContent = t(
-          "Post office verification failed.",
-          "邮局验证未完成。",
-        );
-        connectionGuide(guide, error, t);
-      } else officeStatus.textContent = describe(error, true);
-    } finally {
-      revealOfficeStatus();
-      officePicker.disabled =
-        submit.disabled =
-        urlField.readOnly =
-        keyField.readOnly =
-          false;
-    }
-  });
+        false;
+  }
+});
 let grantRequest = 0;
 function hideGrant() {
   grantRequest++;
@@ -3302,7 +3547,11 @@ function hideGrant() {
     "查看邮箱授权信息",
   );
 }
-for (const id of ["manual-office", "office-settings", "device-settings"]) {
+for (const id of [
+  "manual-office",
+  "office-settings",
+  "device-settings",
+] as const) {
   $(id).ontoggle = () => {
     if (id === "office-settings") {
       if (!$(id).open) stopHintRefresh();
@@ -3337,8 +3586,10 @@ for (const action of [
   "deposit",
   "pull-mail",
 ]) {
-  document.getElementById(action).addEventListener("click", async (event) => {
-    const button = event.currentTarget;
+  const button = $(action);
+  if (!(button instanceof HTMLButtonElement))
+    throw Error("Missing action button");
+  button.addEventListener("click", async () => {
     const shortcut = action === "sync-access";
     const grant =
       shortcut || action === "grant-info" || action === "history-grant";
@@ -3353,7 +3604,7 @@ for (const action of [
         const request = grantRequest;
         const history = shortcut || action === "history-grant";
         const target = recipient;
-        const binding = await savedBinding();
+        const binding = required(await savedBinding());
         const box = await federatedMailbox(
           await loadDevice(),
           history ? { public: binding.source } : target,
@@ -3378,7 +3629,7 @@ for (const action of [
               "This identifies your device and chat. Share only with a trusted office administrator.",
               "此授权信息标识你的设备和本次聊天。仅分享给你信任的邮局管理员。",
             );
-        const field = document.getElementById("grant-data");
+        const field = $("grant-data");
         field.value = JSON.stringify({
           role: "device",
           account: hex(binding.certificate.account_ed25519_pub),
@@ -3403,8 +3654,9 @@ for (const action of [
         const office = selectedOffice;
         if (!office) throw Error("Verify the post office first");
         if (action === "deposit") {
+          const destination = required(recipient);
           const count = await panel.watch(office, () =>
-            deliverPending(office, recipient, {
+            deliverPending(office, destination, {
               explicitRetry: true,
               transfer: true,
             }),
@@ -3415,7 +3667,7 @@ for (const action of [
           }
           if (recipient) await renderReplies(recipient, false);
           officeStatus.textContent =
-            !count && (await pendingWork(recipient, office)) === "route"
+            !count && (await pendingWork(destination, office)) === "route"
               ? t(
                   "Retry pending messages using their original route.",
                   "请切回原来的发送路径重试待发消息。",
@@ -3488,9 +3740,12 @@ async function restore() {
     } else if (binding) {
       bind(binding);
       void resumeSentHistory(binding).catch(() => {});
-      const office = await localPreference("post-office");
+      const office = await localPreference<Office>("post-office");
       if (office)
-        showOffices((await localPreference("office-list")) ?? [office], office);
+        showOffices(
+          (await localPreference<Office[]>("office-list")) ?? [office],
+          office,
+        );
       // A contact selected after initial pairing needs a fresh, single-use
       // invitation from the same desktop. Never redirect an existing chat
       // or replace its gateway merely because a URL was opened.
@@ -3501,10 +3756,10 @@ async function restore() {
         displayScan();
       } else {
         const peer = notification
-          ? await localPreference("push-target/" + notification)
-          : await localPreference("last-recipient");
+          ? await localPreference<Contact>("push-target/" + notification)
+          : await localPreference<Contact>("last-recipient");
         if (peer) {
-          const directory = await localPreference(
+          const directory = await localPreference<Directory>(
             "directory/" + hex(binding.certificate.signature),
           ).catch(() => undefined);
           const current = directory?.contacts.find(
@@ -3560,10 +3815,11 @@ function changeLanguage() {
   if (screen === "choose") {
     $("title").textContent = destinations[rootIndex].textContent.trim();
     if (recipient) $("preview").textContent = previewFor(recipient);
-    for (const row of contactList.children) {
+    for (const row of contactList.querySelectorAll<HTMLElement>(":scope > *")) {
       previewTime(row, contactPeers.get(row));
       const preview = row.querySelector("div small");
-      if (preview) preview.textContent = previewFor(contactPeers.get(row));
+      if (preview)
+        preview.textContent = previewFor(required(contactPeers.get(row)));
     }
     if (rootIndex === 0) tools.filter();
     const hint = $("contact-hint");

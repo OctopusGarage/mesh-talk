@@ -6,7 +6,7 @@
       "name": "First launch and return",
       "subject_file": "site/pwa/index.html",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "pwa/src/root-setup.ts",
         "pwa/src/enroll.ts",
         "pwa/src/device.ts",
@@ -30,7 +30,7 @@
       "name": "Find an existing conversation",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
@@ -59,7 +59,7 @@
       "name": "Find an earlier message",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html",
         "site/pwa/chat.css"
       ],
@@ -82,7 +82,7 @@
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
         "site/pwa/index.html",
-        "site/pwa/app.js"
+        "pwa/src/app.ts"
       ],
       "min_score": 0.85,
       "scenario": "Select a message and try to copy it with clipboard access denied. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -101,7 +101,7 @@
       "name": "Quote and retry",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts"
       ],
@@ -121,7 +121,7 @@
     {
       "id": "MT-PWA-006",
       "name": "Reading and composing",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "pwa/src/chat-tools.ts",
         "site/pwa/chat.css",
@@ -145,7 +145,7 @@
       "subject_file": "pwa/src/routes.ts",
       "context_files": [
         "pwa/src/directory.ts",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html"
       ],
       "min_score": 0.85,
@@ -166,7 +166,7 @@
       "context_files": [
         "pwa/src/routes.ts",
         "site/pwa/index.html",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "pwa/src/chat-tools.ts",
         "pwa/src/shell.ts"
       ],
@@ -185,7 +185,7 @@
     {
       "id": "MT-PWA-009",
       "name": "Blocked startup and storage recovery",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/device.ts",
@@ -208,7 +208,7 @@
       "name": "Camera permission and cancellation",
       "subject_file": "pwa/src/scanner.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html"
       ],
       "min_score": 0.85,
@@ -227,7 +227,7 @@
       "name": "Manual invitation",
       "subject_file": "site/pwa/index.html",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/chat.css"
       ],
       "min_score": 0.85,
@@ -244,7 +244,7 @@
     {
       "id": "MT-PWA-012",
       "name": "Confirm a scanned computer",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/connection.ts",
@@ -270,7 +270,7 @@
       "name": "Install a managed certificate",
       "subject_file": "pwa/src/root-setup.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html"
       ],
       "min_score": 0.85,
@@ -289,7 +289,7 @@
       "name": "Connection and HTTP diagnostics",
       "subject_file": "pwa/src/connection.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html"
       ],
       "min_score": 0.85,
@@ -306,7 +306,7 @@
     {
       "id": "MT-PWA-015",
       "name": "Directory loading and empty states",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "pwa/src/directory.ts",
         "site/pwa/index.html",
@@ -329,7 +329,7 @@
     {
       "id": "MT-PWA-016",
       "name": "Start an empty conversation",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/chat.css"
@@ -349,7 +349,7 @@
       "name": "Draft isolation and composition",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts"
@@ -370,7 +370,7 @@
     {
       "id": "MT-PWA-018",
       "name": "Delivery interruption and recovery",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
@@ -397,7 +397,7 @@
     {
       "id": "MT-PWA-019",
       "name": "Suggested backup consent",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/routes.ts",
@@ -426,7 +426,7 @@
     {
       "id": "MT-PWA-020",
       "name": "Manual office and grant privacy",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/connection.ts",
@@ -450,7 +450,7 @@
     {
       "id": "MT-PWA-021",
       "name": "Select and restore a forwarding route",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/routes.ts",
@@ -478,7 +478,7 @@
     {
       "id": "MT-PWA-022",
       "name": "Manual deposit and retrieval",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html"
       ],
@@ -496,7 +496,7 @@
     {
       "id": "MT-PWA-023",
       "name": "Device information and relinking",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
         "site/pwa/chat.css"
@@ -515,7 +515,7 @@
     {
       "id": "MT-PWA-024",
       "name": "Back, focus and compact layouts",
-      "subject_file": "site/pwa/app.js",
+      "subject_file": "pwa/src/app.ts",
       "context_files": [
         "pwa/src/chat-tools.ts",
         "site/pwa/index.html",
@@ -544,7 +544,7 @@
         "site/pwa/shell.css",
         "site/pwa/chat.css",
         "site/pwa/index.html",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "pwa/src/chat-tools.ts"
       ],
       "min_score": 0.85,
@@ -594,7 +594,7 @@
         "tools/help/build-site.mjs",
         "pwa/worker/sw.ts",
         "site/pwa/index.html",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "pwa/src/device.ts"
       ],
       "min_score": 0.85,
@@ -617,7 +617,7 @@
       "name": "Filter the inbox without losing context",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/index.html",
         "site/pwa/shell.css"
       ],
@@ -643,7 +643,7 @@
         "site/pwa/chat.css",
         "site/pwa/shell.css",
         "pwa/src/routes.ts",
-        "site/pwa/app.js"
+        "pwa/src/app.ts"
       ],
       "min_score": 0.85,
       "scenario": "Compact chat navigation and sheets. Review supplied source only. Separate runtime and hardware checks.",
@@ -667,7 +667,7 @@
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
         "pwa/worker/sw.ts",
-        "site/pwa/app.js"
+        "pwa/src/app.ts"
       ],
       "min_score": 0.85,
       "scenario": "Office alerts and access controls. Review supplied source only. Separate runtime and hardware checks.",
@@ -689,7 +689,7 @@
         "pwa/src/outbox.ts",
         "pwa/src/offline.ts",
         "site/pwa/index.html",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/shell.css"
       ],
       "min_score": 0.85,
@@ -711,7 +711,7 @@
         "site/pwa/index.html",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
-        "site/pwa/app.js",
+        "pwa/src/app.ts",
         "site/pwa/chat.css",
         "site/pwa/shell.css"
       ],

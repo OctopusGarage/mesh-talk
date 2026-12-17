@@ -87,7 +87,7 @@ interface HistoryRecord {
   target: Target;
   copy: Copy;
 }
-interface View extends Array<{
+export interface View extends Array<{
   id?: string;
   text: string;
   clock: number;

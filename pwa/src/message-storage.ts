@@ -201,7 +201,9 @@ export async function saveDraft(
   }
 }
 
-export function localPreference(name: string): Promise<unknown>;
+export function localPreference<T = unknown>(
+  name: string,
+): Promise<T | undefined>;
 export function localPreference(name: string, value: unknown): Promise<void>;
 export async function localPreference(name: string, value?: unknown) {
   const db = await openDatabase();

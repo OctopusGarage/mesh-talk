@@ -114,3 +114,12 @@ export function mailRequest(
   value: number,
   readPage?: boolean,
 ): Promise<Page>;
+
+export function mailRequest(
+  office: Office & { accountOnly?: true },
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "apply" | "read",
+  value: 0,
+): Promise<Page | { pending: boolean } | undefined>;
