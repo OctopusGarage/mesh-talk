@@ -71,6 +71,9 @@ struct Args {
     /// JSON array of account policies and restricted mailbox grants.
     #[arg(long, requires = "office_http_port")]
     office_http_grants: Option<std::path::PathBuf>,
+    /// Use independently scoped custody for public browser accounts.
+    #[arg(long, requires = "office_http_port")]
+    office_http_public: bool,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -805,7 +808,11 @@ async fn run_post_office(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .join("relay.log");
-    let store = IndexedPostOffice::open_with_lease(lease, &relay_path, password, identity)?;
+    let mut store = IndexedPostOffice::open_with_lease(lease, &relay_path, password, identity)?;
+    let public_custody = args
+        .office_http_public
+        .then(|| store.enable_public_custody())
+        .transpose()?;
     // Install real service signals before announcing readiness or spawning work.
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
@@ -887,6 +894,7 @@ async fn run_post_office(
             directory.clone(),
             args.pwa_origin.origin().ascii_serialization().parse()?,
             None,
+            public_custody,
         )?;
         let (stop, mut receiver) = tokio::sync::watch::channel(false);
         background.office_http = Some((

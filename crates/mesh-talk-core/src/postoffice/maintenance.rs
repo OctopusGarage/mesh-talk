@@ -177,6 +177,10 @@ impl IndexedPostOffice {
     /// admitted slice and retains the OS lease until that slice has returned.
     pub async fn run_maintenance(&self, mut stop: watch::Receiver<bool>) -> Result<(), LogError> {
         let mut visible = self.state.subscribe_changes();
+        let mut public_changes = self
+            .public_custody
+            .as_ref()
+            .map(|mail| mail.subscribe_changes());
         let mut work = self.state.subscribe_work();
         let profile = self.state.profile();
         let mut cancelled = profile.federation_cancellations().subscribe_changes();
@@ -194,6 +198,9 @@ impl IndexedPostOffice {
             // Mark generations BEFORE inspecting. A concurrent publish during
             // inspection stays unread and wakes the wait below.
             visible.borrow_and_update();
+            if let Some(changes) = &mut public_changes {
+                changes.borrow_and_update();
+            }
             work.borrow_and_update();
             cancelled.borrow_and_update();
             let started = Instant::now();
@@ -251,9 +258,18 @@ impl IndexedPostOffice {
                         utc.saturating_sub(now_ms).min(86_400_000),
                     ))
                 });
+                let public_expiry = match &self.public_custody {
+                    Some(mail) => mail.maintain(now_ms)?.and_then(|utc| {
+                        Instant::now().checked_add(Duration::from_millis(
+                            utc.saturating_sub(now_ms).min(86_400_000),
+                        ))
+                    }),
+                    None => None,
+                };
                 let deadline = [
                     expiry,
                     plain_expiry,
+                    public_expiry,
                     profile.federation_cancellations().next_deadline(),
                 ]
                 .into_iter()
@@ -326,6 +342,12 @@ impl IndexedPostOffice {
                 biased;
                 result = stop.changed() => { if result.is_err() || *stop.borrow() { return Ok(()); } }
                 _ = visible.changed() => {}
+                _ = async {
+                    match &mut public_changes {
+                        Some(changes) => { let _ = changes.changed().await; }
+                        None => std::future::pending().await,
+                    }
+                } => {}
                 _ = work.changed() => {}
                 _ = cancelled.changed() => {}
                 _ = async { match deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => {}

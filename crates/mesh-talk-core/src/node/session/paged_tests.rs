@@ -2227,6 +2227,7 @@ async fn indexed_relay_and_legacy_real_tcp_converge_both_directions_with_budget(
         log.append(legacy_extra.clone()).unwrap();
         let sql = Arc::new(Mutex::new(crate::postoffice::IndexedPostOffice {
             state: state.clone(),
+            public_custody: None,
         }));
         let legacy = Arc::new(Mutex::new(log));
         eprintln!(

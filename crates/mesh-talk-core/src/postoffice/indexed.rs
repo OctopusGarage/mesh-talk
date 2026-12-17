@@ -36,6 +36,7 @@ pub struct RelayStorageObservation {
 #[derive(Clone)]
 pub struct IndexedPostOffice {
     pub(crate) state: Arc<IndexedRelayState>,
+    pub(crate) public_custody: Option<super::public_custody::PublicCustody>,
 }
 impl IndexedPostOffice {
     /// Optional cumulative ingest outcomes in fixed order: appended, duplicate,
@@ -62,12 +63,25 @@ impl IndexedPostOffice {
             password,
             super::network::unix_now(),
         )?;
+        let public_custody = super::public_custody::PublicCustody::existing(profile.clone())?;
         Ok(Self {
+            public_custody,
             state: Arc::new(IndexedRelayState::from_profile(
                 profile,
                 RelayAdmission::OpaqueOnly,
             )?),
         })
+    }
+    /// Provision the opt-in public data plane with the already held profile lease.
+    pub fn enable_public_custody(
+        &mut self,
+    ) -> Result<super::public_custody::PublicCustody, LogError> {
+        let custody = match self.public_custody.as_ref() {
+            Some(custody) => custody.clone(),
+            None => super::public_custody::PublicCustody::open(self.state.profile().clone())?,
+        };
+        self.public_custody = Some(custody.clone());
+        Ok(custody)
     }
     pub fn browser_mail(
         &self,

@@ -1125,6 +1125,21 @@ WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce re
 and disable sensitive header logging. Stop the service before copying its
 SQLite directory. Restore the original signing and push keys with the database.
 
+#### Native public custody preview
+
+On a disposable native relay, add `--office-http-public` to the loopback
+`--office-http-port` and `--office-http-grants` configuration. Use the existing
+native grant file and office identity. The profile stores opaque mail by
+account and mailbox in the relay's encrypted database. Identical mailbox and
+event IDs in another account have independent custody and cursor order.
+Each account admits at most 256 retained envelopes and 4 MiB of ciphertext.
+New envelopes receive seven-day retention. A duplicate preserves the original
+deadline and cursor. The existing relay maintenance owner wakes on new
+custody or the nearest expiry and deletes up to 64 expired rows per turn.
+Read authorization, duplicate custody and wake scope use the account key.
+The stage 5 cutover still requires native snapshot import and credential
+parity before public deployment.
+
 #### Move a stopped self-hosted office
 
 1. Drain incoming traffic and stop the only writer. Preserve its version,

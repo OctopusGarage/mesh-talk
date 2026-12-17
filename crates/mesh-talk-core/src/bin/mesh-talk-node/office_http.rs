@@ -9,9 +9,14 @@ use bincode::Options;
 use mesh_talk_core::{
     eventlog::{ConversationId, Event, LogError, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
-    postoffice::{IndexedPostOffice, federation::FederationDirectory},
+    postoffice::{
+        IndexedPostOffice, federation::FederationDirectory, public_custody::PublicCustody,
+    },
 };
-use mesh_talk_protocol::mailbox::browser::{custody_text, office_request_text, verify_certificate};
+use mesh_talk_protocol::mailbox::{
+    browser::{custody_text, office_request_text, verify_certificate},
+    watch::MailboxWatchToken,
+};
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -110,6 +115,7 @@ struct Office {
     inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
     store: IndexedPostOffice,
+    public_custody: Option<PublicCustody>,
     grants: HashSet<Scope>,
     devices: HashSet<Scope>,
     paired: HashSet<(String, String)>,
@@ -120,6 +126,11 @@ struct Office {
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
     challenges: Mutex<HashMap<String, (Scope, Instant)>>,
+}
+#[derive(PartialEq)]
+enum OfficeMailboxStamp {
+    Lan(MailboxWatchToken),
+    Public(Option<i64>),
 }
 type Error = StatusCode;
 fn decode<const N: usize>(value: &str) -> Result<[u8; N], Error> {
@@ -161,6 +172,7 @@ pub(super) fn router(
     directory: Option<FederationDirectory>,
     origin: HeaderValue,
     inbox: Option<super::office_lan::Inbox>,
+    public_custody: Option<PublicCustody>,
 ) -> std::io::Result<Router> {
     let mut data = Vec::new();
     std::fs::File::open(grants)?
@@ -264,6 +276,7 @@ pub(super) fn router(
             inbox,
             identity,
             store,
+            public_custody,
             watch_capacity: tokio::sync::Semaphore::new(4),
             phone_capacity: Arc::new(tokio::sync::Semaphore::new(4)),
             watchers,
@@ -325,17 +338,18 @@ async fn events(
         .clone()
         .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
-    let mut changes = office.store.subscribe_changes();
+    let mut changes = office.subscribe_mail_changes();
     let mut denied = office.denial_change.subscribe();
     if office.accounts.revoked(&primary) {
         return Err(StatusCode::FORBIDDEN);
     }
     let permitted = scopes.clone();
     let session = office.clone();
+    let account = decode::<32>(&primary.account)?;
     let snapshot = move || {
-        let store = office.store.clone();
+        let office = office.clone();
         let scopes = scopes.clone();
-        tokio::task::spawn_blocking(move || store.mailbox_watch_snapshot(&scopes))
+        tokio::task::spawn_blocking(move || office.watch_snapshot(&account, &scopes))
     };
     let mut last = snapshot()
         .await
@@ -640,7 +654,7 @@ async fn handler(
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
         // Subscribe before the indexed read so a commit cannot fall in the gap.
         // An unrelated change never discloses another mailbox's activity.
-        let mut changes = office.store.subscribe_changes();
+        let mut changes = office.subscribe_mail_changes();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
         loop {
             let source = office.clone();
@@ -755,12 +769,101 @@ impl Office {
         Ok(Json(json!({"peer":peer,"expires":lease.expires})))
     }
 
+    fn subscribe_mail_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        match &self.public_custody {
+            Some(custody) => custody.subscribe_changes(),
+            None => self.store.subscribe_changes(),
+        }
+    }
+
+    fn watch_snapshot(
+        &self,
+        account: &[u8; 32],
+        scopes: &[ConversationId],
+    ) -> Result<Vec<OfficeMailboxStamp>, LogError> {
+        match &self.public_custody {
+            Some(custody) => {
+                let mailboxes = scopes
+                    .iter()
+                    .map(|scope| *scope.as_bytes())
+                    .collect::<Vec<_>>();
+                Ok(custody
+                    .watch_cursors(account, &mailboxes)?
+                    .into_iter()
+                    .map(OfficeMailboxStamp::Public)
+                    .collect())
+            }
+            None => Ok(self
+                .store
+                .mailbox_watch_snapshot(scopes)?
+                .into_iter()
+                .map(OfficeMailboxStamp::Lan)
+                .collect()),
+        }
+    }
+
+    fn public_exchange(
+        &self,
+        custody: &PublicCustody,
+        scope: &Scope,
+        wire: Option<Vec<u8>>,
+        after: i64,
+    ) -> Result<Json<Value>, StatusCode> {
+        let account = decode::<32>(&scope.account)?;
+        let mailbox = decode::<32>(&scope.mailbox)?;
+        // Denial and the durable public commit hold the same authority gate.
+        // No database transaction in this path acquires the denial writer.
+        let _authority = self.denial_writer.lock().expect("denial writer");
+        if self.accounts.revoked(scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        if let Some(wire) = wire {
+            let (cursor, expires) =
+                custody
+                    .deposit(&account, &mailbox, &wire)
+                    .map_err(|error| match error {
+                        LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
+                        LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
+                        _ => StatusCode::SERVICE_UNAVAILABLE,
+                    })?;
+            return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
+        }
+        let item = custody
+            .read(&account, &mailbox, after)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .map(|mail| {
+                json!({
+                    "id": hex::encode(mail.id),
+                    "cursor": mail.cursor,
+                    "event": hex::encode(mail.wire),
+                })
+            });
+        Ok(Json(json!({"items": item.into_iter().collect::<Vec<_>>()})))
+    }
+
+    fn receipt(&self, scope: &Scope, id: &str, cursor: i64, expires: u64) -> Json<Value> {
+        let proof = custody_text(
+            &scope.account,
+            &scope.mailbox,
+            id,
+            &cursor.to_string(),
+            &expires.to_string(),
+        );
+        Json(json!({
+            "id": id, "cursor": cursor, "expires": expires,
+            "signature": hex::encode(self.identity.sign(proof.as_bytes()))
+        }))
+    }
+
     fn exchange(
         &self,
         scope: Scope,
         wire: Option<Vec<u8>>,
         after: i64,
     ) -> Result<Json<Value>, StatusCode> {
+        if let Some(custody) = &self.public_custody {
+            return self.public_exchange(custody, &scope, wire, after);
+        }
         let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
         let mut store = self.store.clone();
         if let Some(wire) = wire {
@@ -779,18 +882,7 @@ impl Office {
                 .browser_mail(&conversation, 0, Some(event_id))
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                 .ok_or(StatusCode::INSUFFICIENT_STORAGE)?;
-            let id = event_id.to_hex();
-            let proof = custody_text(
-                &scope.account,
-                &scope.mailbox,
-                &id,
-                &cursor.to_string(),
-                &expires.to_string(),
-            );
-            Ok(Json(json!({
-                "id": id, "cursor": cursor, "expires": expires,
-                "signature": hex::encode(self.identity.sign(proof.as_bytes()))
-            })))
+            Ok(self.receipt(&scope, &event_id.to_hex(), cursor, expires))
         } else {
             let mut items = Vec::new();
             if let Some((cursor, _, event)) = store
@@ -818,6 +910,190 @@ fn custody_rejection(error: LogError) -> StatusCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn public_custody_http_scopes_the_same_event_to_its_granted_account() {
+        use mesh_talk_core::{
+            eventlog::EventKind, postoffice::opaque::RelayMailbox,
+            storage::profile::ProfileStorageLease,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let node_identity = DeviceIdentity::generate();
+        let office_key = node_identity.public().ed25519_pub;
+        let (ed, x) = node_identity.secret_bytes();
+        let sender = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let mailbox = RelayMailbox::federated(&sender, &recipient.public()).unwrap();
+        let event = mailbox
+            .wrap(&Event::new(
+                &sender,
+                ConversationId::new([31; 32]),
+                1,
+                vec![],
+                1,
+                1,
+                EventKind::Message,
+                vec![3; 128],
+            ))
+            .unwrap();
+        let mailbox = hex::encode(event.conversation_id.as_bytes());
+        let device = hex::encode(sender.public().ed25519_pub);
+        let first = hex::encode([12; 32]);
+        let second = hex::encode([24; 32]);
+        let grants = root.path().join("grants.json");
+        let authority = DeviceIdentity::generate();
+        let grant = |account: &str| {
+            json!({
+                "role": "bridge", "account": account, "device": device, "mailbox": mailbox,
+            })
+        };
+        std::fs::write(&grants, json!([
+            grant(&first),
+            grant(&second),
+            {"role":"revocation-source","account":first,"key":hex::encode(authority.public().ed25519_pub)},
+        ]).to_string()).unwrap();
+
+        let mut storage = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            node_identity,
+        )
+        .unwrap();
+        let public = storage.enable_public_custody().unwrap();
+        let endpoint = router(
+            storage,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            &grants,
+            None,
+            HeaderValue::from_static("https://example.org"),
+            None,
+            Some(public),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, done) = tokio::sync::oneshot::channel::<()>();
+        let service = tokio::spawn(async move {
+            axum::serve(listener, endpoint)
+                .with_graceful_shutdown(async {
+                    let _ = done.await;
+                })
+                .await
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let wire = bincode::serialize(&event).unwrap();
+        let wire_hex = hex::encode(&wire);
+        let wire_hash = hex::encode(Sha256::digest(&wire));
+        let post = |action: &str, body: Value| {
+            client
+                .post(format!("{base}/v1/{action}"))
+                .header("Content-Type", "application/json")
+                .body(body.to_string())
+                .send()
+        };
+        let operation = |action: &'static str, account: String| {
+            let public_device = &device;
+            let public_mailbox = &mailbox;
+            let sender = &sender;
+            let wire_hex = &wire_hex;
+            let wire_hash = &wire_hash;
+            let post = &post;
+            async move {
+                let mut body = json!({
+                    "account": account, "device": public_device, "mailbox": public_mailbox,
+                });
+                let response = post("challenge", body.clone()).await?.error_for_status()?;
+                let challenge: Value = serde_json::from_str(&response.text().await?).unwrap();
+                let nonce = challenge["nonce"].as_str().unwrap();
+                let payload = if action == "deposit" {
+                    body["event"] = json!(wire_hex);
+                    wire_hash.as_str()
+                } else {
+                    body["after"] = json!(0);
+                    "0"
+                };
+                body["nonce"] = json!(nonce);
+                let signature = sender.sign(
+                    office_request_text(
+                        action,
+                        &account,
+                        public_device,
+                        public_mailbox,
+                        nonce,
+                        payload,
+                    )
+                    .as_bytes(),
+                );
+                body["signature"] = json!(hex::encode(signature));
+                let response = post(action, body).await?.error_for_status()?;
+                Ok::<_, reqwest::Error>(
+                    serde_json::from_str::<Value>(&response.text().await?).unwrap(),
+                )
+            }
+        };
+        let result = async {
+            let received = operation("deposit", first.clone()).await?;
+            let unrelated = operation("read", second.clone()).await?;
+            let retry = operation("deposit", first.clone()).await?;
+            let independent = operation("deposit", second.clone()).await?;
+            let read = operation("read", first.clone()).await?;
+            let signature =
+                authority.sign(format!("mesh-talk-office-deny-v1\n{first}\n{device}").as_bytes());
+            let denied = post(
+                "deny",
+                json!({
+                    "account":first,"device":device,"signature":hex::encode(signature),
+                }),
+            )
+            .await?
+            .status();
+            let revoked = post("challenge", grant(&first)).await?.status();
+            let permitted = post("challenge", grant(&second)).await?.status();
+            Ok::<_, reqwest::Error>((
+                received,
+                unrelated,
+                retry,
+                independent,
+                read,
+                denied,
+                revoked,
+                permitted,
+            ))
+        }
+        .await;
+        let _ = stop.send(());
+        service.await.unwrap().unwrap();
+        let (received, unrelated, retry, independent, read, denied, revoked, permitted) =
+            result.unwrap();
+        assert_eq!(denied, StatusCode::OK);
+        assert_eq!(revoked, StatusCode::FORBIDDEN);
+        assert_eq!(permitted, StatusCode::OK);
+        assert_eq!(unrelated, json!({"items":[]}));
+        assert_eq!(retry, received);
+        assert_eq!(received["cursor"], 1);
+        assert_eq!(independent["cursor"], 1);
+        assert_eq!(read["items"][0]["event"], wire_hex);
+        for (account, receipt) in [(first, received), (second, independent)] {
+            let proof = custody_text(
+                &account,
+                &mailbox,
+                receipt["id"].as_str().unwrap(),
+                "1",
+                &receipt["expires"].to_string(),
+            );
+            assert!(DeviceIdentity::verify(
+                &office_key,
+                proof.as_bytes(),
+                &decode(receipt["signature"].as_str().unwrap()).unwrap()
+            ));
+        }
+    }
 
     #[test]
     fn quota_pressure_is_distinct_from_an_invalid_envelope() {

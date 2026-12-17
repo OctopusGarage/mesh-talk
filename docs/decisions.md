@@ -2003,4 +2003,8 @@ Move public custody between hosts with an office-signed account snapshot.
 Keep cursor high water and revocation with the latest writer. Protect signing
 and push keys separately, and require a stopped or paused source and empty
 destination for every handoff, including rollback.
+The opt-in native public profile owns account-keyed custody and per-envelope
+expiry inside the leased relay database. The relay maintenance owner reuses
+its existing deadline loop for public expiry. LAN mailbox ordinals and
+public account cursors have distinct owners.
 See the [migration plan](shared-client-office-architecture.md).

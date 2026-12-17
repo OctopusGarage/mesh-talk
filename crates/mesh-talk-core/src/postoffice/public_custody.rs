@@ -1,0 +1,364 @@
+//! Public browser custody inside the relay's leased, encrypted profile.
+use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
+use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
+use rusqlite::{OptionalExtension, params};
+use std::sync::Arc;
+use tokio::sync::watch;
+
+const RETENTION_MS: i64 = 7 * 86_400_000;
+const MAX_WIRE_CURSOR: i64 = (1 << 53) - 1;
+const EXPIRE_BATCH: i64 = 64;
+
+#[derive(Clone)]
+pub struct PublicCustody {
+    profile: Arc<ProfileStorage>,
+    changes: watch::Sender<u64>,
+}
+
+pub struct PublicMail {
+    pub id: [u8; 32],
+    pub cursor: i64,
+    pub wire: Vec<u8>,
+}
+
+impl PublicCustody {
+    pub(super) fn existing(profile: Arc<ProfileStorage>) -> Result<Option<Self>, LogError> {
+        let exists = profile.database().read(|db| {
+            Ok(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='public_custody_cursor')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })?;
+        Ok(exists.then(|| Self::new(profile)))
+    }
+
+    pub(super) fn open(profile: Arc<ProfileStorage>) -> Result<Self, LogError> {
+        profile.database().transaction(|db| {
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS public_custody_cursor(
+                     account BLOB PRIMARY KEY CHECK(length(account)=32),
+                     high_water INTEGER NOT NULL CHECK(high_water BETWEEN 1 AND 9007199254740991)
+                 ) STRICT, WITHOUT ROWID;
+                 CREATE TABLE IF NOT EXISTS public_custody_mail(
+                     account BLOB NOT NULL REFERENCES public_custody_cursor(account),
+                     mailbox BLOB NOT NULL CHECK(length(mailbox)=32),
+                     id BLOB NOT NULL CHECK(length(id)=32),
+                     cursor INTEGER NOT NULL CHECK(cursor BETWEEN 1 AND 9007199254740991),
+                     expires INTEGER NOT NULL CHECK(expires BETWEEN 1 AND 9007199254740991),
+                     wire BLOB NOT NULL CHECK(length(wire) BETWEEN 32 AND 65519),
+                     PRIMARY KEY(account,id),
+                     UNIQUE(account,cursor)
+                 ) STRICT, WITHOUT ROWID;
+                 CREATE INDEX IF NOT EXISTS public_custody_page
+                 ON public_custody_mail(account,mailbox,cursor);
+                 CREATE INDEX IF NOT EXISTS public_custody_expiry
+                 ON public_custody_mail(expires,account,id);",
+            )?;
+            Ok(())
+        })?;
+        Ok(Self::new(profile))
+    }
+
+    fn new(profile: Arc<ProfileStorage>) -> Self {
+        Self {
+            profile,
+            changes: watch::channel(0).0,
+        }
+    }
+
+    pub fn subscribe_changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    /// The caller owns authorization through commit. Signature verification may
+    /// reject the envelope before opening the write transaction.
+    pub fn deposit(
+        &self,
+        account: &[u8; 32],
+        mailbox: &[u8; 32],
+        wire: &[u8],
+    ) -> Result<(i64, u64), LogError> {
+        if !verify_envelope(wire, mailbox) {
+            return Err(LogError::AdmissionRejected(
+                "invalid public custody envelope".into(),
+            ));
+        }
+        let id = &wire[..32];
+        let now = sql_timestamp(super::plain_custody::unix_ms())?;
+        let (cursor, expires, appended) = self.profile.database().transaction(|db| {
+            let existing = db
+                .prepare_cached(
+                    "SELECT cursor,expires FROM public_custody_mail
+                 WHERE account=?1 AND id=?2 AND expires>?3",
+                )?
+                .query_row(params![account.as_slice(), id, now], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })
+                .optional()?;
+            if let Some((cursor, expires)) = existing {
+                return Ok((cursor, expires, false));
+            }
+            let (rows, bytes): (u32, u32) = db
+                .prepare_cached(
+                    "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
+                 WHERE account=?1 AND expires>?2",
+                )?
+                .query_row(params![account.as_slice(), now], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            if !public_custody_allows(rows, bytes, wire.len() as u32) {
+                return Err(LogError::RelayCapacityUnavailable);
+            }
+            db.prepare_cached("DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2")?
+                .execute(params![account.as_slice(), now])?;
+            let cursor = db
+                .prepare_cached(
+                    "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
+                 ON CONFLICT(account) DO UPDATE SET high_water=high_water+1
+                 WHERE high_water<?2 RETURNING high_water",
+                )?
+                .query_row(params![account.as_slice(), MAX_WIRE_CURSOR], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .optional()?
+                .ok_or(LogError::RepositoryCounterExhausted)?;
+            let expires = now
+                .checked_add(RETENTION_MS)
+                .ok_or(LogError::ClockExhausted)?;
+            db.prepare_cached(
+                "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+            )?
+            .execute(params![
+                account.as_slice(),
+                mailbox.as_slice(),
+                id,
+                cursor,
+                expires,
+                wire
+            ])?;
+            Ok((cursor, expires, true))
+        })?;
+        if appended {
+            self.changes
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+        }
+        Ok((
+            cursor,
+            u64::try_from(expires).map_err(|_| LogError::ClockExhausted)?,
+        ))
+    }
+
+    pub fn read(
+        &self,
+        account: &[u8; 32],
+        mailbox: &[u8; 32],
+        after: i64,
+    ) -> Result<Option<PublicMail>, LogError> {
+        let now = sql_timestamp(super::plain_custody::unix_ms())?;
+        self.profile.database().read(|db| {
+            Ok(db.prepare_cached(
+                "SELECT id,cursor,wire FROM public_custody_mail
+                 WHERE account=?1 AND mailbox=?2 AND cursor>?3 AND expires>?4 ORDER BY cursor LIMIT 1",
+            )?.query_row(params![account.as_slice(), mailbox.as_slice(), after, now], |row| Ok(PublicMail {
+                id: row.get(0)?, cursor: row.get(1)?, wire: row.get(2)?,
+            })).optional()?)
+        })
+    }
+
+    pub fn watch_cursors(
+        &self,
+        account: &[u8; 32],
+        mailboxes: &[[u8; 32]],
+    ) -> Result<Vec<Option<i64>>, LogError> {
+        if mailboxes.len() > 3 {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let now = sql_timestamp(super::plain_custody::unix_ms())?;
+        self.profile.database().read(|db| {
+            let mut query = db.prepare_cached(
+                "SELECT cursor FROM public_custody_mail
+                 WHERE account=?1 AND mailbox=?2 AND expires>?3 ORDER BY cursor DESC LIMIT 1",
+            )?;
+            mailboxes
+                .iter()
+                .map(|mailbox| {
+                    Ok(query
+                        .query_row(
+                            params![account.as_slice(), mailbox.as_slice(), now],
+                            |row| row.get(0),
+                        )
+                        .optional()?)
+                })
+                .collect()
+        })
+    }
+
+    /// One bounded expiry slice. The relay maintenance owner schedules the
+    /// returned absolute deadline and sleeps indefinitely if the index is empty.
+    pub(super) fn maintain(&self, now: u64) -> Result<Option<u64>, LogError> {
+        let now = sql_timestamp(now)?;
+        let next = |db: &rusqlite::Connection| -> Result<Option<i64>, LogError> {
+            Ok(db
+                .prepare_cached("SELECT expires FROM public_custody_mail ORDER BY expires LIMIT 1")?
+                .query_row([], |row| row.get(0))
+                .optional()?)
+        };
+        let deadline = self.profile.database().read(next)?;
+        if deadline.is_none_or(|at| at > now) {
+            return public_deadline(deadline);
+        }
+        let (changes, deadline) = self.profile.database().transaction(|db| {
+            let removed = db.prepare_cached(
+                "DELETE FROM public_custody_mail WHERE (account,id) IN (
+                     SELECT account,id FROM public_custody_mail WHERE expires<=?1 ORDER BY expires LIMIT ?2
+                 )",
+            )?.execute(params![now, EXPIRE_BATCH])?;
+            Ok((removed, next(db)?))
+        })?;
+        if changes != 0 {
+            self.changes
+                .send_modify(|generation| *generation = generation.wrapping_add(1));
+        }
+        public_deadline(deadline)
+    }
+}
+
+fn sql_timestamp(now: u64) -> Result<i64, LogError> {
+    i64::try_from(now).map_err(|_| LogError::ClockExhausted)
+}
+
+fn public_deadline(deadline: Option<i64>) -> Result<Option<u64>, LogError> {
+    deadline
+        .map(|value| u64::try_from(value).map_err(|_| LogError::ClockExhausted))
+        .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        eventlog::{ConversationId, Event, EventKind},
+        identity::device::DeviceIdentity,
+        postoffice::{IndexedPostOffice, opaque::RelayMailbox},
+        storage::profile::ProfileStorageLease,
+    };
+
+    #[test]
+    fn custody_isolates_account_quotas_and_preserves_cursor_after_expiry() {
+        let root = tempfile::tempdir().unwrap();
+        let office = DeviceIdentity::generate();
+        let (ed, x) = office.secret_bytes();
+        let sender = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let mailbox = RelayMailbox::federated(&sender, &recipient.public()).unwrap();
+        let envelope = |seq| {
+            mailbox
+                .wrap(&Event::new(
+                    &sender,
+                    ConversationId::new([19; 32]),
+                    seq,
+                    vec![],
+                    seq,
+                    seq,
+                    EventKind::Message,
+                    vec![7; 128],
+                ))
+                .unwrap()
+        };
+        let open = || {
+            IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "test-password",
+                DeviceIdentity::from_secret_bytes(ed, x),
+            )
+            .unwrap()
+        };
+        let event = envelope(1);
+        let wire = bincode::serialize(&event).unwrap();
+        let box_id = event.conversation_id.as_bytes();
+        let first = [1; 32];
+        let second = [2; 32];
+
+        let mut office = open();
+        let public = office.enable_public_custody().unwrap();
+        let mut invalid = wire.clone();
+        invalid[0] ^= 1;
+        assert!(matches!(
+            public.deposit(&first, box_id, &invalid),
+            Err(LogError::AdmissionRejected(_))
+        ));
+        let (cursor, expires) = public.deposit(&first, box_id, &wire).unwrap();
+        assert_eq!(cursor, 1);
+        for sequence in 2..=256 {
+            let wire = bincode::serialize(&envelope(sequence)).unwrap();
+            assert_eq!(
+                public.deposit(&first, box_id, &wire).unwrap().0,
+                sequence as i64
+            );
+        }
+        let overflow = bincode::serialize(&envelope(257)).unwrap();
+        assert!(matches!(
+            public.deposit(&first, box_id, &overflow),
+            Err(LogError::RelayCapacityUnavailable)
+        ));
+        assert!(public.read(&second, box_id, 0).unwrap().is_none());
+        assert_eq!(public.watch_cursors(&second, &[*box_id]).unwrap(), [None]);
+        assert!(
+            office
+                .browser_mail(&event.conversation_id, 0, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            public.deposit(&first, box_id, &wire).unwrap(),
+            (cursor, expires)
+        );
+        assert_eq!(public.deposit(&second, box_id, &wire).unwrap().0, 1);
+        public
+            .profile
+            .database()
+            .transaction(|db| {
+                db.execute(
+                    "UPDATE public_custody_mail SET expires=1 WHERE account=?1",
+                    [first.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let now = super::super::plain_custody::unix_ms();
+        assert_eq!(public.read(&second, box_id, 0).unwrap().unwrap().wire, wire);
+        assert!(public.read(&first, box_id, 0).unwrap().is_none());
+        assert!(public.maintain(now).unwrap().is_some());
+        let remaining: u32 = public
+            .profile
+            .database()
+            .read(|db| {
+                Ok(db.query_row(
+                    "SELECT COUNT(*) FROM public_custody_mail WHERE account=?1",
+                    [first.as_slice()],
+                    |row| row.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(remaining, 192);
+
+        drop(public);
+        drop(office);
+
+        let mut office = open();
+        assert!(office.public_custody.is_some());
+        let public = office.enable_public_custody().unwrap();
+        assert_eq!(public.deposit(&first, box_id, &overflow).unwrap().0, 257);
+        assert_eq!(
+            public.watch_cursors(&first, &[*box_id]).unwrap(),
+            [Some(257)]
+        );
+        assert_eq!(
+            public.watch_cursors(&second, &[*box_id]).unwrap(),
+            [Some(1)]
+        );
+    }
+}

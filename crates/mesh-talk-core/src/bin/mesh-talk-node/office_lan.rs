@@ -136,6 +136,7 @@ pub(super) async fn attach(
         directory,
         origin,
         inbox,
+        None,
     )?;
     let listener = tokio::net::TcpListener::bind((config.ip, config.port)).await?;
     let (tls, _) = lan_https::identity(&base.join(&config.host), &config.host)?;
