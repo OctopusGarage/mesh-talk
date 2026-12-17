@@ -3100,6 +3100,11 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For session cache regressions, navigate through views where the feature is
+unavailable. Hold the refresh response while checking the returning view,
+then count work at dispatch. Eventual visibility can hide a blank interval
+or duplicate request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
+
 Test connectivity recovery with the observer absent during the transition
 and with the first request after reconnection failing. Browser online state
 alone cannot prove endpoint readiness. In the [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs),

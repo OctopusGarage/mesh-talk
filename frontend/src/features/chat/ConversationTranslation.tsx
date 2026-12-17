@@ -27,6 +27,7 @@ import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import {
   TranslationContext,
+  TranslationRestoreContext,
   useConversationTranslation,
   nativeRequest,
   useMessageTranslation,
@@ -38,14 +39,26 @@ import { Button } from "@/components/ui/button";
 
 export function ConversationMain({
   scope,
+  session,
   ...props
 }: ComponentProps<"main"> & {
   scope: Parameters<typeof useConversationTranslation>[0];
+  session: Parameters<typeof useConversationTranslation>[1];
 }) {
-  const translation = useConversationTranslation(scope);
+  const translation = useConversationTranslation(scope, session);
+  const key = scope && !translation && session ? JSON.stringify(scope) : "";
+  const display = session?.displays.get(key);
   return (
     <TranslationContext.Provider value={translation}>
-      <main {...props} />
+      <TranslationRestoreContext.Provider
+        value={
+          display && session
+            ? { scope: key, cache: session.cache, display }
+            : null
+        }
+      >
+        <main {...props} />
+      </TranslationRestoreContext.Provider>
     </TranslationContext.Provider>
   );
 }

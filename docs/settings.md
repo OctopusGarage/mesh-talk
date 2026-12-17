@@ -657,8 +657,13 @@ Keys (including original text) and output together are limited to 1,048,576
 UTF-16 code units, evicting the oldest entries first. Reuse requires matching
 user, account, session generation, conversation, message ID, text, direction,
 automatic eligibility, service and target. Drafts, expiring messages and errors
-are never cached. Locking, leaving the eligible chat view or switching accounts
-drops the cache. A hit cannot grant permission to translate or show hidden text.
+are never cached. Personal storage, empty views and read-only history cannot
+use translations but preserve other conversations' results. Locking, signing
+out or switching accounts drops the cache. While local settings reload, up to
+512 conversations can restore a previous automatic result using the last
+confirmed service, direction and target. Only a fresh policy can start work.
+A failed read removes the restored display. Changes to device defaults clear
+display hints. A hit cannot grant permission to translate or show hidden text.
 The active chat remembers up to 2,048 hidden message IDs
 in memory, evicting the oldest first and clearing on chat switch or lock.
 Missing-language indicators follow individual mounted failures.

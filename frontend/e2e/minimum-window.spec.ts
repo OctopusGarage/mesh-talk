@@ -1,6 +1,9 @@
 import { expect, test } from "./tauri-mock";
-import { CHANNEL, enterChat, openBobDm } from "./helpers/session";
-import { openSidebarMenuAction } from "./helpers/sidebar-actions";
+import { BOB, CAROL, CHANNEL, enterChat, openBobDm } from "./helpers/session";
+import {
+  expandOfflineContacts,
+  openSidebarMenuAction,
+} from "./helpers/sidebar-actions";
 import {
   expectDialogFitsViewport,
   expectElementsWithin,
@@ -249,11 +252,11 @@ test.describe("conversation actions on Mac", () => {
   }
 });
 
-test("returning from a group reuses the direct message translation without another Google request", async ({
+test("repeated switches through personal storage, a DM and a group reuse the translation without another Google request", async ({
   page,
 }) => {
   await enterChat(page);
-  await page.evaluate(() => {
+  await page.evaluate((bob) => {
     const api = (
       window as unknown as {
         __TAURI_INTERNALS__: {
@@ -264,15 +267,27 @@ test("returning from a group reuses the direct message translation without anoth
     const invoke = api.invoke.bind(api);
     let requests = 0;
     api.invoke = async (cmd, args) => {
-      if (cmd === "conversation_translation")
+      if (cmd === "conversation_translation") {
+        const paused =
+          (args as { peer: string }).peer === bob &&
+          document.body.dataset.pausePolicy === "yes";
+        if (paused) {
+          document.body.dataset.readingPolicy = "yes";
+          await new Promise<void>((resolve) =>
+            window.addEventListener("resume-policy", () => resolve(), {
+              once: true,
+            }),
+          );
+        }
         return {
-          enabled: true,
+          enabled: !paused,
           target: "ja",
           direction: "both",
           preview: false,
           provider: "google",
           inherited: false,
         };
+      }
       if (cmd === "translate_message") {
         if ((args as { text: string }).text === "hey, welcome to the mesh") {
           document.body.dataset.translations = String(++requests);
@@ -282,14 +297,38 @@ test("returning from a group reuses the direct message translation without anoth
       }
       return invoke(cmd, args);
     };
-  });
+  }, BOB.account);
   await openBobDm(page);
   const result = page.getByText("メッシュへようこそ", { exact: true });
   await expect(result).toBeVisible();
+  await expandOfflineContacts(page);
+  for (let round = 0; round < 3; round++) {
+    for (const peer of [CHANNEL.id, "acc_self_aaaa1111", CAROL.account]) {
+      await page.getByTestId(`conversation-row-${peer}`).click();
+      await expect(result).toHaveCount(0);
+    }
+    await openBobDm(page);
+    await expect(result).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute(
+      "data-translations",
+      "1",
+    );
+  }
+
+  // Keep the host response pending so an eventual retranslation cannot mask a blank frame.
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await expect(result).toHaveCount(0);
+  await page.evaluate(() => {
+    document.body.dataset.pausePolicy = "yes";
+  });
   await openBobDm(page);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-reading-policy",
+    "yes",
+  );
   await expect(result).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("resume-policy")));
+  await expect(result).toHaveCount(0);
   await expect(page.locator("body")).toHaveAttribute("data-translations", "1");
 });
 

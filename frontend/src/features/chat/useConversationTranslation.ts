@@ -37,20 +37,71 @@ type Effective = Policy & {
 const queue = new TranslationQueue();
 const refreshDefaults = new Set<() => void>();
 
-export function useConversationTranslation(scope: Scope | null) {
+// The unlocked conversation pane survives empty views, personal storage and
+// history navigation. None of those destinations may read message results.
+type Display = Pick<Policy, "provider" | "target" | "direction">;
+export function useTranslationSession(
+  owner: string | null,
+  account: string | null,
+  generation: number,
+) {
+  const locked = useAppLock((s) => s.locked);
+  const identity =
+    owner && account && !locked && isTauri()
+      ? JSON.stringify([owner, account, generation])
+      : "";
+  const session = useMemo(
+    () =>
+      identity
+        ? {
+            cache: new TranslationCache(),
+            displays: new Map<string, Display>(),
+          }
+        : undefined,
+    [identity],
+  );
+  useEffect(() => {
+    if (!session) return;
+    const invalidate = () => session.displays.clear();
+    refreshDefaults.add(invalidate);
+    return () => {
+      refreshDefaults.delete(invalidate);
+      invalidate();
+      session.cache.clear();
+    };
+  }, [session]);
+  return session;
+}
+type Session = ReturnType<typeof useTranslationSession>;
+export const TranslationRestoreContext = createContext<{
+  cache: TranslationCache;
+  scope: string;
+  display: Display;
+} | null>(null);
+
+export function useConversationTranslation(
+  scope: Scope | null,
+  session?: Session,
+) {
   const locked = useAppLock((s) => s.locked);
   const key = scope && !locked && isTauri() ? JSON.stringify(scope) : "";
-  // Peer changes reuse results, never settings or permission to send text.
-  const session =
-    key && scope && scope.peer !== "defaults"
-      ? JSON.stringify([scope.owner, scope.account, scope.generation])
-      : "";
-  const cache = useMemo(
-    () => (session ? new TranslationCache() : undefined),
-    [session],
+  const cache = session?.cache;
+  const displays = session?.displays;
+  const acknowledge = useCallback(
+    (value: Effective) => {
+      if (!displays) return;
+      displays.delete(key);
+      if (
+        !value.enabled ||
+        (value.provider !== "google" && value.native_available === false)
+      )
+        return;
+      if (displays.size >= 512) displays.delete(displays.keys().next().value!);
+      const { provider, target, direction } = value;
+      displays.set(key, { provider, target, direction });
+    },
+    [displays, key],
   );
-  // A running native call may retain the old cache until it settles.
-  useEffect(() => () => cache?.clear(), [cache]);
   const [setting, set] = useState<(Effective & { scope: string }) | null>(null);
   const [recent, remember] = useState<string[]>([]);
   // Only mounted failures hold a token. Session hide choices retain IDs, never message text.
@@ -96,13 +147,18 @@ export function useConversationTranslation(scope: Scope | null) {
           if (revision !== lifetime.current) return;
           save(false);
           if (value) {
+            acknowledge(value);
             setLoadError("");
             set({ ...value, scope: key });
+          } else {
+            displays?.delete(key);
+            setLoadError(key);
           }
         })
         .catch(() => {
           if (revision === lifetime.current) {
             save(false);
+            displays?.delete(key);
             setLoadError(key);
           }
         });
@@ -114,10 +170,11 @@ export function useConversationTranslation(scope: Scope | null) {
       refreshDefaults.delete(load);
       document.removeEventListener("visibilitychange", changed);
     };
-  }, [key, reload]);
+  }, [key, reload, displays, acknowledge]);
   const update = async (patch: Partial<Policy> | null) => {
     if (!key || saving || setting?.scope !== key) return;
     const current = ++lifetime.current;
+    displays?.delete(key);
     save(true);
     const { enabled, target, direction, preview, provider } = setting;
     const args = JSON.parse(key);
@@ -140,6 +197,7 @@ export function useConversationTranslation(scope: Scope | null) {
       if (args.peer === "defaults") refreshDefaults.forEach((load) => load());
       if (current !== lifetime.current) return;
       if (value) {
+        acknowledge(value);
         if (value.provider !== provider) {
           remember([]);
         } else if (value.target !== target) {
@@ -258,6 +316,7 @@ export function useMessageTranslation(
 ) {
   const draft = kind === "draft";
   const context = useContext(TranslationContext);
+  const restore = useContext(TranslationRestoreContext);
   const ref = useRef<HTMLSpanElement>(null);
   const [visible, show] = useState(false);
   const [choice, choose] = useState<{
@@ -267,21 +326,30 @@ export function useMessageTranslation(
   }>();
   const [result, set] = useState<Result>();
   const [pendingDraft, setPendingDraft] = useState("");
-  const scope = context?.scope,
-    target = context?.target;
+  // During a policy read, only paint an exact previous automatic result.
+  // No settings, draft preview, pending state or request can use this hint.
+  const display =
+    !context && kind === "message" && id ? restore?.display : undefined;
+  const scope = context?.scope ?? (display && restore?.scope),
+    target = context?.target ?? display?.target;
+  const source = context ?? display;
   const enabled = draft
     ? context?.preview
-    : context?.enabled &&
-      (context.direction === "both" ||
-        context.direction === (mine ? "outgoing" : "incoming"));
-  const online = context?.provider === "google";
-  const key =
-    context &&
-    (online || context.native_available !== false) &&
-    !context.retryLoad &&
+    : source &&
+      (context?.enabled ?? true) &&
+      (source.direction === "both" ||
+        source.direction === (mine ? "outgoing" : "incoming"));
+  const online = source?.provider === "google";
+  const lookup =
+    source &&
+    (online || context?.native_available !== false) &&
+    !context?.retryLoad &&
     eligibleText(text)
       ? JSON.stringify([scope, online, target, enabled, mine, kind, id, text])
       : "";
+  const restored =
+    display && enabled && lookup ? restore?.cache.get(lookup) : undefined;
+  const key = context ? lookup : "";
   // One manual request belongs to one exact message, provider and target.
   // Returning to a previous combination must not resurrect permission to send.
   useEffect(() => {
@@ -452,7 +520,7 @@ export function useMessageTranslation(
     downloading: !!download && !current,
     target,
     manual,
-    result: key && wanted ? current : undefined,
+    result: key && wanted ? current : restored,
     request: (show: boolean) => {
       if (!draft && id)
         context?.setHidden((old) => {

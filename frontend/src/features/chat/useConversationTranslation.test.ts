@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   TranslationContext,
   useConversationTranslation,
+  useTranslationSession,
   useMessageTranslation,
 } from "./useConversationTranslation";
 
@@ -865,12 +866,18 @@ it("reuses only exact unlocked session results across row and peer switches, inc
     );
   }
   function List({ peer, row }: { peer: string; row: boolean }) {
-    const value = useConversationTranslation({
-      owner: "local",
-      account: "a",
-      generation,
-      peer,
-    });
+    const session = useTranslationSession("local", "a", generation);
+    const value = useConversationTranslation(
+      peer
+        ? {
+            owner: "local",
+            account: "a",
+            generation,
+            peer,
+          }
+        : null,
+      session,
+    );
     return createElement(
       TranslationContext.Provider,
       { value },
@@ -884,6 +891,7 @@ it("reuses only exact unlocked session results across row and peer switches, inc
   try {
     await render("bob");
     await render("alice", false);
+    await render("", false);
     await render("bob");
     await act(async () => finish([0, "tomorrow"]));
     expect(host.textContent).toBe("tomorrow");
