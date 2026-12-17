@@ -1537,7 +1537,10 @@ legacy fallback when changing either side.
 ### Device calls across post-office sites
 
 Keep one-to-one signaling transient and addressed to authenticated devices.
-Use negotiated post-office directory support for one live federation hop.
+Use the bounded native route through at most one transit office. On a public
+Worker, allow only a single sealed frame per foreground receive permit.
+Bind both devices to the same account and mailbox and require a fresh shared
+visit ID. A WSS handoff grants no call or remote-control authority.
 A visible desktop viewer may retry one interrupted visit with a new
 identity and fresh checks. Never transfer input authority or queued actions
 across visits. See [remote recovery](remote-control-requirements.md#attended-viewing-prototype).

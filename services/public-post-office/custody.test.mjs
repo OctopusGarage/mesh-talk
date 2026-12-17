@@ -1510,6 +1510,167 @@ test("custody survives process replacement, retries and account revocation", asy
       (await (await subscribe(true, [extra], "mt-wake-v1"))()).status,
       403,
     );
+    // Separate module instances model two independent foreground installations.
+    {
+      const before = globalThis.fetch;
+      const sessions = [];
+      globalThis.fetch = async (url, init) => {
+        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
+        return runtime.dispatchFetch(url.href, init);
+      };
+      try {
+        for (const name of ["caller", "callee"]) {
+          device = await crypto.subtle.generateKey("Ed25519", false, [
+            "sign",
+            "verify",
+          ]);
+          pub = hex(
+            new Uint8Array(
+              await crypto.subtle.exportKey("raw", device.publicKey),
+            ),
+          );
+          const certificate = hex(
+            new Uint8Array(
+              await crypto.subtle.sign(
+                "Ed25519",
+                nodeKeys.privateKey,
+                join(
+                  text("mesh-talk-device-cert-v1"),
+                  bytes(owner, 32),
+                  bytes(pub, 32),
+                ),
+              ),
+            ),
+          );
+          assert.equal(
+            (await call("grant", owner, { role: "device", certificate }, true))
+              .status,
+            200,
+          );
+          const api = await import(
+            "../../packages/web-protocol/office-request.js?" + name
+          );
+          const upgrade = await (await subscribe(true))();
+          assert.equal(upgrade.status, 101);
+          const socket = upgrade.webSocket;
+          const opened = once(socket, "message", {
+            signal: AbortSignal.timeout(5000),
+          });
+          socket.accept();
+          assert.equal((await opened)[0].data, "heartbeat-v1");
+          const controller = new AbortController();
+          const onFrame = api.attachOfficeSession(
+            remote,
+            { account: owner, device: pub, mailbox },
+            socket,
+            controller.signal,
+            () => controller.abort(),
+          );
+
+          sessions.push({
+            socket,
+            controller,
+            pub,
+            onFrame,
+            request: api.liveRequest.bind(
+              null,
+              remote,
+              { signing: device },
+              owner,
+              mailbox,
+            ),
+          });
+        }
+        const [a, b] = sessions;
+        const visit = "1c".repeat(32),
+          sealed = crypto.getRandomValues(new Uint8Array(128));
+        const expired = await signed("live", owner, {
+          packet: JSON.stringify({
+            peer: a.pub,
+            visit,
+            expires: Date.now() - 1,
+            listen: true,
+          }),
+        });
+        const refused = once(b.socket, "message", {
+          signal: AbortSignal.timeout(5000),
+        });
+        b.socket.send(
+          JSON.stringify({
+            id: 99,
+            action: "live",
+            body: { device: pub, account: owner, mailbox, ...expired },
+          }),
+        );
+        assert.equal(JSON.parse((await refused)[0].data).status, 400);
+        for (const { socket, onFrame } of sessions)
+          socket.addEventListener("message", ({ data }) => onFrame(data));
+        const delivered = Promise.withResolvers();
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /route unavailable/,
+        );
+        await b.request(a.pub, visit, delivered.resolve);
+        await assert.rejects(
+          a.request(b.pub, "ef".repeat(32), sealed),
+          /route unavailable/,
+        );
+        await a.request(b.pub, visit, sealed);
+        const timeout = AbortSignal.timeout(5000);
+        timeout.addEventListener(
+          "abort",
+          () => delivered.reject(timeout.reason),
+          { once: true },
+        );
+        assert.deepEqual(await delivered.promise, sealed);
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /route unavailable/,
+        );
+        assert.equal((await call("live", owner)).status, 404);
+        let received = false;
+        const nextVisit = "e1".repeat(32);
+        await b.request(a.pub, nextVisit, () => {
+          received = true;
+        });
+        await b.onFrame(
+          JSON.stringify({
+            live: {
+              device: a.pub,
+              account: owner,
+              mailbox,
+              nonce: "00".repeat(32),
+              signature: "00".repeat(64),
+              packet: JSON.stringify({
+                peer: b.pub,
+                visit: nextVisit,
+                expires: Date.now() + 10000,
+                sealed: hex(sealed),
+              }),
+            },
+          }),
+        );
+        assert.equal(b.controller.signal.aborted, true);
+        assert.equal(received, false);
+        const closed = once(a.socket, "close", {
+          signal: AbortSignal.timeout(5000),
+        });
+        assert.equal((await call("revoke", owner, {}, true)).status, 200);
+        assert.equal((await closed)[0].code, 1008);
+        a.controller.abort();
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /No live office session/,
+        );
+      } finally {
+        for (const { socket, controller } of sessions) {
+          controller.abort();
+          socket.close();
+        }
+        globalThis.fetch = before;
+        ({ device, pub } = phone);
+      }
+    }
     const combined = await (await subscribe(true, [extra]))();
     assert.equal(combined.status, 101);
     const combinedSocket = combined.webSocket;

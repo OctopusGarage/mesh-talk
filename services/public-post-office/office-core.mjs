@@ -226,6 +226,8 @@ export function accountClass(Base, checks) {
       // Presence is ephemeral. Reopening an object requires a fresh signed lease.
       this.leases = new Map();
       this.busy = new WeakSet();
+      // A receive permit belongs to this socket generation, never to storage.
+      this.live = new WeakMap();
       this.sql.exec(
         "CREATE TABLE IF NOT EXISTS account_bridges(device TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS routes(mailbox TEXT PRIMARY KEY,expires INTEGER);CREATE TABLE IF NOT EXISTS account_access(id INTEGER PRIMARY KEY CHECK(id=1)); CREATE TABLE IF NOT EXISTS directory(device TEXT, mailbox TEXT, revision INTEGER, data TEXT, PRIMARY KEY(device,mailbox));CREATE TABLE IF NOT EXISTS paired_access(bridge TEXT,mailbox TEXT,PRIMARY KEY(bridge,mailbox));CREATE TABLE IF NOT EXISTS revoked(device TEXT PRIMARY KEY)",
       );
@@ -384,7 +386,13 @@ export function accountClass(Base, checks) {
         if (
           !Number.isSafeInteger(id) ||
           id < 1 ||
-          !(lookup || mail) ||
+          !(
+            lookup ||
+            mail ||
+            (action === "live" &&
+              tags.includes("phone") &&
+              tags.includes("mail/" + body?.mailbox))
+          ) ||
           !validId(body?.account) ||
           !validId(body.device) ||
           !validId(body.mailbox) ||
@@ -394,7 +402,9 @@ export function accountClass(Base, checks) {
           text(message).length > limit
         )
           return socket.close(1008, "Invalid scope");
-        const [status, value] = await this.handle(action, body, inventory);
+        let [status, value] = await this.handle(action, body, inventory);
+        if (action === "live" && status === 202)
+          [status, value] = this.forwardLive(socket, body);
         await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
@@ -404,7 +414,84 @@ export function accountClass(Base, checks) {
         this.busy.delete(socket);
       }
     }
+    forwardLive(socket, body) {
+      const { account, device, mailbox, nonce, signature, packet } = body;
+      const now = Date.now();
+      if (socket.readyState !== 1) return [403, {}];
+      let frame;
+      try {
+        frame = JSON.parse(packet);
+      } catch {
+        return [400, {}];
+      }
+      if (
+        !validId(frame?.peer) ||
+        !validId(frame.visit) ||
+        Object.keys(frame).length !== 4 ||
+        frame.peer === device ||
+        !Number.isSafeInteger(frame.expires) ||
+        frame.expires <= now ||
+        frame.expires > now + 20000
+      )
+        return [400, {}];
+      if (frame.listen === true && frame.sealed === undefined) {
+        for (const previous of this.ctx.getWebSockets("device/" + device)) {
+          const prior = this.live.get(previous);
+          if (
+            prior?.mailbox === mailbox &&
+            prior.peer === frame.peer &&
+            prior.visit === frame.visit
+          )
+            this.live.delete(previous);
+        }
+        this.live.set(socket, {
+          account,
+          mailbox,
+          visit: frame.visit,
+          peer: frame.peer,
+          expires: frame.expires,
+        });
+        return [200, { listening: true }];
+      }
+      if (
+        frame.listen !== undefined ||
+        typeof frame.sealed !== "string" ||
+        frame.sealed.length > 96 * 1024 ||
+        frame.sealed.length % 2 ||
+        !/^[0-9a-f]+$/.test(frame.sealed)
+      )
+        return [400, {}];
+      for (const target of this.ctx.getWebSockets("device/" + frame.peer)) {
+        const permit = this.live.get(target);
+        if (
+          target.readyState !== 1 ||
+          permit?.peer !== device ||
+          permit.account !== account ||
+          permit.mailbox !== mailbox ||
+          permit.visit !== frame.visit ||
+          permit.expires <= now
+        )
+          continue;
+        // Consume before send. No retry or fallback after an ambiguous handoff.
+        this.live.delete(target);
+        try {
+          this.sendSocket(
+            target,
+            JSON.stringify({
+              live: { account, device, mailbox, nonce, signature, packet },
+            }),
+          );
+          return target.readyState === 1
+            ? [200, { forwarded: true }]
+            : [503, {}];
+        } catch {
+          return [503, {}];
+        }
+      }
+      return [409, {}];
+    }
     webSocketClose(socket) {
+      this.live.delete(socket);
       socket.close(1000);
     }
     bridge(b) {
@@ -635,6 +722,7 @@ export function accountClass(Base, checks) {
             directory: 1,
             events: 1,
             multi: 1,
+            live: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },
         ];
@@ -643,11 +731,17 @@ export function accountClass(Base, checks) {
       if (
         action === "directory" ||
         action === "mobile" ||
+        action === "live" ||
         action === "events"
       ) {
         if (
           typeof b.packet !== "string" ||
-          b.packet.length > (action === "directory" ? 124 * 1024 : 16384)
+          b.packet.length >
+            (action === "directory"
+              ? 124 * 1024
+              : action === "live"
+                ? 97 * 1024
+                : 16384)
         )
           return [400, {}];
         payload = hex(await digest(text(b.packet)));
@@ -793,6 +887,7 @@ export function accountClass(Base, checks) {
         if (
           action === "directory" ||
           action === "mobile" ||
+          action === "live" ||
           action === "events"
         ) {
           if (

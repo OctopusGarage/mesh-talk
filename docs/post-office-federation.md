@@ -870,7 +870,9 @@ remote mailbox. An account bridge on the control mailbox can issue only
 `presence-bridge` with the exact signed `{"discover":true}` packet.
 Each lookup consumes a new nonce. HTTPS and WSS return the same signed
 revocation notices. Inventory hints grant no read or deposit access.
-Account-mode transfers, local watches and presence exchange use HTTPS.
+Account-mode reads and deposits use the authenticated inventory socket
+with separate mailbox proofs. HTTPS handles recovery, local watches and
+presence exchange.
 The desktop gateway still uses receive-only `mt-wake-v1` for its UI
 invalidation notifications. The reverse proxy forwards the subprotocol for
 the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
@@ -879,6 +881,20 @@ A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
+
+When the challenge advertises `live: 1`, the shared client adapter can use
+`liveRequest` on a phone socket. Both devices must already share an authorized
+account, mailbox and fresh 32-byte visit ID. First register a receiver for the
+exact peer, then send a single sealed frame of at most 48 KiB. Both operations
+sign the full packet with a fresh office challenge. The receiver independently
+verifies the sender signature, visit, destination and deadline. The call owner
+must supply the visit ID, seal and decrypt the frame and check user consent.
+The adapter alone does not initiate calls or enable remote input.
+
+Each socket retains at most one permit for up to 20 seconds. Office hibernation,
+disconnection or revocation requires fresh authorization. No office polling,
+durable signal queue, HTTPS submission or automatic retry is involved.
+A forwarding response only confirms handoff to the target socket.
 
 Allow one request in flight per socket and at most 128 KiB per request.
 Bind the account, device and subscribed mailboxes to the connection and

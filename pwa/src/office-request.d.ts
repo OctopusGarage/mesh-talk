@@ -33,6 +33,17 @@ export function attachOfficeSession(
   fail: () => void,
 ): (data: string) => void;
 
+/** One WSS-only visit. The caller supplies ciphertext or a one-use receiver. */
+export function liveRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  peer: string,
+  visit: string,
+  operation: Uint8Array | ((sealed: Uint8Array) => void),
+): Promise<void>;
+
 export function checkOffice(office: Office): Promise<boolean>;
 export function mailProof(
   office: Office,

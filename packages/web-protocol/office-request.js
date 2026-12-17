@@ -1,4 +1,4 @@
-import { officeRequestText, custodyText } from "./envelope.js";
+import { officeRequestText, custodyText, digest } from "./envelope.js";
 import { ConnectionProblem, contact, identityReply } from "./http.js";
 // Every operation is explicitly directed to the selected post office.
 import { hex, unhex, utf8, verify } from "./wire.js";
@@ -11,9 +11,15 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
     proof.mailbox,
     ...(proof.also ?? []).map((item) => item.mailbox),
   ];
-  let pending,
+  let permit,
+    expiry,
+    pending,
     sequence = 0;
-  const send = (route, action, body) => {
+  function clearPermit() {
+    clearTimeout(expiry);
+    permit = undefined;
+  }
+  const send = (route, action, body, listen) => {
     if (
       pending ||
       signal.aborted ||
@@ -25,15 +31,16 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       body.device !== proof.device ||
       (proof.mailbox === "4d544633" + "00".repeat(28)
         ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
-        : action !== "read" && action !== "deposit") ||
+        : action !== "read" && action !== "deposit" && action !== "live") ||
       !boxes.includes(body.mailbox)
     )
       return;
     const id = ++sequence;
     const frame = JSON.stringify({ id, action, body });
     if (utf8(frame).length > 128 * 1024) return;
+    if (listen) clearPermit();
     return new Promise((resolve, reject) => {
-      pending = { id, resolve, reject, timer: setTimeout(fail, 15000) };
+      pending = { id, listen, resolve, reject, timer: setTimeout(fail, 15000) };
       try {
         socket.send(frame);
       } catch {
@@ -45,6 +52,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
   signal.addEventListener(
     "abort",
     () => {
+      clearPermit();
       if (sessions.get(office.key) === send) sessions.delete(office.key);
       if (pending) {
         clearTimeout(pending.timer);
@@ -56,7 +64,30 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
   );
   return (data) => {
     try {
-      const { id, status, value } = JSON.parse(data);
+      if (typeof data !== "string" || data.length > 144 * 1024) return fail();
+      const { id, status, value, live } = JSON.parse(data);
+      if (live) {
+        const current = permit;
+        if (
+          !current ||
+          signal.aborted ||
+          sessions.get(office.key) !== send ||
+          Date.now() >= current.expires
+        )
+          return;
+        clearPermit();
+        return verifyLive(live, current, proof.device)
+          .then((sealed) => {
+            if (
+              !signal.aborted &&
+              socket.readyState === 1 &&
+              sessions.get(office.key) === send &&
+              Date.now() < current.expires
+            )
+              current.receive(sealed);
+          })
+          .catch(fail);
+      }
       if (
         !pending ||
         pending.id !== id ||
@@ -68,6 +99,16 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       )
         return fail();
       const reply = Response.json(value, { status });
+      if (
+        pending.listen &&
+        status === 200 &&
+        value.listening === true &&
+        sessions.get(office.key) === send &&
+        pending.listen.expires > Date.now()
+      ) {
+        permit = pending.listen;
+        expiry = setTimeout(clearPermit, permit.expires - Date.now());
+      }
       clearTimeout(pending.timer);
       pending.resolve(reply);
       pending = undefined;
@@ -155,15 +196,11 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const {
-    nonce,
-    accountAccess,
-    directory,
-    events,
-    multi,
-    watch,
-  } = await request(office, "challenge", context);
+  const { nonce, accountAccess, directory, events, multi, live, watch } =
+    await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
+  if (action === "live" && live !== 1)
+    throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
   if (action === "events") office.multiplex?.(multi === 1);
   if (action === "read")
@@ -175,6 +212,7 @@ export async function mailProof(
   unhex(nonce, 32);
   const deposit = action === "deposit";
   const presence =
+    action === "live" ||
     action === "directory" ||
     action === "events" ||
     action === "mobile" ||
@@ -269,4 +307,100 @@ export async function mailRequest(
       throw Error("Invalid post-office custody receipt");
   }
   return result;
+}
+
+// One fresh rendezvous per sealed frame. The call owner supplies a unique
+// shared visit ID and remains responsible for decryption and endpoint consent.
+export async function liveRequest(
+  office,
+  device,
+  account,
+  mailbox,
+  peer,
+  visit,
+  operation,
+) {
+  const send = sessions.get(office.key);
+  if (!send) throw Error("No live office session");
+  unhex(peer, 32);
+  unhex(visit, 32);
+  const expires = Date.now() + 20000;
+  const listen = typeof operation === "function";
+  if (
+    !listen &&
+    (!(operation instanceof Uint8Array) ||
+      !operation.length ||
+      operation.length > 48 * 1024)
+  )
+    throw Error("Invalid sealed frame");
+  const packet = JSON.stringify({
+    peer,
+    visit,
+    expires,
+    ...(listen ? { listen: true } : { sealed: hex(operation) }),
+  });
+  const proof = await mailProof(
+    office,
+    device,
+    account,
+    mailbox,
+    "live",
+    packet,
+  );
+  if (!proof || sessions.get(office.key) !== send || Date.now() >= expires)
+    throw Error("Live office session changed");
+  const response = await send(
+    office,
+    "live",
+    proof,
+    listen
+      ? { account, mailbox, peer, visit, expires, receive: operation }
+      : undefined,
+  );
+  if (!response?.ok) throw Error("Live office route unavailable");
+  const value = await response.json();
+  if (sessions.get(office.key) !== send || Date.now() >= expires)
+    throw Error("Live office session changed");
+  if ((listen ? value.listening : value.forwarded) !== true)
+    throw Error("Invalid live reply");
+}
+
+async function verifyLive(body, permit, recipient) {
+  const { account, device, mailbox, packet, signature, nonce } = body;
+  if (
+    account !== permit.account ||
+    device !== permit.peer ||
+    mailbox !== permit.mailbox ||
+    typeof packet !== "string" ||
+    packet.length > 97 * 1024 ||
+    !/^[a-f0-9]{64}$/.test(nonce)
+  )
+    throw Error("Invalid live route");
+  const { peer, visit, expires, sealed } = JSON.parse(packet);
+  if (
+    peer !== recipient ||
+    visit !== permit.visit ||
+    !Number.isSafeInteger(expires) ||
+    expires <= Date.now() ||
+    expires > Date.now() + 20000 ||
+    typeof sealed !== "string" ||
+    !sealed.length ||
+    sealed.length > 96 * 1024 ||
+    sealed.length % 2
+  )
+    throw Error("Invalid live payload");
+  const input = await officeRequestText(
+    "live",
+    account,
+    device,
+    mailbox,
+    nonce,
+    hex(await digest(utf8(packet))),
+  );
+  if (
+    !(await verify(unhex(device, 32), unhex(signature, 64), utf8(input))) ||
+    expires <= Date.now()
+  )
+    throw Error("Invalid live proof");
+  return unhex(sealed, sealed.length / 2);
 }
