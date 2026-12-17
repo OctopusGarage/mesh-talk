@@ -3,6 +3,7 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@/components/ui/popover";
+import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
 import { Copy, Ellipsis, EyeOff, Settings2 } from "lucide-react";
 import { useContext, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -152,12 +153,14 @@ function shuffled<T>(items: T[]) {
   return order;
 }
 export function CompareDialog({
+  message,
   hidden,
   initial,
   state,
   close,
   confirm,
 }: {
+  message: React.RefObject<HTMLSpanElement | null>;
   state: State;
   hidden: boolean;
   initial: Service[];
@@ -174,7 +177,19 @@ export function CompareDialog({
         if (!open) close();
       }}
     >
-      <DialogContent className="max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent
+        className="max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        onCloseAutoFocus={(event) => {
+          const trigger = message.current?.closest<HTMLElement>(
+            "[data-context-menu]",
+          );
+          if (!trigger?.isConnected) return;
+          preserveNewerFocusOnClose(event);
+          if (event.defaultPrevented) return;
+          event.preventDefault();
+          trigger.focus({ preventScroll: true });
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {t("translation.compare")} ·{" "}

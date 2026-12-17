@@ -874,7 +874,7 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
           )}
           {!state.retryLoad && (active || state.missing) && (
             <span
-              className="ml-auto flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground"
+              className="ml-auto flex min-w-0 max-w-[48%] flex-wrap items-center justify-end gap-1 text-xs font-medium text-muted-foreground"
               aria-hidden="true"
             >
               {state.missing && <Download className="size-3" />}
@@ -882,7 +882,11 @@ function TranslationMenuItem({ onSetup }: { onSetup: () => void }) {
                 <MessageSquare data-translation-auto="" className="size-3.5" />
               )}
               {state.preview && <PencilLine className="size-3.5" />}
-              {active && state.target.toUpperCase()}
+              {active && (
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {state.target.toUpperCase()}
+                </span>
+              )}
             </span>
           )}
         </Button>

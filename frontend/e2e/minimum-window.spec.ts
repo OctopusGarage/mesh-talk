@@ -105,7 +105,9 @@ test.describe("conversation actions on Mac", () => {
           cmd === "conversation_translation"
             ? {
                 enabled: true,
-                target: "zh-TW",
+                target: (args as { peer: string }).peer.startsWith("group:")
+                  ? "a".repeat(32)
+                  : "zh-TW",
                 direction: "both",
                 preview: true,
                 inherited: false,
@@ -238,7 +240,9 @@ test.describe("conversation actions on Mac", () => {
       await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
 
       await trigger.click();
-      await expect(menu.getByTestId("translation-menu")).toContainText("ZH-TW");
+      await expect(menu.getByTestId("translation-menu")).toContainText(
+        "A".repeat(32),
+      );
       await expect(headerTranslation).toHaveCount(0);
       await checkActions();
       await testInfo.attach("group-menu-760", {
@@ -248,6 +252,16 @@ test.describe("conversation actions on Mac", () => {
         }),
         contentType: "image/png",
       });
+      await page.keyboard.press("Escape");
+      await openSidebarMenuAction(page, "sidebar-nav-settings");
+      const search = page
+        .getByTestId("settings-dialog")
+        .locator('input[aria-autocomplete="list"]');
+      for (const alias of ["AI Translation", "Custom Relay"]) {
+        await search.fill(alias);
+        await search.press("Enter");
+        await expect(page.locator("#setting-chat-translation")).toBeFocused();
+      }
     });
   }
 });
@@ -748,25 +762,43 @@ test("AI Translation saves ten profiles but dispatches only three selected sourc
   ).toHaveCount(12);
   await page.keyboard.press("Escape");
   await openBobDm(page);
-  await page.getByText("hey, welcome to the mesh").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  const message = page
+    .locator('[aria-keyshortcuts="Shift+F10"]')
+    .filter({ hasText: "hey, welcome to the mesh" })
+    .first();
+  await message.focus();
   const dialog = page.getByRole("dialog");
+  for (const cancel of [true, false]) {
+    await page.keyboard.press("Shift+F10");
+    const compare = page.getByRole("menuitem", {
+      name: "Compare translations",
+    });
+    await compare.press("Enter");
+    await expect(dialog).toBeVisible();
+    if (cancel) {
+      await page.keyboard.press("Escape");
+      await expect(message).toBeFocused();
+    }
+  }
   const choice = (n: number) =>
     dialog.getByRole("checkbox", { name: "Model " + n, exact: true });
   await expect(
     dialog.getByRole("checkbox", { name: /^Model 1 127\.0\.0\.1/ }),
   ).toBeChecked();
-  await choice(2).check();
-  await choice(10).check();
+  await choice(2).press("Space");
+  await choice(10).press("Space");
   await expect(choice(3)).toBeDisabled();
   await expect(
     dialog.getByRole("checkbox", { name: "Google Translate" }),
   ).toBeDisabled();
-  await choice(2).uncheck();
+  await choice(2).press("Space");
   await expect(choice(3)).toBeEnabled();
-  await choice(2).check();
+  await choice(2).press("Space");
   await expect(page.locator("body")).not.toHaveAttribute("data-requests", /.+/);
-  await dialog.getByRole("button", { name: "Compare translations" }).click();
+  await dialog
+    .getByRole("button", { name: "Compare translations" })
+    .press("Enter");
+  await expect(message).toBeFocused();
   const results = page.getByTestId("translation-comparison");
   for (const slot of ["relay", "relay2", "relay10"])
     await expect(

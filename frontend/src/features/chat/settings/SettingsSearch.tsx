@@ -39,9 +39,19 @@ function matches(query: string, label: (key: string) => string) {
         !appIconSurface(isTauri(), navigator.userAgent)
       )
         continue;
-      const title = [key, ...(SETTINGS_SUBITEMS[control] ?? [])]
-        .map(label)
-        .find(includes);
+      const match = [key, ...(SETTINGS_SUBITEMS[control] ?? [])].find((id) =>
+        includes(
+          id === "translation.relaySearch"
+            ? "AI Translation " + label(id)
+            : label(id),
+        ),
+      );
+      // Keep technical aliases searchable without listing keywords in the menu.
+      const title =
+        match &&
+        label(
+          match === "translation.relaySearch" ? "translation.relay" : match,
+        );
       if (!title || title === name) continue;
       // Keep the matching alias for sorting and show which feature it leads to.
       const feature = earlyAccessTargets.find(

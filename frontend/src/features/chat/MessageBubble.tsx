@@ -1468,7 +1468,10 @@ export function MessageBubble({
                   >
                     {renderWithMentions(displayedText, { ownBubble: mine })}
                     {comparison.dialog && (
-                      <CompareDialog {...comparison.dialog} />
+                      <CompareDialog
+                        message={translation.ref}
+                        {...comparison.dialog}
+                      />
                     )}
                     {comparison.results ? (
                       <ComparisonResults
