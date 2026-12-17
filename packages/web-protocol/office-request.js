@@ -153,6 +153,7 @@ export async function mailProof(
     readPage: supported,
     events,
     duplex,
+    bridgeDuplex,
     multi,
     watch,
   } = await request(office, "challenge", context);
@@ -202,7 +203,12 @@ export async function mailProof(
   );
   return {
     ...context,
-    ...(action === "events" && duplex === 2 ? { duplex: 2 } : {}),
+    ...((action === "events" && duplex === 2) ||
+    (action === "presence-bridge" &&
+      bridgeDuplex === 2 &&
+      value === '{"subscribe":true}')
+      ? { duplex: 2 }
+      : {}),
     nonce,
     signature,
     ...(presence

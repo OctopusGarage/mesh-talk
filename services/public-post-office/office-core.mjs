@@ -83,11 +83,6 @@ function subscription(request) {
         header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
       ),
     );
-    if (
-      header.startsWith("mt-mail-v2,") &&
-      new URL(request.url).pathname !== "/v1/events"
-    )
-      return;
     if (validId(proof?.account) && proof.packet === '{"subscribe":true}')
       return proof;
   } catch {
@@ -252,8 +247,12 @@ export function accountClass(Base) {
     async fetch(request) {
       const b = subscription(request);
       const phone = new URL(request.url).pathname === "/v1/events";
+      const duplex = request.headers
+        .get("Sec-WebSocket-Protocol")
+        ?.startsWith("mt-mail-v2,");
       if (
         !b ||
+        (!phone && duplex && b.mailbox === control) ||
         (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
           (phone ? 202 : 200)
       )
@@ -304,9 +303,6 @@ export function accountClass(Base) {
         for (const socket of this.ctx.getWebSockets(tag))
           socket.close(1000, "Replaced");
       }
-      const duplex =
-        phone &&
-        request.headers.get("Sec-WebSocket-Protocol").startsWith("mt-mail-v2,");
       if (duplex) tags.push("account/" + b.account);
       if (this.ctx.upgrade) return this.ctx.upgrade(tags);
       const [client, server] = Object.values(new WebSocketPair());
@@ -325,7 +321,6 @@ export function accountClass(Base) {
       // an account, a different subscription, or an administrative operation.
       const tags = this.ctx.getTags(socket);
       if (
-        !tags.includes("phone") ||
         typeof message !== "string" ||
         message.length > limit ||
         this.busy.has(socket)
@@ -581,6 +576,7 @@ export function accountClass(Base) {
             readPage: 1,
             events: 1,
             duplex: 2,
+            bridgeDuplex: 2,
             multi: 1,
             accountAccess: !this.bridge(b) && accountAccess(),
           },

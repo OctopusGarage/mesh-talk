@@ -765,9 +765,14 @@ and `changed/2`, referring to the subscription order. Neither socket state
 nor a hint proves delivery. Maintain an independent cursor per office and
 checkpoint a pending receipt with its originating office before upload.
 
-The public Worker and Node host also advertise `duplex: 2` on the HTTPS
+The native office, public Worker and Node host also advertise `duplex: 2` on the HTTPS
 challenge. A foreground phone can select `mt-mail-v2` on the same endpoint.
-The desktop, bridge and older listeners keep receive-only `mt-wake-v1`.
+Worker and Node separately advertise `bridgeDuplex: 2` for the single-mailbox
+watch CLI on `/v1/wake`. It signs a bridge subscription without a browser
+Origin. Reuse this connection only for its exact remote mailbox. Account
+inventory subscriptions, the desktop and older listeners keep receive-only
+`mt-wake-v1`. Inventory hints do not authorize mailbox operations. Local
+bridge watches and presence exchange continue to use HTTPS.
 Allow both subprotocols at the reverse proxy. Identity checks and fresh nonces
 still use HTTPS. A socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
@@ -775,9 +780,12 @@ Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
 
 Allow one request in flight per socket and at most 128 KiB per request.
-The server binds the account, device and subscribed mailboxes to socket tags
-and rechecks grants and nonce consumption on every operation. Reject other
-operations, concurrent requests, binary frames and cross-scope traffic.
+Bind the account, device and subscribed mailboxes to the connection and
+recheck grants and nonce consumption on every operation. Reject other
+operations, binary frames and cross-scope traffic. The native office serializes
+operations in the socket task. Worker and Node reject overlapping requests
+and retain the subscription scope in socket tags. The native office keeps
+its existing one-envelope read limit and shared four-slot admission budget.
 An idle matching session is optional. Use HTTPS for a busy or absent socket,
 a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late

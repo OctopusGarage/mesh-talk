@@ -421,6 +421,67 @@ test("custody survives process replacement, retries and account revocation", asy
                 page.items.map((x) => x.event),
                 [wire],
               );
+              const { WebSocket } = await import("ws");
+              const phone = {
+                signing: device,
+                certificate: { signature: bytes(certificate, 64) },
+              };
+              const prove = (action, value) =>
+                mailProof(local, phone, owner, secondBox, action, value);
+              const ticket = await prove("events", '{"subscribe":true}');
+              assert.equal(ticket.duplex, 2);
+              const client = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                [
+                  "mt-mail-v2",
+                  Buffer.from(JSON.stringify(ticket)).toString("base64url"),
+                ],
+                { origin: "https://native.test" },
+              );
+              const frame = async () =>
+                String(
+                  (
+                    await once(client, "message", {
+                      signal: AbortSignal.timeout(5000),
+                    })
+                  )[0],
+                );
+              try {
+                assert.equal(await frame(), "heartbeat-v1");
+                assert.equal(client.protocol, "mt-mail-v2");
+                const rpc = async (id, action, body) => {
+                  const response = frame();
+                  client.send(JSON.stringify({ id, action, body }));
+                  const answer = JSON.parse(await response);
+                  assert.equal(answer.id, id);
+                  return answer;
+                };
+                const read = await prove("read", 0);
+                const result = await rpc(1, "read", read);
+                assert.equal(result.status, 200);
+                assert.equal(result.value.items[0].event, wire);
+                assert.equal((await rpc(2, "read", read)).status, 403);
+                const receipt = await rpc(
+                  3,
+                  "deposit",
+                  await prove("deposit", bytes(wire, wire.length / 2)),
+                );
+                assert.equal(receipt.status, 200);
+                assert.equal(receipt.value.id, wire.slice(0, 64));
+                const ended = once(client, "close", {
+                  signal: AbortSignal.timeout(5000),
+                });
+                client.send(
+                  JSON.stringify({
+                    id: 4,
+                    action: "read",
+                    body: { ...read, mailbox: old },
+                  }),
+                );
+                await ended;
+              } finally {
+                client.terminate();
+              }
               const route = await transfer(
                 {
                   account: owner,
@@ -948,7 +1009,7 @@ test("custody survives process replacement, retries and account revocation", asy
     const revokePhone = once(receiver, "close", {
       signal: AbortSignal.timeout(20000),
     });
-    const connect = await subscribe();
+    const connect = await subscribe(false, undefined, "mt-mail-v2");
     const upgraded = await connect();
     assert.equal(upgraded.status, 101);
     const socket = upgraded.webSocket;
@@ -960,6 +1021,25 @@ test("custody survives process replacement, retries and account revocation", asy
     const pong = once(socket, "message", { signal: AbortSignal.timeout(5000) });
     socket.send("ping");
     assert.equal((await pong)[0].data, "pong");
+    assert.equal(upgraded.headers.get("Sec-WebSocket-Protocol"), "mt-mail-v2");
+    const bridgeProof = await signed("read", owner, { after: 0 });
+    const bridgeRead = async (id) => {
+      const answer = once(socket, "message", {
+        signal: AbortSignal.timeout(5000),
+      });
+      socket.send(
+        JSON.stringify({
+          id,
+          action: "read",
+          body: { account: owner, device: pub, mailbox, ...bridgeProof },
+        }),
+      );
+      const reply = JSON.parse((await answer)[0].data);
+      assert.equal(reply.id, id);
+      return reply;
+    };
+    assert.ok((await bridgeRead(1)).value.items.length);
+    assert.equal((await bridgeRead(2)).status, 403);
     const changed = once(socket, "message", {
       signal: AbortSignal.timeout(5000),
     });

@@ -286,8 +286,12 @@ async fn events(
     headers: axum::http::HeaderMap,
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> Result<axum::response::Response, Error> {
-    use mesh_talk_core::browser_gateway::{event_proof, serve_events};
-    let mut proof: Value = event_proof(&headers, &origin)?;
+    use mesh_talk_core::browser_gateway::{protocol_proof, serve_session};
+    let duplex = headers
+        .get(header::SEC_WEBSOCKET_PROTOCOL)
+        .is_some_and(|value| value.as_bytes().starts_with(b"mt-mail-v2,"));
+    let protocol = if duplex { "mt-mail-v2" } else { "mt-wake-v1" };
+    let mut proof: Value = protocol_proof(&headers, &origin, protocol)?;
     let primary = request_scope(&proof)?;
     let more = proof
         .as_object_mut()
@@ -325,6 +329,8 @@ async fn events(
     if office.accounts.revoked(&primary) {
         return Err(StatusCode::FORBIDDEN);
     }
+    let permitted = scopes.clone();
+    let session = office.clone();
     let snapshot = move || {
         let store = office.store.clone();
         let scopes = scopes.clone();
@@ -334,10 +340,11 @@ async fn events(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let limit = if duplex { 128 * 1024 } else { 128 };
     Ok(ws
-        .protocols(["mt-wake-v1"])
-        .max_frame_size(128)
-        .max_message_size(128)
+        .protocols([protocol])
+        .max_frame_size(limit)
+        .max_message_size(limit)
         .on_upgrade(move |socket| async move {
             let _permit = permit;
             let (tx, rx) = tokio::sync::mpsc::channel(1);
@@ -359,8 +366,43 @@ async fn events(
                     last = now;
                 }
             };
-            tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_events(socket,lifetime,rx)=>{}}
+            let exchange = |message| async {
+                if !duplex {return None;}
+                mail_frame(&session, &primary, &permitted, message).await
+            };
+            tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_session(socket,lifetime,rx,exchange)=>{}}
         }))
+}
+
+/// Socket membership narrows scope. The HTTP owner still verifies every
+/// signature, current grant and nonce before accessing the shared mailbox.
+async fn mail_frame(
+    office: &Arc<Office>,
+    primary: &Scope,
+    permitted: &[ConversationId],
+    message: String,
+) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Request {
+        action: String,
+        id: u64,
+        body: Value,
+    }
+    let Request { action, id, body } = serde_json::from_str(&message).ok()?;
+    let scope = request_scope(&body).ok()?;
+    if !(1..=9_007_199_254_740_991).contains(&id)
+        || !matches!(action.as_str(), "read" | "deposit")
+        || scope.account != primary.account
+        || scope.device != primary.device
+        || !permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?))
+    {
+        return None;
+    }
+    let (status, value) = match handler(State(office.clone()), Path(action), Json(body)).await {
+        Ok(Json(value)) => (200, value),
+        Err(status) => (status.as_u16(), json!({})),
+    };
+    Some(json!({"id":id,"status":status,"value":value}).to_string())
 }
 
 async fn handler(
@@ -479,7 +521,7 @@ async fn handler(
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"duplex":2,"multi":1,"directory":1,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {

@@ -222,6 +222,14 @@ pub fn event_proof<T: serde::de::DeserializeOwned>(
     headers: &HeaderMap,
     origin: &HeaderValue,
 ) -> Result<T, StatusCode> {
+    protocol_proof(headers, origin, "mt-wake-v1")
+}
+
+pub fn protocol_proof<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    origin: &HeaderValue,
+    protocol: &str,
+) -> Result<T, StatusCode> {
     use base64::Engine;
     if headers.get(header::ORIGIN) != Some(origin) {
         return Err(StatusCode::FORBIDDEN);
@@ -230,7 +238,7 @@ pub fn event_proof<T: serde::de::DeserializeOwned>(
         .get(header::SEC_WEBSOCKET_PROTOCOL)
         .and_then(|h| h.to_str().ok())
         .and_then(|v| v.split_once(','))
-        .filter(|(p, b)| *p == "mt-wake-v1" && b.len() <= 4096)
+        .filter(|(p, b)| *p == protocol && b.len() <= 4096)
         .ok_or(StatusCode::BAD_REQUEST)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(proof.trim())
@@ -240,10 +248,24 @@ pub fn event_proof<T: serde::de::DeserializeOwned>(
 
 /// The producer and socket share one lifetime. Dropping either stops both.
 pub async fn serve_events(
+    socket: WebSocket,
+    lifetime: Option<Extension<SocketLifetime>>,
+    events: tokio::sync::mpsc::Receiver<&'static str>,
+) {
+    serve_session(socket, lifetime, events, |_| std::future::ready(None)).await;
+}
+
+/// Serialize signed operations on the socket task. No unbounded writer queue.
+/// Dropping the session retires its receiver and any unfinished reply.
+pub async fn serve_session<F, R>(
     mut socket: WebSocket,
     lifetime: Option<Extension<SocketLifetime>>,
     mut events: tokio::sync::mpsc::Receiver<&'static str>,
-) {
+    request: F,
+) where
+    F: Fn(String) -> R,
+    R: std::future::Future<Output = Option<String>>,
+{
     let shutdown = async move {
         if let Some(Extension(SocketLifetime(mut stop))) = lifetime {
             let _ = stop.changed().await;
@@ -253,14 +275,10 @@ pub async fn serve_events(
     };
     tokio::pin!(shutdown);
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(55);
-    let mut next = "heartbeat-v1";
+    let mut next = Message::Text("heartbeat-v1".into());
     loop {
         if !matches!(
-            tokio::time::timeout(
-                Duration::from_secs(5),
-                socket.send(Message::Text(next.into()))
-            )
-            .await,
+            tokio::time::timeout(Duration::from_secs(5), socket.send(next)).await,
             Ok(Ok(()))
         ) {
             break;
@@ -269,10 +287,19 @@ pub async fn serve_events(
             _=&mut shutdown=>break,
             _=tokio::time::sleep_until(deadline)=>break,
             msg=socket.recv()=>match msg {
-                Some(Ok(Message::Text(text))) if text=="ping"=>{deadline=tokio::time::Instant::now()+Duration::from_secs(55);"pong"},
+                Some(Ok(Message::Text(text))) if text=="ping"=>{deadline=tokio::time::Instant::now()+Duration::from_secs(55);Message::Text("pong".into())},
+                Some(Ok(Message::Text(text))) => {
+                    let reply = tokio::select! {
+                        _=&mut shutdown=>break,
+                        _=tokio::time::sleep_until(deadline)=>break,
+                        result=request(text.to_string())=>result,
+                    };
+                    let Some(reply)=reply else {break};
+                    Message::Text(reply.into())
+                },
                 _=>break
             },
-            change=events.recv()=>match change{Some(value)=>value,None=>break}
+            change=events.recv()=>match change{Some(value)=>Message::Text(value.into()),None=>break}
         };
     }
 }

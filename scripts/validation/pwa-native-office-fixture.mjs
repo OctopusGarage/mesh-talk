@@ -135,7 +135,8 @@ export async function verifyNativeOffice({
       body: JSON.stringify({ ...grant, certificate: "00".repeat(64) }),
     });
     assert.equal(denied.status, 403);
-    let phoneWatch = false;
+    let phoneWatch = false,
+      legacyOffice = false;
     let rejectPresence = true,
       loseDeposit = false;
     const localServer = tlsServer(tls, async (req, res) => {
@@ -162,11 +163,27 @@ export async function verifyNativeOffice({
           loseDeposit &&
           req.method === "POST" &&
           req.url === "/v1/deposit" &&
+          JSON.parse(Buffer.concat(chunks)).mailbox === grant.mailbox &&
           reply.ok
         ) {
           loseDeposit = false;
           await reply.arrayBuffer();
           res.destroy();
+          return;
+        }
+        if (
+          legacyOffice &&
+          req.method === "POST" &&
+          req.url === "/v1/challenge" &&
+          reply.ok
+        ) {
+          const challenge = await reply.json();
+          delete challenge.duplex;
+          res.writeHead(200, {
+            ...Object.fromEntries(reply.headers),
+            "content-length": Buffer.byteLength(JSON.stringify(challenge)),
+          });
+          res.end(JSON.stringify(challenge));
           return;
         }
         res.writeHead(reply.status, Object.fromEntries(reply.headers));
@@ -425,6 +442,9 @@ export async function verifyNativeOffice({
         "Passed receipt-triggered recovery of a lost computer upload.",
       );
     }
+    // Exercise the mixed-version route. This fault injector drops an HTTPS
+    // response after commit, so advertise a v1 LAN office for this selection.
+    legacyOffice = true;
     // Select the native office directly. No bridge rounds or desktop HTTP
     // requests are needed for custody, replies, or recipient confirmation.
     await page.locator("#manual-office summary").click();
@@ -532,6 +552,7 @@ export async function verifyNativeOffice({
     await page
       .getByText("Post office confirmed custody of 1 message(s).")
       .waitFor();
+    legacyOffice = false;
     delete endpoint.trackDeposit;
     page.off("request", track);
     assert.deepEqual(

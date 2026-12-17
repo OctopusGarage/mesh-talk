@@ -12,7 +12,11 @@ import { basename, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { mailRequest, mailProof } from "../../packages/web-protocol/office-request.js";
+import {
+  attachOfficeSession,
+  mailRequest,
+  mailProof,
+} from "../../packages/web-protocol/office-request.js";
 import { hex, unhex } from "../../packages/web-protocol/wire.js";
 import { verifyEnvelope } from "../../packages/web-protocol/envelope.js";
 
@@ -636,16 +640,20 @@ export async function listen(office, device, account, mailbox, changed, ready) {
   if (office.directional) proof.directional = true;
   const url = new URL("/v1/wake", office.url);
   url.protocol = "wss:";
+  // Inventory subscriptions span changing mailboxes. Keep them hint-only.
+  const duplex = !office.directional && proof.duplex === 2;
   const socket = new WebSocket(url, [
-    "mt-wake-v1",
+    duplex ? "mt-mail-v2" : "mt-wake-v1",
     Buffer.from(JSON.stringify(proof)).toString("base64url"),
   ]);
-  return watchSocket(socket, changed, ready);
+  return watchSocket(socket, changed, ready, duplex && { office, proof });
 }
 
 // A local proxy can keep TCP open long after its upstream path disappeared.
 // Older offices are receive-only. Only probe after explicit negotiation.
-export function watchSocket(socket, changed, ready) {
+export function watchSocket(socket, changed, ready, session) {
+  const controller = new AbortController();
+  let reply;
   return new Promise((resolve, reject) => {
     let enabled = false,
       settled = false;
@@ -653,6 +661,7 @@ export function watchSocket(socket, changed, ready) {
     function finish(error) {
       if (settled) return;
       settled = true;
+      controller.abort();
       clearTimeout(timer);
       socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
       if (error) reject(error);
@@ -675,6 +684,14 @@ export function watchSocket(socket, changed, ready) {
         }, 25000);
     }
     socket.onopen = () => {
+      if (session && socket.protocol === "mt-mail-v2")
+        reply = attachOfficeSession(
+          session.office,
+          session.proof,
+          socket,
+          controller.signal,
+          expire,
+        );
       idle();
       ready();
       changed();
@@ -687,6 +704,12 @@ export function watchSocket(socket, changed, ready) {
         /^(changed|presence|mail)\/4d544633[a-f0-9]{56}$/.test(event.data)
       )
         changed(event.data.slice(-64), event.data.split("/")[0]);
+      else if (
+        reply &&
+        typeof event.data === "string" &&
+        event.data.startsWith("{")
+      )
+        return reply(event.data);
       else if (event.data !== "pong") return;
       idle();
     };
