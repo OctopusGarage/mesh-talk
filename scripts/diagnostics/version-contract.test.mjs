@@ -204,3 +204,34 @@ test("CLI supports explicit roots and rejects unknown commands without writes", 
   assert.match(result.stdout, /Product version prepare: 0.4.4/);
   assert.equal(run("check").status, 0);
 });
+
+test("hotfix revisions preserve package projections and sort numerically", async (t) => {
+  const {
+    prepareVersion,
+    readStableVersion,
+    compareVersions,
+    checkVersions,
+    syncVersions,
+  } = await owner();
+  const f = fixture(t);
+  syncVersions(f.root);
+  const lock = f.read("Cargo.lock");
+  prepareVersion("0.4.3.1", f.root);
+  assert.equal(readStableVersion(f.root), "0.4.3.1");
+  prepareVersion("0.4.3.10", f.root);
+  assert.equal(readStableVersion(f.root), "0.4.3.10");
+  assert.equal(checkVersions(f.root), "0.4.3");
+  assert.equal(f.read("Cargo.lock"), lock);
+  assert.ok(compareVersions("0.4.3.1", "0.4.3") > 0);
+  assert.ok(compareVersions("0.4.3.10", "0.4.3.2") > 0);
+  assert.ok(compareVersions("0.4.3.10", "0.4.4") < 0);
+  for (const value of [
+    "0.4.3.0",
+    "0.4.3.01",
+    "0.4.3.9",
+    "0.4.4.1",
+    "0.4.3.1.1",
+  ]) {
+    assert.throws(() => prepareVersion(value, f.root));
+  }
+});

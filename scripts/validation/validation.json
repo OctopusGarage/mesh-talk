@@ -196,6 +196,7 @@
         ".github/workflows/release.yml",
         ".github/workflows/release-maintenance.yml",
         ".github/workflows/prepare-stable.yml",
+        ".github/hotfix.json",
         "release-please-config.json",
         ".release-please-manifest.json",
         "CHANGELOG.md",
@@ -268,6 +269,10 @@
         "summary": "Maintain one Cargo product target, curated version notes and reviewed version/next-target PRs, publishing complete exact-source verified Stable releases and immutable automatic main-branch Nightlies.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "A Stable hotfix binds the reviewed maintenance SHA, exact push checks and signed public revision to the original three-part package base.",
+            "reference": "docs/updates.md#stable-hotfixes"
+          },
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"

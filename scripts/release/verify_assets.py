@@ -258,7 +258,7 @@ def delta_asset_set(root, tag, platform):
     require(isinstance(bases, list) and 0 < len(bases) <= 2, "invalid delta bases")
     def version(value):
         require(isinstance(value, str), "invalid delta base version")
-        m = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-nightly\.([1-9][0-9]*)\.([1-9][0-9]*))?", value)
+        m = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-nightly\.([1-9][0-9]*)\.([1-9][0-9]*)|\.([1-9][0-9]*))?", value)
         require(m is not None, "invalid delta base version")
         return tuple(int(v) if v is not None else -1 for v in m.groups())
     selected = version(tag)
@@ -423,8 +423,9 @@ def verify_post_office_archive(path, platform, check_binaries):
 
 def verify_directory(root, tag, version, *, check_installers=True, require_linux_downloads=False):
     root = Path(root)
-    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-ci\.[0-9]+|-nightly\.[1-9][0-9]*\.[1-9][0-9]*)?", tag), "invalid artifact tag")
+    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:\.[1-9][0-9]*|-ci\.[0-9]+|-nightly\.[1-9][0-9]*\.[1-9][0-9]*)?", tag), "invalid artifact tag")
     require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid version")
+    require(tag.split("-")[0].split(".")[:3] == ("v" + version).split("."), "artifact tag/version mismatch")
     expected = {"mesh-talk.cdx.json"}
     with_updater = any(path.name.startswith("mesh-talk-update_") for path in root.iterdir())
     with_linux_downloads = require_linux_downloads or any(

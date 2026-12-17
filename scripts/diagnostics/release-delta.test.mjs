@@ -9,6 +9,15 @@ test("delta bases are bounded, published, strictly older and same release kind",
     prerelease: tag_name.includes("nightly"),
     ...extra,
   });
+  assert.deepEqual(
+    eligibleBases(
+      ["v0.4.5", "v0.4.5.1", "v0.4.5.10", "v0.4.5-nightly.1.1"].map((tag) =>
+        release(tag),
+      ),
+      "v0.4.5.2",
+    ).map((r) => r.tag_name),
+    ["v0.4.5.1", "v0.4.5"],
+  );
   const releases = [
     release("v0.4.5-nightly.41.1"),
     release("v0.4.5-nightly.43.1"),
@@ -197,7 +206,6 @@ test(
   },
 );
 
-
 test("Windows delta bundling restores canonical outputs when system temp is on another volume", async () => {
   const fs = await import("node:fs");
   const child = await import("node:child_process");
@@ -217,9 +225,15 @@ test("Windows delta bundling restores canonical outputs when system temp is on a
     fs.mkdirSync(join(bundle, "nsis"), { recursive: true });
     fs.mkdirSync(work);
     fs.writeFileSync(join(bundle, "nsis/canonical.exe"), "canonical installer");
-    fs.writeFileSync(join(release, "mesh-talk.exe"), "__TAURI_BUNDLE_TYPE_VAR_MSI");
+    fs.writeFileSync(
+      join(release, "mesh-talk.exe"),
+      "__TAURI_BUNDLE_TYPE_VAR_MSI",
+    );
     fs.default.renameSync = (source, destination) => {
-      if (source.startsWith(work)) throw Object.assign(new Error("cross-device rename"), { code: "EXDEV" });
+      if (source.startsWith(work))
+        throw Object.assign(new Error("cross-device rename"), {
+          code: "EXDEV",
+        });
       return originalRename(source, destination);
     };
     let fail = false;
@@ -232,16 +246,36 @@ test("Windows delta bundling restores canonical outputs when system temp is on a
       return Buffer.alloc(0);
     };
     syncBuiltinESMExports();
-    const args = { canonical: join(root, "canonical.exe"), destination: join(work, "raw.exe"), target: "x86_64-pc-windows-msvc", work };
+    const args = {
+      canonical: join(root, "canonical.exe"),
+      destination: join(work, "raw.exe"),
+      target: "x86_64-pc-windows-msvc",
+      work,
+    };
     rawWindowsTarget(args);
     assert.equal(fs.readFileSync(args.destination, "utf8"), "raw installer");
-    assert.equal(fs.readFileSync(join(bundle, "nsis/canonical.exe"), "utf8"), "canonical installer");
-    assert.equal(fs.readFileSync(join(release, "mesh-talk.exe"), "utf8"), "__TAURI_BUNDLE_TYPE_VAR_MSI");
+    assert.equal(
+      fs.readFileSync(join(bundle, "nsis/canonical.exe"), "utf8"),
+      "canonical installer",
+    );
+    assert.equal(
+      fs.readFileSync(join(release, "mesh-talk.exe"), "utf8"),
+      "__TAURI_BUNDLE_TYPE_VAR_MSI",
+    );
     fail = true;
     assert.throws(() => rawWindowsTarget(args), /native equivalence rejected/);
-    assert.equal(fs.readFileSync(join(bundle, "nsis/canonical.exe"), "utf8"), "canonical installer");
-    assert.equal(fs.readFileSync(join(release, "mesh-talk.exe"), "utf8"), "__TAURI_BUNDLE_TYPE_VAR_MSI");
-    assert.deepEqual(fs.readdirSync(release).sort(), ["bundle", "mesh-talk.exe"]);
+    assert.equal(
+      fs.readFileSync(join(bundle, "nsis/canonical.exe"), "utf8"),
+      "canonical installer",
+    );
+    assert.equal(
+      fs.readFileSync(join(release, "mesh-talk.exe"), "utf8"),
+      "__TAURI_BUNDLE_TYPE_VAR_MSI",
+    );
+    assert.deepEqual(fs.readdirSync(release).sort(), [
+      "bundle",
+      "mesh-talk.exe",
+    ]);
   } finally {
     fs.default.renameSync = originalRename;
     child.default.execFileSync = originalExec;

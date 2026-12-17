@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.9.1
+
+### Before you update
+
+- If you use 0.4.9 or earlier, download and install this update manually.
+  Older apps do not recognize four-part release tags. Your system installer
+  may still show 0.4.9. Check About in Mesh-Talk for the full version.
+
+### Fixes
+
+- Click above or below a contact's name in Direct Messages to open the chat,
+  even when there is no message preview. The avatar still opens the profile
+  and the menu still opens conversation actions.
+
 ## 0.4.9
 
 ### What's new
