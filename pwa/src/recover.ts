@@ -1,7 +1,7 @@
 // Network-only entry. Do not depend on the cached shell or open private stores.
 if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) {
   document.documentElement.dataset.installed = "";
-  document.querySelector('meta[name="viewport"]').content +=
+  document.querySelector<HTMLMetaElement>('meta[name="viewport"]')!.content +=
     ",minimum-scale=1,maximum-scale=1,user-scalable=no";
   for (const kind of [
     "gesturestart",
@@ -14,16 +14,17 @@ if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) {
     document.addEventListener(
       kind,
       (event) => {
-        if (kind === "touchmove" && event.touches.length < 2) return;
+        if (kind === "touchmove" && (event as TouchEvent).touches.length < 2)
+          return;
         if (
-          kind === "keydown" &&
+          event instanceof KeyboardEvent &&
           (event.isComposing ||
             event.altKey ||
             !["+", "=", "-", "0"].includes(event.key))
         )
           return;
         if (
-          (kind === "wheel" || kind === "keydown") &&
+          (event instanceof WheelEvent || event instanceof KeyboardEvent) &&
           !event.ctrlKey &&
           !event.metaKey
         )
@@ -40,18 +41,18 @@ let lang =
   navigator.language;
 try {
   const choice = localStorage.getItem("mesh-talk.language");
-  if (["zh-Hans", "en"].includes(choice)) lang = choice;
+  if (choice === "zh-Hans" || choice === "en") lang = choice;
 } catch {}
 const zh = /^zh/i.test(lang);
 if (zh) {
   document.documentElement.lang = "zh-Hans";
   document.title = "Mesh Talk · 修复应用启动";
-  for (const node of document.querySelectorAll("[data-zh]"))
-    node.textContent = node.dataset.zh;
+  for (const node of document.querySelectorAll<HTMLElement>("[data-zh]"))
+    node.textContent = node.dataset.zh!;
 }
-const t = (en, cn) => (zh ? cn : en);
-const button = document.getElementById("restore");
-const feedback = document.getElementById("status");
+const t: Translate = (en, cn) => (zh ? cn : en);
+const button = document.querySelector<HTMLButtonElement>("#restore")!;
+const feedback = document.getElementById("status")!;
 button.disabled = false;
 button.onclick = async () => {
   button.disabled = true;
@@ -66,9 +67,9 @@ button.onclick = async () => {
       return;
     }
     const worker = registration.active;
-    const ok = await new Promise((resolve, reject) => {
+    const ok = await new Promise<boolean>((resolve, reject) => {
       const { port1, port2 } = new MessageChannel();
-      function finish(result) {
+      function finish(result: boolean) {
         clearTimeout(timer);
         port1.close();
         resolve(result);
@@ -96,7 +97,7 @@ button.onclick = async () => {
       "应用文件已通过验证，可以返回 Mesh Talk。",
     );
     button.hidden = true;
-    document.querySelector("a").focus();
+    document.querySelector("a")!.focus();
   } catch {
     feedback.textContent = t(
       "Check your connection and try again. Your data has been kept.",

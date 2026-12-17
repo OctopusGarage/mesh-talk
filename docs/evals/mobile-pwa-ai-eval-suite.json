@@ -580,9 +580,9 @@
         "pwa/src/shell.ts",
         "site/pwa/shell.css",
         "site/pwa/recover.html",
-        "site/pwa/recover.js",
+        "pwa/src/recover.ts",
         "tools/help/build-site.mjs",
-        "site/pwa/sw.js",
+        "pwa/worker/sw.ts",
         "site/pwa/index.html",
         "site/pwa/app.js",
         "site/pwa/device.js"
@@ -656,7 +656,7 @@
         "site/pwa/office.js",
         "services/public-post-office/mobile.mjs",
         "site/pwa/index.html",
-        "site/pwa/sw.js",
+        "pwa/worker/sw.ts",
         "site/pwa/app.js"
       ],
       "min_score": 0.85,
@@ -674,7 +674,7 @@
       "name": "App lock and settings",
       "subject_file": "site/pwa/privacy.js",
       "context_files": [
-        "site/pwa/sw.js",
+        "pwa/worker/sw.ts",
         "site/pwa/outbox.js",
         "site/pwa/offline.js",
         "site/pwa/index.html",

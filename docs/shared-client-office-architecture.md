@@ -172,9 +172,13 @@ Keep four independent decisions for iPhone and iPad.
 
 ### Building the browser pilot
 
-The site builder type-checks [pwa/src](../pwa/src/) with strict TypeScript and
-emits the startup, installation, camera and QR worker scripts before computing
-the offline revision. Use Node 22+ with the locked tools/help dependencies.
+The site builder compiles the [browser entries](../pwa/src/) and the
+[service worker](../pwa/worker/sw.ts) under separate strict TypeScript
+projects. The worker has WebWorker globals only. Startup, installation,
+camera, QR decoding, repair and offline scripts keep their installed URLs.
+Hash the emitted bytes before substituting the revision and shell manifest.
+Keep the repair page and its script outside the cache so they can recover
+a corrupted install. Use Node 22+ with the locked tools/help dependencies.
 Keep classic entry points free of module imports. The remaining browser sources
 still live under site/pwa. New typed scripts must have unique flat output names.
 

@@ -385,7 +385,7 @@ test("the PWA development label follows the build and changes its offline revisi
     assert.equal(await asset(file), source);
     assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));
   }
-  for (const classic of ["shell.js", "scan-worker.js"]) {
+  for (const classic of ["shell.js", "scan-worker.js", "recover.js", "sw.js"]) {
     assert.doesNotMatch(await asset(classic), /^\s*(export|import)\b/m);
   }
   assert.match(await asset("scanner.js"), /export function scanCode/);

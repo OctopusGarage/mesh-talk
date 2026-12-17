@@ -63,15 +63,21 @@ export async function buildPublicSite({
   const compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc", {
     paths: [import.meta.dirname, join(root, "frontend")],
   });
-  const { stdout } = await promisify(execFile)(process.execPath, [
-    compiler, "--project", join(root, "pwa"), "--outDir", pwa,
-    "--listEmittedFiles", "--pretty", "false",
-  ]).catch((error) => {
-    throw Error(error.stdout || error.message, { cause: error });
-  });
-  const emitted = stdout.split(/\r?\n/).filter(line => line.startsWith("TSFILE: "))
-    .map(line => line.slice(8));
-  if (!emitted.length) throw Error("No TypeScript shell files emitted");
+  // Service workers run without DOM globals. Compile each environment
+  // separately and include only the files emitted by these invocations.
+  const emitted = [];
+  for (const config of ["tsconfig.json", "tsconfig.worker.json"]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      compiler, "--project", join(root, "pwa", config), "--outDir", pwa,
+      "--listEmittedFiles", "--pretty", "false",
+    ]).catch((error) => {
+      throw Error(error.stdout || error.message, { cause: error });
+    });
+    const outputs = stdout.split(/\r?\n/).filter(line => line.startsWith("TSFILE: "))
+      .map(line => line.slice(8));
+    if (!outputs.length) throw Error("No TypeScript outputs from " + config);
+    emitted.push(...outputs);
+  }
   // Replace source re-exports before hashing. The deployed shell can be
   // hosted at any subpath and must never fetch files outside its scope.
   for (const name of ["envelope", "wire", "mailbox", "http", "office-request"]) {

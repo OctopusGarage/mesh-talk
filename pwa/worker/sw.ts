@@ -1,8 +1,9 @@
 // The site build replaces the revision with a digest of the shell files.
-const scope = self.registration.scope;
+const worker = self as unknown as ServiceWorkerGlobalScope;
+const scope = worker.registration.scope;
 const prefix = "mesh-talk-pwa:" + scope + ":";
 const cacheName = prefix + "__SHELL_REVISION__";
-const files = "__SHELL_FILES__";
+const files = "__SHELL_FILES__" as unknown as Record<string, string>;
 const home = new URL("./", scope).href;
 const urls = new Map(
   Object.entries(files).map(([file, hash]) => [
@@ -10,14 +11,14 @@ const urls = new Map(
     hash,
   ]),
 );
-async function verifiedDownload(url) {
+async function verifiedDownload(url: string) {
   const response = await fetch(url, { cache: "reload" });
   if (!response.ok || (await digest(response.clone())) !== urls.get(url))
     return null;
   return response;
 }
 
-async function digest(response) {
+async function digest(response: Response) {
   const hash = await crypto.subtle.digest(
     "SHA-256",
     await response.arrayBuffer(),
@@ -37,6 +38,7 @@ async function installShell() {
     // activate a mixed shell or remove the last working cache in that case.
     for (const [path, expected] of Object.entries(files)) {
       const response = await cache.match(new URL(path, scope).href);
+      if (!response) throw Error("Missing PWA asset");
       const actual = await digest(response);
       if (actual !== expected) throw Error("Inconsistent PWA deployment");
     }
@@ -46,21 +48,21 @@ async function installShell() {
   }
 }
 
-self.addEventListener("install", (event) => event.waitUntil(installShell()));
+worker.addEventListener("install", (event) => event.waitUntil(installShell()));
 
-self.addEventListener("activate", (event) => {
+worker.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
       for (const name of await caches.keys()) {
         if (name.startsWith(prefix) && name !== cacheName)
           await caches.delete(name);
       }
-      await self.clients.claim();
+      await worker.clients.claim();
     })(),
   );
 });
 
-self.addEventListener("fetch", (event) => {
+worker.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url =
@@ -87,13 +89,13 @@ self.addEventListener("fetch", (event) => {
 // the active build, even if a replacement is already being served.
 // Verify the bounded public shell on explicit checks and startup only. Share
 // simultaneous checks, never cache a verdict across changes to Cache Storage.
-let checking;
+let checking: Promise<boolean> | undefined;
 function checkShell() {
   return (checking ??= coverage(false).finally(() => {
     checking = undefined;
   }));
 }
-async function coverage(repair) {
+async function coverage(repair: boolean) {
   const cache = await caches.open(cacheName);
   const present = new Set((await cache.keys()).map((request) => request.url));
   for (const [file, expected] of Object.entries(files)) {
@@ -109,9 +111,10 @@ async function coverage(repair) {
   }
   return true;
 }
-self.addEventListener("message", (event) => {
+worker.addEventListener("message", (event) => {
   const port = event.ports[0];
-  if (!event.source?.url?.startsWith(scope)) {
+  const source = event.source;
+  if (!source || !("url" in source) || !source.url.startsWith(scope)) {
     port?.postMessage(false);
     return;
   }
@@ -122,21 +125,19 @@ self.addEventListener("message", (event) => {
   if (port && event.data === "activate-alone") {
     event.waitUntil(
       (async () => {
-        const windows = await self.clients.matchAll({
+        const windows = await worker.clients.matchAll({
           type: "window",
           includeUncontrolled: true,
         });
         if (
-          !event.source ||
           windows.some(
-            (client) =>
-              client.url.startsWith(scope) && client.id !== event.source.id,
+            (client) => client.url.startsWith(scope) && client.id !== source.id,
           )
         ) {
           port.postMessage(false);
           return;
         }
-        await self.skipWaiting();
+        await worker.skipWaiting();
         port.postMessage(true);
       })(),
     );
@@ -154,18 +155,18 @@ self.addEventListener("message", (event) => {
     ),
   );
 });
-self.addEventListener("push", (event) => {
-  let token;
+worker.addEventListener("push", (event) => {
+  let token: unknown;
   try {
-    token = event.data.json().token;
+    token = event.data?.json().token;
   } catch {
     return;
   }
-  if (!/^[a-f0-9]{32}$/.test(token)) return;
+  if (typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token)) return;
   event.waitUntil(
     Promise.all([
-      self.navigator.setAppBadge?.().catch(() => {}),
-      self.registration.showNotification("Mesh Talk", {
+      worker.navigator.setAppBadge?.().catch(() => {}),
+      worker.registration.showNotification("Mesh Talk", {
         body: /^zh/i.test(navigator.language)
           ? "邮箱有新动态"
           : "New mailbox activity",
@@ -176,9 +177,9 @@ self.addEventListener("push", (event) => {
     ]),
   );
 });
-self.addEventListener("notificationclick", (event) => {
+worker.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const token = event.notification.data?.token;
-  if (/^[a-f0-9]{32}$/.test(token))
-    event.waitUntil(self.clients.openWindow(home + "#alert=" + token));
+  const token: unknown = event.notification.data?.token;
+  if (typeof token === "string" && /^[a-f0-9]{32}$/.test(token))
+    event.waitUntil(worker.clients.openWindow(home + "#alert=" + token));
 });
