@@ -22,7 +22,7 @@ import {
 export async function buildPublicSite({
   root = repositoryRoot,
   pwaDev = false,
-  pwaWasm = true,
+  bindings = join(root, "packages/web-protocol/generated"),
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
 } = {}) {
@@ -36,19 +36,16 @@ export async function buildPublicSite({
     destination.startsWith(source + sep)
   )
     throw Error("Output must not overwrite site sources");
-  const bindings = join(root, "packages/web-protocol/generated");
   const bindingAssets = new Map();
-  if (pwaWasm) {
-    for (const name of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
-      try {
-        bindingAssets.set(name, await readFile(join(bindings, name)));
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        throw Error(
-          "Missing PWA protocol binding. Run npm run build:wasm --prefix packages/web-protocol.",
-          { cause: error },
-        );
-      }
+  for (const name of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+    try {
+      bindingAssets.set(name, await readFile(join(bindings, name)));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      throw Error(
+        "Missing PWA protocol binding. Run npm run build:wasm --prefix packages/web-protocol.",
+        { cause: error },
+      );
     }
   }
   const data = await buildHelp({
@@ -94,17 +91,14 @@ export async function buildPublicSite({
     emitted.push(...outputs);
   }
   const files = await readdir(join(source, "pwa"));
-  // Replace source re-exports before hashing. The deployed shell can be
-  // hosted at any subpath and must never fetch files outside its scope.
-  for (const name of ["envelope", "wire", "mailbox", "http", "office-request"]) {
-    const file = name + ".js";
-    const target = join(pwa, file);
-    const typed = !files.includes(file);
-    const shim = await readFile(typed ? join(root, "pwa/src", file) : target, "utf8");
-    if (typed) files.push(file);
-    if (shim.trim() !== `export * from "../../packages/web-protocol/${file}";`)
-      throw Error("Unexpected PWA protocol entry " + file);
-    await cp(join(root, "packages/web-protocol", file), target);
+  // Copy protocol modules directly into the installed scope before hashing.
+  // Static files and TypeScript outputs may not shadow the package owner.
+  for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "web-envelope.js", "envelope.js"]) {
+    if (files.includes(file)) throw Error("Unexpected PWA protocol entry " + file);
+    const sourceName = file === "web-envelope.js" ? "envelope.js"
+      : file === "envelope.js" ? "wasm-envelope.js" : file;
+    await cp(join(root, "packages/web-protocol", sourceName), join(pwa, file));
+    files.push(file);
   }
   // Project only shared UI labels from the desktop catalogs. Keep the source
   // HTML readable and usable in isolation, without shipping desktop dictionaries.
@@ -153,14 +147,9 @@ export async function buildPublicSite({
       throw Error("Unexpected PWA output " + path);
     files.push(name);
   }
-  if (pwaWasm) {
-    for (const [file, bytes] of bindingAssets) {
-      await writeFile(join(pwa, file), bytes);
-      files.push(file);
-    }
-    await cp(join(pwa, "envelope.js"), join(pwa, "web-envelope.js"));
-    files.push("web-envelope.js");
-    await cp(join(root, "packages/web-protocol/wasm-envelope.js"), join(pwa, "envelope.js"));
+  for (const [file, bytes] of bindingAssets) {
+    await writeFile(join(pwa, file), bytes);
+    files.push(file);
   }
   for (const name of files.sort()) {
     const bytes = await readFile(join(pwa, name));

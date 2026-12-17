@@ -166,7 +166,9 @@ signing key stays with the browser. Rust bindings receive the verification and
 request inputs. Use the current-build conformance fixtures to check valid and
 invalid envelopes, one-time proofs, custody, and offline repair.
 
-Pages and development publishing require the current Rust binding. From a
+Pages and development publishing require the current Rust binding. The site
+builder copies modules from `packages/web-protocol` into the PWA scope and
+hashes their installed bytes. Reserve `site/pwa` for static assets. From a
 source checkout, install the locked tools with
 `npm run setup:wasm --prefix packages/web-protocol` and generate the binding
 with `npm run build:wasm --prefix packages/web-protocol`.

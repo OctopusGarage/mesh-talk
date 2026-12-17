@@ -19,6 +19,16 @@ import { publishBlog } from "./blog.mjs";
 import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
 
+// Packaging tests run in the docs job without a Rust toolchain. Only the
+// generated inputs are fixtures. Browser conformance uses the real binding.
+async function protocolFixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "mesh-site-binding-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "mesh_talk_protocol.js"), "export default async function init() {}");
+  await writeFile(join(dir, "mesh_talk_protocol_bg.wasm"), Uint8Array.of(0,97,115,109,1,0,0,0));
+  return dir;
+}
+
 const base = "https://example.test/products/chat/help/";
 test("help discovery preserves canonical version scope and escapes metadata", async (t) => {
   const root = await fixture(t),
@@ -153,7 +163,7 @@ test("public site builds share the manual and honor a custom project subpath", a
   const out = await mkdtemp(join(tmpdir(), "mesh-discovery-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const url = "https://example.test/products/chat-$$/";
-  const data = await buildPublicSite({ out, url, pwaWasm: false });
+  const data = await buildPublicSite({ out, url, bindings: await protocolFixture(t) });
   await checkPublishedLinks(out, url);
   for (const [prefix, relative] of [
     ["", "../"],
@@ -373,20 +383,28 @@ test("the PWA development label follows the build and changes its offline revisi
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const asset = (file) => readFile(join(out, "pwa", file), "utf8");
-  await buildPublicSite({ out, pwaWasm: false });
+  const bindings = await protocolFixture(t);
+  await assert.rejects(buildPublicSite({ out, bindings: join(bindings, "missing") }), /Missing PWA protocol binding/);
+  await buildPublicSite({ out, bindings });
   const worker = await asset("sw.js");
   const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
   for (const file of [
     "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
-    "office.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+    "office.js", "live-call.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
     "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
     "message-storage.js", "directory.js", "outbox.js", "app.js",
   ]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
     assert.ok((await asset(file)).length);
   }
-  for (const file of ["envelope.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
-    const source = await readFile(new URL("../../packages/web-protocol/" + file, import.meta.url), "utf8");
+  for (const file of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+    const bytes = await readFile(join(bindings, file));
+    assert.deepEqual(await readFile(join(out, "pwa", file)), bytes);
+    assert.equal(precache[file], createHash("sha256").update(bytes).digest("hex"));
+  }
+  for (const file of ["envelope.js", "web-envelope.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
+    const owner = { "envelope.js": "wasm-envelope.js", "web-envelope.js": "envelope.js" }[file] ?? file;
+    const source = await readFile(new URL("../../packages/web-protocol/" + owner, import.meta.url), "utf8");
     assert.equal(await asset(file), source);
     assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));
   }
@@ -402,7 +420,7 @@ test("the PWA development label follows the build and changes its offline revisi
   const original = JSON.parse(await asset("manifest.webmanifest"));
   assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);
   assert.equal(original.name, "Mesh Talk");
-  await buildPublicSite({ out, pwaDev: true, pwaWasm: false });
+  await buildPublicSite({ out, pwaDev: true, bindings });
   const dev = JSON.parse(await asset("manifest.webmanifest"));
   assert.equal(dev.id, original.id);
   assert.equal(dev.short_name, "Mesh Talk Dev");

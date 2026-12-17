@@ -1,13 +1,13 @@
 // Runtime half of the native/web wire compatibility test.
 import assert from "node:assert/strict";
-import { verifyEnvelope } from "../../pwa/src/envelope.js";
+import { verifyEnvelope } from "../../packages/web-protocol/envelope.js";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import {
   federatedMailbox,
   wrapMail,
   openMail,
-} from "../../site/pwa/mailbox.js";
+} from "../../packages/web-protocol/mailbox.js";
 import {
   parseSignedMessage,
   prepareText,
@@ -20,7 +20,7 @@ import {
   restoreExchangePair,
   hex,
   unhex,
-} from "../../pwa/src/wire.js";
+} from "../../packages/web-protocol/wire.js";
 
 const config = JSON.parse(process.argv[2]);
 const signing = await crypto.subtle.generateKey("Ed25519", false, [

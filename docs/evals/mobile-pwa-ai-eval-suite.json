@@ -189,7 +189,7 @@
       "context_files": [
         "site/pwa/index.html",
         "pwa/src/device.ts",
-        "pwa/src/wire.js"
+        "packages/web-protocol/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Opening a restricted browser or one with missing crypto support. Review the supplied client source only. Describe runtime checks separately.",
@@ -252,7 +252,7 @@
         "pwa/src/recipient.ts",
         "pwa/src/device.ts",
         "pwa/src/root-setup.ts",
-        "pwa/src/wire.js"
+        "packages/web-protocol/wire.js"
       ],
       "min_score": 0.85,
       "scenario": "Inspect a computer link with a target and a certificate hint. Review the supplied client source only. Describe runtime checks separately.",
@@ -406,9 +406,9 @@
         "pwa/src/connection.ts",
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
-        "pwa/src/envelope.js",
-        "pwa/src/wire.js",
-        "site/pwa/mailbox.js"
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/wire.js",
+        "packages/web-protocol/mailbox.js"
       ],
       "min_score": 0.85,
       "scenario": "A paired computer suggests two offices. Only one is available. Review the supplied client source only. Describe runtime checks separately.",
@@ -431,8 +431,8 @@
         "site/pwa/index.html",
         "pwa/src/connection.ts",
         "pwa/src/office.ts",
-        "pwa/src/wire.js",
-        "pwa/src/envelope.js",
+        "packages/web-protocol/wire.js",
+        "packages/web-protocol/envelope.js",
         "pwa/src/device.ts"
       ],
       "min_score": 0.85,

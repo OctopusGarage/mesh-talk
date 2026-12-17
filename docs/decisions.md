@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Build one PWA protocol layout
+
+Copy browser protocol modules directly from the shared package into the
+installed scope. Require the generated Rust binding for both development
+and production. Packaging tests may supply fixture bytes through the same
+path. Use the real binding for [browser conformance](shared-client-office-architecture.md#building-and-testing-the-browser).
+
 ## Bound native live signaling to one transit office
 
 Use authenticated federation presence to select an adjacent destination or
