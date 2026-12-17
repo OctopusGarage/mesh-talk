@@ -372,7 +372,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   {recovery}
                 </button>
               )}
-            {blind && canVote && result?.text && (
+            {state && blind && canVote && result?.text && (
               <button
                 type="button"
                 aria-label={t("translation.prefer") + " · " + label}

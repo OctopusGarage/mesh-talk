@@ -537,7 +537,7 @@ function Options({
               }}
             >
               <Download />
-              {t("translation.pairHelp", { action: t("translation.download") })}
+              {t("translation.pack")} →
             </Button>
           )}
           <label className={row}>
@@ -710,9 +710,7 @@ function DefaultSummary({
         </p>
       )}
       {google && current !== "google" && <p>{t("translation.onlineNotice")}</p>}
-      {relay && host && current !== "relay" && (
-        <p>{t("translation.relayNotice", { host })}</p>
-      )}
+      {relay && host && <p>{t("translation.relayNotice", { host })}</p>}
     </div>
   );
 }
