@@ -504,6 +504,23 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(exported.state.passkey[0][0], pub);
       assert.equal(exported.state.alerts[0][6], "fixture-revision");
 
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+        assert.ok(process.env.MESH_TALK_NODE, "Native snapshot check needs MESH_TALK_NODE");
+        const { stdout } = await promisify(execFile)(
+          process.env.MESH_TALK_NODE,
+          [
+            "office-snapshot", archived, "--account", account, "--office-key", owner,
+            "--origin", settings.PWA_ORIGIN,
+          ],
+          { timeout: 10000 },
+        );
+        assert.deepEqual(JSON.parse(stdout), {
+          cursor: retired.cursor,
+          retainedEnvelopes: 1,
+          ciphertextBytes: event.length / 2,
+        });
+      }
+
       await startProvider(true);
       assert.equal((await call("challenge", account)).status, 503);
       assert.equal((await rpc("import", snapshot, roots[1])).status, 409);

@@ -41,6 +41,8 @@ mod network_config;
 mod office_http;
 #[path = "mesh-talk-node/office_lan.rs"]
 mod office_lan;
+#[path = "mesh-talk-node/office_snapshot.rs"]
+mod office_snapshot;
 #[path = "mesh-talk-node/reception.rs"]
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
@@ -358,6 +360,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("office-snapshot")) {
+        office_snapshot::run_cli(std::env::args_os().skip(1))?;
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("federation")) {
         return federation_config::run_cli();
     }

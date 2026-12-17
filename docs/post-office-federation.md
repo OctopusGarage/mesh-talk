@@ -1192,6 +1192,11 @@ this with two local directories.
    data and 4096 rows per table. An account above these limits needs a separate
    supported migration path. Import verifies the signature and scope before
    one SQLite transaction, and rejects a destination with prior account state.
+   For a native preflight, use
+   `mesh-talk-node office-snapshot SNAPSHOT --account ACCOUNT --office-key OFFICE_KEY --origin ORIGIN`.
+   Supply `--push-key` if the source had push enabled. The command verifies the
+   signature, mailbox envelopes, cursor bounds and public quota and prints only
+   counts. It leaves the account store unopened.
 4. Promote only the destination. Keep ingress restricted while verifying page
    cursors, duplicate signed receipts, a revoked device and the rotated admin
    token. On the Worker remove `OFFICE_MIGRATION_ACCOUNT` and call
