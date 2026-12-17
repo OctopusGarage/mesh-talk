@@ -1,4 +1,5 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
+pub mod restore;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
 use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
@@ -29,9 +30,13 @@ impl PublicCustody {
     }
 
     pub(super) fn open(profile: Arc<ProfileStorage>) -> Result<Self, LogError> {
-        profile.database().transaction(|db| {
-            db.execute_batch(
-                "CREATE TABLE IF NOT EXISTS public_custody_cursor(
+        profile.database().transaction(Self::create_tables)?;
+        Ok(Self::new(profile))
+    }
+
+    fn create_tables(db: &rusqlite::Transaction<'_>) -> Result<(), LogError> {
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS public_custody_cursor(
                      account BLOB PRIMARY KEY CHECK(length(account)=32),
                      high_water INTEGER NOT NULL CHECK(high_water BETWEEN 1 AND 9007199254740991)
                  ) STRICT, WITHOUT ROWID;
@@ -49,10 +54,8 @@ impl PublicCustody {
                  ON public_custody_mail(account,mailbox,cursor);
                  CREATE INDEX IF NOT EXISTS public_custody_expiry
                  ON public_custody_mail(expires,account,id);",
-            )?;
-            Ok(())
-        })?;
-        Ok(Self::new(profile))
+        )?;
+        Ok(())
     }
 
     fn new(profile: Arc<ProfileStorage>) -> Self {

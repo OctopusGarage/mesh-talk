@@ -236,6 +236,46 @@ pub(super) fn router(
         }
         allowed.insert(grant.scope);
     }
+    // A stopped import is the initial grant owner for its account. Operators
+    // can add denials but must not accidentally widen access via another file.
+    for (account, policy) in store
+        .restored_authorities(origin.to_str().map_err(|_| invalid())?)
+        .map_err(|_| invalid())?
+    {
+        let account_hex = hex::encode(account);
+        if public_custody.is_none()
+            || inbox.is_some()
+            || accounts.allowed.contains(&account)
+            || accounts.bridges.iter().any(|(a, _)| a == &account)
+            || allowed.iter().any(|scope| scope.account == account_hex)
+        {
+            return Err(invalid());
+        }
+        if policy.account_access {
+            accounts.allowed.insert(account);
+        }
+        accounts
+            .revoked
+            .extend(policy.revoked.into_iter().map(|d| (account, d)));
+        let scope = |(device, mailbox): ([u8; 32], [u8; 32])| Scope {
+            account: account_hex.clone(),
+            device: hex::encode(device),
+            mailbox: hex::encode(mailbox),
+        };
+        for grant in policy.grants.into_iter().map(scope) {
+            devices.insert(grant.clone());
+            allowed.insert(grant);
+        }
+        for bridge in policy.bridges.into_iter().map(scope) {
+            watchers.insert(bridge.clone(), tokio::sync::Semaphore::new(1));
+            allowed.insert(bridge);
+        }
+        for (device, mailbox) in policy.paired_access {
+            if !accounts.revoked.contains(&(account, device)) {
+                paired.insert((account_hex.clone(), hex::encode(mailbox)));
+            }
+        }
+    }
     if let Some(lan) = &inbox {
         for device in &devices {
             let public = decode(&device.account).map_err(|_| invalid())?;
@@ -1047,6 +1087,15 @@ mod tests {
 
     #[tokio::test]
     async fn public_custody_http_scopes_the_same_event_to_its_granted_account() {
+        custody_round_trip(false).await;
+    }
+
+    #[tokio::test]
+    async fn restored_public_custody_keeps_original_receipt_and_revocations() {
+        custody_round_trip(true).await;
+    }
+
+    async fn custody_round_trip(restored: bool) {
         use mesh_talk_core::{
             eventlog::EventKind, postoffice::opaque::RelayMailbox,
             storage::profile::ProfileStorageLease,
@@ -1082,11 +1131,81 @@ mod tests {
                 "role": "bridge", "account": account, "device": device, "mailbox": mailbox,
             })
         };
-        std::fs::write(&grants, json!([
-            grant(&first),
+        let wire = bincode::serialize(&event).unwrap();
+        let expires = 4_000_000_000_000_u64;
+        let revoked_device = "39".repeat(32);
+        let mut rules = vec![
             grant(&second),
-            {"role":"revocation-source","account":first,"key":hex::encode(authority.public().ed25519_pub)},
-        ]).to_string()).unwrap();
+            json!({"role":"revocation-source","account":first,"key":hex::encode(authority.public().ed25519_pub)}),
+        ];
+        if restored {
+            let key = root.path().join("device");
+            let password = root.path().join("password");
+            let archive = root.path().join("snapshot");
+            std::fs::write(&password, "test-password").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600))
+                    .unwrap();
+            }
+            let payload = json!({
+                "version":1,"account":first,"origin":"https://example.org",
+                "identity":hex::encode(office_key),"pushKey":null,"cursor":42,
+                "state":{
+                    "account_access":[],"account_bridges":[],"alerts":[],
+                    "bridges":[[device,mailbox]],"directory":[],
+                    "grants":[[device,mailbox],[revoked_device,mailbox]],
+                    "mail":[[7,mailbox,hex::encode(&wire[..32]),hex::encode(&wire),expires]],
+                    "paired_access":[],"passkey":[],"revoked":[[revoked_device]],
+                    "routes":[],"settings":[]
+                }
+            })
+            .to_string();
+            let signature = hex::encode(
+                node_identity
+                    .sign(format!("mesh-talk-public-office-snapshot-v1\n{payload}").as_bytes()),
+            );
+            std::fs::write(
+                &archive,
+                json!({"payload":payload,"signature":signature}).to_string(),
+            )
+            .unwrap();
+            let import = || {
+                crate::office_snapshot::run_cli(
+                    [
+                        "office-snapshot",
+                        archive.to_str().unwrap(),
+                        "--account",
+                        &first,
+                        "--office-key",
+                        &hex::encode(office_key),
+                        "--origin",
+                        "https://example.org",
+                        "--restore-keystore",
+                        key.to_str().unwrap(),
+                        "--password-file",
+                        password.to_str().unwrap(),
+                    ]
+                    .into_iter()
+                    .map(std::ffi::OsString::from),
+                )
+            };
+            mesh_talk_core::identity::keystore::save(
+                &key,
+                "test-password",
+                &DeviceIdentity::generate(),
+            )
+            .unwrap();
+            assert!(import().is_err());
+            mesh_talk_core::identity::keystore::save(&key, "test-password", &node_identity)
+                .unwrap();
+            import().unwrap();
+            assert!(import().is_err());
+        } else {
+            rules.push(grant(&first));
+        }
+        std::fs::write(&grants, serde_json::to_vec(&rules).unwrap()).unwrap();
 
         let mut storage = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(root.path()).unwrap(),
@@ -1121,7 +1240,6 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
-        let wire = bincode::serialize(&event).unwrap();
         let wire_hex = hex::encode(&wire);
         let wire_hash = hex::encode(Sha256::digest(&wire));
         let post = |action: &str, body: Value| {
@@ -1172,6 +1290,20 @@ mod tests {
             }
         };
         let result = async {
+            if restored {
+                let retained = operation("read", first.clone()).await?;
+                assert_eq!(retained["items"][0]["cursor"], 7);
+                assert_eq!(retained["items"][0]["event"], wire_hex);
+                assert_eq!(
+                    post(
+                        "challenge",
+                        json!({"account":first,"device":revoked_device,"mailbox":mailbox})
+                    )
+                    .await?
+                    .status(),
+                    StatusCode::FORBIDDEN
+                );
+            }
             let received = operation("deposit", first.clone()).await?;
             let unrelated = operation("read", second.clone()).await?;
             let retry = operation("deposit", first.clone()).await?;
@@ -1210,7 +1342,10 @@ mod tests {
         assert_eq!(permitted, StatusCode::OK);
         assert_eq!(unrelated, json!({"items":[],"more":false}));
         assert_eq!(retry, received);
-        assert_eq!(received["cursor"], 1);
+        assert_eq!(received["cursor"], if restored { 7 } else { 1 });
+        if restored {
+            assert_eq!(received["expires"], expires);
+        }
         assert_eq!(independent["cursor"], 1);
         assert_eq!(read["items"][0]["event"], wire_hex);
         assert_eq!(read["more"], false);
@@ -1219,7 +1354,7 @@ mod tests {
                 &account,
                 &mailbox,
                 receipt["id"].as_str().unwrap(),
-                "1",
+                &receipt["cursor"].to_string(),
                 &receipt["expires"].to_string(),
             );
             assert!(DeviceIdentity::verify(

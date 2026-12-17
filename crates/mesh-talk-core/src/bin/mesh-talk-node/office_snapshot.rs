@@ -1,5 +1,6 @@
-//! Offline verification for the logical account snapshot shared by the public hosts.
+//! Offline verification and restore for the logical account snapshot shared by the public hosts.
 use clap::Parser;
+use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail};
 use mesh_talk_protocol::{
     device::DeviceIdentity,
     mailbox::browser::{public_custody_allows, verify_envelope},
@@ -7,6 +8,7 @@ use mesh_talk_protocol::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, ffi::OsString, fs::File, io::Read, path::PathBuf};
+use zeroize::Zeroizing;
 
 const DOMAIN: &str = "mesh-talk-public-office-snapshot-v1\n";
 const MAX_PAYLOAD: usize = 20 * 1024 * 1024;
@@ -15,7 +17,7 @@ const MAX_CURSOR: u64 = (1 << 53) - 1;
 const MAX_ROWS: usize = 4096;
 
 #[derive(Parser)]
-#[command(about = "Verify a signed public post-office snapshot without opening the store")]
+#[command(about = "Verify a signed public office snapshot or restore into a stopped relay")]
 struct Verify {
     /// Snapshot from the stopped source.
     snapshot: PathBuf,
@@ -26,11 +28,20 @@ struct Verify {
     #[arg(long)]
     office_key: String,
     /// Exact origin recorded by the source.
-    #[arg(long)]
+    #[arg(long,value_parser=super::browser_gateway::https_origin)]
     origin: url::Url,
     /// Original push public key, when enabled.
     #[arg(long)]
     push_key: Option<String>,
+    /// Restore into the stopped relay profile with this keystore path.
+    #[arg(long, requires = "password_file")]
+    restore_keystore: Option<PathBuf>,
+    /// Private password file for the destination identity.
+    #[arg(long, requires = "restore_keystore")]
+    password_file: Option<PathBuf>,
+    /// Provision an absent profile directory from a private NODE_SIGNING_PKCS8 file.
+    #[arg(long, requires = "restore_keystore")]
+    provision_signing_key_file: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -82,7 +93,7 @@ fn decode<const N: usize>(input: &str) -> std::io::Result<[u8; N]> {
     Ok(output)
 }
 
-fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<Value> {
+fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<(Value, AccountSnapshot)> {
     let signed: SignedSnapshot = serde_json::from_slice(bytes).map_err(|_| invalid())?;
     decode::<32>(&expected.account)?;
     if signed.payload.len() > MAX_PAYLOAD
@@ -107,7 +118,7 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<Value> {
         return Err(invalid());
     }
 
-    let state = snapshot.state;
+    let state = &snapshot.state;
     if [
         state.account_access.len(),
         state.account_bridges.len(),
@@ -153,11 +164,155 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<Value> {
         }
         ciphertext_bytes += bytes as u32;
     }
-    Ok(json!({
-        "cursor": snapshot.cursor,
-        "retainedEnvelopes": state.mail.len(),
-        "ciphertextBytes": ciphertext_bytes,
-    }))
+    Ok((
+        json!({
+            "cursor": snapshot.cursor,
+            "retainedEnvelopes": state.mail.len(),
+            "ciphertextBytes": ciphertext_bytes,
+        }),
+        snapshot,
+    ))
+}
+
+// Accept only the exact WebCrypto Ed25519 PrivateKeyInfo encoding emitted by
+// the office setup tool. Generate a fresh, independent native transport key.
+fn provision_identity(
+    path: &std::path::Path,
+    expected: [u8; 32],
+) -> std::io::Result<DeviceIdentity> {
+    if std::fs::metadata(path)?.len() > 98 {
+        return Err(invalid());
+    }
+    let encoded = Zeroizing::new(super::read_password_file(path)?);
+    let seed = Zeroizing::new(decode::<32>(
+        encoded
+            .strip_prefix("302e020100300506032b657004220420")
+            .ok_or_else(invalid)?,
+    )?);
+    let mut transport = Zeroizing::new([0; 32]);
+    use rand_core::RngCore;
+    rand_core::OsRng.fill_bytes(&mut *transport);
+    let identity = DeviceIdentity::from_secret_bytes(*seed, *transport);
+    if identity.public().ed25519_pub != expected {
+        return Err(invalid());
+    }
+    Ok(identity)
+}
+
+fn restore(
+    snapshot: AccountSnapshot,
+    keystore: &std::path::Path,
+    password_file: &std::path::Path,
+    provision: Option<&std::path::Path>,
+) -> std::io::Result<()> {
+    let state = snapshot.state;
+    if snapshot.push_key.is_some()
+        || !state.account_bridges.is_empty()
+        || !state.alerts.is_empty()
+        || !state.directory.is_empty()
+        || !state.passkey.is_empty()
+        || !state.routes.is_empty()
+        || !state.settings.is_empty()
+        || !matches!(state.account_access.as_slice(), [] | [(1,)])
+    {
+        return Err(std::io::Error::other(
+            "snapshot contains unsupported native account state",
+        ));
+    }
+    let keys = |rows: Vec<(String,)>| {
+        rows.into_iter()
+            .map(|(key,)| decode(&key))
+            .collect::<std::io::Result<Vec<_>>>()
+    };
+    let scopes = |rows: Vec<(String, String)>| {
+        rows.into_iter()
+            .map(|(device, mailbox)| {
+                let mailbox = decode::<32>(&mailbox)?;
+                if !mailbox.starts_with(b"MTF3") {
+                    return Err(invalid());
+                }
+                Ok((decode(&device)?, mailbox))
+            })
+            .collect::<std::io::Result<Vec<_>>>()
+    };
+    let mut policy = Authority {
+        account_access: !state.account_access.is_empty(),
+        revoked: keys(state.revoked)?,
+        grants: scopes(state.grants)?,
+        bridges: scopes(state.bridges)?,
+        paired_access: scopes(state.paired_access)?,
+    };
+    // The source stores a bridge as a grant with a narrower role.
+    let bridges: HashSet<_> = policy.bridges.iter().copied().collect();
+    let grants: HashSet<_> = policy.grants.iter().copied().collect();
+    if !bridges.is_subset(&grants)
+        || policy
+            .paired_access
+            .iter()
+            .any(|pair| !bridges.contains(pair))
+    {
+        return Err(invalid());
+    }
+    policy.grants.retain(|pair| !bridges.contains(pair));
+    let mail = state
+        .mail
+        .into_iter()
+        .map(|(cursor, mailbox, _, wire, expires)| {
+            Ok(RetainedMail {
+                cursor,
+                mailbox: decode(&mailbox)?,
+                wire: hex::decode(wire).map_err(|_| invalid())?,
+                expires,
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let password = Zeroizing::new(super::read_password_file(password_file)?);
+    let root = keystore.parent().ok_or_else(invalid)?;
+    let initial = if let Some(path) = provision {
+        let identity = provision_identity(path, decode(&snapshot.identity)?)?;
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(root)?;
+        Some(identity)
+    } else {
+        None
+    };
+    let lease = super::ProfileStorageLease::acquire(root).map_err(std::io::Error::other)?;
+    lease
+        .validate_identity_sources(keystore)
+        .map_err(std::io::Error::other)?;
+    if let Some(identity) = initial {
+        if keystore.try_exists()? || keystore.with_extension("tmp").try_exists()? {
+            return Err(invalid());
+        }
+        mesh_talk_core::identity::keystore::save(keystore, &password, &identity)
+            .map_err(|_| invalid())?;
+    }
+    let identity =
+        mesh_talk_core::identity::keystore::load(keystore, &password).map_err(|_| invalid())?;
+    if identity.public().ed25519_pub != decode(&snapshot.identity)? {
+        return Err(invalid());
+    }
+    let store = super::IndexedPostOffice::open_with_lease(
+        lease,
+        &root.join("relay.log"),
+        &password,
+        identity,
+    )
+    .map_err(std::io::Error::other)?;
+    store
+        .restore_public_account(
+            decode(&snapshot.account)?,
+            &snapshot.origin,
+            snapshot.cursor,
+            policy,
+            mail,
+        )
+        .map_err(std::io::Error::other)
 }
 
 pub(super) fn run_cli(args: impl Iterator<Item = OsString>) -> std::io::Result<()> {
@@ -171,7 +326,17 @@ pub(super) fn run_cli(args: impl Iterator<Item = OsString>) -> std::io::Result<(
     if bytes.len() as u64 > MAX_FILE {
         return Err(invalid());
     }
-    println!("{}", verify_snapshot(&bytes, &expected)?);
+    let (mut summary, snapshot) = verify_snapshot(&bytes, &expected)?;
+    if let (Some(path), Some(password)) = (&expected.restore_keystore, &expected.password_file) {
+        restore(
+            snapshot,
+            path,
+            password,
+            expected.provision_signing_key_file.as_deref(),
+        )?;
+        summary["restored"] = Value::Bool(true);
+    }
+    println!("{summary}");
     Ok(())
 }
 
@@ -188,6 +353,9 @@ mod tests {
             office_key: hex::encode(office.public().ed25519_pub),
             origin: url::Url::parse("https://example.org").unwrap(),
             push_key: None,
+            restore_keystore: None,
+            password_file: None,
+            provision_signing_key_file: None,
         };
         let payload = json!({
             "version": 1,
@@ -215,7 +383,7 @@ mod tests {
         let signature = hex::encode(office.sign(format!("{DOMAIN}{payload}").as_bytes()));
         let envelope = json!({"payload":payload,"signature":signature}).to_string();
         assert_eq!(
-            verify_snapshot(envelope.as_bytes(), &expected).unwrap(),
+            verify_snapshot(envelope.as_bytes(), &expected).unwrap().0,
             json!({"cursor":42,"retainedEnvelopes":0,"ciphertextBytes":0}),
         );
         let tampered = json!({"payload":format!("{payload} "),"signature":signature}).to_string();

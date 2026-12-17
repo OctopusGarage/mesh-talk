@@ -2066,6 +2066,10 @@ The opt-in native public profile owns account-keyed custody and per-envelope
 expiry inside the leased relay database. The relay maintenance owner reuses
 its existing deadline loop for public expiry. LAN mailbox ordinals and
 public account cursors have distinct owners.
+[Offline restore](post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay)
+binds the original signing identity and origin. Commit authority and custody
+together under the relay lease. Reject unsupported state and overlapping
+grant sources. Never infer the cursor high water from retained envelopes.
 The dedicated relay owns separate import and export checkpoints in its leased
 profile. Scope each checkpoint to the pinned office, account and mailbox.
 Commit local custody and the import checkpoint together. Enable export

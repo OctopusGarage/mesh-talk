@@ -1,0 +1,256 @@
+//! One offline write under the relay profile lease. Never merge two writers.
+use super::{MAX_WIRE_CURSOR, PublicCustody};
+use crate::{eventlog::LogError, postoffice::IndexedPostOffice};
+use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
+use rusqlite::params;
+use serde::{Deserialize, Serialize};
+
+type Key = [u8; 32];
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Authority {
+    pub account_access: bool,
+    pub revoked: Vec<Key>,
+    pub grants: Vec<(Key, Key)>,
+    pub bridges: Vec<(Key, Key)>,
+    pub paired_access: Vec<(Key, Key)>,
+}
+
+pub struct RetainedMail {
+    pub cursor: u64,
+    pub mailbox: Key,
+    pub wire: Vec<u8>,
+    pub expires: u64,
+}
+
+fn rejected() -> LogError {
+    LogError::AdmissionRejected("invalid or occupied public custody destination".into())
+}
+
+impl IndexedPostOffice {
+    /// Consume the sole offline store before any HTTP or maintenance owner starts.
+    /// The operator verifies the source signature, account, identity and origin.
+    pub fn restore_public_account(
+        self,
+        account: Key,
+        origin: &str,
+        high_water: u64,
+        policy: Authority,
+        mail: Vec<RetainedMail>,
+    ) -> Result<(), LogError> {
+        if std::sync::Arc::strong_count(&self.state) != 1
+            || self
+                .public_custody
+                .as_ref()
+                .is_some_and(|store| store.changes.sender_count() != 1)
+            || high_water >= MAX_WIRE_CURSOR as u64
+            || origin.len() > 2048
+            || !origin.starts_with("https://")
+        {
+            return Err(rejected());
+        }
+        let mut size = 0;
+        for (index, row) in mail.iter().enumerate() {
+            if row.cursor == 0
+                || row.cursor > high_water
+                || row.expires == 0
+                || row.expires > MAX_WIRE_CURSOR as u64
+                || row.wire.len() > 65519
+                || !public_custody_allows(index as u32, size, row.wire.len() as u32)
+                || !verify_envelope(&row.wire, &row.mailbox)
+            {
+                return Err(rejected());
+            }
+            size += row.wire.len() as u32;
+        }
+        let encoded = serde_json::to_vec(&policy).map_err(|_| rejected())?;
+        if encoded.len() > 128 * 1024 {
+            return Err(rejected());
+        }
+        let profile = self.state.profile();
+        profile.database().transaction(|db| {
+            PublicCustody::create_tables(db)?;
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS public_custody_authority(
+                    account BLOB PRIMARY KEY CHECK(length(account)=32),
+                    origin TEXT NOT NULL,
+                    policy BLOB NOT NULL CHECK(length(policy)<=131072)
+                 ) STRICT, WITHOUT ROWID;",
+            )?;
+            // A deleted tail still owns a cursor. An empty imported account
+            // still owns authority. Bound all startup policy reads together.
+            let occupied: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM public_custody_cursor WHERE account=?1)
+                 OR EXISTS(SELECT 1 FROM public_custody_authority WHERE account=?1 OR origin<>?2)
+                 OR (SELECT COALESCE(SUM(length(policy)),0) FROM public_custody_authority)+?3>131072",
+                params![account.as_slice(), origin, encoded.len() as i64],
+                |row| row.get(0),
+            )?;
+            if occupied {
+                return Err(rejected());
+            }
+            db.execute(
+                "INSERT INTO public_custody_authority VALUES(?1,?2,?3)",
+                params![account.as_slice(), origin, encoded],
+            )?;
+            if high_water > 0 {
+                db.execute(
+                    "INSERT INTO public_custody_cursor VALUES(?1,?2)",
+                    params![account.as_slice(), high_water as i64],
+                )?;
+            }
+            let mut insert = db.prepare(
+                "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
+                 VALUES(?1,?2,?3,?4,?5,?6)",
+            )?;
+            for row in mail {
+                insert.execute(params![
+                    account.as_slice(),
+                    row.mailbox.as_slice(),
+                    &row.wire[..32],
+                    row.cursor as i64,
+                    row.expires as i64,
+                    row.wire,
+                ])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn restored_authorities(&self, origin: &str) -> Result<Vec<(Key, Authority)>, LogError> {
+        if self.public_custody.is_none() {
+            return Ok(Vec::new());
+        }
+        self.state.profile().database().read(|db| {
+            let mut result = Vec::new();
+            if !db.table_exists(None, "public_custody_authority")? {
+                return Ok(result);
+            }
+            let mut statement =
+                db.prepare("SELECT account,origin,policy FROM public_custody_authority")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                if row.get_ref(1)?.as_str().ok() != Some(origin) {
+                    return Err(rejected());
+                }
+                let encoded: Vec<u8> = row.get(2)?;
+                result.push((
+                    row.get(0)?,
+                    serde_json::from_slice(&encoded).map_err(|_| rejected())?,
+                ));
+            }
+            Ok(result)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        eventlog::{ConversationId, Event, EventKind},
+        identity::device::DeviceIdentity,
+        postoffice::opaque::RelayMailbox,
+        storage::profile::ProfileStorageLease,
+    };
+
+    #[test]
+    fn failed_import_rolls_back_policy_and_mail_and_preserves_deleted_tail() {
+        let root = tempfile::tempdir().unwrap();
+        let (ed, x) = DeviceIdentity::generate().secret_bytes();
+        let open = || {
+            IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "test-password",
+                DeviceIdentity::from_secret_bytes(ed, x),
+            )
+            .unwrap()
+        };
+        let sender = DeviceIdentity::generate();
+        let box_key =
+            RelayMailbox::federated(&sender, &DeviceIdentity::generate().public()).unwrap();
+        let row = |seq| {
+            let event = box_key
+                .wrap(&Event::new(
+                    &sender,
+                    ConversationId::new([8; 32]),
+                    seq,
+                    vec![],
+                    seq,
+                    seq,
+                    EventKind::Message,
+                    vec![0; 32],
+                ))
+                .unwrap();
+            RetainedMail {
+                cursor: 7,
+                mailbox: *event.conversation_id.as_bytes(),
+                wire: bincode::serialize(&event).unwrap(),
+                expires: 4_000_000_000_000,
+            }
+        };
+        let first = row(1);
+        let next = row(2);
+        let origin = "https://example.org";
+        let account = [1; 32];
+        // The second valid envelope violates the unique cursor after the first write.
+        assert!(
+            open()
+                .restore_public_account(
+                    account,
+                    origin,
+                    42,
+                    Authority::default(),
+                    vec![first, next]
+                )
+                .is_err()
+        );
+        let store = open();
+        assert!(store.restored_authorities(origin).unwrap().is_empty());
+        let first = row(3);
+        let mailbox = first.mailbox;
+        let wire = first.wire.clone();
+        store
+            .restore_public_account(account, origin, 42, Authority::default(), vec![first])
+            .unwrap();
+        assert!(
+            open()
+                .restored_authorities("https://other.example")
+                .is_err()
+        );
+        assert!(
+            open()
+                .restore_public_account(account, origin, 0, Authority::default(), vec![])
+                .is_err()
+        );
+        open()
+            .restore_public_account([2; 32], origin, 0, Authority::default(), vec![])
+            .unwrap();
+        assert!(
+            open()
+                .restore_public_account([2; 32], origin, 0, Authority::default(), vec![])
+                .is_err()
+        );
+        let mut store = open();
+        assert_eq!(store.restored_authorities(origin).unwrap().len(), 2);
+        let public = store.enable_public_custody().unwrap();
+        assert_eq!(
+            public.read_page(&account, &mailbox, 0).unwrap().items.len(),
+            1
+        );
+        assert_eq!(
+            public.deposit(&account, &mailbox, &wire).unwrap(),
+            (7, 4_000_000_000_000)
+        );
+        let next = row(4);
+        assert_eq!(
+            public
+                .deposit(&account, &next.mailbox, &next.wire)
+                .unwrap()
+                .0,
+            43
+        );
+    }
+}

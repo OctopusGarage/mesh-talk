@@ -379,6 +379,73 @@ test("custody survives process replacement, retries and account revocation", asy
         ],
         { cwd: import.meta.dirname, timeout: 10000 },
       );
+    async function checkNativeRestore(file) {
+      const { spawn } = await import("node:child_process");
+      const { createServer } = await import("node:net");
+      const binary = process.env.MESH_TALK_NODE;
+      const key = pathJoin(from, "signing-key");
+      const password = pathJoin(from, "password");
+      const keystore = pathJoin(from, "native", "device");
+      const grants = pathJoin(from, "rules.json");
+      await writeFile(key, nodePkcs8, { mode: 0o600 });
+      await writeFile(password, "test-password", { mode: 0o600 });
+      await writeFile(grants, "[]");
+      const restore = (input, provision) =>
+        promisify(execFile)(binary, [
+          "office-snapshot", input, "--account", account, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--restore-keystore", keystore,
+          "--password-file", password,
+          ...(provision ? ["--provision-signing-key-file", key] : []),
+        ], { timeout: 15000 });
+      await assert.rejects(restore(archived, true), /unsupported native account state/);
+      const { stdout } = await restore(file, true);
+      assert.equal(JSON.parse(stdout).restored, true);
+      await assert.rejects(restore(file, true));
+      await assert.rejects(restore(file, false));
+      const port = createServer().listen(0, "127.0.0.1");
+      await once(port, "listening");
+      const http = port.address().port;
+      await new Promise((done) => port.close(done));
+      const child = spawn(binary, [
+        "--name", "Imported", "--keystore", keystore, "--password-file", password,
+        "--post-office", "--port", "0", "--discovery-port", "0",
+        "--office-http-public", "--office-http-port", String(http),
+        "--office-http-grants", grants, "--pwa-origin", settings.PWA_ORIGIN,
+      ], { stdio: ["ignore", "ignore", "inherit"] });
+      const exited = once(child, "exit");
+      const previous = runtime;
+      try {
+        runtime = {
+          dispatchFetch(url, init) {
+            return fetch("http://127.0.0.1:" + http + new URL(url).pathname, {
+              ...init, signal: AbortSignal.timeout(5000),
+            });
+          },
+        };
+        let identity;
+        for (let i = 0; i < 100 && child.exitCode === null; i++) {
+          try {
+            identity = await call("identity", account, { client: "11".repeat(32) });
+            break;
+          } catch {
+            await new Promise((done) => setTimeout(done, 100));
+          }
+        }
+        assert.equal((await identity?.json())?.publicKey, owner);
+        assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+        assert.equal((await call("read", account, pending)).status, 403);
+        const read = await call("read", account, await signed("read", account, { after: 0 }));
+        const { items } = await read.json();
+        assert.deepEqual(items.map((item) => item.event), [event]);
+        assert.deepEqual(await deposit(account, event, 200), receipt);
+        assert.equal((await deposit(account, await makeEnvelope(), 200)).cursor, retired.cursor + 1);
+        console.log("Native restore preserved the source receipt, deleted tail and denial");
+      } finally {
+        runtime = previous;
+        if (child.exitCode === null) child.kill();
+        await exited;
+      }
+    }
     let provider;
     async function startProvider(maintenance) {
       await provider?.dispose();
@@ -462,7 +529,20 @@ test("custody survives process replacement, retries and account revocation", asy
       });
       // Model an expired tail already reclaimed by the stopped source.
       const { DatabaseSync } = await import("node:sqlite");
-      const db = new DatabaseSync(pathJoin(from, "host", account + ".sqlite"));
+      const nativeArchive = pathJoin(from, "native-snapshot.json");
+      const hostFile = pathJoin(from, "host", account + ".sqlite");
+      const stopped = new DatabaseSync(hostFile);
+      try {
+        assert.equal(
+          stopped.prepare("DELETE FROM mail WHERE cursor=?").run(retired.cursor).changes,
+          1,
+        );
+      } finally {
+        stopped.close();
+      }
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1")
+        await nodeSnapshot("export", from, nativeArchive);
+      const db = new DatabaseSync(hostFile);
       try {
         db.prepare("INSERT INTO passkey(device,credential) VALUES(?,?)").run(
           pub,
@@ -482,11 +562,6 @@ test("custody survives process replacement, retries and account revocation", asy
           mailbox,
           1,
           "fixture 🌐",
-        );
-        assert.equal(
-          db.prepare("DELETE FROM mail WHERE cursor=?").run(retired.cursor)
-            .changes,
-          1,
         );
       } finally {
         db.close();
@@ -522,6 +597,7 @@ test("custody survives process replacement, retries and account revocation", asy
           retainedEnvelopes: 1,
           ciphertextBytes: event.length / 2,
         });
+        await checkNativeRestore(nativeArchive);
       }
 
       await startProvider(true);
