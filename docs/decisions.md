@@ -2070,6 +2070,10 @@ public account cursors have distinct owners.
 binds the original signing identity and origin. Commit authority and custody
 together under the relay lease. Reject unsupported state and overlapping
 grant sources. Never infer the cursor high water from retained envelopes.
+Store sealed phone directories in the public account's encrypted profile.
+Keep the device and mailbox in the key. Commit a signed device denial and
+directory deletion together. A delegated grant retains its issuing bridge
+so revoking that bridge also withdraws the authority it supplied.
 The dedicated relay owns separate import and export checkpoints in its leased
 profile. Scope each checkpoint to the pinned office, account and mailbox.
 Commit local custody and the import checkpoint together. Enable export

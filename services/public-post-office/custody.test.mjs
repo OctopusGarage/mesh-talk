@@ -340,6 +340,20 @@ test("custody survives process replacement, retries and account revocation", asy
     return { firstReceipt, lastReceipt, rejected };
   }
 
+  const certificate = hex(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        nodeKeys.privateKey,
+        join(
+          text("mesh-talk-device-cert-v1"),
+          bytes(owner, 32),
+          bytes(pub, 32),
+        ),
+      ),
+    ),
+  );
+
   async function checkProviderMigration() {
     const original = runtime;
     const from = await mkdtemp(pathJoin(dir, "from-"));
@@ -348,7 +362,7 @@ test("custody survives process replacement, retries and account revocation", asy
     const settings = {
       ADMIN_TOKEN_HASH: hex(await digest(text("Bearer " + rotated))),
       NODE_SIGNING_PKCS8: nodePkcs8,
-      ACCOUNT_KEYS: roots.slice(0, 2).join(","),
+      ACCOUNT_KEYS: [owner, roots[1]].join(","),
       PWA_ORIGIN: "https://example.org",
     };
     await writeFile(
@@ -362,7 +376,27 @@ test("custody survives process replacement, retries and account revocation", asy
     await writeFile(pathJoin(to, "settings.json"), JSON.stringify(settings), {
       mode: 0o600,
     });
-    const account = roots[0];
+    const account = owner;
+    const contacts = "4d544633" + "4b".repeat(28);
+    const delegates = ["32".repeat(32), "33".repeat(32)];
+    const delegated = "4d544633" + "4c".repeat(28);
+    const directory = async (body, box = contacts) =>
+      call("directory", account, await signed("directory", account, {
+        mailbox: box, packet: JSON.stringify(body),
+      }));
+    const initial = { revision: 1, data: "fixture 🌐" };
+    const updated = { revision: 3, data: "sealed update" };
+    const checkDirectory = async (expected) => {
+      assert.equal((await directory({ revision: 0 }, mailbox)).status, 403);
+      assert.deepEqual(await (await directory({ revision: 0 })).json(), expected);
+      assert.equal((await directory({ revision: 0, data: "bad" })).status, 400);
+      assert.equal((await directory({ revision: 2, data: null })).status, 400);
+      assert.equal((await directory({ revision: 2 ** 53 })).status, 400);
+      assert.equal((await directory({ revision: 4, data: "x".repeat(120 * 1024 + 1) })).status, 400);
+      assert.deepEqual(await (await directory({ revision: expected.revision, data: "conflict" })).json(),
+        { revision: expected.revision, data: null });
+      assert.deepEqual(await (await directory({ revision: 0 })).json(), expected);
+    };
     const archived = pathJoin(from, "snapshot.json");
     const rollback = pathJoin(to, "snapshot.json");
     const nodeSnapshot = (action, directory, file, identity = owner) =>
@@ -389,7 +423,9 @@ test("custody survives process replacement, retries and account revocation", asy
       const grants = pathJoin(from, "rules.json");
       await writeFile(key, nodePkcs8, { mode: 0o600 });
       await writeFile(password, "test-password", { mode: 0o600 });
-      await writeFile(grants, "[]");
+      await writeFile(grants, JSON.stringify([
+        { role: "revocation-source", account, key: owner },
+      ]));
       const restore = (input, provision) =>
         promisify(execFile)(binary, [
           "office-snapshot", input, "--account", account, "--office-key", owner,
@@ -402,37 +438,66 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(JSON.parse(stdout).restored, true);
       await assert.rejects(restore(file, true));
       await assert.rejects(restore(file, false));
-      const port = createServer().listen(0, "127.0.0.1");
-      await once(port, "listening");
-      const http = port.address().port;
-      await new Promise((done) => port.close(done));
-      const child = spawn(binary, [
-        "--name", "Imported", "--keystore", keystore, "--password-file", password,
-        "--post-office", "--port", "0", "--discovery-port", "0",
-        "--office-http-public", "--office-http-port", String(http),
-        "--office-http-grants", grants, "--pwa-origin", settings.PWA_ORIGIN,
-      ], { stdio: ["ignore", "ignore", "inherit"] });
-      const exited = once(child, "exit");
-      const previous = runtime;
-      try {
-        runtime = {
-          dispatchFetch(url, init) {
-            return fetch("http://127.0.0.1:" + http + new URL(url).pathname, {
-              ...init, signal: AbortSignal.timeout(5000),
-            });
-          },
-        };
-        let identity;
-        for (let i = 0; i < 100 && child.exitCode === null; i++) {
-          try {
-            identity = await call("identity", account, { client: "11".repeat(32) });
-            break;
-          } catch {
-            await new Promise((done) => setTimeout(done, 100));
+      async function withNative(check) {
+        const port = createServer().listen(0, "127.0.0.1");
+        await once(port, "listening");
+        const http = port.address().port;
+        await new Promise((done) => port.close(done));
+        const child = spawn(binary, [
+          "--name", "Imported", "--keystore", keystore, "--password-file", password,
+          "--post-office", "--port", "0", "--discovery-port", "0",
+          "--office-http-public", "--office-http-port", String(http),
+          "--office-http-grants", grants, "--pwa-origin", settings.PWA_ORIGIN,
+        ], { stdio: ["ignore", "ignore", "inherit"] });
+        const exited = once(child, "exit");
+        const previous = runtime;
+        try {
+          runtime = {
+            dispatchFetch(url, init) {
+              return fetch("http://127.0.0.1:" + http + new URL(url).pathname, {
+                ...init, signal: AbortSignal.timeout(5000),
+              });
+            },
+          };
+          let identity;
+          for (let i = 0; i < 100 && child.exitCode === null; i++) {
+            try {
+              identity = await call("identity", account, { client: "11".repeat(32) });
+              break;
+            } catch {
+              await new Promise((done) => setTimeout(done, 100));
+            }
           }
+          assert.equal((await identity?.json())?.publicKey, owner);
+          assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+          await check();
+        } finally {
+          runtime = previous;
+          if (child.exitCode === null) child.kill();
+          await exited;
         }
-        assert.equal((await identity?.json())?.publicKey, owner);
-        assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+      }
+      const deny = async (device) => {
+        const signature = hex(new Uint8Array(await crypto.subtle.sign(
+          "Ed25519", nodeKeys.privateKey,
+          text(["mesh-talk-office-deny-v1", account, device].join("\n")),
+        )));
+        assert.equal((await call("deny", account, { device, signature })).status, 200);
+      };
+      const delegatedAccess = () =>
+        call("challenge", account, { mailbox: delegated, certificate });
+      await withNative(async () => {
+        await checkDirectory(initial);
+        await deny(delegates[0]);
+        assert.equal((await delegatedAccess()).status, 200);
+        const request = await signed("directory", account, {
+          mailbox: delegated, certificate, packet: JSON.stringify(initial),
+        });
+        await deny(delegates[1]);
+        assert.equal((await call("directory", account, request)).status, 403);
+        assert.equal((await delegatedAccess()).status, 403);
+        assert.equal((await directory(updated)).status, 200);
+        assert.deepEqual(await (await directory(initial)).json(), updated);
         assert.equal((await call("read", account, pending)).status, 403);
         const read = await call("read", account, await signed("read", account, { after: 0 }));
         const { items } = await read.json();
@@ -440,11 +505,19 @@ test("custody survives process replacement, retries and account revocation", asy
         assert.deepEqual(await deposit(account, event, 200), receipt);
         assert.equal((await deposit(account, await makeEnvelope(), 200)).cursor, retired.cursor + 1);
         console.log("Native restore preserved the source receipt, deleted tail and denial");
-      } finally {
-        runtime = previous;
-        if (child.exitCode === null) child.kill();
-        await exited;
-      }
+      });
+      await withNative(async () => {
+        await checkDirectory(updated);
+        const stale = await signed("directory", account, {
+          mailbox: contacts, packet: JSON.stringify({ revision: 0 }),
+        });
+        assert.equal((await delegatedAccess()).status, 403);
+        await deny(pub);
+        assert.equal((await call("directory", account, stale)).status, 403);
+      });
+      await withNative(async () => {
+        assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
+      });
     }
     let provider;
     async function startProvider(maintenance) {
@@ -519,6 +592,15 @@ test("custody survives process replacement, retries and account revocation", asy
           (await call("revoke", account, { device: revoked }, true)).status,
           200,
         );
+        assert.equal((await call("grant", account,
+          { role: "device", certificate, mailbox: contacts }, true)).status, 200);
+        for (const device of delegates) {
+          assert.equal((await call("grant", account, {
+            role: "bridge", device, mailbox: delegated, acceptPaired: true,
+          }, true)).status, 200);
+        }
+        assert.equal((await directory(initial)).status, 200);
+        await checkDirectory(initial);
         receipt = await deposit(account, event, 201);
         retired = await deposit(account, await makeEnvelope(), 201);
         pending = await signed("read", account, { after: 0 });
@@ -556,12 +638,6 @@ test("custody survives process replacement, retries and account revocation", asy
           Date.now() + 86400000,
           1,
           "fixture-revision",
-        );
-        db.prepare("INSERT INTO directory VALUES(?,?,?,?)").run(
-          pub,
-          mailbox,
-          1,
-          "fixture 🌐",
         );
       } finally {
         db.close();
@@ -612,27 +688,27 @@ test("custody survives process replacement, retries and account revocation", asy
           .status,
         409,
       );
-      const invalid = JSON.parse(snapshot.payload);
-      invalid.state.revoked.push(...invalid.state.revoked);
-      const invalidPayload = JSON.stringify(invalid);
-      const invalidSignature = hex(
-        new Uint8Array(
-          await crypto.subtle.sign(
-            "Ed25519",
-            nodeKeys.privateKey,
-            text("mesh-talk-public-office-snapshot-v1\n" + invalidPayload),
-          ),
-        ),
-      );
-      assert.equal(
-        (
-          await rpc("import", {
-            payload: invalidPayload,
-            signature: invalidSignature,
-          })
-        ).status,
-        409,
-      );
+      // Sign valid ASCII payloads so rejection exercises row validation.
+      async function rejectRows(change) {
+        const invalid = JSON.parse(snapshot.payload);
+        change(invalid.state);
+        const payload = JSON.stringify(invalid).replace(
+          /[^\x00-\x7f]/g,
+          (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+        );
+        const signature = hex(new Uint8Array(await crypto.subtle.sign(
+          "Ed25519", nodeKeys.privateKey,
+          text("mesh-talk-public-office-snapshot-v1\n" + payload),
+        )));
+        assert.equal((await rpc("import", { payload, signature })).status, 409);
+      }
+      await rejectRows(({ revoked }) => revoked.push(...revoked));
+      await rejectRows(({ directory }) => { directory[0][2] = 0; });
+      await rejectRows(({ directory }) => { directory[0][3] = "x".repeat(120 * 1024 + 1); });
+      await rejectRows(({ directory }) => {
+        for (let i = 1; i <= 64; i++)
+          directory.push([i.toString(16).padStart(64, "0"), contacts, 1, "sealed"]);
+      });
       const [winner, loser] = await Promise.all([
         rpc("import", snapshot),
         rpc("import", snapshot),
@@ -643,6 +719,7 @@ test("custody survives process replacement, retries and account revocation", asy
       await startProvider(false);
       assert.equal((await rpc("export")).status, 409);
       assert.equal((await rpc("rearm")).status, 200);
+      await checkDirectory(initial);
       assert.equal((await call("read", account, pending)).status, 403);
       assert.equal(
         (await call("challenge", account, { device: revoked })).status,
@@ -738,19 +815,6 @@ test("custody survives process replacement, retries and account revocation", asy
         (await call("grant", account, { role: "bridge" }, true)).status,
         200,
       );
-    const certificate = hex(
-      new Uint8Array(
-        await crypto.subtle.sign(
-          "Ed25519",
-          nodeKeys.privateKey,
-          join(
-            text("mesh-talk-device-cert-v1"),
-            bytes(owner, 32),
-            bytes(pub, 32),
-          ),
-        ),
-      ),
-    );
     async function rejectInvalidCertificates() {
       for (const invalid of [
         { certificate: "00".repeat(64) },
@@ -1101,6 +1165,11 @@ test("custody survives process replacement, retries and account revocation", asy
               };
               const prove = (action, value) =>
                 mailProof(local, phone, owner, secondBox, action, value);
+              const contacts = async (body) =>
+                post("directory", await prove("directory", JSON.stringify(body)));
+              assert.equal((await contacts({ revision: 2, data: "sealed" })).status, 200);
+              assert.deepEqual(await (await contacts({ revision: 1, data: "stale" })).json(),
+                { revision: 2, data: "sealed" });
               const ticket = await prove("events", '{"subscribe":true}');
               const client = new WebSocket(
                 localUrl.replace("http:", "ws:") + "/v1/events",

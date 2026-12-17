@@ -15,7 +15,10 @@ use mesh_talk_core::{
     },
 };
 use mesh_talk_protocol::mailbox::{
-    browser::{custody_text, office_request_text, verify_certificate},
+    browser::{
+        custody_text, directory_max_bytes, directory_max_rows, office_request_text,
+        verify_certificate,
+    },
     watch::MailboxWatchToken,
 };
 use rand_core::{OsRng, RngCore};
@@ -119,7 +122,7 @@ pub(super) struct Office {
     public_custody: Option<PublicCustody>,
     grants: HashSet<Scope>,
     devices: HashSet<Scope>,
-    paired: HashSet<(String, String)>,
+    paired: HashMap<(String, String), Vec<Scope>>,
     revoked: HashSet<Scope>,
     directory: Option<FederationDirectory>,
     watch_capacity: tokio::sync::Semaphore,
@@ -190,7 +193,7 @@ pub(super) fn router(
     let mut watchers = HashMap::new();
     let mut allowed = HashSet::new();
     let mut devices = HashSet::new();
-    let mut paired = HashSet::new();
+    let mut paired = HashMap::<_, Vec<Scope>>::new();
     let mut revoked = HashSet::new();
     let mut accounts = Accounts::default();
     for rule in rows {
@@ -219,7 +222,10 @@ pub(super) fn router(
             "bridge" => {
                 watchers.insert(grant.scope.clone(), tokio::sync::Semaphore::new(1));
                 if grant.accept_paired {
-                    paired.insert((grant.scope.account.clone(), grant.scope.mailbox.clone()));
+                    paired
+                        .entry((grant.scope.account.clone(), grant.scope.mailbox.clone()))
+                        .or_default()
+                        .push(grant.scope.clone());
                 }
             }
             "revoked" => {
@@ -270,10 +276,11 @@ pub(super) fn router(
             watchers.insert(bridge.clone(), tokio::sync::Semaphore::new(1));
             allowed.insert(bridge);
         }
-        for (device, mailbox) in policy.paired_access {
-            if !accounts.revoked.contains(&(account, device)) {
-                paired.insert((account_hex.clone(), hex::encode(mailbox)));
-            }
+        for bridge in policy.paired_access.into_iter().map(scope) {
+            paired
+                .entry((account_hex.clone(), bridge.mailbox.clone()))
+                .or_default()
+                .push(bridge);
         }
     }
     if let Some(lan) = &inbox {
@@ -285,7 +292,11 @@ pub(super) fn router(
         }
     }
     let exclusions = grants.with_extension("denials");
-    if !accounts.sources.is_empty() {
+    if let Some(public) = &public_custody {
+        accounts
+            .revoked
+            .extend(public.device_denials().map_err(|_| invalid())?);
+    } else if !accounts.sources.is_empty() {
         std::fs::create_dir_all(&exclusions)?;
         for entry in std::fs::read_dir(&exclusions)? {
             let name = entry?.file_name();
@@ -380,7 +391,12 @@ async fn events(
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let mut changes = office.subscribe_mail_changes();
     let mut denied = office.denial_change.subscribe();
-    if office.accounts.revoked(&primary) {
+    if scopes.iter().any(|id| {
+        !office.phone_allowed(&Scope {
+            mailbox: hex::encode(id.as_bytes()),
+            ..primary.clone()
+        })
+    }) {
         return Err(StatusCode::FORBIDDEN);
     }
     let permitted = scopes.clone();
@@ -611,24 +627,24 @@ async fn handler(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let revision = packet["revision"].as_u64().ok_or(StatusCode::BAD_REQUEST)?;
-        let mut snapshots = office.snapshots.lock().expect("phone snapshot");
-        if let Some(data) = packet["data"].as_str() {
-            if data.len() > 120 * 1024 || revision == 0 {
-                return Err(StatusCode::BAD_REQUEST);
+        let revision = packet["revision"]
+            .as_u64()
+            .filter(|v| *v <= 9_007_199_254_740_991)
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let data = match packet.get("data") {
+            Some(Value::String(value))
+                if revision > 0 && value.len() <= directory_max_bytes() as usize =>
+            {
+                Some(value.clone())
             }
-            if snapshots.len() >= 64 && !snapshots.contains_key(&scope) {
-                return Err(StatusCode::INSUFFICIENT_STORAGE);
-            }
-            if snapshots.get(&scope).is_none_or(|v| v.0 < revision) {
-                snapshots.insert(scope.clone(), (revision, data.to_owned()));
-            }
-        }
-        return Ok(Json(match snapshots.get(&scope) {
-            Some((version, data)) if *version > revision => json!({"revision":version,"data":data}),
-            Some((version, _)) => json!({"revision":version}),
-            None => json!({"revision":0}),
-        }));
+            Some(_) => return Err(StatusCode::BAD_REQUEST),
+            None => None,
+        };
+        return tokio::task::spawn_blocking(move || {
+            office.exchange_directory(scope, revision, data)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if action == "presence" {
         return office.presence(&scope, field(&body, "packet")?, None);
@@ -703,11 +719,57 @@ fn valid_certificate(scope: &Scope, certificate: Option<&str>) -> bool {
     verify_certificate(&account, &device, &signature)
 }
 impl Office {
+    fn exchange_directory(
+        &self,
+        scope: Scope,
+        revision: u64,
+        data: Option<String>,
+    ) -> Result<Json<Value>, Error> {
+        // A challenge issued before denial cannot commit or disclose a list after it.
+        let _writer = self.denial_writer.lock().expect("denial writer");
+        if !self.phone_allowed(&scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let (version, contents) = if let Some(public) = &self.public_custody {
+            public
+                .directory_exchange(
+                    &decode(&scope.account)?,
+                    &decode(&scope.device)?,
+                    &decode(&scope.mailbox)?,
+                    revision,
+                    data.as_deref(),
+                )
+                .map_err(public_rejection)?
+        } else {
+            let mut snapshots = self.snapshots.lock().expect("phone snapshot");
+            if let Some(data) = data {
+                if snapshots.len() >= directory_max_rows() as usize
+                    && !snapshots.contains_key(&scope)
+                {
+                    return Err(StatusCode::INSUFFICIENT_STORAGE);
+                }
+                if snapshots.get(&scope).is_none_or(|v| v.0 < revision) {
+                    snapshots.insert(scope.clone(), (revision, data));
+                }
+            }
+            snapshots
+                .get(&scope)
+                .map(|(version, data)| (*version, (*version > revision).then(|| data.clone())))
+                .unwrap_or_default()
+        };
+        Ok(Json(if version == 0 {
+            json!({"revision":0})
+        } else {
+            json!({"revision":version,"data":contents})
+        }))
+    }
+
     fn paired_mailbox(&self, scope: &Scope) -> bool {
         (self.accounts.admits(scope)
             || self
                 .paired
-                .contains(&(scope.account.clone(), scope.mailbox.clone())))
+                .get(&(scope.account.clone(), scope.mailbox.clone()))
+                .is_some_and(|bridges| bridges.iter().any(|bridge| self.bridge_allowed(bridge))))
             && !self.revoked.contains(scope)
     }
     pub(super) fn upstream_account_allowed(&self, account: &[u8; 32], issuer: &[u8; 32]) -> bool {
@@ -743,7 +805,7 @@ impl Office {
         signature: &str,
     ) -> Result<(), Error> {
         let account_key = decode::<32>(account)?;
-        decode::<32>(device)?;
+        let device_key = decode::<32>(device)?;
         let source = self
             .accounts
             .sources
@@ -771,20 +833,30 @@ impl Office {
             return Err(StatusCode::INSUFFICIENT_STORAGE);
         }
         drop(denied);
-        let file = self.exclusions.join(format!("{account}.{device}"));
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(file)
-            .and_then(|f| f.sync_all())
-            .or_else(|e| {
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            })
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        if let Some(public) = &self.public_custody {
+            public
+                .deny_device(&account_key, &device_key)
+                .map_err(public_rejection)?;
+        } else {
+            let file = self.exclusions.join(format!("{account}.{device}"));
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(file)
+                .and_then(|f| f.sync_all())
+                .or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            self.snapshots
+                .lock()
+                .expect("phone snapshot")
+                .retain(|scope, _| scope.account != account || scope.device != device);
+        }
         self.accounts
             .denied
             .lock()
@@ -985,21 +1057,10 @@ impl Office {
     ) -> Result<Json<Value>, StatusCode> {
         let account = decode::<32>(&scope.account)?;
         let mailbox = decode::<32>(&scope.mailbox)?;
-        // Denial and the durable public commit hold the same authority gate.
-        // No database transaction in this path acquires the denial writer.
-        let _authority = self.denial_writer.lock().expect("denial writer");
-        if self.accounts.revoked(scope) {
-            return Err(StatusCode::FORBIDDEN);
-        }
         if let Some(wire) = wire {
-            let (cursor, expires) =
-                custody
-                    .deposit(&account, &mailbox, &wire)
-                    .map_err(|error| match error {
-                        LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
-                        LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
-                        _ => StatusCode::SERVICE_UNAVAILABLE,
-                    })?;
+            let (cursor, expires) = custody
+                .deposit(&account, &mailbox, &wire)
+                .map_err(public_rejection)?;
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }
         let page = custody
@@ -1028,6 +1089,12 @@ impl Office {
         wire: Option<Vec<u8>>,
         after: i64,
     ) -> Result<Json<Value>, StatusCode> {
+        // The lock order is denial writer, current grants, then storage. A
+        // bridge may have lost authority after a certified phone signed.
+        let _authority = self.denial_writer.lock().expect("denial writer");
+        if !self.phone_allowed(&scope) && !self.bridge_allowed(&scope) {
+            return Err(StatusCode::FORBIDDEN);
+        }
         if let Some(custody) = &self.public_custody {
             return self.public_exchange(custody, &scope, wire, after);
         }
@@ -1072,6 +1139,14 @@ fn mail_page_response(page: BrowserMailPage) -> Json<Value> {
         })
         .collect::<Vec<_>>();
     Json(json!({ "items": items, "more": page.more }))
+}
+
+fn public_rejection(error: LogError) -> StatusCode {
+    match error {
+        LogError::AdmissionRejected(_) => StatusCode::BAD_REQUEST,
+        LogError::RelayCapacityUnavailable => StatusCode::INSUFFICIENT_STORAGE,
+        _ => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 
 fn custody_rejection(error: LogError) -> StatusCode {

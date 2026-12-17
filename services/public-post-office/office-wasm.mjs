@@ -10,6 +10,8 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_custody_allows !== "function" ||
+    typeof binding.directory_max_rows !== "function" ||
+    typeof binding.directory_max_bytes !== "function" ||
     typeof binding.browser_mail_page_max_rows !== "function" ||
     typeof binding.browser_mail_page_allows !== "function"
   )
@@ -25,6 +27,8 @@ export function officeVerifier(binding, module) {
         String(expires),
       );
     },
+    directoryMaxRows: binding.directory_max_rows(),
+    directoryMaxBytes: binding.directory_max_bytes(),
     mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
     mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,

@@ -1,5 +1,6 @@
 //! Offline verification and restore for the logical account snapshot shared by the public hosts.
 use clap::Parser;
+use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
 use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail};
 use mesh_talk_protocol::{
     device::DeviceIdentity,
@@ -70,7 +71,7 @@ struct SnapshotState {
     account_bridges: Vec<(String,)>,
     alerts: Vec<Vec<Value>>,
     bridges: Vec<(String, String)>,
-    directory: Vec<Vec<Value>>,
+    directory: Vec<(String, String, u64, String)>,
     grants: Vec<(String, String)>,
     mail: Vec<(u64, String, String, String, u64)>,
     paired_access: Vec<(String, String)>,
@@ -137,6 +138,19 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<(Value, A
     .any(|rows| rows > MAX_ROWS)
     {
         return Err(invalid());
+    }
+    let mut scopes = HashSet::new();
+    if state.directory.len() > mesh_talk_protocol::mailbox::browser::directory_max_rows() as usize {
+        return Err(invalid());
+    }
+    for (device, mailbox, version, data) in &state.directory {
+        if !decode::<32>(mailbox)?.starts_with(b"MTF3")
+            || !scopes.insert((decode::<32>(device)?, mailbox))
+            || !(1..=MAX_CURSOR).contains(version)
+            || data.len() > mesh_talk_protocol::mailbox::browser::directory_max_bytes() as usize
+        {
+            return Err(invalid());
+        }
     }
     let mut ids = HashSet::new();
     let mut cursors = HashSet::new();
@@ -209,7 +223,6 @@ fn restore(
     if snapshot.push_key.is_some()
         || !state.account_bridges.is_empty()
         || !state.alerts.is_empty()
-        || !state.directory.is_empty()
         || !state.passkey.is_empty()
         || !state.routes.is_empty()
         || !state.settings.is_empty()
@@ -254,6 +267,18 @@ fn restore(
         return Err(invalid());
     }
     policy.grants.retain(|pair| !bridges.contains(pair));
+    let directory = state
+        .directory
+        .into_iter()
+        .map(|(device, mailbox, revision, data)| {
+            Ok(DirectoryEntry {
+                device: decode(&device)?,
+                mailbox: decode(&mailbox)?,
+                revision,
+                data,
+            })
+        })
+        .collect::<std::io::Result<Vec<_>>>()?;
     let mail = state
         .mail
         .into_iter()
@@ -311,6 +336,7 @@ fn restore(
             snapshot.cursor,
             policy,
             mail,
+            directory,
         )
         .map_err(std::io::Error::other)
 }

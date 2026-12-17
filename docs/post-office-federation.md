@@ -678,8 +678,10 @@ For device revocation, configure each receiving native office with
 Restart after configuring the pin. The public operator posts
 `{"account":"…","device":"…"}` to `/v1/revoke`. The watcher forwards signed
 device exclusions to its LAN office and additional targets. A disconnected
-target retries after 30 seconds. The local `grants.denials` directory beside
-`grants.json` must survive upgrades. Exclusions are permanent for that key.
+target retries after 30 seconds. On a LAN host, preserve the local `grants.denials`
+directory beside `grants.json`. On a native public host, preserve the encrypted
+relay profile. It commits the signed denial and deletion of that device's
+sealed contact lists in one transaction. Exclusions are permanent for that key.
 Re-enroll a replacement with a fresh device key. This is one-way propagation.
 An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
@@ -1264,8 +1266,16 @@ deadline and cursor. The existing relay maintenance owner wakes on new
 custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
-supports custody and scoped access. Public cutover still requires credential,
-notification, directory and account routing parity.
+supports custody, scoped access and sealed phone contact lists. Public
+cutover still requires credential, notification and account routing parity.
+
+Public hosts keep up to 64 sealed contact lists per account, each at most
+120 KiB of UTF-8 data. A device can update its own mailbox entry at capacity.
+Only a strictly higher revision replaces it. Reads at the current revision
+omit the ciphertext. Native public storage loads one entry on demand and
+does no directory polling. A LAN host keeps only a process-local cache.
+A bridge cannot fetch the list. If a phone depends on a bridge grant, the
+grant must still be active at the time of the exchange.
 
 Run the [custody fixture](../services/public-post-office/custody.test.mjs)
 with `MESH_TALK_NODE` pointing to the current binary. Repeat with
@@ -1356,7 +1366,7 @@ Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
 capabilities. Restore rejects accounts with passkeys, push settings or
-alerts, directory entries, disabled settings, account bridges or route
+alerts, disabled settings, account bridges or route
 records. Leave such accounts on their current host. Never strip rows to
 make a snapshot pass.
 
@@ -1378,7 +1388,8 @@ that already has the matching identity, omit `--provision-signing-key-file`.
 If provisioning succeeded but the transaction failed, reuse the identity
 on retry. A successful import reports `restored: true`. Each account must
 have no prior public cursor or imported authority. The transaction commits
-mail, original deadlines, cursor high water, grants and revocations together.
+mail, original deadlines, cursor high water, sealed contact lists, grants
+and revocations together.
 The combined encoded access policies are limited to 128 KiB per profile.
 
 Start with `--office-http-public` and the exact `--pwa-origin`. Use an empty

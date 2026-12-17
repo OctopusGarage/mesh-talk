@@ -263,6 +263,7 @@ export function accountClass(Base, checks) {
           account,
           identity,
           snapshot,
+          checks,
         ),
       );
     }
@@ -936,12 +937,12 @@ export function accountClass(Base, checks) {
             if (item.data !== undefined) {
               if (
                 typeof item.data !== "string" ||
-                item.data.length > 120 * 1024 ||
+                text(item.data).length > checks.directoryMaxBytes ||
                 !item.revision
               )
                 return [400, {}];
               if (
-                sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= 64 &&
+                sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= checks.directoryMaxRows &&
                 !sql
                   .exec(
                     "SELECT 1 FROM directory WHERE device=? AND mailbox=?",

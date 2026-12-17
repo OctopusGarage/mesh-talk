@@ -1,5 +1,5 @@
 //! One offline write under the relay profile lease. Never merge two writers.
-use super::{MAX_WIRE_CURSOR, PublicCustody};
+use super::{MAX_WIRE_CURSOR, PublicCustody, directory::DirectoryEntry};
 use crate::{eventlog::LogError, postoffice::IndexedPostOffice};
 use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
 use rusqlite::params;
@@ -38,6 +38,7 @@ impl IndexedPostOffice {
         high_water: u64,
         policy: Authority,
         mail: Vec<RetainedMail>,
+        directory: Vec<DirectoryEntry>,
     ) -> Result<(), LogError> {
         if std::sync::Arc::strong_count(&self.state) != 1
             || self
@@ -45,6 +46,10 @@ impl IndexedPostOffice {
                 .as_ref()
                 .is_some_and(|store| store.changes.sender_count() != 1)
             || high_water >= MAX_WIRE_CURSOR as u64
+            || directory.len() > mesh_talk_protocol::mailbox::browser::directory_max_rows() as usize
+            || directory
+                .iter()
+                .any(|row| !row.valid() || policy.revoked.contains(&row.device))
             || origin.len() > 2048
             || !origin.starts_with("https://")
         {
@@ -82,7 +87,9 @@ impl IndexedPostOffice {
             // still owns authority. Bound all startup policy reads together.
             let occupied: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM public_custody_cursor WHERE account=?1)
-                 OR EXISTS(SELECT 1 FROM public_custody_authority WHERE account=?1 OR origin<>?2)
+                 OR EXISTS(SELECT 1 FROM public_directory WHERE account=?1)
+                OR EXISTS(SELECT 1 FROM public_denials WHERE account=?1)
+                OR EXISTS(SELECT 1 FROM public_custody_authority WHERE account=?1 OR origin<>?2)
                  OR (SELECT COALESCE(SUM(length(policy)),0) FROM public_custody_authority)+?3>131072",
                 params![account.as_slice(), origin, encoded.len() as i64],
                 |row| row.get(0),
@@ -94,6 +101,10 @@ impl IndexedPostOffice {
                 "INSERT INTO public_custody_authority VALUES(?1,?2,?3)",
                 params![account.as_slice(), origin, encoded],
             )?;
+            for row in directory {
+                db.execute("INSERT INTO public_directory VALUES(?1,?2,?3,?4,?5)",
+                    params![account,row.device,row.mailbox,row.revision as i64,row.data])?;
+            }
             if high_water > 0 {
                 db.execute(
                     "INSERT INTO public_custody_cursor VALUES(?1,?2)",
@@ -193,6 +204,7 @@ mod tests {
         };
         let first = row(1);
         let next = row(2);
+        let box_id = first.mailbox;
         let origin = "https://example.org";
         let account = [1; 32];
         // The second valid envelope violates the unique cursor after the first write.
@@ -203,7 +215,13 @@ mod tests {
                     origin,
                     42,
                     Authority::default(),
-                    vec![first, next]
+                    vec![first, next],
+                    vec![DirectoryEntry {
+                        device: [4; 32],
+                        mailbox: box_id,
+                        revision: 1,
+                        data: "uncommitted".into()
+                    }]
                 )
                 .is_err()
         );
@@ -213,7 +231,14 @@ mod tests {
         let mailbox = first.mailbox;
         let wire = first.wire.clone();
         store
-            .restore_public_account(account, origin, 42, Authority::default(), vec![first])
+            .restore_public_account(
+                account,
+                origin,
+                42,
+                Authority::default(),
+                vec![first],
+                vec![],
+            )
             .unwrap();
         assert!(
             open()
@@ -222,15 +247,15 @@ mod tests {
         );
         assert!(
             open()
-                .restore_public_account(account, origin, 0, Authority::default(), vec![])
+                .restore_public_account(account, origin, 0, Authority::default(), vec![], vec![])
                 .is_err()
         );
         open()
-            .restore_public_account([2; 32], origin, 0, Authority::default(), vec![])
+            .restore_public_account([2; 32], origin, 0, Authority::default(), vec![], vec![])
             .unwrap();
         assert!(
             open()
-                .restore_public_account([2; 32], origin, 0, Authority::default(), vec![])
+                .restore_public_account([2; 32], origin, 0, Authority::default(), vec![], vec![])
                 .is_err()
         );
         let mut store = open();

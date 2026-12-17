@@ -96,6 +96,7 @@ async function run([
           account,
           identity,
           await loadSnapshot(snapshot),
+          checks,
         );
       }
     } finally {

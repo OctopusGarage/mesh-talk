@@ -122,6 +122,13 @@ directory and verify acknowledged custody. The
 [Node office fixture](../services/public-post-office/custody.test.mjs)
 exercises this boundary for self-hosted offices.
 
+When indexing delegated access by resource, retain the identity of each
+granting principal. The native office checks the current bridge grant
+again under the denial writer before publishing a phone directory or
+committing mail. The [custody fixture](../services/public-post-office/custody.test.mjs)
+issues a signed request, withdraws its bridge, then checks refusal before
+and after restart while a separate direct grant continues to work.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,

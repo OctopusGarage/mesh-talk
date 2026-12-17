@@ -186,6 +186,7 @@ export async function importOfficeSnapshot(
   account,
   identity,
   snapshot,
+  checks,
 ) {
   const { publicKey } = await requireIdentity(env, account, identity);
   const { payload, signature } = snapshot ?? {};
@@ -208,6 +209,21 @@ export async function importOfficeSnapshot(
     record.cursor === Number.MAX_SAFE_INTEGER
   )
     throw Error("Office snapshot does not match destination configuration");
+  const directory = record.state?.directory;
+  if (!Array.isArray(directory) || directory.length > checks.directoryMaxRows)
+    throw Error("Invalid office directory size");
+  for (const row of directory) {
+    if (
+      !Array.isArray(row) ||
+      !accountKey(row[0]) ||
+      !accountKey(row[1]) ||
+      !row[1].startsWith("4d544633") ||
+      !positiveInteger(row[2]) ||
+      typeof row[3] !== "string" ||
+      text(row[3]).length > checks.directoryMaxBytes
+    )
+      throw Error("Invalid office directory entry");
+  }
   storage.transactionSync(() => {
     const { sql } = storage;
     if (

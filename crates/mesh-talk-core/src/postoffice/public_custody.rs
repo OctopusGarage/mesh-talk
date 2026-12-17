@@ -1,4 +1,5 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
+pub mod directory;
 pub mod restore;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
@@ -55,7 +56,7 @@ impl PublicCustody {
                  CREATE INDEX IF NOT EXISTS public_custody_expiry
                  ON public_custody_mail(expires,account,id);",
         )?;
-        Ok(())
+        directory::create_tables(db)
     }
 
     fn new(profile: Arc<ProfileStorage>) -> Self {

@@ -65,6 +65,23 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Retain one sealed contact list per device and mailbox within this account budget.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn directory_max_rows() -> u32 {
+    64
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn directory_max_bytes() -> u32 {
+    120 * 1024
+}
+
 /// Maximum envelope count in a browser mailbox page.
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
