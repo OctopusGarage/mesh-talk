@@ -665,6 +665,7 @@ export function useComparison(
     services?: Service[];
     editing?: boolean;
     blindOrder?: Service[];
+    grouped?: boolean;
     correcting?: string;
   }>();
   // A target correction carries only this message's confirmed recipients.
@@ -703,6 +704,7 @@ export function useComparison(
       set({
         key: identity(),
         services: once,
+        grouped: current?.grouped,
         blindOrder: current?.blindOrder,
         editing: true,
       }),
@@ -715,12 +717,8 @@ export function useComparison(
             hidden: !!current.blindOrder,
             close: () =>
               set(
-                once
-                  ? {
-                      key: current.key,
-                      services: once,
-                      blindOrder: current.blindOrder,
-                    }
+                once || current.blindOrder
+                  ? { ...current, editing: false }
                   : undefined,
               ),
             confirm: (selected: Service[], blindOrder?: Service[]) => {
@@ -743,6 +741,14 @@ export function useComparison(
             source,
             once: !!once,
             blindOrder: current?.blindOrder,
+            grouped: current?.grouped,
+            shuffle: (blindOrder?: Service[]) =>
+              set({
+                key: identity(),
+                services: once,
+                blindOrder,
+                grouped: true,
+              }),
             correctTarget: () => {
               if (once && current) set({ ...current, correcting: tx.target });
               tx.changeTarget();

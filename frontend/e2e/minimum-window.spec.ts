@@ -737,6 +737,8 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(secret).toBeFocused();
   await expect(secret).toHaveAccessibleDescription(/API key rejected/);
   await page.keyboard.type("needs-model");
+  await expect(secret).toHaveAttribute("aria-invalid", "false");
+  await expect(panel.getByRole("alert")).toHaveCount(0);
   await submit.click();
   await expect(panel.getByRole("alert")).toContainText("requires a model");
   await expect(panel.getByRole("alert")).toContainText("Re-enter the API key");
@@ -899,6 +901,13 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await expect(results.getByText("ようこそ", { exact: true })).toHaveCount(1);
   await results.getByRole("button", { name: "Hide sources" }).click();
   await expect(results).not.toContainText("Google");
+  await message.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Compare translations" }).click();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Hide sources" }),
+  ).toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(results).not.toContainText("Google");
   for (const letter of ["A", "B"]) {
     await expect(
       results.getByRole("button", {
@@ -927,6 +936,9 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await expect(
     dialog.getByRole("checkbox", { name: "Google Translate" }),
   ).toBeChecked();
+  await expect(
+    dialog.getByRole("checkbox", { name: "Hide sources" }),
+  ).not.toBeChecked();
   await dialog.getByRole("checkbox", { name: "Google Translate" }).uncheck();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);

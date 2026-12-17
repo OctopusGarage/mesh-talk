@@ -204,6 +204,8 @@ type Props = {
   source: Display;
   once: boolean;
   blindOrder?: Service[];
+  grouped?: boolean;
+  shuffle: (order?: Service[]) => void;
   correctTarget: () => void;
 };
 function useExtra(
@@ -233,7 +235,6 @@ export function ComparisonResults(
         text,
         extra,
         once,
-        props.blindOrder,
       ])}
       {...props}
     />
@@ -245,7 +246,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
   const { t, i18n } = useTranslation();
   const first = useExtra(props, extra[0]);
   const second = useExtra(props, extra[1]);
-  const [blind, shuffle] = useState<Service[] | undefined>(props.blindOrder);
+  const { blindOrder: blind, shuffle } = props;
   const [vote, pick] = useState<string>();
   const rows = [tx, first, second];
   const list = [primary, ...extra];
@@ -298,7 +299,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
         // anonymous slot until reveal. Post-completion shuffles use group order.
         const label = blind
           ? String.fromCharCode(
-              65 + (blind === props.blindOrder ? blind.indexOf(names[0]) : i),
+              65 + (!props.grouped ? blind.indexOf(names[0]) : i),
             )
           : names.map((s) => serviceName(s, source, t)).join(", ");
         return (

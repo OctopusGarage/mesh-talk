@@ -190,7 +190,10 @@ export function RelaySettings({
           API Key
           <Input
             ref={secret}
-            onChange={() => setKeyCleared(false)}
+            onChange={() => {
+              setKeyCleared(false);
+              if (error === "denied" || error === "invalid") fail("");
+            }}
             aria-invalid={error === "denied"}
             aria-describedby={
               error && !modelError && !addressError ? errorId : undefined
