@@ -141,6 +141,18 @@ h1 span {
   line-height: 1.65;
   text-wrap: balance;
 }
+.hero__details {
+  margin-block: 20px 0;
+  color: var(--muted);
+  font-size: .94rem;
+  line-height: 1.6;
+  text-wrap: balance;
+}
+.hero__details strong {
+  display: block;
+  font-weight: 500;
+  color: var(--paper);
+}
 .hero__cta {
   display: flex;
   justify-content: center;

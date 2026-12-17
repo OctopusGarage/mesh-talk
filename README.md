@@ -16,9 +16,11 @@
 </p>
 
 Mesh-Talk is an open-source, decentralized LAN messenger for **macOS, Windows and Linux**.
-On the same local network, you can send direct messages, chat in groups and
-share files with end-to-end encryption by default. Each person creates a local
-account. No internet connection or central server is required.
+Each person creates a local account. As long as your devices can reach each
+other on the LAN, you can chat and share files without internet access or a
+central server. Direct messages, group chats and file transfers are end-to-end
+encrypted by default. Across subnets or offices, Mesh-Talk uses existing
+network routes.
 
 <p align="center">
   <a href="site/screenshots/app-conversations@2x.webp">
@@ -91,8 +93,9 @@ a reachable source still has the messages.
 
 ## Connecting offices
 
-Across offices, Mesh-Talk can use existing network routes or a trusted
-post-office bridge. It cannot create a VPN or connect isolated networks.
+For direct chat, the two computers must be able to reach each other.
+For a trusted post-office bridge, the post offices need a reachable path
+between them. Mesh-Talk cannot create a VPN or connect isolated networks.
 See the [network guide](https://octopusgarage.github.io/mesh-talk/help/routed-networks.html).
 
 ## Security and privacy

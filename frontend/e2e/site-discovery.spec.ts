@@ -22,6 +22,9 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   await expect(page.locator(".hero__sub")).toContainText(
     "even when the internet goes down",
   );
+  await expect(page.locator(".hero__details")).toContainText(
+    /end-to-end encrypted by default.*reach each other on the LAN.*existing network routes/s,
+  );
   const description = page.locator('meta[name="description"]');
   await expect(description).toHaveAttribute(
     "content",

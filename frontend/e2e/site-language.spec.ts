@@ -15,7 +15,11 @@ const locales = [
 type Locale = (typeof locales)[number];
 const storageKey = "mesh-talk-site-language";
 const subtitle =
-  "Chat, call and share files on your local network, even when the internet goes down. Mesh-Talk is open source.";
+  "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Chat without a central server, even when the internet goes down.";
+const encryption =
+  "Direct messages, group chats and file transfers are end-to-end encrypted by default.";
+const routing =
+  "Devices must be able to reach each other on the LAN. Across subnets or offices, Mesh-Talk uses existing network routes.";
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 
 async function dictionary(locale: Locale): Promise<Record<string, string>> {
@@ -45,6 +49,12 @@ async function expectLanguage(page: Page, locale: Locale) {
     strings["Decentralized. Encrypted."],
   );
   await expect(page.locator(".hero__sub")).toHaveText(strings[subtitle]);
+  await expect(page.locator(".hero__details strong")).toHaveText(
+    strings[encryption],
+  );
+  await expect(page.locator(".hero__details span")).toHaveText(
+    strings[routing],
+  );
   await expect(page.locator("#marketplace h2")).toContainText(
     strings["Themes, avatars"],
   );
