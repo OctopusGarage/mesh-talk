@@ -132,11 +132,11 @@ export function RelaySettings({
       <button
         type="button"
         className="flex w-full items-center gap-2 text-left text-sm"
+        disabled={testing}
         aria-expanded={open}
         onClick={() => {
           expand(!open);
           remove(false);
-          fail("");
         }}
       >
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>

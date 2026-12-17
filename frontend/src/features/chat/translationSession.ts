@@ -64,13 +64,15 @@ export class TranslationCache {
       text: string;
       installation: undefined;
       row?: string;
+      size: number;
     }
   >();
   // A bounded hint for synchronous restoration before the first intersection.
   // Only an exact full-key hit can ever supply a translation.
-  private rows = new Map<string, number>();
-  hasRow(row: string) {
-    return this.rows.has(row);
+  private rows = new Map<string, { key: string; original: string }>();
+  keyFor(row: string, original: string) {
+    const saved = this.rows.get(row);
+    return saved?.original === original ? saved.key : undefined;
   }
   private revision = 0;
   get epoch() {
@@ -104,24 +106,34 @@ export class TranslationCache {
     return this.entries.get(key);
   }
 
-  remember(key: string, status: number, text: string, row?: string) {
+  remember(
+    key: string,
+    status: number,
+    text: string,
+    row?: string,
+    original = "",
+  ) {
     // 1 means unchanged / no language detected. Errors and downloads must retry.
     if ((status !== 0 && status !== 1) || this.entries.has(key)) return;
-    const size = key.length + text.length + (row?.length ?? 0);
+    const size =
+      key.length + text.length + (row?.length ?? 0) + original.length;
     if (size > 1_048_576) return;
     while (this.entries.size >= 512 || this.units + size > 1_048_576) {
       const oldest = this.entries.values().next().value!;
-      this.units -=
-        oldest.key.length + oldest.text.length + (oldest.row?.length ?? 0);
-      if (oldest.row) {
-        const remaining = this.rows.get(oldest.row)! - 1;
-        if (remaining) this.rows.set(oldest.row, remaining);
-        else this.rows.delete(oldest.row);
-      }
+      this.units -= oldest.size;
+      if (oldest.row && this.rows.get(oldest.row)?.key === oldest.key)
+        this.rows.delete(oldest.row);
       this.entries.delete(oldest.key);
     }
-    if (row) this.rows.set(row, (this.rows.get(row) ?? 0) + 1);
-    this.entries.set(key, { key, status, text, installation: undefined, row });
+    if (row) this.rows.set(row, { key, original });
+    this.entries.set(key, {
+      key,
+      status,
+      text,
+      installation: undefined,
+      row,
+      size,
+    });
     this.units += size;
   }
 }

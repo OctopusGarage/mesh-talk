@@ -1215,6 +1215,7 @@ it("retires visible and late relay translations before a delayed policy reload",
 
 it("runs comparisons independently, reuses each result and includes visible history in the selected direction", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const inspect = vi.spyOn(await import("./translationQueue"), "eligibleText");
   let historyVisible = false;
   const observers = new Set<() => void>();
   vi.stubGlobal(
@@ -1329,6 +1330,7 @@ it("runs comparisons independently, reuses each result and includes visible hist
       "system 新消息",
     ]);
     expect(observers.size).toBe(1);
+    expect(inspect).not.toHaveBeenCalledWith("旧消息");
     await act(async () => {
       historyVisible = true;
       observers.forEach((reveal) => reveal());
@@ -1356,11 +1358,13 @@ it("runs comparisons independently, reuses each result and includes visible hist
     await act(async () => resume(policy));
     await act(async () => release([0, "google result"]));
     expect(requests).toContain("google 旧消息");
+    inspect.mockClear();
     expect(host.textContent).toContain("google result");
     await mount(false);
     await mount(true);
     expect(host.textContent).toContain("relay result");
     expect(host.textContent).toContain("google result");
+    expect(inspect).not.toHaveBeenCalledWith("旧消息");
     const button = (text: string) =>
       Array.from(host.querySelectorAll("button")).find(
         (b) => b.textContent === text,
@@ -1391,6 +1395,7 @@ it("runs comparisons independently, reuses each result and includes visible hist
     expect(host.querySelector("[aria-pressed=true]")).toBeNull();
     expect(requests).toHaveLength(6);
   } finally {
+    inspect.mockRestore();
     release([0, "done"]);
     act(() => root.unmount());
     vi.unstubAllGlobals();

@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useMemo,
   useState,
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -350,7 +351,7 @@ export function nativeRequest(
     // An already dispatched request may finish offscreen. Only its original
     // session can reuse the result. Never update a detached row.
     if (reuse && reuse.cache.epoch !== epoch) return;
-    reuse?.cache.remember(reuse.key, ...result, reuse.row);
+    reuse?.cache.remember(reuse.key, ...result, reuse.row, text);
     if (live) done(...result);
   }, priority);
   return () => {
@@ -407,7 +408,6 @@ export function useMessageTranslation(
   // does not inspect fresh text. Keep mounted results stable as a row leaves.
   const anchorVisible = comparison?.visible;
   const visible = inView === row && anchorVisible !== false;
-  const [seen, markSeen] = useState("");
   const observe = !comparison && !draft && !!source && !!text;
   useEffect(() => {
     // Wait for the comparison row to commit before starting billable work.
@@ -420,7 +420,6 @@ export function useMessageTranslation(
     if (!observe || !el) return;
     const observer = new IntersectionObserver(([entry]) => {
       show(entry.isIntersecting ? row : null);
-      if (entry.isIntersecting) markSeen(row);
     });
     observer.observe(el);
     return () => {
@@ -428,18 +427,38 @@ export function useMessageTranslation(
       show(null);
     };
   }, [observe, row, anchorVisible]);
-  const lookup =
+  const identity =
     source &&
-    (draft ||
-      visible ||
-      !!comparison ||
-      (row &&
-        (seen === row || (context?.cache ?? restore?.cache)?.hasRow(row)))) &&
     (relay ? !!relayRevision : online || context?.native_available !== false) &&
-    !context?.retryLoad &&
-    eligibleText(text)
-      ? JSON.stringify([scope, service, target, enabled, mine, kind, id, text])
+    !context?.retryLoad
+      ? JSON.stringify([scope, service, target, enabled, mine, kind, id])
       : "";
+  const savedKey =
+    kind === "message" && identity
+      ? (context?.cache ?? restore?.cache)?.keyFor(identity, text)
+      : undefined;
+  // Retain a committed row's presentation without rescanning its text when
+  // scrolling away. An edit or a policy change invalidates it immediately.
+  const [last, retain] = useState<{
+    identity: string;
+    text: string;
+    key: string;
+  }>();
+  const prior =
+    last?.identity === identity && last.text === text ? last.key : undefined;
+  const inspect = !!identity && (draft || visible);
+  const fresh = useMemo(
+    () =>
+      inspect && !savedKey && !prior && eligibleText(text)
+        ? JSON.stringify([identity, text])
+        : "",
+    [inspect, savedKey, prior, identity, text],
+  );
+  const lookup = savedKey ?? prior ?? fresh;
+  useEffect(() => {
+    if (!draft && lookup && !prior) retain({ identity, text, key: lookup });
+    else if (!lookup && last) retain(undefined);
+  }, [draft, lookup, prior, identity, text, last]);
   const hidden =
     !draft &&
     scope &&
@@ -562,7 +581,7 @@ export function useMessageTranslation(
                   ? "outgoing"
                   : "incoming"
           : undefined,
-        cache ? { cache, key, row } : undefined,
+        cache ? { cache, key, row: identity } : undefined,
         relayRevision,
       );
     };
@@ -579,7 +598,7 @@ export function useMessageTranslation(
   }, [
     key,
     cache,
-    row,
+    identity,
     visible,
     wanted,
     context?.visible,

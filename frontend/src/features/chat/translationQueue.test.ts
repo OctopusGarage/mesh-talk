@@ -79,15 +79,16 @@ it("bounds session translations by entry count and combined key and output size"
   expect(cache.get("same")?.status).toBe(1);
 });
 
-it("retires the row hint after its final cached service is evicted or cleared", () => {
+it("keeps only the exact row revision until eviction or clear", () => {
   const cache = new TranslationCache();
-  cache.remember("apple", 0, "ok", "row");
-  cache.remember("google", 0, "ok", "row");
+  cache.remember("v1", 0, "ok", "row", "old");
+  cache.remember("v2", 0, "ok", "row", "edited");
   for (let i = 0; i < 511; i++) cache.remember(String(i), 1, "");
-  expect(cache.hasRow("row")).toBe(true);
+  expect(cache.keyFor("row", "old")).toBeUndefined();
+  expect(cache.keyFor("row", "edited")).toBe("v2");
   cache.remember("next", 1, "");
-  expect(cache.hasRow("row")).toBe(false);
-  cache.remember("relay", 0, "ok", "row");
+  expect(cache.keyFor("row", "edited")).toBeUndefined();
+  cache.remember("relay", 0, "ok", "row", "edited");
   cache.clear();
-  expect(cache.hasRow("row")).toBe(false);
+  expect(cache.keyFor("row", "edited")).toBeUndefined();
 });

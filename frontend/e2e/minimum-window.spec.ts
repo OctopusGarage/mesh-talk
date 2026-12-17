@@ -758,6 +758,10 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await expect(secret).toHaveValue("");
   await expect(secret).toBeFocused();
   await expect(secret).toHaveAccessibleDescription(/API key rejected/);
+  await toggle.click();
+  await toggle.click();
+  await expect(secret).toHaveAccessibleDescription(/API key rejected/);
+  await secret.focus();
   await page.keyboard.type("needs-model");
   await expect(secret).toHaveAttribute("aria-invalid", "false");
   await expect(panel.getByRole("alert")).toHaveCount(0);
@@ -779,7 +783,8 @@ test("Custom Relay tests a fresh key before saving and accepts a local URL witho
   await model.fill("");
   await secret.fill("test-key");
   await submit.click();
-  for (const field of [url, model, secret]) await expect(field).toBeDisabled();
+  for (const field of [url, model, secret, toggle])
+    await expect(field).toBeDisabled();
   await page.evaluate(() =>
     window.dispatchEvent(new Event("finish-test-save")),
   );

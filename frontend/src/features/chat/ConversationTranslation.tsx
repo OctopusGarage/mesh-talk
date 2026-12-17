@@ -525,10 +525,26 @@ function Options({
                 variant="outline"
                 className="h-auto w-full whitespace-normal py-2"
                 onClick={() => {
-                  const button =
-                    conversation?.current?.querySelector<HTMLElement>(
+                  const recoveries = Array.from(
+                    conversation?.current?.querySelectorAll<HTMLElement>(
                       "[data-language-recovery]:enabled",
+                    ) ?? [],
+                  ).filter((el) => {
+                    const rect = el.getBoundingClientRect();
+                    const viewport =
+                      el
+                        .closest("[data-virtuoso-scroller]")
+                        ?.getBoundingClientRect() ??
+                      conversation?.current?.getBoundingClientRect();
+                    return (
+                      viewport &&
+                      rect.width > 0 &&
+                      rect.height > 0 &&
+                      rect.bottom > viewport.top &&
+                      rect.top < viewport.bottom
                     );
+                  });
+                  const button = recoveries.length === 1 ? recoveries[0] : null;
                   if (!button) {
                     showPackHint(target);
                     return;
@@ -542,7 +558,9 @@ function Options({
               </Button>
               {packHint && packHint === target && (
                 <p role="status" className="text-xs text-muted-foreground">
-                  {t("translation.packHint")}
+                  {t("translation.pairHelp", {
+                    action: t("translation.download"),
+                  })}
                 </p>
               )}
             </>
