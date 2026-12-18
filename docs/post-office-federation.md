@@ -538,8 +538,9 @@ For public account admission, POST
 `{"role":"account","account":"<64 lowercase hex account signing public key>"}`
 to `/v1/grant` with operator bearer authorization once per allowlisted account.
 POST that same body to `/v1/revoke` to remove the account rule. Independent
-restricted grants remain valid. Authorize the transport separately using
-[account bridge setup](#automatic-account-bridge).
+restricted grants remain valid. Authorize the LAN office separately for
+[account discovery](#discover-account-mailboxes-from-a-native-office) or
+[one mailbox](#connect-a-native-office-to-an-approved-public-mailbox).
 
 For restricted access, authorize the phone by POSTing the grant JSON to
 `/v1/grant` with the operator's bearer authorization header. This checks the
@@ -566,10 +567,11 @@ For a linked phone, **Show computer sync grant** exports a second device grant
 in the same format. This mailbox connects the phone and its paired computer
 across conversations. Account rules cover this mailbox. On restricted offices,
 approve it separately from contact grants. An account bridge automatically
-discovers this mailbox on deposit. Only restricted deployments require
-a separate bridge for that mailbox at both ends. Follow the [bridge setup](#exchange-custody-with-a-native-office)
-with a dedicated key and cursor file, no presence forwarding and no
-`startOnPhone`. Run the watcher independently of the user's computer.
+discovers this mailbox on deposit. For a restricted deployment, grant the
+LAN office bridge access for this mailbox at both ends. Configure the
+[embedded connector](#connect-a-native-office-to-an-approved-public-mailbox)
+with the exact mailbox and `"publish": true`. Omit `start_on_phone` so
+computer history can sync without a phone presence lease.
 Revoke the device and bridge grants separately when retiring this route.
 
 Enable post-office reception, bridge discovery and history sync on the paired
@@ -622,8 +624,12 @@ and enrollment credentials remain inside the local test topology.
 
 ### Automatic account bridge
 
-Run one watcher on an independent host with trusted HTTPS access to both
-offices. Create a separate transport key with `node office-cli.mjs keygen
+For deployment, use the [native account connector](#discover-account-mailboxes-from-a-native-office).
+It runs inside the LAN office and owns the account session and checkpoints.
+Do not also start a watcher for the same route.
+
+For development tests of the standalone adapter, run one watcher with
+trusted HTTPS access to both offices. Create a separate transport key with `node office-cli.mjs keygen
 bridge-key.json`. Add the account rule for certified phones and the following
 transport rule at each end (native grants file and authenticated public
 `/v1/grant`). Never copy the operator token or account private key to the bridge.
@@ -788,8 +794,9 @@ has an active route. It does not renew the route.
 
 ### Exchange custody with a native office
 
-The bridge initiates both HTTPS connections from a host able to reach the
-native and public offices. Run it independently of the sender's computer.
+For deployment, configure the [native mailbox connector](#connect-a-native-office-to-an-approved-public-mailbox).
+The following JSON belongs to the standalone development adapter. Its
+process initiates both HTTPS connections to the native and public offices.
 Set `"presence": true` in its configuration for directory exchange. Use the watch process below for a live conversation.
 The phone signs a 15-second expiry. Restart, expiry or revocation drops the
 volatile introduction. The bridge still transfers mail if presence fails.
@@ -964,8 +971,9 @@ after verifying the sealed response against that version. Public offices limit p
 to four per device and 32 per account. Native offices share four phone slots
 with long polling. Background alerts require separate opt-in.
 
-Run one `node office-cli.mjs watch /path/to/bridge.json` process per
-configured mailbox. Use a dedicated bridge key. Both offices must support
+For the standalone development adapter only, run one
+`node office-cli.mjs watch /path/to/bridge.json` process per configured
+mailbox. Use a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof
 over WSS and sends only a change hint for new mail or signed phone presence.
 A connection or reconnection also triggers catch-up. When the office
