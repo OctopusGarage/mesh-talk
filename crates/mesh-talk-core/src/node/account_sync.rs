@@ -107,6 +107,16 @@ fn attachment_retry_delay(failures: &mut u8) -> Duration {
     delay
 }
 
+fn group_data_retry_delay(error: &NodeError, failures: &mut u8) -> Duration {
+    // A dropped stream can be replaced once before ordinary failure backoff.
+    // Count that attempt even when the replacement also closes.
+    if *failures == 0 && optional_attachment_closed(error) {
+        *failures = 1;
+        return Duration::from_millis(500);
+    }
+    attachment_retry_delay(failures)
+}
+
 // Local contention is not a failed transfer. Keep the expired deadline
 // until completion so sustained pressure cannot renew the early retry.
 fn defer_group_data_admission(
@@ -4278,7 +4288,7 @@ impl Node {
                                 if local_sync_capacity_busy(&error) {
                                     defer_group_data_admission(&mut retry_attachment, id, now);
                                 } else {
-                                    let delay = attachment_retry_delay(attachment_failures.entry(id.clone()).or_default());
+                                    let delay = group_data_retry_delay(&error, attachment_failures.entry(id.clone()).or_default());
                                     retry_attachment.insert(id, now + delay);
                                 }
                             } else {

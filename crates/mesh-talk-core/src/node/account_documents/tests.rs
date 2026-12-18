@@ -1033,7 +1033,14 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
                 .is_some_and(|history| history.iter().any(|row| row.id == event && row.from_me));
             let reports = source.channel_custody_observations(group, event);
             let shared = sibling.channel_custody_observations(group, event);
-            if history && reports.len() == 1 && reports[0].tombstone && reports == shared {
+            // History, signed observations and the verified role are separate
+            // arrivals. An unresolved role must not be interpreted as zero.
+            if history
+                && reports.len() == 1
+                && reports[0].tombstone
+                && reports == shared
+                && sibling.account_group_access(group).is_ok()
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

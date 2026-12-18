@@ -433,10 +433,9 @@ impl DocumentSyncCursor {
         self.settled &= !(1 << AccountDocumentDomain::GroupControl as usize);
         self.pending = true;
         self.up_to_date = false;
-        if !received_header {
-            // An older source may not understand v5. Its v4 inventory can
-            // still progress, without inventing authenticated upgrade evidence.
-            self.domain = 7;
+        if !received_header && self.scope != DocumentSyncScope::Control {
+            // Only a mixed scope can make progress on another domain.
+            self.domain = AccountDocumentDomain::GroupInventory as usize;
         }
     }
     fn group_supported(&mut self) {
@@ -1060,10 +1059,12 @@ impl Node {
             // Source publication can invalidate a selected page. Retry that
             // page promptly; malformed frames/nonces keep the ordinary error
             // path and are never treated as a transport interruption.
-            cursor.retry_at = cursor
-                .group_retry_at
-                .is_none()
-                .then(|| Instant::now() + Duration::from_millis(100));
+            // The single-domain worker queues by retry_at. Without that
+            // deadline it can consume the pending turn before Control is due.
+            cursor.retry_at = match cursor.group_retry_at {
+                Some(due) => (cursor.scope == DocumentSyncScope::Control).then_some(due),
+                None => Some(Instant::now() + Duration::from_millis(100)),
+            };
             cursor.error = None;
             cursor.error_domain = None;
             return result;
@@ -4486,6 +4487,37 @@ mod group_control_tests {
                 },
             );
     }
+    #[tokio::test]
+    async fn control_only_headerless_close_keeps_the_worker_deadline() {
+        let mut fixture = UpgradeFixture::new().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut peer = fixture.peer.clone();
+        peer.addr = listener.local_addr().unwrap();
+        let source = fixture.source.clone();
+        let server = tokio::spawn(async move {
+            drop(receive_document_request(&source, listener).await);
+        });
+        let mut cursor = DocumentSyncCursor::control();
+        let error = fixture
+            .target
+            .pull_account_documents_page(&peer, &mut cursor)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(transport_closed(&error));
+        assert!(cursor.pending && !cursor.up_to_date);
+        let due = cursor.group_retry_at.expect("interrupted before a header");
+        assert_eq!(cursor.retry_at, Some(due));
+        tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+        fixture
+            .target
+            .pull_account_documents_page(&fixture.peer, &mut cursor)
+            .await
+            .unwrap();
+        assert!(cursor.control_page_completed());
+        fixture.servers.shutdown().await;
+    }
+
     #[tokio::test]
     async fn authenticated_group_eof_backoff_keeps_pending_work_out_of_runnable_queue() {
         use crate::node::account_sync::{mandatory_retry_deadline, take_ready_mandatory_peer};

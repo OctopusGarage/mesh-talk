@@ -1696,6 +1696,22 @@ mod tests {
     }
 
     #[test]
+    fn explicit_data_retries_a_closed_stream_early_only_once() {
+        let closed = NodeError::Session(SessionError::Transport(
+            crate::transport::TransportError::Io(std::io::ErrorKind::UnexpectedEof.into()),
+        ));
+        let mut failures = 0;
+        for millis in [500, 20000, 40000, 80000, 160000, 300000, 300000] {
+            assert_eq!(
+                group_data_retry_delay(&closed, &mut failures),
+                Duration::from_millis(millis)
+            );
+        }
+        let invalid = NodeError::Channel("invalid response".into());
+        assert_eq!(group_data_retry_delay(&invalid, &mut 0), RETRY_INTERVAL);
+    }
+
+    #[test]
     fn explicit_data_admission_retries_once_early_per_worker_until_recovery() {
         let mut state = LocalMaintenance::default();
         let mut active = HashSet::new();
