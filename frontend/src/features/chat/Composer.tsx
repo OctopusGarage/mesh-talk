@@ -55,9 +55,17 @@ import {
   Timer,
   Scissors,
   Shield,
+  Languages,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isMacOverlay } from "@/lib/platform";
+import {
+  applyExternalSelectionText,
+  isExternalSelectionEnabled,
+  startExternalSelectionMonitor,
+  type ExternalSelectionPayload,
+  watchExternalSelectionEnabled,
+} from "@/lib/externalSelection";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { ReplyPreview } from "./ReplyPreview";
@@ -178,6 +186,65 @@ const panelVariants = {
     transition: { duration: pointer ? (reduced ? 0.08 : 0.14) : 0, ease },
   }),
 };
+
+type SelectionActionMode = "translate" | "polish" | "fix" | "explain";
+
+function selectionActionPreview(mode: SelectionActionMode, input: string) {
+  const text = input.trim();
+  if (!text) return "";
+  if (mode === "translate") return text;
+  if (mode === "polish")
+    return text.replace(/\s+/g, " ").replace(/\s*([,.!?;:])\s*/g, "$1 ");
+  if (mode === "fix")
+    return text.replace(
+      /[，；：。！？]/g,
+      (char) =>
+        ({ "，": ",", "；": ";", "：": ":", "。": ".", "！": "!", "？": "?" })[
+          char
+        ] ?? char,
+    );
+  return `Explanation:\n${text}`;
+}
+
+function textareaSelectionAnchor(
+  textarea: HTMLTextAreaElement,
+  offset: number,
+): { x: number; y: number } | null {
+  const rect = textarea.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const value = textarea.value;
+  const cursor = Math.max(0, Math.min(offset, value.length));
+  const style = window.getComputedStyle(textarea);
+  const mirror = document.createElement("div");
+  const marker = document.createElement("span");
+  marker.textContent = "\u200b";
+  mirror.style.position = "fixed";
+  mirror.style.left = `${rect.left}px`;
+  mirror.style.top = `${rect.top}px`;
+  mirror.style.width = `${rect.width}px`;
+  mirror.style.height = `${rect.height}px`;
+  mirror.style.boxSizing = "border-box";
+  mirror.style.overflow = "hidden";
+  mirror.style.visibility = "hidden";
+  mirror.style.whiteSpace = "pre-wrap";
+  mirror.style.wordBreak = "break-word";
+  mirror.style.font = style.font;
+  mirror.style.letterSpacing = style.letterSpacing;
+  mirror.style.lineHeight = style.lineHeight;
+  mirror.style.padding = style.padding;
+  mirror.style.border = style.border;
+  mirror.style.textIndent = style.textIndent;
+  mirror.style.textTransform = style.textTransform;
+  mirror.style.tabSize = style.tabSize;
+  mirror.textContent = value.slice(0, cursor);
+  mirror.append(marker);
+  document.body.append(mirror);
+  mirror.scrollTop = textarea.scrollTop;
+  mirror.scrollLeft = textarea.scrollLeft;
+  const markerRect = marker.getBoundingClientRect();
+  mirror.remove();
+  return { x: markerRect.left, y: markerRect.top };
+}
 
 export function Composer({
   onSend,
@@ -389,6 +456,28 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const [selectionPanelOpen, setSelectionPanelOpen] = useState(false);
+  const [selectionMode, setSelectionMode] =
+    useState<SelectionActionMode>("translate");
+  const [selectionDraft, setSelectionDraft] = useState("");
+  const [selectionSource, setSelectionSource] = useState<"local" | "external">(
+    "local",
+  );
+  const [externalSelectionEnabled, setExternalSelectionEnabled] = useState(
+    isExternalSelectionEnabled(),
+  );
+  const [externalSelection, setExternalSelection] =
+    useState<ExternalSelectionPayload | null>(null);
+  const [externalApplyPending, setExternalApplyPending] = useState(false);
+  const [selectionAction, setSelectionAction] = useState<{
+    visible: boolean;
+    x: number;
+    y: number;
+    start: number;
+    end: number;
+    text: string;
+  }>({ visible: false, x: 0, y: 0, start: 0, end: 0, text: "" });
 
   const keyboardFocusTarget = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -739,6 +828,102 @@ export function Composer({
       detectMention(el.value, el.selectionStart ?? el.value.length);
   };
 
+  const updateSelectionAction = useCallback(() => {
+    const textarea = ref.current;
+    const root = composerRef.current;
+    if (!textarea || !root || codeBlock) return;
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? 0;
+    if (start === end) {
+      if (!selectionPanelOpen)
+        setSelectionAction((value) =>
+          value.visible ? { ...value, visible: false } : value,
+        );
+      return;
+    }
+    const anchor = textareaSelectionAnchor(textarea, end);
+    if (!anchor) return;
+    const rootRect = root.getBoundingClientRect();
+    const nextText = textarea.value.slice(start, end);
+    const right = rootRect.width - 36;
+    let x = Math.max(6, Math.min(anchor.x - rootRect.left + 8, right));
+    let y = anchor.y - rootRect.top - 30;
+    if (y < 4) y = anchor.y - rootRect.top + 24;
+    if (!Number.isFinite(x)) x = 6;
+    if (!Number.isFinite(y)) y = 4;
+    setSelectionAction({
+      visible: true,
+      x,
+      y,
+      start,
+      end,
+      text: nextText,
+    });
+    if (!selectionPanelOpen) setSelectionDraft(nextText);
+  }, [codeBlock, selectionPanelOpen]);
+
+  useEffect(() => {
+    const update = () => {
+      if (document.activeElement !== ref.current && !selectionPanelOpen) return;
+      updateSelectionAction();
+    };
+    document.addEventListener("selectionchange", update);
+    window.addEventListener("resize", update);
+    return () => {
+      document.removeEventListener("selectionchange", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [selectionPanelOpen, updateSelectionAction]);
+
+  const actionResult = useMemo(
+    () => selectionActionPreview(selectionMode, selectionDraft),
+    [selectionMode, selectionDraft],
+  );
+  useEffect(
+    () => watchExternalSelectionEnabled(setExternalSelectionEnabled),
+    [],
+  );
+
+  useEffect(() => {
+    if (!externalSelectionEnabled) {
+      setExternalSelection(null);
+      if (selectionSource === "external") setSelectionPanelOpen(false);
+      return;
+    }
+    let active = true;
+    let stop: (() => void) | undefined;
+    void startExternalSelectionMonitor(
+      (payload) => {
+        if (!active) return;
+        if (
+          payload.active &&
+          payload.text &&
+          !payload.bundleId.toLowerCase().includes("mesh-talk")
+        ) {
+          setExternalSelection(payload);
+        } else {
+          setExternalSelection((value) =>
+            selectionSource === "external" ? value : null,
+          );
+        }
+      },
+      (payload) => {
+        if (!active || !payload.text) return;
+        setExternalSelection(payload);
+        setSelectionSource("external");
+        setSelectionDraft(payload.text);
+        setSelectionPanelOpen(true);
+      },
+    ).then((cleanup) => {
+      if (active) stop = cleanup;
+      else cleanup();
+    });
+    return () => {
+      active = false;
+      stop?.();
+    };
+  }, [externalSelectionEnabled, selectionSource]);
+
   const renderExpiryMenu = (close: () => void) => (
     <PopoverContent side="top" align="start">
       <fieldset className="grid" disabled={queuing || admissionPending}>
@@ -937,7 +1122,7 @@ export function Composer({
         </div>
       )}
 
-      <div className="relative mx-auto max-w-[820px]">
+      <div ref={composerRef} className="relative mx-auto max-w-[820px]">
         {stickerNotice && (
           <div
             role="status"
@@ -1438,10 +1623,165 @@ export function Composer({
         )}
         <div
           className={cn(
-            "flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20",
+            "relative flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20",
             voice.review && "flex-wrap",
           )}
         >
+          {selectionAction.visible && (
+            <button
+              type="button"
+              data-testid="composer-selection-action"
+              aria-label="Selection actions"
+              className="absolute z-20 flex h-8 w-8 items-center justify-center rounded-full border bg-popover text-foreground shadow-elevation hover:bg-accent"
+              style={{
+                left: selectionAction.x,
+                top: selectionAction.y,
+              }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setSelectionSource("local");
+                setSelectionDraft(selectionAction.text);
+                setSelectionPanelOpen((open) => !open);
+              }}
+            >
+              <Languages className="h-4 w-4" />
+            </button>
+          )}
+          {!!externalSelection && !selectionAction.visible && (
+            <button
+              type="button"
+              data-testid="composer-external-selection-action"
+              aria-label={t("smartAssistant.ariaAction")}
+              className="absolute left-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-full border bg-popover text-foreground shadow-elevation hover:bg-accent"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                setSelectionSource("external");
+                setSelectionDraft(externalSelection.text);
+                setSelectionPanelOpen(true);
+              }}
+            >
+              <Languages className="h-4 w-4" />
+            </button>
+          )}
+          {selectionPanelOpen &&
+            (selectionSource === "external"
+              ? !!externalSelection
+              : selectionAction.visible) && (
+              <div
+                data-testid="composer-selection-panel"
+                className="absolute z-30 w-[min(30rem,calc(100vw-4rem))] rounded-xl border bg-popover p-2 shadow-elevation"
+                style={{
+                  left:
+                    selectionSource === "external"
+                      ? 8
+                      : Math.max(6, Math.min(selectionAction.x, 320)),
+                  top:
+                    selectionSource === "external"
+                      ? -224
+                      : Math.max(40, selectionAction.y + 34),
+                }}
+              >
+                <div className="mb-2 flex items-center gap-1">
+                  {(
+                    [
+                      ["translate", "Translate"],
+                      ["polish", "Polish"],
+                      ["fix", "Fix"],
+                      ["explain", "Explain"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={cn(
+                        "rounded-md px-2 py-1 text-xs",
+                        selectionMode === mode
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent",
+                      )}
+                      onClick={() => setSelectionMode(mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="ml-auto rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent"
+                    onClick={() => setSelectionPanelOpen(false)}
+                  >
+                    {t("common.close")}
+                  </button>
+                </div>
+                <textarea
+                  value={selectionDraft}
+                  onChange={(event) => setSelectionDraft(event.target.value)}
+                  rows={3}
+                  className="mb-2 min-h-14 w-full resize-y rounded-md border bg-background px-2 py-1.5 text-sm outline-none"
+                />
+                <textarea
+                  value={actionResult}
+                  readOnly
+                  rows={3}
+                  className="mb-2 min-h-14 w-full resize-y rounded-md border bg-muted/35 px-2 py-1.5 text-sm outline-none"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    className="rounded-md border px-2.5 py-1.5 text-xs hover:bg-accent"
+                    onClick={() => setSelectionPanelOpen(false)}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md bg-signal px-2.5 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
+                    disabled={!actionResult || externalApplyPending}
+                    onClick={() => {
+                      if (selectionSource === "external") {
+                        if (!actionResult) return;
+                        setExternalApplyPending(true);
+                        void applyExternalSelectionText(actionResult)
+                          .then(() => {
+                            setSelectionPanelOpen(false);
+                            setExternalSelection(null);
+                          })
+                          .finally(() => setExternalApplyPending(false));
+                        return;
+                      }
+                      const textarea = ref.current;
+                      if (!textarea) return;
+                      textarea.focus();
+                      const max = textarea.value.length;
+                      const start = Math.max(
+                        0,
+                        Math.min(selectionAction.start, max),
+                      );
+                      const end = Math.max(
+                        start,
+                        Math.min(selectionAction.end, max),
+                      );
+                      textarea.setRangeText(actionResult, start, end, "end");
+                      const next = textarea.value;
+                      const encoded =
+                        codeBlock && codeBlock.code === text
+                          ? encodeCodeBlock(next, codeBlock.language)
+                          : next;
+                      setDraftText(encoded);
+                      onDraftChange?.(encoded);
+                      setSelectionPanelOpen(false);
+                      setSelectionAction((value) => ({
+                        ...value,
+                        visible: false,
+                      }));
+                      if (!codeBlock)
+                        detectMention(next, textarea.selectionEnd ?? end);
+                    }}
+                  >
+                    {externalApplyPending ? "Applying…" : "Apply"}
+                  </button>
+                </div>
+              </div>
+            )}
           <Button
             variant="ghost"
             size="icon"
@@ -1478,6 +1818,15 @@ export function Composer({
             data-testid="composer-input"
             value={codeBlock ? codeBlock.code : text}
             onChange={onInput}
+            onSelect={updateSelectionAction}
+            onMouseUp={updateSelectionAction}
+            onKeyUp={updateSelectionAction}
+            onBlur={() => {
+              if (!selectionPanelOpen)
+                setSelectionAction((value) =>
+                  value.visible ? { ...value, visible: false } : value,
+                );
+            }}
             onKeyDown={onKeyDown}
             onBlur={draft.blur}
             onSelect={(event) => draft.selectionChanged(event.currentTarget)}

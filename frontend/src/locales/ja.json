@@ -2924,6 +2924,24 @@
     "unreachable": "会議に接続できませんでした。",
     "failed": "参加者との音声接続に失敗しました。"
   },
+  "smartAssistant": {
+    "title": "スマートアシスタント",
+    "description": "WeChat などでテキストを選択するとフローティングボタンを表示し、ワンクリックでアシスタントパネルを開きます。",
+    "ariaAction": "スマートアシスタントの操作",
+    "permissionReady": "権限の準備ができました",
+    "permissionGuideTitle": "権限設定を完了してください",
+    "permissionDescription": "テキストを選択するとフローティングボタンが表示されます。クリックするとアシスタントパネルが開きます。",
+    "permissionStep1": "1) 「システム設定を開く」をクリック",
+    "permissionStep2": "2) アクセシビリティで Mesh-Talk を許可",
+    "permissionStep3": "3) アプリに戻って「今すぐ確認」をクリック",
+    "requestNow": "今すぐ権限を要求",
+    "requesting": "要求中…",
+    "openSystemSettings": "システム設定を開く",
+    "checkNow": "今すぐ確認",
+    "checkingNow": "確認中…",
+    "openedSettingsHint": "システム設定を開きました。権限を許可した後、ここに戻って「今すぐ確認」を押してください。",
+    "openSettingsFailed": "システム設定を自動で開けませんでした。手動で「システム設定 → プライバシーとセキュリティ → アクセシビリティ」を開いてください。"
+  },
   "codeBlock": {
     "compose": "コードブロック",
     "exit": "コードモードを終了",

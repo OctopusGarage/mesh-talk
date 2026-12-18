@@ -2924,6 +2924,24 @@
     "unreachable": "無法連線至群組語音會議。",
     "failed": "一位與會者的音訊連線失敗。"
   },
+  "smartAssistant": {
+    "title": "智能助手",
+    "description": "在微信等應用選取文字後顯示懸浮按鈕，點擊即可開啟助手面板。",
+    "ariaAction": "智能助手操作",
+    "permissionReady": "權限已就緒",
+    "permissionGuideTitle": "請完成權限設定",
+    "permissionDescription": "選取文字後會出現懸浮按鈕，點擊即可彈出助手面板。",
+    "permissionStep1": "1) 點擊「開啟系統設定」",
+    "permissionStep2": "2) 在「輔助使用」中允許 Mesh-Talk",
+    "permissionStep3": "3) 返回應用後點擊「立即檢查」",
+    "requestNow": "立即請求授權",
+    "requesting": "正在請求…",
+    "openSystemSettings": "開啟系統設定",
+    "checkNow": "立即檢查",
+    "checkingNow": "檢查中…",
+    "openedSettingsHint": "已開啟系統設定，授權後返回這裡再點擊「立即檢查」。",
+    "openSettingsFailed": "無法自動開啟系統設定，請手動開啟：系統設定 → 隱私權與安全性 → 輔助使用。"
+  },
   "codeBlock": {
     "compose": "程式碼區塊",
     "exit": "退出程式碼模式",

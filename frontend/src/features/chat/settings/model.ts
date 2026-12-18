@@ -109,6 +109,7 @@ export const SETTINGS_CONTROLS: Record<
     "setting-voice-relay": "settings.assist.calls",
   },
   integrations: {
+    "setting-external-selection-tool": "smartAssistant.title",
     "setting-local-agent-access": "agentAccess.title",
   },
 };

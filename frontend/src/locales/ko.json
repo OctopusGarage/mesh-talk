@@ -2924,6 +2924,24 @@
     "unreachable": "회의에 연결할 수 없습니다.",
     "failed": "참가자의 오디오 연결에 실패했습니다."
   },
+  "smartAssistant": {
+    "title": "스마트 어시스턴트",
+    "description": "WeChat 같은 앱에서 텍스트를 선택하면 플로팅 버튼을 표시하고, 한 번 클릭으로 어시스턴트 패널을 엽니다.",
+    "ariaAction": "스마트 어시스턴트 동작",
+    "permissionReady": "권한 준비 완료",
+    "permissionGuideTitle": "권한 설정을 완료하세요",
+    "permissionDescription": "텍스트를 선택하면 플로팅 버튼이 나타납니다. 클릭하면 어시스턴트 패널이 열립니다.",
+    "permissionStep1": "1) “시스템 설정 열기”를 클릭하세요",
+    "permissionStep2": "2) 접근성에서 Mesh-Talk를 허용하세요",
+    "permissionStep3": "3) 앱으로 돌아와 “지금 확인”을 클릭하세요",
+    "requestNow": "지금 권한 요청",
+    "requesting": "요청 중…",
+    "openSystemSettings": "시스템 설정 열기",
+    "checkNow": "지금 확인",
+    "checkingNow": "확인 중…",
+    "openedSettingsHint": "시스템 설정을 열었습니다. 권한을 허용한 뒤 돌아와 “지금 확인”을 누르세요.",
+    "openSettingsFailed": "시스템 설정을 자동으로 열 수 없습니다. 시스템 설정 → 개인정보 보호 및 보안 → 접근성을 수동으로 여세요."
+  },
   "codeBlock": {
     "compose": "코드 블록",
     "exit": "코드 모드 종료",

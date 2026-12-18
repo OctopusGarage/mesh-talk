@@ -482,6 +482,12 @@ html[data-windows-emoji="true"] {
   body {
     overscroll-behavior: none;
   }
+  html[data-window="selection-overlay"] body {
+    background: transparent !important;
+  }
+  html[data-window="selection-overlay"] #root {
+    background: transparent !important;
+  }
 
   /* Native-app feel (not a web page): UI chrome — names, labels, timestamps, buttons,
      nav — is NOT drag-selectable, and shows no text I-beam. Real content stays selectable:

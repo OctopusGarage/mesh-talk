@@ -2924,6 +2924,24 @@
     "unreachable": "无法连接群语音会议。",
     "failed": "一位参会者的音频连接失败。"
   },
+  "smartAssistant": {
+    "title": "智能助手",
+    "description": "在微信等应用选中文本后显示悬浮按钮，点击即可打开助手面板。",
+    "ariaAction": "智能助手操作",
+    "permissionReady": "权限已就绪",
+    "permissionGuideTitle": "请完成权限设置",
+    "permissionDescription": "选中文本后会出现悬浮按钮，点击即可弹出助手面板。",
+    "permissionStep1": "1) 点击“打开系统设置”",
+    "permissionStep2": "2) 在“辅助功能”里允许 Mesh-Talk",
+    "permissionStep3": "3) 返回应用后点击“立即检测”",
+    "requestNow": "立即请求授权",
+    "requesting": "正在请求…",
+    "openSystemSettings": "打开系统设置",
+    "checkNow": "立即检测",
+    "checkingNow": "检测中…",
+    "openedSettingsHint": "已打开系统设置，授权后返回这里再点“立即检测”。",
+    "openSettingsFailed": "无法自动打开系统设置，请手动打开：系统设置 → 隐私与安全性 → 辅助功能。"
+  },
   "codeBlock": {
     "compose": "代码块",
     "exit": "退出代码模式",

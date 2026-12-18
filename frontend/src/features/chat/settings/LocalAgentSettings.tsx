@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/localAgentAccess";
 import { AgentConversationPicker } from "./AgentConversationPicker";
 import { SettingsRow, SELECT_CLASS } from "./primitives";
+import { SmartAssistantSettings } from "./SmartAssistantSettings";
 import type { SettingsController } from "./useSettingsController";
 
 /** UI for the existing integration owner; it never starts a separate participant. */
@@ -198,6 +199,7 @@ export function LocalAgentSettings({
   );
   return (
     <section className="min-w-0 space-y-3" data-testid="local-agent-settings">
+      <SmartAssistantSettings saving={c.saving} />
       <SettingsRow
         id="setting-local-agent-access"
         icon={<Plug className="h-4 w-4" />}

@@ -2,7 +2,10 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "@fontsource-variable/space-grotesk";
 import App from "./App";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { SelectionOverlayWindow } from "./features/chat/SelectionOverlayWindow";
 // Bundle fonts LOCALLY (offline desktop app, CSP-safe — no CDN). Variable packages.
 import "./lib/theme"; // apply the persisted theme before first paint
 import {
@@ -49,10 +52,19 @@ if (import.meta.env.PROD) {
 }
 
 void i18nReady.then(() => {
+  const isSelectionOverlayWindow = (() => {
+    if (!isTauri()) return false;
+    try {
+      return getCurrentWindow().label === "selection-overlay";
+    } catch {
+      return false;
+    }
+  })();
+  const Root = isSelectionOverlayWindow ? SelectionOverlayWindow : App;
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <React.StrictMode>
       <ErrorBoundary>
-        <App />
+        <Root />
       </ErrorBoundary>
     </React.StrictMode>,
   );

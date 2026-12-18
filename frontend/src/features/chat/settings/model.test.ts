@@ -47,6 +47,9 @@ it("provides one unique destination for every approved settings task", () => {
   expect(settingsCategoryForControl("setting-local-agent-access")).toBe(
     "integrations",
   );
+  expect(settingsCategoryForControl("setting-external-selection-tool")).toBe(
+    "integrations",
+  );
 });
 it.each([
   [0, 7, true],

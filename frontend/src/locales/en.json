@@ -2924,6 +2924,24 @@
     "unreachable": "Could not reach the group voice meeting.",
     "failed": "A participant’s audio connection failed."
   },
+  "smartAssistant": {
+    "title": "Smart Assistant",
+    "description": "Show a floating button after selecting text in apps like WeChat, then open the assistant panel with one click.",
+    "ariaAction": "Smart assistant actions",
+    "permissionReady": "Permission is ready",
+    "permissionGuideTitle": "Complete permission setup",
+    "permissionDescription": "After selecting text, a floating button appears. Click it to open the assistant panel.",
+    "permissionStep1": "1) Click “Open system settings”",
+    "permissionStep2": "2) Allow Mesh-Talk in Accessibility",
+    "permissionStep3": "3) Return to the app and click “Check now”",
+    "requestNow": "Request permission now",
+    "requesting": "Requesting…",
+    "openSystemSettings": "Open system settings",
+    "checkNow": "Check now",
+    "checkingNow": "Checking…",
+    "openedSettingsHint": "System settings opened. Grant permission, then come back and click “Check now”.",
+    "openSettingsFailed": "Couldn’t open system settings automatically. Open System Settings → Privacy & Security → Accessibility manually."
+  },
   "codeBlock": {
     "compose": "Code block",
     "exit": "Exit code mode",

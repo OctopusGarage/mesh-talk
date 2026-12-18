@@ -2924,6 +2924,24 @@
     "unreachable": "Não foi possível conectar à reunião.",
     "failed": "A conexão de áudio de um participante falhou."
   },
+  "smartAssistant": {
+    "title": "Assistente inteligente",
+    "description": "Mostra um botão flutuante após selecionar texto em apps como WeChat e abre o painel do assistente com um clique.",
+    "ariaAction": "Ações do assistente inteligente",
+    "permissionReady": "Permissão pronta",
+    "permissionGuideTitle": "Conclua a configuração de permissões",
+    "permissionDescription": "Após selecionar texto, aparece um botão flutuante. Clique para abrir o painel do assistente.",
+    "permissionStep1": "1) Clique em “Abrir configurações do sistema”",
+    "permissionStep2": "2) Permita o Mesh-Talk em Acessibilidade",
+    "permissionStep3": "3) Volte ao app e clique em “Verificar agora”",
+    "requestNow": "Solicitar permissão agora",
+    "requesting": "Solicitando…",
+    "openSystemSettings": "Abrir configurações do sistema",
+    "checkNow": "Verificar agora",
+    "checkingNow": "Verificando…",
+    "openedSettingsHint": "As configurações do sistema foram abertas. Conceda a permissão e volte para clicar em “Verificar agora”.",
+    "openSettingsFailed": "Não foi possível abrir as configurações automaticamente. Abra manualmente Configurações do Sistema → Privacidade e Segurança → Acessibilidade."
+  },
   "codeBlock": {
     "compose": "Bloco de código",
     "exit": "Sair do modo de código",
