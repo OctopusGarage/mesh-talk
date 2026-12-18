@@ -64,9 +64,12 @@ private final class SpeechTake {
         // Capability checks never request permission, start a task or touch current.
         if action == "permissions" {
             let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-            if mic == .denied || mic == .restricted { return "microphone" }
+            let microphoneDenied = mic == .denied || mic == .restricted
             let speech = SFSpeechRecognizer.authorizationStatus()
-            return speech == .denied || speech == .restricted ? "speech" : ""
+            let speechDenied = speech == .denied || speech == .restricted
+            if microphoneDenied && speechDenied { return "both" }
+            if microphoneDenied { return "microphone" }
+            return speechDenied ? "speech" : ""
         }
         if action.hasPrefix("start:") || action.hasPrefix("check:") {
             let locale = String(action.dropFirst(6))

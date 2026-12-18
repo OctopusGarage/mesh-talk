@@ -952,3 +952,75 @@ it("keeps setup actionable after a generic failure and restores focus on readine
     host.remove();
   }
 });
+
+it("preserves independent speech guidance when microphone access returns after both denials", async () => {
+  const clip = new File(["take"], "voice-note-1s.m4a");
+  const onSend = vi.fn();
+  speechStart.mockClear();
+  ipc.mockImplementation(async (cmd) =>
+    cmd === "speech_readiness"
+      ? { permission: "both", languages: { "en-US": "ready" } }
+      : undefined,
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip, previous: null },
+        speech: {
+          scope: { owner: "a", account: "b" },
+          auto: false,
+          language: "en-US",
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend,
+      }),
+    ),
+  );
+  expect(button("voiceCapture.openSpeech")).toBeTruthy();
+  recording.mockRejectedValueOnce(
+    new DOMException("denied", "NotAllowedError"),
+  );
+  await act(async () => button("voiceCapture.again").click());
+  expect(button("voiceCapture.openSpeech")).toBeTruthy();
+  await act(async () => button("voiceCapture.openMic").click());
+  ipc.mockResolvedValueOnce({
+    permission: "speech",
+    languages: { "en-US": "ready" },
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(button("voiceCapture.openMic")).toBeUndefined();
+  await act(async () => button("voiceCapture.openSpeech").click());
+  expect(ipc).toHaveBeenCalledWith("open_speech_settings", {
+    target: "speech",
+  });
+  expect(host.querySelector("[data-voice-message]")).not.toBeNull();
+  expect(recording).toHaveBeenCalledOnce();
+  expect(speechStart).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it("labels both actions explicitly when cancelling a live take", async () => {
+  const clip = new File(["take"], "voice-note-1s.m4a");
+  recording.mockImplementation(
+    (_signal, start, stopping) =>
+      new Promise((resolve) =>
+        start(() => {
+          stopping();
+          resolve(clip);
+        }),
+      ),
+  );
+  const onSend = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, { onCancel: vi.fn(), onSend }),
+    ),
+  );
+  await act(async () => button("common.cancel").click());
+  expect(button("voiceCapture.discard")).toBeTruthy();
+  expect(button("common.cancel")).toBeTruthy();
+  expect(onSend).not.toHaveBeenCalled();
+});

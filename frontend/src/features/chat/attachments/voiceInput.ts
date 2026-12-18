@@ -15,14 +15,11 @@ export const speechLanguages = [
 ];
 export function speechLocale(language: string) {
   if (language !== "system") return language;
-  const locale = navigator.language;
-  if (/^zh-(HK|Hant-HK)|^yue/i.test(locale)) return "zh-HK";
-  if (/^zh-(TW|Hant)/i.test(locale)) return "zh-TW";
-  return (
-    speechLanguages.find(
-      (code) => code.split("-")[0] === locale.split("-")[0],
-    ) ?? locale
-  );
+  // Preserve regional identity (including variants outside the short menu).
+  // Apple uses language-region identifiers for the Chinese script variants.
+  const locale = new Intl.Locale(navigator.language);
+  if (locale.language === "zh" && locale.region) return "zh-" + locale.region;
+  return locale.baseName;
 }
 
 // Average each source interval into mono 16kHz. Preserve the fractional phase

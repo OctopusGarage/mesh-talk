@@ -838,7 +838,7 @@ export function VoiceCaptureDialog({
                 {t("common.cancel")}
               </Button>
               <Button variant="destructive" onClick={cancel}>
-                {discard}
+                {t(inline ? "voiceCapture.remove" : "voiceCapture.discard")}
               </Button>
             </div>
           ) : (

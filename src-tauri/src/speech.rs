@@ -234,7 +234,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             report.permission.as_str(),
-            "" | "speech" | "microphone"
+            "" | "speech" | "microphone" | "both"
         ));
         assert_eq!(report.languages.len(), 2);
         for state in report.languages.values() {

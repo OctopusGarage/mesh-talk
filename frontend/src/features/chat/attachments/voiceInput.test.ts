@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sampler, prepareSpeech } from "./voiceInput";
+import { sampler, prepareSpeech, speechLocale } from "./voiceInput";
 const ipc = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc }));
 describe("local speech bridge", () => {
@@ -60,4 +60,18 @@ describe("local speech bridge", () => {
     finish("stale");
     await expect(pending).rejects.toThrow();
   });
+});
+
+it.each([
+  ["en-GB", "en-GB"],
+  ["en-JP", "en-JP"],
+  ["zh-Hant-HK", "zh-HK"],
+])("preserves the system region for %s", (language, locale) => {
+  vi.stubGlobal("navigator", { language });
+  try {
+    expect(speechLocale("system")).toBe(locale);
+    expect(speechLocale("en-US")).toBe("en-US");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

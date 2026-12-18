@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { speechLanguages, speechLocale } from "./attachments/voiceInput";
 
 type Report = {
-  permission: "" | "speech" | "microphone";
+  permission: "" | "speech" | "microphone" | "both";
   languages: Record<string, string>;
 };
 

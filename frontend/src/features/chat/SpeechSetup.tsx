@@ -62,10 +62,12 @@ export function SpeechSetup({
   const state = report?.languages[speechLocale(language)];
   const mic =
     issue === "voiceCapture.permission" ||
-    (settings && report?.permission === "microphone");
+    (settings &&
+      (report?.permission === "microphone" || report?.permission === "both"));
   const denied =
     (!checked && issue === "voiceCapture.speechPermission") ||
-    report?.permission === "speech";
+    report?.permission === "speech" ||
+    report?.permission === "both";
   const message = mic
     ? "voiceCapture.micPath"
     : denied
@@ -90,9 +92,10 @@ export function SpeechSetup({
       setChecked(true);
       if (
         mic
-          ? next.permission !== "microphone"
+          ? next.permission !== "microphone" && next.permission !== "both"
           : next.languages[speechLocale(language)] === "ready" &&
-            next.permission !== "speech"
+            next.permission !== "speech" &&
+            next.permission !== "both"
       )
         onReady?.();
     },
@@ -136,34 +139,44 @@ export function SpeechSetup({
           {t(message)}
         </span>
       )}
+      {mic && denied && (
+        <span className="basis-full text-muted-foreground">
+          {t("voiceCapture.speechPermission")}
+        </span>
+      )}
       {checkFailed && (
         <span role="status" className="basis-full text-muted-foreground">
           {t("voiceCapture.checkFailed")}
         </span>
       )}
-      {!live && target && (
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-          onClick={() => {
-            setFailed(false);
-            setAway(true);
-            void invoke("open_speech_settings", { target }).catch(() => {
-              setFailed(true);
-              setAway(false);
-            });
-          }}
-        >
-          {t(
-            target === "microphone"
-              ? "voiceCapture.openMic"
-              : target === "speech"
-                ? "voiceCapture.openSpeech"
-                : "voiceCapture.openKeyboard",
-          )}
-          <ExternalLink aria-hidden className="size-3.5" />
-        </button>
-      )}
+      {!live &&
+        target &&
+        (mic && denied ? ["microphone", "speech"] : [target]).map((pane) => (
+          <button
+            key={pane}
+            type="button"
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            onClick={() => {
+              setFailed(false);
+              setAway(true);
+              void invoke("open_speech_settings", { target: pane }).catch(
+                () => {
+                  setFailed(true);
+                  setAway(false);
+                },
+              );
+            }}
+          >
+            {t(
+              pane === "microphone"
+                ? "voiceCapture.openMic"
+                : pane === "speech"
+                  ? "voiceCapture.openSpeech"
+                  : "voiceCapture.openKeyboard",
+            )}
+            <ExternalLink aria-hidden className="size-3.5" />
+          </button>
+        ))}
       {!live && (checkFailed || target || message === "voiceCapture.busy") && (
         <button
           type="button"
