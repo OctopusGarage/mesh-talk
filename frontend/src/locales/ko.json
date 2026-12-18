@@ -2274,11 +2274,11 @@
     "playbackStopped": "화면 업데이트가 중지되었습니다. 다시 연결하여 최신 화면을 확인하세요.",
     "playerUnsupported": "이 플레이어는 실시간 화면을 확인할 수 없어 제어할 수 없습니다. 창을 닫고 화면 보기를 선택하세요.",
     "failed": "연결하지 못했습니다. 네트워크와 호스트의 공유 권한을 확인하고 다시 시도하세요.",
-    "workdayScheduleTitle": "Allow remote access only during workdays",
+    "workdayScheduleTitle": "Allow remote access only during scheduled days",
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies Monday to Friday in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
   },
   "personal": {
     "ownSafetyNumber": "내 안전 번호 보기",

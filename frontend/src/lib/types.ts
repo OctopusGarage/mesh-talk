@@ -480,6 +480,15 @@ export interface RemoteAccessSchedule {
   enabled: boolean;
   workday_start_minutes: number;
   workday_end_minutes: number;
+  active_weekdays: [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ];
 }
 
 export interface AppSettings extends Partial<ChatLayout> {
@@ -518,7 +527,7 @@ export interface AppSettings extends Partial<ChatLayout> {
   calls_enabled: boolean;
   /** Keep the host awake while a remote-access grant is active. */
   keep_awake_remote_access?: boolean;
-  /** Restrict remote access to local workday hours. */
+  /** Restrict remote access to local scheduled hours. */
   remote_access_schedule?: RemoteAccessSchedule;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;

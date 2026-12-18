@@ -391,9 +391,10 @@ fn schedule_valid(schedule: RemoteAccessSchedule) -> bool {
     schedule.workday_start_minutes < 24 * 60
         && schedule.workday_end_minutes <= 24 * 60
         && schedule.workday_start_minutes < schedule.workday_end_minutes
+        && schedule.active_weekdays.iter().any(|enabled| *enabled)
 }
 
-fn schedule_allows_workday(
+fn schedule_allows_weekday(
     schedule: RemoteAccessSchedule,
     weekday: u8,
     minute_of_day: u16,
@@ -401,7 +402,12 @@ fn schedule_allows_workday(
     if !schedule.enabled {
         return true;
     }
-    if !(1..=5).contains(&weekday) {
+    let day_enabled = schedule
+        .active_weekdays
+        .get(usize::from(weekday))
+        .copied()
+        .unwrap_or(false);
+    if !day_enabled {
         return false;
     }
     minute_of_day >= schedule.workday_start_minutes && minute_of_day < schedule.workday_end_minutes
@@ -445,7 +451,7 @@ fn schedule_allows_now(schedule: RemoteAccessSchedule) -> bool {
     let Some((weekday, minute_of_day)) = local_weekday_and_minute() else {
         return false;
     };
-    schedule_allows_workday(schedule, weekday, minute_of_day)
+    schedule_allows_weekday(schedule, weekday, minute_of_day)
 }
 
 #[derive(serde::Deserialize)]
@@ -1093,48 +1099,60 @@ mod tests {
     }
 
     #[test]
-    fn workday_schedule_allows_only_weekday_window() {
+    fn schedule_allows_configured_days_only() {
         let schedule = RemoteAccessSchedule {
             enabled: true,
             workday_start_minutes: 9 * 60,
             workday_end_minutes: 18 * 60,
+            active_weekdays: [false, true, true, true, true, true, true],
         };
         assert!(schedule_valid(schedule));
         for (weekday, minute, allowed) in [
             (1, 9 * 60, true),
             (3, 12 * 60 + 15, true),
             (5, 17 * 60 + 59, true),
+            (6, 11 * 60, true),
+            (0, 11 * 60, false),
             (5, 18 * 60, false),
             (2, 8 * 60 + 59, false),
-            (0, 11 * 60, false),
-            (6, 11 * 60, false),
+            (7, 11 * 60, false),
         ] {
-            assert_eq!(schedule_allows_workday(schedule, weekday, minute), allowed);
+            assert_eq!(schedule_allows_weekday(schedule, weekday, minute), allowed);
         }
     }
 
     #[test]
-    fn rejects_invalid_workday_schedule_bounds() {
+    fn rejects_invalid_schedule_bounds() {
         for schedule in [
             RemoteAccessSchedule {
                 enabled: true,
                 workday_start_minutes: 600,
                 workday_end_minutes: 600,
+                active_weekdays: [false, true, true, true, true, true, false],
             },
             RemoteAccessSchedule {
                 enabled: true,
                 workday_start_minutes: 1200,
                 workday_end_minutes: 600,
+                active_weekdays: [false, true, true, true, true, true, false],
             },
             RemoteAccessSchedule {
                 enabled: true,
                 workday_start_minutes: 1500,
                 workday_end_minutes: 1600,
+                active_weekdays: [false, true, true, true, true, true, false],
             },
             RemoteAccessSchedule {
                 enabled: true,
                 workday_start_minutes: 540,
                 workday_end_minutes: 1500,
+                active_weekdays: [false, true, true, true, true, true, false],
+            },
+            RemoteAccessSchedule {
+                enabled: true,
+                workday_start_minutes: 540,
+                workday_end_minutes: 1080,
+                active_weekdays: [false, false, false, false, false, false, false],
             },
         ] {
             assert!(!schedule_valid(schedule));

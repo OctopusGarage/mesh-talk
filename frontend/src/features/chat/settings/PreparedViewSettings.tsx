@@ -206,7 +206,22 @@ const DEFAULT_REMOTE_SCHEDULE = {
   enabled: false,
   workday_start_minutes: 9 * 60,
   workday_end_minutes: 18 * 60,
+  active_weekdays: [false, true, true, true, true, true, false] as [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ],
 };
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
+function weekdayLabel(day: number, locale: string) {
+  const date = new Date(Date.UTC(2023, 0, 1 + day));
+  return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date);
+}
 
 function formatTime(minutes: number) {
   const hour = Math.floor(minutes / 60)
@@ -264,7 +279,7 @@ function AccessSetup({
   self: string;
   runtime: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const active = usePreparedView((s) => s.status !== null);
   const policy = useDesktopPolicy();
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
@@ -280,6 +295,8 @@ function AccessSetup({
     };
   const schedule =
     controls.settings?.remote_access_schedule ?? DEFAULT_REMOTE_SCHEDULE;
+  const scheduleDays =
+    schedule.active_weekdays ?? DEFAULT_REMOTE_SCHEDULE.active_weekdays;
   // A rendered button may still receive a click before React commits an
   // invalidation. Check the exact snapshot again in the picker gesture.
   const snapshot = useRef<Record<string, string> | null>(null);
@@ -589,57 +606,100 @@ function AccessSetup({
               />
             </label>
             {schedule.enabled && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <label className="flex min-w-0 flex-col gap-1 text-xs">
-                  {t("linkedView.scheduleStart")}
-                  <input
-                    id="setting-remote-schedule-start"
-                    type="time"
-                    className={SELECT_CLASS + " w-full"}
-                    value={formatTime(schedule.workday_start_minutes)}
-                    disabled={controls.saving}
-                    onChange={(event) => {
-                      const minutes = parseTime(event.target.value);
-                      if (minutes === undefined) return;
-                      const end = schedule.workday_end_minutes;
-                      if (minutes >= end) return;
-                      void controls.update(
-                        {
-                          remote_access_schedule: {
-                            ...schedule,
-                            workday_start_minutes: minutes,
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {WEEKDAY_ORDER.map((day) => {
+                    const active = scheduleDays[day] ?? false;
+                    return (
+                      <label
+                        key={day}
+                        className="inline-flex items-center gap-1 text-xs"
+                      >
+                        <input
+                          id={`setting-remote-schedule-day-${day}`}
+                          type="checkbox"
+                          checked={active}
+                          disabled={controls.saving}
+                          onChange={(event) => {
+                            const nextDays = [...scheduleDays] as [
+                              boolean,
+                              boolean,
+                              boolean,
+                              boolean,
+                              boolean,
+                              boolean,
+                              boolean,
+                            ];
+                            nextDays[day] = event.target.checked;
+                            if (!nextDays.some(Boolean)) return;
+                            void controls.update(
+                              {
+                                remote_access_schedule: {
+                                  ...schedule,
+                                  active_weekdays: nextDays,
+                                },
+                              },
+                              "notifications",
+                            );
+                          }}
+                        />
+                        {weekdayLabel(day, i18n.language)}
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <label className="flex min-w-0 flex-col gap-1 text-xs">
+                    {t("linkedView.scheduleStart")}
+                    <input
+                      id="setting-remote-schedule-start"
+                      type="time"
+                      className={SELECT_CLASS + " w-full"}
+                      value={formatTime(schedule.workday_start_minutes)}
+                      disabled={controls.saving}
+                      onChange={(event) => {
+                        const minutes = parseTime(event.target.value);
+                        if (minutes === undefined) return;
+                        const end = schedule.workday_end_minutes;
+                        if (minutes >= end) return;
+                        void controls.update(
+                          {
+                            remote_access_schedule: {
+                              ...schedule,
+                              workday_start_minutes: minutes,
+                            },
                           },
-                        },
-                        "notifications",
-                      );
-                    }}
-                  />
-                </label>
-                <label className="flex min-w-0 flex-col gap-1 text-xs">
-                  {t("linkedView.scheduleEnd")}
-                  <input
-                    id="setting-remote-schedule-end"
-                    type="time"
-                    className={SELECT_CLASS + " w-full"}
-                    value={formatTime(schedule.workday_end_minutes)}
-                    disabled={controls.saving}
-                    onChange={(event) => {
-                      const minutes = parseTime(event.target.value);
-                      if (minutes === undefined) return;
-                      const start = schedule.workday_start_minutes;
-                      if (minutes <= start) return;
-                      void controls.update(
-                        {
-                          remote_access_schedule: {
-                            ...schedule,
-                            workday_end_minutes: minutes,
+                          "notifications",
+                        );
+                      }}
+                    />
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-xs">
+                    {t("linkedView.scheduleEnd")}
+                    <input
+                      id="setting-remote-schedule-end"
+                      type="time"
+                      className={SELECT_CLASS + " w-full"}
+                      value={formatTime(schedule.workday_end_minutes)}
+                      disabled={controls.saving}
+                      onChange={(event) => {
+                        const minutes = parseTime(event.target.value);
+                        if (minutes === undefined) return;
+                        const start = schedule.workday_start_minutes;
+                        if (minutes <= start) return;
+                        void controls.update(
+                          {
+                            remote_access_schedule: {
+                              ...schedule,
+                              workday_end_minutes: minutes,
+                            },
                           },
-                        },
-                        "notifications",
-                      );
-                    }}
-                  />
-                </label>
+                          "notifications",
+                        );
+                      }}
+                    />
+                  </label>
+                </div>
               </div>
             )}
             <p className="text-xs text-muted-foreground">

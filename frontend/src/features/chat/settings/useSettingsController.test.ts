@@ -61,6 +61,7 @@ const initial: AppSettings = {
     enabled: false,
     workday_start_minutes: 540,
     workday_end_minutes: 1080,
+    active_weekdays: [false, true, true, true, true, true, false],
   },
   post_office_enabled: false,
   post_office_send_enabled: true,

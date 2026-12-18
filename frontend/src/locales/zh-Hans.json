@@ -2274,11 +2274,11 @@
     "playbackStopped": "画面已停止更新。请重新连接以查看最新画面。",
     "playerUnsupported": "当前播放器无法确认画面是否实时更新，不能启用控制。请关闭窗口并选择“查看屏幕”。",
     "failed": "连接失败。请检查网络和被控端的共享授权后重试。",
-    "workdayScheduleTitle": "Allow remote access only during workdays",
+    "workdayScheduleTitle": "Allow remote access only during scheduled days",
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies Monday to Friday in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
   },
   "personal": {
     "ownSafetyNumber": "查看我的安全码",

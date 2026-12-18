@@ -111,6 +111,12 @@ pub struct RemoteAccessSchedule {
     pub enabled: bool,
     pub workday_start_minutes: u16,
     pub workday_end_minutes: u16,
+    #[serde(default = "default_remote_access_schedule_days")]
+    pub active_weekdays: [bool; 7],
+}
+
+fn default_remote_access_schedule_days() -> [bool; 7] {
+    [false, true, true, true, true, true, false]
 }
 
 impl Default for RemoteAccessSchedule {
@@ -119,6 +125,7 @@ impl Default for RemoteAccessSchedule {
             enabled: false,
             workday_start_minutes: 9 * 60,
             workday_end_minutes: 18 * 60,
+            active_weekdays: default_remote_access_schedule_days(),
         }
     }
 }
@@ -216,7 +223,7 @@ pub struct AppSettings {
     /// Hold a system keep-awake lease while a remote-access grant is active.
     #[serde(default = "default_true")]
     pub keep_awake_remote_access: bool,
-    /// Restrict remote access to local workday hours on this host.
+    /// Restrict remote access to local scheduled hours on this host.
     #[serde(default)]
     pub remote_access_schedule: RemoteAccessSchedule,
     #[serde(default)]
@@ -3360,12 +3367,31 @@ mod tests {
         assert!(s.post_office_receive_enabled);
         assert!(!s.physical_lan_only);
         assert!(!s.bridge_discovery_enabled, "bridge discovery defaults off");
+        assert_eq!(s.remote_access_schedule, RemoteAccessSchedule::default());
         assert_eq!(
             serde_json::to_value(&s).unwrap()["origin_sharing_enabled"],
             serde_json::json!(false),
             "existing installations do not opt into origin disclosure"
         );
         assert!(s.bridge_hub_id.is_empty(), "no hub is pinned by default");
+    }
+
+    #[test]
+    fn remote_access_schedule_without_day_selection_loads_with_weekday_defaults() {
+        let json = r#"{
+            "enabled": true,
+            "workday_start_minutes": 600,
+            "workday_end_minutes": 1200
+        }"#;
+        let schedule: RemoteAccessSchedule =
+            serde_json::from_str(json).expect("loads with weekday defaults");
+        assert!(schedule.enabled);
+        assert_eq!(schedule.workday_start_minutes, 600);
+        assert_eq!(schedule.workday_end_minutes, 1200);
+        assert_eq!(
+            schedule.active_weekdays,
+            [false, true, true, true, true, true, false]
+        );
     }
 
     #[test]

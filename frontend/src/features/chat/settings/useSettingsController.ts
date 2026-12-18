@@ -87,6 +87,34 @@ interface SettingError {
   kind: "load" | "save" | "refresh";
   detail: string;
 }
+const DEFAULT_REMOTE_ACCESS_WEEKDAYS = [
+  false,
+  true,
+  true,
+  true,
+  true,
+  true,
+  false,
+] as [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+
+function normalizeRemoteAccessWeekdays(value: unknown) {
+  if (!Array.isArray(value))
+    return [...DEFAULT_REMOTE_ACCESS_WEEKDAYS] as [
+      boolean,
+      boolean,
+      boolean,
+      boolean,
+      boolean,
+      boolean,
+      boolean,
+    ];
+  return Array.from({ length: 7 }, (_, day) =>
+    day < value.length
+      ? Boolean(value[day])
+      : DEFAULT_REMOTE_ACCESS_WEEKDAYS[day],
+  ) as [boolean, boolean, boolean, boolean, boolean, boolean, boolean];
+}
+
 class LayoutSaveError extends Error {
   constructor(
     readonly field: string,
@@ -158,6 +186,7 @@ export function useSettingsController(open: boolean) {
       enabled: false,
       workday_start_minutes: 9 * 60,
       workday_end_minutes: 18 * 60,
+      active_weekdays: DEFAULT_REMOTE_ACCESS_WEEKDAYS,
     };
     const next = {
       ...settings,
@@ -168,6 +197,9 @@ export function useSettingsController(open: boolean) {
           remoteAccessSchedule.workday_start_minutes ?? 9 * 60,
         workday_end_minutes:
           remoteAccessSchedule.workday_end_minutes ?? 18 * 60,
+        active_weekdays: normalizeRemoteAccessWeekdays(
+          remoteAccessSchedule.active_weekdays,
+        ),
       },
       post_office_send_enabled: settings.post_office_send_enabled ?? true,
       post_office_receive_enabled: settings.post_office_receive_enabled ?? true,

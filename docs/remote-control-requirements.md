@@ -158,8 +158,8 @@ While this grant is active, macOS, Windows and Linux hosts hold a system-awake
 lease for the same lifetime and release it shortly after retirement with a
 small grace period to bridge immediate reconnects. Lock, display sleep or power
 interruption still retire the grant and end control eligibility.
-Hosts can optionally restrict remote access to one local workday window
-(Monday-Friday, one start and end time). Outside that window, new grants are
+Hosts can optionally restrict remote access to one local daily window
+(single start and end time with selected weekdays). Outside that window, new grants are
 rejected and active grants retire shortly after the next schedule poll.
 Choose a window of 1, 8, 24 or 168 hours or allow access until stopped
 or locked. Each visit defaults to ten minutes. Choose 30, 60 or 240 minutes

@@ -267,8 +267,8 @@ This keeps
 pre-authorized remote visits reachable during the existing grant window
 without introducing a separate polling owner or persistent wake setting.
 
-Allow one local workday schedule (Monday-Friday, one start and end time) to
-gate remote-access grants. Outside that schedule, reject new grants and retire
+Allow one local daily-window schedule (single start/end time plus selected
+weekdays) to gate remote-access grants. Outside that schedule, reject new grants and retire
 existing grants so wake retention and input authorization stop together.
 
 ## Keep range completion distinct from direct attachment negotiation
