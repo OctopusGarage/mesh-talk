@@ -13,7 +13,7 @@ use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
 use tokio::sync::watch;
 
-const RETENTION_MS: i64 = 7 * 86_400_000;
+const RETENTION_MS: i64 = mesh_talk_protocol::mailbox::browser::PUBLIC_RETENTION_MS as i64;
 const MAX_WIRE_CURSOR: i64 = (1 << 53) - 1;
 const EXPIRE_BATCH: i64 = 64;
 

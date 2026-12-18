@@ -2172,7 +2172,11 @@ typed meaning at the responding boundary. The native browser-office adapter
 maps relay pressure to the [custody quota response](post-office-federation.md#browser-access-and-public-post-office).
 Cover the mapping and the storage decision separately. Verify that valid
 growth receives no receipt under pressure and that a duplicate retains its
-previous receipt while the event remains eligible.
+previous receipt while the event remains eligible. A normal return from a
+storage transaction can commit even when the response reports rejection.
+Defer dependent writes until admission succeeds. In the public office quota
+test, query bridge inventory after a rejected phone deposit to verify that
+the transaction published no new route.
 
 Separate refresh failure from loss of already published content. The
 [history owner](../frontend/src/store/conversationHistory.ts) retries only

@@ -28,6 +28,16 @@ import {
   text,
 } from "../../packages/web-protocol/envelope.js";
 
+test("WASM phone route decisions preserve exact millisecond boundaries", () => {
+  const start = 1_800_000_000_000;
+  const expiry = start + 7 * 86_400_000;
+  assert.equal(checks.retentionMs, expiry - start);
+  assert.equal(checks.phoneRoute(start), "Add");
+  assert.equal(checks.phoneRoute(start + 3_600_000, expiry), "Keep");
+  assert.equal(checks.phoneRoute(start + 3_600_001, expiry), "Renew");
+  assert.equal(checks.phoneRoute(expiry, expiry), "Add");
+});
+
 test("office entry points build without the PWA source tree", async () => {
   const { metafile } = await build({
     absWorkingDir: import.meta.dirname,
@@ -182,6 +192,8 @@ test("custody survives process replacement, retries and account revocation", asy
     new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
   );
   const roots = [1, 2, 3, 4].map((n) => n.toString().padStart(64, "0"));
+  const quotaKeys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  roots[2] = hex(new Uint8Array(await crypto.subtle.exportKey("raw", quotaKeys.publicKey)));
   const owner = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", nodeKeys.publicKey)),
   );
@@ -340,6 +352,29 @@ test("custody survives process replacement, retries and account revocation", asy
     );
     assert.equal(read.status, 200);
     assert.deepEqual(await read.json(), { items: [], more: false });
+    if (account === roots[2]) {
+      // The bridge filled the account without registering any phone route.
+      const control = "4d544633" + "00".repeat(28);
+      const inventory = { pub, device };
+      const grant = { role: "account", device: undefined, mailbox: undefined };
+      assert.equal((await call("grant", account, grant, true)).status, 200);
+      const bridge = { role: "account-bridge", mailbox: undefined };
+      assert.equal((await call("grant", account, bridge, true)).status, 200);
+      device = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      pub = hex(new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)));
+      const certificate = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", quotaKeys.privateKey,
+        join(text("mesh-talk-device-cert-v1"), bytes(account, 32), bytes(pub, 32)),
+      )));
+      const proof = await signed("deposit", account, { certificate, event: await makeEnvelope() });
+      assert.equal((await call("deposit", account, proof)).status, 507);
+      const query = await signed("presence-bridge", account, {
+        device: inventory.pub, mailbox: control, packet: '{"discover":true}',
+      }, control, inventory);
+      const result = await call("presence-bridge", account, query);
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).mailboxes, [], "rejected deposit published a route");
+    }
     return { firstReceipt, lastReceipt, rejected };
   }
 

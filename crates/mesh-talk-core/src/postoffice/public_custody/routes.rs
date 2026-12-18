@@ -1,6 +1,7 @@
 //! Durable account inventory. Only authenticated phone activity renews a route.
 use super::{PublicCustody, RETENTION_MS, sql_timestamp};
 use crate::eventlog::LogError;
+use mesh_talk_protocol::mailbox::browser::{PhoneRoute, phone_route};
 use rusqlite::{Connection, OptionalExtension, params};
 
 type Key = [u8; 32];
@@ -62,10 +63,11 @@ pub(super) fn authorize(
     let deadline = now
         .checked_add(RETENTION_MS)
         .ok_or(LogError::ClockExhausted)?;
-    if prior.is_some_and(|expires| expires >= deadline - 3_600_000) {
+    let action = phone_route(now, prior);
+    if action == PhoneRoute::Keep {
         return Ok(RouteState::Active);
     }
-    if !active {
+    if action == PhoneRoute::Add {
         db.execute(
             "DELETE FROM public_routes WHERE account=?1 AND expires<=?2",
             params![account, now],
@@ -83,10 +85,10 @@ pub(super) fn authorize(
         "INSERT OR REPLACE INTO public_routes VALUES(?1,?2,?3)",
         params![account, mailbox, deadline],
     )?;
-    Ok(if active {
-        RouteState::Active
-    } else {
+    Ok(if action == PhoneRoute::Add {
         RouteState::Added
+    } else {
+        RouteState::Active
     })
 }
 

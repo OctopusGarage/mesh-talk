@@ -1520,7 +1520,13 @@ key. Keep the destination offline until its private VAPID settings are ready.
 
 The Worker and Node host use the same Rust rules as the native public office
 for request and receipt signing input, device certificates, envelopes and
-custody admission. Install the Rust `wasm32-unknown-unknown` target and the
+custody admission. Shared Rust rules also set the seven-day retention period
+and decide when authenticated phone activity renews an account route. Keep
+the existing deadline through the first hour. Renew an active route after
+that without allocating a slot. At expiry, check capacity again inside the
+host's transaction before adding the route. Bridges cannot renew routes.
+
+Install the Rust `wasm32-unknown-unknown` target and the
 `wasm-bindgen-cli` version resolved for `wasm-bindgen` in `Cargo.lock`.
 Use `npm run setup:wasm --prefix packages/web-protocol` from the repository
 root to install both. The setup reads the exact version from Cargo.

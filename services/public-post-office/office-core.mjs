@@ -15,7 +15,6 @@ import {
   verify,
 } from "../../packages/web-protocol/envelope.js";
 
-const retention = 7 * 86400000;
 const limit = 128 * 1024;
 const maximumRows = 256;
 const control = "4d544633" + "00".repeat(28);
@@ -848,7 +847,7 @@ export function accountClass(Base, checks) {
             .exec("SELECT 1 FROM alerts WHERE mailbox=? LIMIT 1", b.mailbox)
             .toArray().length
             ? now + 1600
-            : now + retention,
+            : now + checks.retentionMs,
         );
       // All checks below and the mutation run in one synchronous storage turn.
       let discovered = false;
@@ -875,6 +874,9 @@ export function accountClass(Base, checks) {
           ).toArray().length
         )
           return [403, {}];
+        // Returning an HTTP rejection commits transactionSync. Defer route
+        // publication until the presence or deposit has passed admission.
+        let publishRoute;
         // Register only authenticated phone activity. A bridge cannot create
         // forwarding work by replaying an envelope it just imported.
         if (
@@ -892,21 +894,24 @@ export function accountClass(Base, checks) {
           const prior = sql
             .exec("SELECT expires FROM routes WHERE mailbox=?", b.mailbox)
             .toArray()[0];
-          if (!prior || prior.expires <= now) {
+          const route = checks.phoneRoute(now, prior?.expires);
+          if (route === "Add") {
             sql.exec("DELETE FROM routes WHERE expires<=?", now);
             if (
               sql.exec("SELECT COUNT(*) AS n FROM routes").one().n >=
               checks.accountRouteLimit
             )
               return [429, {}];
-            discovered = true;
           }
-          if (discovered || prior.expires < now + retention - 3600000)
-            sql.exec(
-              "INSERT OR REPLACE INTO routes VALUES(?,?)",
-              b.mailbox,
-              now + retention,
-            );
+          if (route === "Add" || route === "Renew")
+            publishRoute = () => {
+              sql.exec(
+                "INSERT OR REPLACE INTO routes VALUES(?,?)",
+                b.mailbox,
+                now + checks.retentionMs,
+              );
+              discovered = route === "Add";
+            };
         }
         if (
           action === "directory" ||
@@ -1021,6 +1026,7 @@ export function accountClass(Base, checks) {
           )
             packet.result = current.result;
           if (!current && this.leases.size >= maximumRows) return [429, {}];
+          publishRoute?.();
           if (!current || current.expires <= packet.expires)
             this.leases.set(b.mailbox, packet);
           return [200, packet.result ?? {}];
@@ -1063,7 +1069,10 @@ export function accountClass(Base, checks) {
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
-        if (existing) return [200, { id, ...existing }];
+        if (existing) {
+          publishRoute?.();
+          return [200, { id, ...existing }];
+        }
         const usage = sql
           .exec(
             "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
@@ -1077,9 +1086,10 @@ export function accountClass(Base, checks) {
             b.mailbox,
             id,
             wire,
-            Date.now() + retention,
+            Date.now() + checks.retentionMs,
           )
           .one();
+        publishRoute?.();
         enqueue(sql, b);
         return [201, { id, ...receipt }];
       });

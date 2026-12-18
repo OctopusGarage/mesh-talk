@@ -65,6 +65,47 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Account mail and authenticated phone routes have the same lifetime.
+pub const PUBLIC_RETENTION_MS: u32 = 7 * 86_400_000;
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn public_retention_ms() -> u32 {
+    PUBLIC_RETENTION_MS
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhoneRoute {
+    Add,
+    Renew,
+    Keep,
+}
+
+/// Only for authenticated phone activity. A missing or expired route must
+/// pass the account capacity check. An active route never consumes a new slot.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn phone_route(now_ms: i64, expires_ms: Option<i64>) -> PhoneRoute {
+    match expires_ms {
+        Some(expiry) if expiry > now_ms => {
+            if expiry.saturating_sub(now_ms) >= i64::from(public_retention_ms()) - 3_600_000 {
+                PhoneRoute::Keep
+            } else {
+                PhoneRoute::Renew
+            }
+        }
+        _ => PhoneRoute::Add,
+    }
+}
+
 /// Maximum number of forwarding routes per public account.
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
@@ -162,6 +203,16 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn phone_route_renews_only_after_a_full_hour_and_readmits_at_expiry() {
+        use super::{PhoneRoute, phone_route, public_retention_ms};
+        let expires = i64::from(public_retention_ms());
+        assert_eq!(phone_route(0, None), PhoneRoute::Add);
+        assert_eq!(phone_route(3_600_000, Some(expires)), PhoneRoute::Keep);
+        assert_eq!(phone_route(3_600_001, Some(expires)), PhoneRoute::Renew);
+        assert_eq!(phone_route(expires, Some(expires)), PhoneRoute::Add);
+    }
 
     #[test]
     fn signing_inputs_preserve_the_v1_field_order_and_decimal_cursor() {

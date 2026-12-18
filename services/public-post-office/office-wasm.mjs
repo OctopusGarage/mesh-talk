@@ -10,6 +10,8 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_custody_allows !== "function" ||
+    typeof binding.phone_route !== "function" ||
+    typeof binding.public_retention_ms !== "function" ||
     typeof binding.account_route_limit !== "function" ||
     typeof binding.directory_max_rows !== "function" ||
     typeof binding.directory_max_bytes !== "function" ||
@@ -27,6 +29,14 @@ export function officeVerifier(binding, module) {
         String(cursor),
         String(expires),
       );
+    },
+    retentionMs: binding.public_retention_ms(),
+    phoneRoute(now, expiry) {
+      const action = binding.phone_route(
+        BigInt(now),
+        expiry == null ? undefined : BigInt(expiry),
+      );
+      return binding.PhoneRoute[action];
     },
     accountRouteLimit: binding.account_route_limit(),
     directoryMaxRows: binding.directory_max_rows(),
