@@ -155,6 +155,9 @@ batch retry and merged chat-record behavior.
 covers future requirements for headless operation, agent access, custom
 clients and embedding the communication engine in another application.
 
+[Personal messaging bridges](messaging-bridge-requirements.md) covers proposed
+access to selected conversations through third-party chat applications.
+
 [Personal messaging and synchronization](multi-device-sync-design.md) retains the
 product contract and distinguishes proposed private-state and authority extensions
 from current behavior. The architecture and feature guides own shipped behavior. Completed first-release

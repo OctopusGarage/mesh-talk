@@ -105,6 +105,15 @@ custom client to that service or embed the engine in a standalone app.
 For a future community marketplace, define how authors contribute custom
 clients and how those clients are reviewed and distributed.
 
+## Third-party messaging clients and bridges
+
+**Status:** Future product design. Let users receive and reply to selected
+Mesh Talk conversations from apps they already use, such as Feishu or
+Telegram. A self-hosted bridge could use an authorized same-account node
+or run as a linked device with access to LAN or public post offices.
+See [personal messaging bridge requirements](messaging-bridge-requirements.md)
+for deployment options, disclosure controls and acceptance scenarios.
+
 ## Forum post and comment forwarding
 
 **Status:** Future work after the [cross-network sharing rules](#cross-network-forum-sharing).
