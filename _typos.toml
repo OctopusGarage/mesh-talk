@@ -35,6 +35,10 @@ extend-glob = ["flags.svg", "country-flags.spec.ts"]
 BA = "BA"
 FO = "FO"
 
+[type.rust.extend-identifiers]
+# Darwin mach_timebase_info uses numer and denom for its timebase ratio.
+numer = "numer"
+
 [type.swift.extend-identifiers]
 # CoreBluetooth's CBAttributePermissions.writeable is the SDK's API spelling.
 writeable = "writeable"
