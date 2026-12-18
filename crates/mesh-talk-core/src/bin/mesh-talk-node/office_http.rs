@@ -1,6 +1,8 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
 #[path = "office_http/live.rs"]
 mod live;
+#[path = "office_http/mobile.rs"]
+mod mobile;
 #[path = "office_http/public_presence.rs"]
 mod public_presence;
 #[path = "office_http/public_wake.rs"]
@@ -129,6 +131,7 @@ pub(super) struct Office {
     exclusions: std::path::PathBuf,
     denial_change: tokio::sync::watch::Sender<()>,
     denial_writer: Mutex<()>,
+    mobile: Option<mobile::Mobile>,
     accounts: Accounts,
     inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
@@ -274,6 +277,12 @@ pub(super) fn router(
         {
             return Err(invalid());
         }
+        if policy.disabled {
+            // The imported policy reserves this account. No local rule may
+            // reopen it, including the separate signed denial endpoint.
+            accounts.sources.remove(&account);
+            continue;
+        }
         accounts.bridges.extend(
             policy
                 .account_bridges
@@ -345,6 +354,7 @@ pub(super) fn router(
         accounts,
         exclusions,
         denial_writer: Mutex::new(()),
+        mobile: mobile::Mobile::new(origin.to_str().map_err(|_| invalid())?),
         denial_change: tokio::sync::watch::channel(()).0,
         grants: allowed,
         devices,
@@ -608,6 +618,7 @@ async fn handle(
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
+        "mobile" if office.public_custody.is_some() && !bridge => None,
         "live" if live.is_some() => None,
         "read" | "watch" | "events" | "directory" | "presence" | "presence-bridge" | "apply" => {
             None
@@ -624,7 +635,7 @@ async fn handle(
     };
     let payload = if matches!(
         action.as_str(),
-        "presence" | "presence-bridge" | "directory" | "events" | "live"
+        "presence" | "presence-bridge" | "directory" | "events" | "live" | "mobile"
     ) {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
     } else if action == "read" {
@@ -657,6 +668,13 @@ async fn handle(
         .is_some_and(|(s, t)| s == scope && t > Instant::now())
     {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if action == "mobile" {
+        return tokio::task::spawn_blocking(move || {
+            office.mobile_request(&scope, field(&body, "packet")?)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if action == "live" {
         let sender = live.ok_or(StatusCode::FORBIDDEN)?;

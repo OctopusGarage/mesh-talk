@@ -245,7 +245,7 @@ fn restore(
     if snapshot.push_key.is_some()
         || !state.alerts.is_empty()
         || !state.passkey.is_empty()
-        || !state.settings.is_empty()
+        || !matches!(state.settings.as_slice(), [] | [(1,)])
         || !matches!(state.account_access.as_slice(), [] | [(1,)])
     {
         return Err(std::io::Error::other(
@@ -269,6 +269,7 @@ fn restore(
             .collect::<std::io::Result<Vec<_>>>()
     };
     let mut policy = Authority {
+        disabled: !state.settings.is_empty(),
         account_access: !state.account_access.is_empty(),
         account_bridges: keys(state.account_bridges)?,
         revoked: keys(state.revoked)?,

@@ -1217,8 +1217,18 @@ Both the Worker and the single-process Node host use the same office handler.
 Keep the existing account and mailbox admission policy. A phone sends a signed
 `mobile` operation to the selected office with the same nonce, account,
 device and mailbox binding as reads. Its signed payload digest covers the JSON
-packet. Ask for `status` before enrollment. An older office may reject this
-operation and continue serving normal mail.
+packet. Ask for `status` before enrollment.
+
+The native public preview supports registration, status and verified removal
+for an authorized phone on the configured HTTPS origin. It returns a null
+`pushKey` and reports alerts off. The encrypted relay profile retains one
+credential per account and device, up to 256 per account. Changing the
+origin blocks use of an existing credential. Device denial deletes it in
+the same transaction as the sealed directory. Only signed requests trigger
+verification. At most 256 ceremonies remain in memory across accounts.
+A new challenge replaces the previous challenge for that device and account.
+A response consumes it once. Challenges expire after two minutes and are
+discarded at restart. Worker credential import remains disabled.
 
 For private alerts configure three additional office secrets. Use a dedicated
 P-256 VAPID pair per notification provider and preserve it across updates.
@@ -1399,8 +1409,11 @@ Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
 capabilities. Restore rejects accounts with passkeys, push settings or
-alerts or disabled settings. Leave such accounts on their current host. Never strip rows to
-make a snapshot pass.
+alerts. Leave such accounts on their current host. Never strip rows to
+make a snapshot pass. A disabled account can retain encrypted mail and
+its cursor. Its imported policy blocks access after restart and rejects
+conflicting local grants. Restore rejects a disabled account with residual
+access rules, revocations, directory entries or routes.
 
 For the first import into a new profile, put the WebCrypto Ed25519
 `NODE_SIGNING_PKCS8` value alone in a private file as lowercase hex.

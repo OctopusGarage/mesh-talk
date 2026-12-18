@@ -10,6 +10,7 @@ type Key = [u8; 32];
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Authority {
+    pub disabled: bool,
     pub account_access: bool,
     pub account_bridges: Vec<Key>,
     pub revoked: Vec<Key>,
@@ -58,6 +59,15 @@ impl IndexedPostOffice {
                 .as_ref()
                 .is_some_and(|store| store.changes.sender_count() != 1)
             || high_water >= MAX_WIRE_CURSOR as u64
+            || (policy.disabled
+                && (policy.account_access
+                    || !policy.account_bridges.is_empty()
+                    || !policy.revoked.is_empty()
+                    || !policy.grants.is_empty()
+                    || !policy.bridges.is_empty()
+                    || !policy.paired_access.is_empty()
+                    || !directory.is_empty()
+                    || !routes.is_empty()))
             || policy.account_bridges.len() > 4
             || routes.len() > super::routes::account_route_limit() as usize
             || routes.iter().any(|(key, expires)| {
@@ -107,6 +117,7 @@ impl IndexedPostOffice {
             let occupied: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM public_custody_cursor WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_routes WHERE account=?1)
+                 OR EXISTS(SELECT 1 FROM public_passkeys WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_directory WHERE account=?1)
                 OR EXISTS(SELECT 1 FROM public_denials WHERE account=?1)
                 OR EXISTS(SELECT 1 FROM public_custody_authority WHERE account=?1 OR origin<>?2)

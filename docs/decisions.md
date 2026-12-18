@@ -1968,7 +1968,10 @@ See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
 
 Keep desktop pairing authoritative. Scope WebAuthn verification to the configured
 PWA origin and an authorized device. Persist the local PRF gate separately from
-the office credential. Rotate encrypted records on an exclusive maintenance
+the office credential. The native public relay verifies WebAuthn with
+`webauthn-rs` and stores its credential in the encrypted relay profile.
+Keep challenges ephemeral and recheck device authority after verification.
+Rotate encrypted records on an exclusive maintenance
 launch before admitting writers. Trigger private mailbox alerts only from new
 bridge deposits. Treat notification delivery as advisory. See
 [mobile alerts and verification](post-office-federation.md#mobile-alerts-and-verification).

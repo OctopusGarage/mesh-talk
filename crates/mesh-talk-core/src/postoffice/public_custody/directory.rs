@@ -116,6 +116,10 @@ impl PublicCustody {
                 "DELETE FROM public_directory WHERE account=?1 AND device=?2",
                 params![account, device],
             )?;
+            db.execute(
+                "DELETE FROM public_passkeys WHERE account=?1 AND device=?2",
+                params![account, device],
+            )?;
             Ok(())
         })
     }
@@ -191,6 +195,28 @@ mod tests {
                 .unwrap(),
             (2, Some(boundary))
         );
+        let origin = "https://example.org";
+        public
+            .register_passkey(&account, &device, origin, "first")
+            .unwrap();
+        public
+            .register_passkey(&other, &device, origin, "second")
+            .unwrap();
+        assert!(
+            public
+                .register_passkey(&account, &device, origin, "overwrite")
+                .is_err()
+        );
+        assert!(
+            public
+                .remove_passkey(&account, &device, origin, "stale")
+                .is_err()
+        );
+        assert!(
+            public
+                .passkey(&account, &device, "https://other.org")
+                .is_err()
+        );
         assert!(!changes.has_changed().unwrap());
         drop(public);
         drop(store);
@@ -214,11 +240,28 @@ mod tests {
                 .unwrap(),
             (2, None)
         );
+        assert_eq!(
+            public
+                .passkey(&account, &device, origin)
+                .unwrap()
+                .as_deref(),
+            Some("first")
+        );
         public.deny_device(&account, &device).unwrap();
+        assert!(
+            public
+                .register_passkey(&account, &device, origin, "late")
+                .is_err()
+        );
         drop(public);
         drop(store);
         let mut store = open();
         let public = store.enable_public_custody().unwrap();
+        assert!(public.passkey(&account, &device, origin).unwrap().is_none());
+        assert_eq!(
+            public.passkey(&other, &device, origin).unwrap().as_deref(),
+            Some("second")
+        );
         assert_eq!(public.device_denials().unwrap(), vec![(account, device)]);
         assert_eq!(
             public

@@ -463,9 +463,9 @@ test("custody survives process replacement, retries and account revocation", asy
       await writeFile(grants, JSON.stringify([
         { role: "revocation-source", account, key: owner },
       ]));
-      const restore = (input, provision) =>
+      const restore = (input, provision, target = account) =>
         promisify(execFile)(binary, [
-          "office-snapshot", input, "--account", account, "--office-key", owner,
+          "office-snapshot", input, "--account", target, "--office-key", owner,
           "--origin", settings.PWA_ORIGIN, "--restore-keystore", keystore,
           "--password-file", password,
           ...(provision ? ["--provision-signing-key-file", key] : []),
@@ -475,6 +475,28 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(JSON.parse(stdout).restored, true);
       await assert.rejects(restore(file, true));
       await assert.rejects(restore(file, false));
+      const disabledAccount = roots[1];
+      const disabledFile = pathJoin(from, "disabled.snapshot");
+      const disabled = JSON.parse(JSON.parse(await readFile(file, "utf8")).payload);
+      disabled.account = disabledAccount;
+      for (const table of Object.keys(disabled.state)) {
+        if (table !== "mail") disabled.state[table] = [];
+      }
+      disabled.state.settings = [[1]];
+      const importDisabled = async () => {
+        const payload = JSON.stringify(disabled);
+        const signature = hex(new Uint8Array(await crypto.subtle.sign(
+          "Ed25519", nodeKeys.privateKey,
+          text("mesh-talk-public-office-snapshot-v1\n" + payload),
+        )));
+        await writeFile(disabledFile, JSON.stringify({ payload, signature }), { mode: 0o600 });
+        return restore(disabledFile, false, disabledAccount);
+      };
+      disabled.state.account_access = [[1]];
+      await assert.rejects(importDisabled());
+      disabled.state.account_access = [];
+      assert.equal(JSON.parse((await importDisabled()).stdout).restored, true);
+      await assert.rejects(importDisabled());
       async function withNative(check) {
         const port = createServer().listen(0, "127.0.0.1");
         await once(port, "listening");
@@ -507,6 +529,7 @@ test("custody survives process replacement, retries and account revocation", asy
           }
           assert.equal((await identity?.json())?.publicKey, owner);
           assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+          assert.equal((await call("challenge", disabledAccount, { mailbox: contacts })).status, 403);
           await checkInventory();
           await check();
         } finally {
@@ -524,8 +547,23 @@ test("custody survives process replacement, retries and account revocation", asy
       };
       const delegatedAccess = () =>
         call("challenge", account, { mailbox: delegated, certificate });
+      const mobileProof = (data) => signed("mobile", account, {
+        mailbox: contacts, packet: JSON.stringify(data),
+      });
+      const mobile = async (data, expected = 200) => {
+        const reply = await call("mobile", account, await mobileProof(data));
+        assert.equal(reply.status, expected, "native " + data.op);
+        if (expected === 200) return reply.json();
+      };
+      let credential, beforeRestart;
       await withNative(async () => {
         await checkDirectory(initial);
+        if (push) {
+          const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
+          beforeRestart = await checkMobile(mobile, { push: false });
+          credential = (await mobile({ op: "status" })).id;
+          assert.ok(credential);
+        }
         await deny(delegates[0]);
         assert.equal((await delegatedAccess()).status, 200);
         const request = await signed("directory", account, {
@@ -546,11 +584,17 @@ test("custody survives process replacement, retries and account revocation", asy
       });
       await withNative(async () => {
         await checkDirectory(updated);
+        if (push) {
+          await mobile(beforeRestart, 403);
+          assert.equal((await mobile({ op: "status" })).id, credential);
+        }
+        const staleMobile = await mobileProof({ op: "status" });
         const stale = await signed("directory", account, {
           mailbox: contacts, packet: JSON.stringify({ revision: 0 }),
         });
         assert.equal((await delegatedAccess()).status, 403);
         await deny(pub);
+        assert.equal((await call("mobile", account, staleMobile)).status, 403);
         assert.equal((await call("directory", account, stale)).status, 403);
       });
       await withNative(async () => {

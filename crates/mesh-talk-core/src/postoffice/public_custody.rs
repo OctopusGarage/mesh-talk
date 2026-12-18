@@ -1,5 +1,6 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
 pub mod directory;
+mod passkeys;
 pub mod restore;
 pub mod routes;
 use super::browser_mail_page::BrowserMailPage;
@@ -65,6 +66,7 @@ impl PublicCustody {
                  ON public_custody_mail(expires,account,id);",
         )?;
         directory::create_tables(db)?;
+        passkeys::create_tables(db)?;
         routes::create_tables(db)
     }
 

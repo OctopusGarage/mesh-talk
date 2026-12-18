@@ -4,14 +4,14 @@ import {
 } from "../../frontend/node_modules/playwright/index.mjs";
 import assert from "node:assert/strict";
 
-export async function checkMobile(request) {
+export async function checkMobile(request, { push = true } = {}) {
   const browser = await chromium.launch();
   try {
-    async function install(model) {
+    async function install(model, origin = "https://example.org") {
       const page = await browser.newPage(devices[model]);
       page.setDefaultTimeout(6000);
       page.on("pageerror", (e) => console.error(e.message));
-      await page.route("https://example.org/**", async (route) => {
+      await page.route(origin + "/**", async (route) => {
         const file =
           new URL(route.request().url()).pathname.split("/").pop() ||
           "index.html";
@@ -41,7 +41,7 @@ export async function checkMobile(request) {
           },
         },
       );
-      await page.goto("https://example.org/mesh-talk/pwa/");
+      await page.goto(origin + "/mesh-talk/pwa/");
       const ready = () =>
         page.waitForFunction(() => document.querySelector("#launch").hidden);
       await ready();
@@ -114,6 +114,10 @@ export async function checkMobile(request) {
       if (expected === 200) assert.equal(result.ok, true);
       return packet;
     };
+    const foreign = await install("iPhone 13", "https://example.org:8443");
+    await run("register", {}, foreign.page, 403);
+    await foreign.page.context().close();
+    assert.equal((await request({ op: "status" })).id, null);
     await run("register");
     assert.ok((await request({ op: "status" })).id);
     const state = await request({ op: "status" });
@@ -135,6 +139,39 @@ export async function checkMobile(request) {
       authenticatorId: tablet.authenticatorId,
       credential: officeKey,
     });
+    if (!push) {
+      assert.equal(state.pushKey, null);
+      assert.equal(state.enabled, false);
+      await request({ op: "subscribe" }, 400);
+      await request({ op: "register" }, 409);
+      const info = await request({ op: "remove" });
+      const response = await page.evaluate(
+        async (info) => (await import("./alerts.js")).credential("remove", info),
+        info,
+      );
+      const invalid = structuredClone(response);
+      invalid.response.signature = "AA";
+      await request({ op: "remove", response: invalid }, 403);
+      await request({ op: "remove", response }, 403);
+      assert.equal((await request({ op: "status" })).id, state.id);
+      const removed = await run("remove", {}, tablet.page);
+      assert.equal((await request({ op: "status" })).id, null);
+      assert.deepEqual(await identity(tablet.page), fresh);
+      await run("register");
+      await request(removed, 403);
+      assert.notEqual((await request({ op: "status" })).id, state.id);
+      console.log(
+        "Native office registration, consumed proof, synced removal and replacement passed",
+      );
+      const pending = await request({ op: "remove" });
+      return {
+        op: "remove",
+        response: await page.evaluate(
+          async (info) => (await import("./alerts.js")).credential("remove", info),
+          pending,
+        ),
+      };
+    }
     const subscription = await run(
       "subscribe",
       {
