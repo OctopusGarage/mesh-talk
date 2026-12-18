@@ -103,6 +103,8 @@ export function DriveAudience({
       {selected && (
         <p className="break-words text-sm font-medium">
           {t("messageForwarding.recipients")} · {selected.label}
+          {(counts.get(selected.label) ?? 0) > 1 &&
+            " · " + selected.id.slice(-6)}
         </p>
       )}
     </fieldset>

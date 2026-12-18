@@ -26,6 +26,7 @@ export function createNearbyReader(
           if (completed % 4 === 0 && completed < wanted.length && current())
             await snapshot();
         } catch (error) {
+          known.delete(device);
           if (current()) onError(error);
         }
       }

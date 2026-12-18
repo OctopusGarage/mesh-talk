@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, useState } from "react";
+import { Activity, act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { nearbyApi } from "@/lib/api/nearby";
@@ -190,5 +190,30 @@ it("ignores a second file while preparing a dropped image and never writes into 
   await act(async () => root.render(null));
   await act(async () => finish(image));
   expect(error).not.toHaveBeenCalled();
+  expect(busy.mock.calls.flat()).toEqual([true, false]);
+});
+
+it("retires pending image preparation across a hidden and resumed editor", async () => {
+  const show = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(Activity, { mode, children: createElement(Editor) }),
+      ),
+    );
+  await show("visible");
+  let finish!: (value: typeof image) => void;
+  vi.mocked(prepareForumImage).mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => {
+    transfer("paste", [new File(["abc"], "late.jpg")]);
+  });
+  await show("hidden");
+  expect(busy.mock.calls.flat()).toEqual([true, false]);
+  await show("visible");
+  await act(async () => finish(image));
+  expect(host.querySelector("textarea")!.value).toBe("before after");
   expect(busy.mock.calls.flat()).toEqual([true, false]);
 });

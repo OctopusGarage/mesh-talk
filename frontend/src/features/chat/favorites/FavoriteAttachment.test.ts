@@ -314,7 +314,7 @@ it("cancels an active copy and stops progress reads after settlement", async () 
     }
   });
   await mount();
-  await press("Retry");
+  await press("Keep offline");
   expect(host.querySelector("progress")?.value).toBe(512);
   await press("Cancel");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_progress", {
@@ -384,7 +384,7 @@ it("discards a late integrity result when the copy disappeared during verificati
   await act(async () => pending.resolve("retained"));
   expect(saveButton().disabled).toBe(true);
   expect(host.textContent).not.toContain("Integrity verified");
-  expect(action("Retry").disabled).toBe(false);
+  expect(action("Keep offline").disabled).toBe(false);
 });
 
 it.each(["retained", "card_only"])(
@@ -393,7 +393,7 @@ it.each(["retained", "card_only"])(
     bridge.invoke.mockResolvedValue(status);
     await mount();
     retireOwner();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
   },
 );
@@ -407,7 +407,7 @@ it.each(["retained", "card_only"])(
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValue(null);
     await mount();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     retireOwner();
     await act(async () => pending.resolve("retained"));
     expect(host.textContent).not.toContain("Integrity verified");
@@ -426,7 +426,7 @@ it.each(["retained", "card_only"])(
         throw new Error("private error");
       });
     await mount();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     expect(host.textContent).not.toContain("private error");
     expect(saveButton().disabled).toBe(true);
   },
@@ -442,7 +442,7 @@ it("refreshes a sibling after a retained copy outlives its initiating view", asy
     return null;
   });
   await copies(["source", "sibling"]);
-  await press("Retry");
+  await press("Keep offline");
   await copies(["sibling"]);
   retained = true;
   await act(async () => pending.resolve("retained"));
@@ -479,7 +479,7 @@ it("reports a failed cancellation, retries the selected file and prevents duplic
     cancel: true,
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(action("Cancel").disabled).toBe(true);
+  expect(action("Canceling…").disabled).toBe(true);
 });
 
 it("stops a progress batch between files if ownership changes during a read", async () => {
@@ -516,5 +516,5 @@ it("suppresses progress and cancellation errors from the previous account", asyn
   await showProgress();
   await press("Cancel");
   expect(host.textContent).not.toContain("old account");
-  expect(action("Cancel").disabled).toBe(true);
+  expect(action("Canceling…").disabled).toBe(true);
 });

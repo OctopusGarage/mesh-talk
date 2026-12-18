@@ -5,6 +5,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct NearbyPost {
+    pub carry: Option<bool>,
     pub id: String,
     pub device: String,
     pub author: String,
@@ -29,6 +30,7 @@ impl From<ForumEntry> for NearbyPost {
     fn from(entry: ForumEntry) -> Self {
         let s = entry.summary;
         Self {
+            carry: entry.carry,
             id: hex::encode(s.post_id),
             device: PublicIdentity::user_id_from(&s.certificate.device_ed25519_pub),
             author: s.certificate.account_id(),
@@ -161,6 +163,12 @@ impl Node {
                 })
                 .collect()
         };
+        let mut candidates = candidates;
+        if let Some((_, carrier)) = self.forum_store.carry_source(author, id)?
+            && !candidates.contains(&carrier)
+        {
+            candidates.insert(0, carrier);
+        }
         for device in candidates.into_iter().take(3) {
             if self
                 .fetch_forum_body_for(&device, id, Some(author), false)
@@ -214,6 +222,21 @@ impl Node {
             .collect())
     }
 
+    pub fn nearby_choose_carry(
+        &self,
+        device: &str,
+        id: [u8; 16],
+        revision: u64,
+        enabled: bool,
+    ) -> Result<(), NodeError> {
+        self.forum_store
+            .choose_carry(device, id, revision, enabled)?;
+        if !enabled {
+            self.forum_catalog.sharing_restricted();
+        }
+        self.note_forum_catalog_change();
+        Ok(())
+    }
     pub fn nearby_hosting(&self) -> Result<bool, NodeError> {
         Ok(self.forum_store.hosting()?)
     }
@@ -383,8 +406,25 @@ impl Node {
         Ok(self.forum_store.set_saved_note(author, id, note)?)
     }
 
+    pub fn nearby_stop_saved_carry(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
+        let saved = self
+            .forum_store
+            .saved_post(author, id)?
+            .ok_or_else(|| NodeError::InvalidInput("Saved post unavailable".into()))?;
+        if author == self.account_id() {
+            return Err(NodeError::InvalidInput("Manage the original post".into()));
+        }
+        self.forum_store
+            .disable_carry(&saved.latest.certificate.account_ed25519_pub, id)?;
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
+        Ok(())
+    }
+
     pub fn nearby_remove_bookmark(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
         self.forum_store.remove_saved(author, id)?;
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
         self.forum_saved_changed.notify_one();
         Ok(())
     }
@@ -420,7 +460,10 @@ impl Node {
         let Some(row) = self.forum_store.saved_post(author, id)? else {
             return Ok(None);
         };
+        let enabled =
+            author != self.account_id() && self.forum_store.saved_carry_enabled(&row.latest)?;
         let mut item = Self::nearby_saved_projection(row);
+        item.post.carry = enabled.then_some(true);
         if item.markdown
             && let Some(body) = item.body.as_deref()
         {
@@ -447,6 +490,7 @@ impl Node {
             row.latest
         };
         let mut post = NearbyPost::from(ForumEntry {
+            carry: None,
             markdown,
             summary,
             owned: false,

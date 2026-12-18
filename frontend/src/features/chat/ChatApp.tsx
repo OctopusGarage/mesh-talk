@@ -1,3 +1,4 @@
+import { DesktopWorkspaces, type Destination } from "./DesktopWorkspaces";
 import { PreparedViewBanner } from "./settings/PreparedViewSettings";
 import { DirectTransfers } from "./DirectTransfer";
 import { startConcealment } from "@/store/messageConcealment";
@@ -60,7 +61,29 @@ export function ChatApp() {
     presenceRun,
     presenceIdentity,
   ]);
-  const [forumScope, setForumScope] = useState<string | null>(null);
+  const [place, setPlace] = useState<{
+    scope: string;
+    active: Destination;
+    split: boolean;
+  }>();
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const media = window.matchMedia("(min-width: 960px)");
+    const resize = () => setWide(media.matches);
+    resize();
+    media.addEventListener?.("change", resize);
+    return () => media.removeEventListener?.("change", resize);
+  }, []);
+  if (place && (!ready || place.scope !== scope)) setPlace(undefined);
+  const active = ready && place?.scope === scope ? place.active : "chat";
+  const split = !!(active !== "chat" && wide && place?.split);
+  const go = (active: Destination) =>
+    setPlace((previous) => ({
+      scope,
+      active,
+      split: previous?.scope === scope && previous.split,
+    }));
   const [forumDraft, setForumDraft] = useState<{
     scope: string;
     draft: ForumDraft;
@@ -71,18 +94,18 @@ export function ChatApp() {
       setForumDraft(draft ? { scope, draft } : null),
     [scope],
   );
-  const forumOpen = ready && !!owner && forumScope === scope;
+  const chatHidden = active !== "chat" && !split;
   const restoreForum = useRef(false);
   useEffect(() => {
-    if (!forumOpen && restoreForum.current) {
+    if (active === "chat" && restoreForum.current) {
       restoreForum.current = false;
       const target = recoveryFocus.current?.querySelector<HTMLElement>(
         "[data-forum-shortcut]",
       );
       if (target) restorePageFocus(target);
     }
-  }, [forumOpen]);
-  if (forumScope !== null && !forumOpen) setForumScope(null);
+  }, [active]);
+
   const downloadPersistenceError = useAutomaticDownloads(
     (s) => s.persistenceError,
   );
@@ -194,7 +217,7 @@ export function ChatApp() {
     const [activePeerDevices, activeChannel] = JSON.parse(
       notificationContext,
     ) as [string[], string | null];
-    if (forumOpen) return;
+    if (chatHidden) return;
     void chatApi
       .setNotificationContext(
         activePeerDevices,
@@ -205,7 +228,7 @@ export function ChatApp() {
     return () => {
       void chatApi.setNotificationContext([], null).catch(() => {});
     };
-  }, [notificationContext, forumOpen, generation, i18n.resolvedLanguage]);
+  }, [notificationContext, chatHidden, generation, i18n.resolvedLanguage]);
 
   useEffect(() => {
     if (owner) return startUnreadBadge(owner);
@@ -255,25 +278,30 @@ export function ChatApp() {
           data-testid="chat-shell"
           className="relative flex min-h-0 flex-1 overflow-hidden"
         >
-          {forumOpen ? (
-            <ForumPage
-              parked={forumDraft?.draft ?? null}
-              setParked={parkDraft}
-              onClose={() => {
-                restoreForum.current = true;
-                setForumScope(null);
-              }}
-            />
-          ) : (
-            <>
-              <SidebarContactDialogs
-                scope={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
-              >
-                <Sidebar onForum={() => setForumScope(scope)} />
-              </SidebarContactDialogs>
-              <ConversationView />
-            </>
-          )}
+          <DesktopWorkspaces
+            key={scope}
+            owner={ready ? owner : undefined}
+            active={active}
+            go={go}
+            split={split}
+            wide={wide}
+            toggle={() => setPlace({ scope, active, split: !split })}
+            forum={
+              <ForumPage
+                parked={forumDraft?.draft ?? null}
+                setParked={parkDraft}
+                onClose={() => {
+                  restoreForum.current = true;
+                  go("chat");
+                }}
+              />
+            }
+          >
+            <SidebarContactDialogs scope={scope}>
+              <Sidebar rail onForum={() => go("forum")} />
+            </SidebarContactDialogs>
+            <ConversationView />
+          </DesktopWorkspaces>
           {owner && ready && (
             <DirectTransfers
               key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}

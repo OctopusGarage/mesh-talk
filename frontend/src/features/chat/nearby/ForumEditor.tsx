@@ -54,10 +54,19 @@ export function ForumEditor({
     );
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const working = useRef(false);
+  const working = useRef<null | (() => void)>(null);
+  useLayoutEffect(
+    () => () => {
+      working.current?.();
+      working.current = null;
+    },
+    [],
+  );
   const add = async (files: (File | string)[]) => {
     const field = input.current;
     if (!field || disabled || working.current || !files.length) return;
+    const finish = () => onBusy(false);
+    const current = () => working.current === finish && field.isConnected;
     const existing = draft.images.filter((i) =>
       draft.text.includes(`](mesh-image:${i.digest})`),
     );
@@ -65,7 +74,7 @@ export function ForumEditor({
       onError(t("nearby.imageLimit"));
       return;
     }
-    working.current = true;
+    working.current = finish;
     onBusy(true);
     const { selectionStart: start, selectionEnd: end } = field;
     try {
@@ -79,14 +88,15 @@ export function ForumEditor({
                 source.split(/[\\/]/).pop() ?? "image",
               )
             : source;
-        if (!field.isConnected) return;
+        if (!current()) return;
 
         const image = await prepareForumImage(file);
+        if (!current()) return;
         if (!images.some((i) => i.digest === image.digest)) images.push(image);
         const alt = file.name.replace(/[[\]\r\n]/g, " ").slice(0, 80);
         tags.push(`![${alt}](mesh-image:${image.digest})`);
       }
-      if (field.isConnected)
+      if (current())
         onChange({
           ...draft,
           markdown: true,
@@ -97,10 +107,12 @@ export function ForumEditor({
             draft.text.slice(end),
         });
     } catch {
-      if (field.isConnected) onError(t("nearby.imageError"));
+      if (current()) onError(t("nearby.imageError"));
     } finally {
-      working.current = false;
-      onBusy(false);
+      if (working.current === finish) {
+        working.current = null;
+        finish();
+      }
     }
   };
   const native = useRef(add);

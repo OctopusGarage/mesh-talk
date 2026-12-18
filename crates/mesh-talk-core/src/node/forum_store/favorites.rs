@@ -66,7 +66,10 @@ impl ForumStore {
             }
             let cache:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM nearby_forum_reader WHERE account=?1 AND author_key=?2 AND id=?3)",
                 params![self.account,author,summary.post_id],|r|r.get(0))?;
-            if cache {self.save_copy(db,summary,body,cache_clock())?;}
+            if cache {
+                self.save_copy(db,summary,body,cache_clock())?;
+                self.trim(db,peer,summary.post_id)?;
+            }
             self.observe_saved(db,summary,body)
         })
     }
@@ -203,6 +206,12 @@ impl ForumStore {
 
     pub(crate) fn clear_reader_cache(&self) -> Result<()> {
         self.write(|db| {
+            db.execute(
+                "DELETE FROM nearby_forum_carry AS c WHERE account=?1 AND author<>account
+                 AND NOT EXISTS (SELECT 1 FROM nearby_forum_favorite AS f
+                     WHERE f.account=c.account AND f.author=c.author AND f.id=c.id)",
+                [self.account],
+            )?;
             db.execute(
                 "DELETE FROM nearby_forum_reader WHERE account=?1",
                 [self.account],

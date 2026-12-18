@@ -390,9 +390,34 @@ fn saved_versions_survive_cache_clear_restart_and_withdrawal() {
             .as_deref(),
         Some("first")
     );
+    // Fill the reader budget before installing the larger saved revision.
+    let filler = signing::sign(&author, &cert, [40; 16], 1, 42, Some("filler")).unwrap();
     store
-        .cache(&peer, &issuer, &second, Some("second"))
+        .cache(&peer, &issuer, &filler, Some("filler"))
         .unwrap();
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE nearby_forum_reader SET charge=16777216-
+            (SELECT charge FROM nearby_forum_reader WHERE id=?1) WHERE id=?2",
+                params![id, filler.post_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .reconcile_saved(&peer, &issuer, &second, Some("second"), &[])
+        .unwrap();
+    assert!(store.reader_cache_bytes().unwrap() <= 16 * 1024 * 1024);
+    assert_eq!(
+        store
+            .saved_post(&account_id, id)
+            .unwrap()
+            .unwrap()
+            .body
+            .as_deref(),
+        Some("second")
+    );
     reader.close_profile().unwrap();
     let reader = open(root.path());
     let store = &reader.forum_store;
@@ -771,4 +796,31 @@ fn forum_workspace_migrates_sharing_and_evicts_oldest_read_marker() {
     assert_eq!(seen[0].0, "author3");
     assert_eq!(seen[2046].2, 2);
     assert_eq!(seen[2047].0, "new");
+}
+
+#[test]
+fn forum_disabling_carry_bounds_inactive_records() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let store = &node.forum_store;
+    store.write(|db| {
+        let mut stmt = db.prepare("INSERT INTO nearby_forum_carry(account,device,author,id,enabled) VALUES(?1,?2,?3,?4,?5)")?;
+        for n in 0u128..=2048 {
+            stmt.execute(params![store.account,store.device,[7u8;32],n.to_be_bytes(),n==2048])?;
+        }
+        Ok(())
+    }).unwrap();
+    store
+        .disable_carry(&[7; 32], 2048u128.to_be_bytes())
+        .unwrap();
+    let counts: (i64, i64) = store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*),sum(enabled) FROM nearby_forum_carry",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(counts, (2048, 0));
 }

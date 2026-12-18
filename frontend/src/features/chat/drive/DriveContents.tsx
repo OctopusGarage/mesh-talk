@@ -1,3 +1,4 @@
+import { WorkspacePanel } from "../WorkspacePanel";
 import { FeatureStage } from "../FeatureStage";
 import { DriveAudience } from "./DriveAudience";
 import type { DrivePlacement } from "./drivePlacement";
@@ -5,7 +6,7 @@ import { DriveLinks } from "./DriveLinks";
 import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -29,7 +30,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
@@ -107,25 +107,67 @@ export default function Contents({
   const [refresh, reload] = useState(0);
   const [page, setPage] = useState<Page>();
   const [stores, setStores] = useState<[string, string][]>([]);
-  const [error, fail] = useState("");
+  const [actionError, fail] = useState("");
+  const [listingError, failListing] = useState("");
+  const error = listingError || actionError;
+  const folderTrigger = useRef<HTMLButtonElement>(null);
+  const returnToFolder = useRef(false);
+  const [pendingNames, updateNames] = useState(() => new Map<string, string>());
+  const [discardName, confirmName] = useState<string>();
+  const discardTrigger = useRef<HTMLButtonElement | null>(null);
+  function cancelDiscard() {
+    confirmName(undefined);
+    discardTrigger.current?.focus();
+  }
+  const namesMenu = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    confirmName(undefined);
+  }, []);
+  function changeName(key: string, name?: string) {
+    updateNames((old) => {
+      const next = new Map(old);
+      if (name === undefined) next.delete(key);
+      else next.set(key, name);
+      return next;
+    });
+    confirmName(undefined);
+  }
   const [placing, setPlacing] = useState<Set<string>>();
   const [busy, working] = useState(false);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const restoreRow = useRef(false);
   const [selected, select] = useState<Entry>();
   const [moving, move] = useState<Entry>();
+  useLayoutEffect(() => {
+    edit((mode) => (mode === "purge" || mode === "revoke" ? undefined : mode));
+  }, []);
   const [editor, edit] = useState<Editor>();
+  useEffect(() => {
+    if (!editor && restoreRow.current) {
+      restoreRow.current = false;
+      (returnToFolder.current
+        ? folderTrigger.current
+        : selectedRow.current
+      )?.focus({ preventScroll: true });
+    }
+  }, [editor]);
   const [value, setValue] = useState("");
+  const [checking, setChecking] = useState(false);
   const [notice, notify] = useState("");
   const protectedIds = new Map(page?.protection);
   const parent = trail[trail.length - 1]?.id ?? "";
-  const mounted = useRef(false);
+  const sending = useRef(false);
+  const visitGeneration = useRef(Symbol());
   useEffect(() => {
-    mounted.current = true;
+    working(sending.current);
     return () => {
-      mounted.current = false;
+      visitGeneration.current = Symbol();
     };
   }, []);
   useEffect(() => {
     let active = true;
+    setChecking(true);
+    setPlacing(undefined);
     let cancelWaiting: (() => void) | undefined;
     (remote
       ? invoke<Page>("owner_drive_remote", {
@@ -145,7 +187,16 @@ export default function Contents({
     )
       .then((result) => {
         if (!active) return;
+        setChecking(false);
+        failListing("");
         setPage(result);
+        select(
+          (previous) =>
+            previous &&
+            result.entries.find(
+              (e) => e.id === previous.id && e.revision === previous.revision,
+            ),
+        );
         if (!remote && !archive) setStores(result.stores ?? []);
         if (
           remote ||
@@ -187,7 +238,17 @@ export default function Contents({
               owner,
               action: { op: "list", parent, query, trash, offset },
             });
-            if (active) setPage(updated);
+            if (active) {
+              setPage(updated);
+              select(
+                (previous) =>
+                  previous &&
+                  updated.entries.find(
+                    (e) =>
+                      e.id === previous.id && e.revision === previous.revision,
+                  ),
+              );
+            }
           } catch (e) {
             if (active) fail(errorMessage(e));
           } finally {
@@ -196,7 +257,11 @@ export default function Contents({
         });
       })
       .catch((e) => {
-        if (active) fail(errorMessage(e));
+        if (active) {
+          setChecking(false);
+          setPage(undefined);
+          failListing(errorMessage(e));
+        }
       });
     return () => {
       active = false;
@@ -217,6 +282,18 @@ export default function Contents({
     group,
     archive,
   ]);
+  useEffect(() => {
+    if (
+      !checking &&
+      page &&
+      !selected &&
+      ((editor && editor !== "folder") || linkMode === "create")
+    ) {
+      if (editor !== "rename") edit(undefined);
+      setLinkMode(undefined);
+      fail(t("workspace.changedFile"));
+    }
+  }, [checking, page, selected, editor, linkMode, t]);
   const reset = () => {
     select(undefined);
     edit(undefined);
@@ -238,13 +315,53 @@ export default function Contents({
     setQuery(term);
     setSearch(term);
   };
+  const editingKey = useRef("");
+  const nameKey = (mode: Editor) =>
+    JSON.stringify([mode, parent, mode === "rename" ? selected?.id : null]);
+  function leaveEditor(keepName: boolean) {
+    if (editor === "folder" || editor === "rename") {
+      const unavailable = !page || (editor === "rename" && !selected);
+      changeName(
+        editingKey.current,
+        keepName || unavailable ? value : undefined,
+      );
+    }
+    if (!page) select(undefined);
+    returnToFolder.current = editor === "folder";
+    restoreRow.current = true;
+    edit(undefined);
+    fail("");
+  }
   const begin = (mode: Editor) => {
+    if (
+      (mode === "folder" || mode === "rename") &&
+      !pendingNames.has(nameKey(mode)) &&
+      pendingNames.size >= 16
+    ) {
+      fail(t("workspace.nameLimit"));
+      namesMenu.current?.focus();
+      return;
+    }
+    confirmName(undefined);
     edit(mode);
     setDays(7);
-    setValue(mode === "rename" ? (selected?.name ?? "") : "");
+    editingKey.current = nameKey(mode);
+    setValue(
+      pendingNames.get(editingKey.current) ??
+        (mode === "rename" ? (selected?.name ?? "") : ""),
+    );
   };
   async function run(op: string, item = selected, store?: string) {
-    if (busy) return;
+    if (
+      checking ||
+      (!page && (op === "rename" || op === "folder")) ||
+      (op === "rename" && !item) ||
+      busy ||
+      ((op === "grant" || op === "send") && !validRecipient)
+    )
+      return;
+    const started = visitGeneration.current;
+    const current = () => started === visitGeneration.current;
     working(true);
     fail("");
     notify("");
@@ -255,7 +372,7 @@ export default function Contents({
           owner,
           action: { op, ...ref, enabled: !protectedIds.has(item.id) },
         });
-        reset();
+        if (current()) reset();
         return;
       }
       if (op === "addStore" || op === "removeStore") {
@@ -264,6 +381,7 @@ export default function Contents({
           action:
             op === "addStore" ? { op, pin: pin.trim() } : { op, device: store },
         });
+        if (!current()) return;
         setPin("");
         reset();
         return;
@@ -271,7 +389,7 @@ export default function Contents({
       if (op === "sync" && sibling && page) {
         let failures = 0;
         for (const entry of page.entries) {
-          if (!mounted.current) return;
+          if (!current()) return;
           try {
             await invoke("owner_drive_remote", {
               owner,
@@ -287,14 +405,15 @@ export default function Contents({
             });
           } catch (e) {
             failures++;
-            fail(errorMessage(e));
+            if (current()) fail(errorMessage(e));
             break;
           }
         }
-        if (!failures) notify(t("meshDrive.syncDone"));
+        if (current() && !failures) notify(t("meshDrive.syncDone"));
         return;
       }
       if (op === "send") {
+        sending.current = true;
         const [kind, target] = value.split("/");
         await invoke("owner_drive_send_copy", {
           owner,
@@ -302,7 +421,6 @@ export default function Contents({
           group: kind === "group",
           target,
         });
-        if (!mounted.current) return;
         edit(undefined);
         notify(
           t("meshDrive.queued", {
@@ -319,8 +437,7 @@ export default function Contents({
         op = "import";
       }
       if (op === "export") path = await save({ defaultPath: item?.name });
-      if (!mounted.current || ((op === "import" || op === "export") && !path))
-        return;
+      if (!current() || ((op === "import" || op === "export") && !path)) return;
       if (archive) {
         const action =
           op === "import"
@@ -378,10 +495,16 @@ export default function Contents({
                 : Date.now() + days * 86400000,
           },
         });
-      if (!mounted.current) return;
+      if (!current()) return;
+      if (op === "rename" || op === "folder") changeName(editingKey.current);
       if (op === "move") move(undefined);
       reset();
-      if (op !== "export" && op !== "save" && op !== "pin") setOffset(0);
+      if (op !== "export" && op !== "save" && op !== "pin" && op !== "grant")
+        setOffset(0);
+      if (["trash", "restore", "purge"].includes(op) && item)
+        notify(
+          t("common.done") + " · " + t("meshDrive." + op) + " · " + item.name,
+        );
       if (op === "grant" && item) {
         select(item);
         edit("access");
@@ -401,9 +524,11 @@ export default function Contents({
       else if (op === "export") notify(t("meshDrive.exportDone", { path }));
       else if (op === "save" || op === "pin") notify(t("meshDrive.saved"));
     } catch (e) {
-      fail(errorMessage(e));
+      if (current() || op === "send") fail(errorMessage(e));
     } finally {
-      working(false);
+      if (op === "send") sending.current = false;
+      if (current() || op === "send") working(false);
+      else reload((n) => n + 1);
     }
   }
   const inspecting = editor === "access" || editor === "versions";
@@ -434,7 +559,30 @@ export default function Contents({
         label: t("meshDrive.group") + " · " + c.name,
       })),
   ];
-  if (linkMode)
+  const audiences = [
+    ...(editor === "grant"
+      ? [
+          {
+            id: "public/public:lan",
+            label: t("meshDrive.publicLan"),
+          },
+          {
+            id: "public/public:reachable",
+            label: t("meshDrive.publicReachable"),
+          },
+        ]
+      : []),
+    ...targets.filter((a) =>
+      editor === "send"
+        ? a.id !== "account/" + ownAccount
+        : a.id.startsWith("account/") ||
+          channels.some(
+            (c) => c.owner_account_id && a.id === "group/" + c.channel_id,
+          ),
+    ),
+  ];
+  const validRecipient = audiences.some((choice) => choice.id === value);
+  if (linkMode && (linkMode === "open" || selected))
     return (
       <DriveLinks
         owner={owner}
@@ -454,7 +602,10 @@ export default function Contents({
     );
   if (backup)
     return (
-      <DialogContent>
+      <WorkspacePanel
+        frame="wide"
+        className="mx-auto max-w-2xl overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>{t("meshDrive.backupMenu")}</DialogTitle>
           <DialogDescription>{t("meshDrive.title")}</DialogDescription>
@@ -471,10 +622,10 @@ export default function Contents({
             }}
           />
         </fieldset>
-      </DialogContent>
+      </WorkspacePanel>
     );
   return (
-    <DialogContent
+    <WorkspacePanel
       frame="workspace"
       className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
     >
@@ -536,6 +687,109 @@ export default function Contents({
             {error}
           </p>
         )}
+        {!editor && pendingNames.size > 0 && (
+          <details
+            onKeyDown={(event) => {
+              if (
+                discardName &&
+                event.key === "Escape" &&
+                !event.defaultPrevented &&
+                !event.nativeEvent.isComposing &&
+                event.nativeEvent.keyCode !== 229
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelDiscard();
+              }
+            }}
+            className="mb-3 text-sm"
+            onToggle={(e) => {
+              if (!e.currentTarget.open) confirmName(undefined);
+            }}
+          >
+            <summary ref={namesMenu} className="cursor-pointer">
+              {t("workspace.pendingNames")} · {pendingNames.size}
+            </summary>
+            {Array.from(pendingNames, ([key, proposal]) => {
+              const [kind, parentId, fileId] = JSON.parse(key) as string[];
+              return (
+                <div
+                  key={key}
+                  className="flex flex-wrap items-center gap-2 py-1"
+                >
+                  <span className="break-all">
+                    {t("meshDrive." + kind)} ·{" "}
+                    {(fileId || parentId || "/").slice(-8)}
+                  </span>
+                  <input
+                    className="min-w-0 flex-1 bg-muted p-1"
+                    readOnly
+                    aria-label={t("meshDrive." + kind)}
+                    value={proposal}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-skip-restore=""
+                    aria-expanded={discardName === key}
+                    onClick={(event) => {
+                      discardTrigger.current = event.currentTarget;
+                      confirmName(key);
+                    }}
+                  >
+                    {t("workspace.discard")}
+                  </Button>
+                  {discardName === key && (
+                    <>
+                      <Button
+                        autoFocus
+                        data-skip-restore=""
+                        size="sm"
+                        onClick={cancelDiscard}
+                      >
+                        {t("common.cancel")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        data-skip-restore=""
+                        onClick={() => {
+                          changeName(key);
+                          fail("");
+                          namesMenu.current?.focus();
+                        }}
+                      >
+                        {t("nearby.confirmDraft")}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </details>
+        )}
+        {((editor === "rename" && !selected) ||
+          (!page && (editor === "folder" || editor === "rename"))) && (
+          <Button
+            onClick={() => {
+              leaveEditor(true);
+            }}
+          >
+            {t("workspace.keepName")}
+          </Button>
+        )}
+        {error && !page && (editor || selected) && (
+          <Button
+            disabled={checking}
+            onClick={() => {
+              fail("");
+              reload((n) => n + 1);
+            }}
+          >
+            {t("common.retry")}
+          </Button>
+        )}
         {notice && (
           <p
             role="status"
@@ -551,9 +805,23 @@ export default function Contents({
           </p>
         )}
         <fieldset
-          disabled={busy}
+          disabled={
+            busy ||
+            (checking && editor !== "rename" && editor !== "folder") ||
+            (!!(editor || selected) &&
+              !page &&
+              editor !== "rename" &&
+              editor !== "folder")
+          }
           data-inspecting={inspecting || undefined}
-          data-recipient-step={choosingRecipient || undefined}
+          data-recipient-step={
+            choosingRecipient ||
+            editor === "folder" ||
+            editor === "rename" ||
+            editor === "purge" ||
+            editor === "revoke" ||
+            undefined
+          }
           className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden data-[inspecting]:[&>:not(section)]:hidden"
         >
           {" "}
@@ -670,6 +938,7 @@ export default function Contents({
                 <Button
                   size="sm"
                   variant="outline"
+                  ref={folderTrigger}
                   onClick={() => begin("folder")}
                 >
                   <FolderPlus />
@@ -693,7 +962,7 @@ export default function Contents({
                 className="flex w-full min-w-0 items-center rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring sm:ml-auto sm:w-48"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  visit([], trash, search.trim());
+                  visit(trail, trash, search.trim());
                 }}
               >
                 <Input
@@ -706,7 +975,7 @@ export default function Contents({
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    if (!e.target.value && query) visit([], trash, "");
+                    if (!e.target.value && query) visit(trail, trash, "");
                   }}
                 />
                 <Button
@@ -798,6 +1067,7 @@ export default function Contents({
               <button
                 type="button"
                 key={entry.id}
+                ref={entry.id === selected?.id ? selectedRow : null}
                 disabled={
                   (!!moving && !entry.folder) ||
                   (!remote &&
@@ -1156,7 +1426,11 @@ export default function Contents({
               key={selected.id}
               owner={owner}
               entry={selected}
-              onChange={reset}
+              onChange={() => {
+                reset();
+                notify(t("common.done"));
+              }}
+              onRetired={() => reload((n) => n + 1)}
               onClose={() => edit(undefined)}
               working={working}
             />
@@ -1164,6 +1438,17 @@ export default function Contents({
           {editor && editor !== "access" && editor !== "versions" && (
             <form
               className="flex flex-wrap items-end gap-2"
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Escape" &&
+                  !e.defaultPrevented &&
+                  !e.nativeEvent.isComposing &&
+                  e.nativeEvent.keyCode !== 229
+                ) {
+                  e.preventDefault();
+                  leaveEditor(true);
+                }
+              }}
               onSubmit={(e) => {
                 e.preventDefault();
                 void run(editor);
@@ -1171,6 +1456,15 @@ export default function Contents({
             >
               {(editor === "grant" || editor === "send") && (
                 <div className="grid w-full min-w-0 gap-1">
+                  {editor === "grant" && (
+                    <strong>
+                      {t(
+                        selected?.shared
+                          ? "meshDrive.shared"
+                          : "workspace.private",
+                      )}
+                    </strong>
+                  )}
                   <p className="text-sm text-muted-foreground">
                     {t(
                       editor === "grant"
@@ -1181,13 +1475,25 @@ export default function Contents({
                 </div>
               )}
               {editor === "purge" || editor === "revoke" ? (
-                <span className="max-w-full truncate">
+                <span className="max-w-full break-all">
                   {t(
                     editor === "purge"
                       ? "meshDrive.confirm"
                       : "meshDrive.revoke",
                   )}{" "}
-                  · {selected?.name}
+                  ·{" "}
+                  {[
+                    archive
+                      ? channels.find((c) => c.channel_id === selected?.parent)
+                          ?.name
+                      : null,
+                    archive ? selected?.parent || group : group,
+                    ...trail.map((folder) => folder.name),
+                    selected?.name,
+                  ]
+                    .filter(Boolean)
+                    .join(" / ")}{" "}
+                  · {selected?.id.slice(-8)}
                 </span>
               ) : ["retain", "repair", "release"].includes(editor) ? (
                 <select
@@ -1219,30 +1525,7 @@ export default function Contents({
                 <DriveAudience
                   value={value}
                   onChange={setValue}
-                  choices={[
-                    ...(editor === "grant"
-                      ? [
-                          {
-                            id: "public/public:lan",
-                            label: t("meshDrive.publicLan"),
-                          },
-                          {
-                            id: "public/public:reachable",
-                            label: t("meshDrive.publicReachable"),
-                          },
-                        ]
-                      : []),
-                    ...targets.filter((a) =>
-                      editor === "send"
-                        ? a.id !== "account/" + ownAccount
-                        : a.id.startsWith("account/") ||
-                          channels.some(
-                            (c) =>
-                              c.owner_account_id &&
-                              a.id === "group/" + c.channel_id,
-                          ),
-                    ),
-                  ]}
+                  choices={audiences}
                 />
               ) : (
                 <Input
@@ -1278,7 +1561,12 @@ export default function Contents({
               <Button
                 size="sm"
                 type="submit"
-                disabled={(editor === "grant" || editor === "send") && !value}
+                disabled={
+                  checking ||
+                  !page ||
+                  (editor === "rename" && !selected) ||
+                  ((editor === "grant" || editor === "send") && !validRecipient)
+                }
                 variant={
                   editor === "purge" || editor === "revoke"
                     ? "destructive"
@@ -1291,7 +1579,10 @@ export default function Contents({
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={() => edit(undefined)}
+                autoFocus={editor === "purge" || editor === "revoke"}
+                onClick={() => {
+                  leaveEditor(false);
+                }}
               >
                 {t("meshDrive.cancel")}
               </Button>
@@ -1366,6 +1657,6 @@ export default function Contents({
           )}
         </fieldset>
       </div>
-    </DialogContent>
+    </WorkspacePanel>
   );
 }

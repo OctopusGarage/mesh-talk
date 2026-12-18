@@ -268,7 +268,13 @@ it("requires a second click to forget a trashed file's receipt without sending a
     await act(async () => forget());
     expect(host.textContent).toContain(i18n.t("meshDrive.forgetWarning"));
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
-    await act(async () => forget());
+    await act(async () =>
+      Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
+      )
+        .find((b) => b.textContent === i18n.t("common.remove"))!
+        .click(),
+    );
     expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
       owner: "me",
       action: {

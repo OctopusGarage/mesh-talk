@@ -337,6 +337,7 @@ it("grants reachable readers indefinite access and shows the grant in My shares"
   expect(row.textContent).toContain(key("untilRevoked"));
   expect(row.textContent).toContain(key("publicReachable"));
   await act(async () => row.parentElement!.querySelector("button")!.click());
+  await confirmRemoval();
   local("removeGrant", {
     ...ref,
     account: "public:reachable",
@@ -434,10 +435,12 @@ it("shows link scopes, pages grants and retries revocation with the displayed ex
   expect(document.querySelector('span[title="bob"]')).toBeTruthy();
   bridge.invoke.mockRejectedValueOnce(new Error("stale grant"));
   await click("remove");
+  await confirmRemoval();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     "stale grant",
   );
   await click("remove");
+  await confirmRemoval();
   local("removeGrant", { ...ref, account: "bob", expires: 123 });
   expect(document.querySelector('span[title="bob"]')).toBeNull();
 });
@@ -523,6 +526,7 @@ it("creates a short-lived reusable bearer link only after explicit selection", a
     duration.dispatchEvent(new Event("change", { bubbles: true }));
     document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click();
   });
+  await choose("bearer/*");
   const start = Date.now();
   await click("createLink");
   local("createLink", { ...ref, once: false, recipient: null });
@@ -540,7 +544,7 @@ it("creates a short-lived reusable bearer link only after explicit selection", a
 it("opens trimmed links only after path selection and reports rejected downloads", async () => {
   await click("openLink");
   expect(button("openLink").disabled).toBe(true);
-  await change("createLink", "  meshdrive://secret  ");
+  await change("openLink", "  meshdrive://secret  ");
   bridge.save.mockResolvedValueOnce(null).mockResolvedValue("/out");
   await click("openLink");
   expect(bridge.invoke).toHaveBeenCalledTimes(1);
@@ -549,7 +553,7 @@ it("opens trimmed links only after path selection and reports rejected downloads
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     "expired",
   );
-  await change("createLink", " meshdrive://fresh ");
+  await change("openLink", " meshdrive://fresh ");
   await click("openLink");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
     owner,
@@ -680,3 +684,11 @@ it("explains denied clipboard access and copies the same restricted link on retr
   expect(document.body.textContent).toContain(i18n.t("lanReview.copied"));
   expect(document.querySelector("[role=alert]")).toBeNull();
 });
+
+async function confirmRemoval() {
+  const button = Array.from(
+    document.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
+  ).find((b) => b.textContent === i18n.t("common.remove"));
+  expect(button).toBeTruthy();
+  await act(async () => button!.click());
+}

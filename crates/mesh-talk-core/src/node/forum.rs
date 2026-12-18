@@ -20,7 +20,7 @@ mod moments;
 type Channel = SecureChannel<TcpStream>;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 // One index page and conditional checks for 2048 cached IDs and 256 favorites.
-const MAX_REQUESTS: usize = 2 + (2048 + 256) / PAGE_SIZE;
+const MAX_REQUESTS: usize = 3 + (2048 + 256) / PAGE_SIZE;
 
 fn unavailable() -> NodeError {
     NodeError::Authorization("Nearby author is unavailable or this connection is ineligible".into())
@@ -291,6 +291,17 @@ impl Node {
             .collect()
     }
 
+    fn carry_author_allowed(&self, author: &str) -> bool {
+        author == self.account_id()
+            || self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock")
+                .as_ref()
+                .is_some_and(|state| state.policy.allows_personal(Some(author)))
+    }
+
     async fn forum_connect(&self, device: &str) -> Result<Option<(ForumLink, Channel)>, NodeError> {
         for (probe, supported, v2) in [
             (forum::PROBE_V2, forum::SUPPORTED_V2, true),
@@ -365,12 +376,18 @@ impl Node {
             };
             link.send(self, channel, supported, true).await?;
             let mut snapshot_generation = None;
+            let mut offered = false;
+            let mut watched = false;
             for _ in 0..MAX_REQUESTS {
                 let bytes = channel.recv().await.map_err(|_| unavailable())?;
                 if !link.authorized(self, true) {
                     return Err(unavailable());
                 }
                 if v2 && bytes == forum::WATCH_INDEX {
+                    if watched {
+                        return Err(unavailable());
+                    }
+                    watched = true;
                     if let Some(generation) = snapshot_generation {
                         self.forum_catalog.register_reader(
                             &link.announce.user_id,
@@ -378,7 +395,7 @@ impl Node {
                             link.sharing_epoch,
                         );
                     }
-                    return Ok(());
+                    continue;
                 }
                 let hosting = self.forum_store.hosting()?;
                 let may_serve = |s: &forum::ForumSummary| {
@@ -386,6 +403,38 @@ impl Node {
                         || s.certificate.device_ed25519_pub == self.identity.public().ed25519_pub
                 };
                 let response = match Request::decode(&bytes).ok_or_else(unavailable)? {
+                    Request::Carried if v2 && !offered && snapshot_generation.is_some() => {
+                        offered = true;
+                        let mut offers = self.forum_store.carry_offers(&self.identity)?;
+                        offers.retain(|(s, _)| {
+                            self.carry_author_allowed(&s.certificate.account_id())
+                        });
+                        Response::Carried(offers)
+                    }
+                    Request::CarriedBody { author, id, digest } if v2 => {
+                        match self.forum_store.carried_body(&author, id, &digest)? {
+                            Some((s, body))
+                                if self.carry_author_allowed(&s.certificate.account_id()) =>
+                            {
+                                Response::Body(Box::new(s), body)
+                            }
+                            _ => Response::Changed,
+                        }
+                    }
+                    Request::CarriedImage {
+                        author,
+                        id,
+                        post_digest,
+                        digest,
+                        offset,
+                    } if v2 => match self.forum_store.carried_body(&author, id, &post_digest)? {
+                        Some((s, _)) if self.carry_author_allowed(&s.certificate.account_id()) => {
+                            self.forum_store
+                                .carried_image(&author, id, &post_digest, &digest, offset)?
+                                .map_or(Response::Changed, Response::Image)
+                        }
+                        _ => Response::Changed,
+                    },
                     Request::Page { before } => {
                         if before.is_none() {
                             snapshot_generation
@@ -566,6 +615,24 @@ impl Node {
             if status {
                 self.forum_status(&link, &mut channel, &known, false)
                     .await?;
+                // Legacy peers close after WATCH_INDEX. Keep their successful index.
+                if link.v2
+                    && let Ok(Ok(Response::Carried(rows))) = tokio::time::timeout(
+                        Duration::from_secs(2),
+                        self.forum_request(&link, &mut channel, Request::Carried),
+                    )
+                    .await
+                {
+                    let _policy = self.privacy.gate.read().await;
+                    if !link.authorized(self, false) || !channel.io_admitted() {
+                        return Err(unavailable());
+                    }
+                    for (summary, proof) in rows {
+                        if self.carry_author_allowed(&summary.certificate.account_id()) {
+                            self.forum_store.accept_carry(&summary, &proof, device)?;
+                        }
+                    }
+                }
             }
             Ok(next)
         })
@@ -696,24 +763,41 @@ impl Node {
                 .account_cert
                 .as_ref()
                 .ok_or_else(unavailable)?;
-            if expected_account.is_some_and(|author| author != cert.account_id()) {
-                return Err(unavailable());
-            }
-            let expected = self
-                .forum_store
-                .known_account_summary(&cert.account_ed25519_pub, id)?
-                .ok_or_else(unavailable)?;
-            let Response::Body(actual, body) = self
-                .forum_request(
-                    &link,
-                    &mut channel,
-                    Request::Body {
-                        id,
-                        revision: expected.revision,
-                        digest: expected.digest,
-                    },
-                )
-                .await?
+            let carried = expected_account.is_some_and(|a| a != cert.account_id());
+            let expected = if carried {
+                let author = expected_account.ok_or_else(unavailable)?;
+                if saved_only || !link.v2 || !self.carry_author_allowed(author) {
+                    return Err(unavailable());
+                }
+                let (summary, provider) = self
+                    .forum_store
+                    .carry_source(author, id)?
+                    .ok_or_else(unavailable)?;
+                if provider != device {
+                    return Err(unavailable());
+                }
+                summary
+            } else {
+                self.forum_store
+                    .known_account_summary(&cert.account_ed25519_pub, id)?
+                    .ok_or_else(unavailable)?
+            };
+            let author = expected.certificate.account_ed25519_pub;
+            let request = if carried {
+                Request::CarriedBody {
+                    author,
+                    id,
+                    digest: expected.digest,
+                }
+            } else {
+                Request::Body {
+                    id,
+                    revision: expected.revision,
+                    digest: expected.digest,
+                }
+            };
+            let Response::Body(actual, body) =
+                self.forum_request(&link, &mut channel, request).await?
             else {
                 return Err(NodeError::RequestConflict);
             };
@@ -730,6 +814,10 @@ impl Node {
             {
                 return Err(NodeError::RequestConflict);
             }
+            if carried && *actual != expected {
+                return Err(unavailable());
+            }
+            let cert = if carried { &expected.certificate } else { cert };
             // Verify the signed text before following its image manifest.
             super::forum_store::verify_forum_body(&actual, cert, &body)?;
             let manifest = forum::signed_image_manifest(&actual, &body).ok_or_else(unavailable)?;
@@ -746,11 +834,21 @@ impl Node {
                         .forum_request(
                             &link,
                             &mut channel,
-                            Request::Image {
-                                id,
-                                revision: actual.revision,
-                                digest: image.digest,
-                                offset,
+                            if carried {
+                                Request::CarriedImage {
+                                    author,
+                                    id,
+                                    post_digest: expected.digest,
+                                    digest: image.digest,
+                                    offset,
+                                }
+                            } else {
+                                Request::Image {
+                                    id,
+                                    revision: actual.revision,
+                                    digest: image.digest,
+                                    offset,
+                                }
                             },
                         )
                         .await?
@@ -777,6 +875,9 @@ impl Node {
                     &images,
                 )?;
                 return Ok(());
+            }
+            if carried && !self.carry_author_allowed(&cert.account_id()) {
+                return Err(unavailable());
             }
             self.forum_store.cache_complete_body(
                 &cert.device_ed25519_pub,

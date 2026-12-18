@@ -1349,6 +1349,16 @@ mod tests {
             "{}"
         );
         let post = board()["posts"][0].clone();
+        assert_eq!(post["carry"], false);
+        let carry = json!({"owner":"alice","view":"first","change":{
+            "kind":"carry", "device":post["device"], "id":post["id"], "revision":1, "enabled":true
+        }});
+        let mut stale = carry.clone();
+        stale["view"] = json!("retired");
+        assert!(fixture.invoke("nearby_personal", stale).is_err());
+        assert_eq!(board()["posts"][0]["carry"], false);
+        fixture.invoke("nearby_personal", carry).unwrap();
+        assert_eq!(board()["posts"][0]["carry"], true);
         let read = json!({"owner":"alice","view":"first","device":post["device"],"id":post["id"]});
         assert_eq!(
             fixture.invoke("nearby_read", read.clone()).unwrap()["body"],
@@ -1496,6 +1506,7 @@ mod tests {
                     crate::chat_commands::nearby_bookmark,
                     crate::chat_commands::nearby_favorite,
                     crate::chat_commands::nearby_favorites,
+                    crate::chat_commands::nearby_stop_saved_carry,
                     crate::chat_commands::nearby_remove_bookmark,
                     crate::chat_commands::nearby_cache_bytes,
                     crate::chat_commands::nearby_clear_cache,

@@ -101,7 +101,9 @@ for (const [theme, width, height] of [
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     await button("Moments").click();
-    const dialog = page.getByRole("dialog").last();
+    const dialog = page
+      .locator('[data-workspace="moments"], [role="dialog"]')
+      .last();
     const shot = async (name: string) =>
       dialog.screenshot({
         path: info.outputPath(name + ".png"),
@@ -142,6 +144,13 @@ for (const [theme, width, height] of [
     await shot("compose");
     const editor = dialog.locator("textarea");
     await editor.fill("A new chapter");
+    await page
+      .getByTestId("sidebar-shortcuts")
+      .getByRole("button", { name: "Chat", exact: true })
+      .click();
+    await expect(editor).toBeHidden();
+    await button("Moments").click();
+    await expect(editor).toHaveValue("A new chapter");
     const jpeg = await page.evaluate(
       () =>
         document.createElement("canvas").toDataURL("image/jpeg").split(",")[1],

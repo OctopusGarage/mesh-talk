@@ -16,6 +16,7 @@ use std::sync::{
 };
 
 mod author;
+mod carry;
 pub(super) mod favorites;
 mod media;
 pub(in crate::node) mod moments;
@@ -46,6 +47,7 @@ pub(crate) struct ForumStore {
 
 #[derive(Debug, Clone)]
 pub struct ForumEntry {
+    pub carry: Option<bool>,
     pub markdown: bool,
     pub summary: ForumSummary,
     pub owned: bool,

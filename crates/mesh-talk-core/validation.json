@@ -189,6 +189,10 @@
             "reference": "docs/communication-channels.md#nearby-posts"
           },
           {
+            "name": "A reader serves only a complete saved revision with signed redistribution permission and local opt-in. Signed withdrawals disclose no saved body.",
+            "reference": "docs/communication-channels.md#optional-redistribution"
+          },
+          {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
             "reference": "docs/communication-channels.md#personal-moments"
           },

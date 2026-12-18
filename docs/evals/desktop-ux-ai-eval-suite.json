@@ -1112,6 +1112,45 @@
           "files", "members", "temporary", "verify", "recallMode"
         ]
       }
+    },
+    {
+      "id": "MT-UX-069",
+      "name": "Switch between chat and desktop pages without losing the current task",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "Open Forum, Drive, Moments or Favorites, return to a conversation and resume the page. Check wide split view, narrow single-page navigation, loss of runtime ownership and keyboard return.",
+      "rubric": [
+        "Require a reachable chat destination and readable page names. Check current-page indication, keyboard access, focus recovery and Escape within nested controls.",
+        "Verify that returning within a live session retains the reading position, selection and unfinished work. Check stale completions, inactive subscriptions and isolation across owners.",
+        "Check the split view at its minimum width, mouse and keyboard resizing, collapse on narrow windows and native drop routing to the visible pane."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/src/features/chat/nearby/MomentsContents.tsx",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/e2e/message-favorites.spec.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "frontend/e2e/moments.spec.ts",
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "workspace",
+          "nearby",
+          "moments",
+          "meshDrive",
+          "messageFavorites"
+        ]
+      }
     }
   ]
 }

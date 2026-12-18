@@ -61,7 +61,7 @@ export function FeatureTrigger({
       ? "earlyAccess.forumAlias"
       : featureStages[feature].title,
   );
-  const Trigger = feature === "forum" ? Slot : DialogTrigger;
+  const Trigger = feature === "forum" || props.onClick ? Slot : DialogTrigger;
   return (
     <ControlHint
       content={
@@ -73,7 +73,7 @@ export function FeatureTrigger({
       side="top"
     >
       <Trigger
-        {...(feature === "forum" ? {} : { asChild: true })}
+        {...(Trigger === Slot ? {} : { asChild: true })}
         onClick={disabled ? (event) => event.preventDefault() : undefined}
       >
         <Button

@@ -60,6 +60,7 @@ export function useAttachmentIntake(
   }, [sendOptions]);
   const mounted = useRef(false);
   const conversationEpoch = useRef(0);
+  const viewEpoch = useRef(0);
   const picker = useRef<string | null>(null);
   function cancelPicker() {
     const id = picker.current;
@@ -107,14 +108,16 @@ export function useAttachmentIntake(
     const current = options.current;
     return { ...current, ...current.captureProtection?.() };
   }
-  function capture(): Current {
+  function capture(retained = false): Current {
     const lease = captureChatOwnership();
     const active = useChat.getState().active;
     const key = active ? convKey(active) : null;
     const epoch = conversationEpoch.current;
+    const view = viewEpoch.current;
     return () =>
       mounted.current &&
       epoch === conversationEpoch.current &&
+      (retained || view === viewEpoch.current) &&
       lease.current() &&
       writable() &&
       key !== null &&
@@ -155,6 +158,18 @@ export function useAttachmentIntake(
       },
     });
   }
+  useLayoutEffect(() => {
+    mounted.current = true;
+    viewEpoch.current++;
+    // Reconnect settled captures only for the same runtime and conversation.
+    setScreenshot((value) => (value?.current() ? value : null));
+    setCamera((value) => (value?.current() ? value : null));
+    setStagedScreenshot((value) => (value?.current() ? value : null));
+    refreshDrafts((n) => n + 1);
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useLayoutEffect(() => {
     if (!voice?.current()) openVoice(true);
     // Revisit a draft after navigation or a delayed completion.
@@ -405,7 +420,7 @@ export function useAttachmentIntake(
       if (!submission) {
         submission = {
           policy: screenshotPolicies.current.get(file) ?? policy,
-          current,
+          current: capture(true),
         };
         submittedPolicies.current.set(file, submission);
       }
@@ -474,7 +489,7 @@ export function useAttachmentIntake(
         request === captureGeneration.current &&
         bytes.length > 0
       )
-        setScreenshot({ bytes, capturedAt, current, policy });
+        setScreenshot({ bytes, capturedAt, current: capture(true), policy });
     } catch (error) {
       if (!current() || request !== captureGeneration.current) return;
       const message = errorMessage(error);
@@ -512,8 +527,6 @@ export function useAttachmentIntake(
   }
 
   useEffect(() => {
-    mounted.current = true;
-    conversationEpoch.current++;
     const unsubscribe = useChat.subscribe((state, previous) => {
       const key = state.active ? convKey(state.active) : null;
       const previousKey = previous.active ? convKey(previous.active) : null;
@@ -563,7 +576,6 @@ export function useAttachmentIntake(
     );
     return () => {
       cancelPicker();
-      mounted.current = false;
       available = false;
       unsubscribe();
       unsubscribeAuth();
@@ -573,8 +585,38 @@ export function useAttachmentIntake(
     let listening = true;
     const current = capture();
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (!listening || document.querySelector("[data-nearby-board]")) return;
+      if (!listening) return;
       const payload = event.payload;
+      const side = document.querySelector<HTMLElement>(
+        '[data-active-workspace="true"]',
+      );
+      if (
+        document.querySelector(
+          "[data-nearby-board]:not([data-workspace] [data-nearby-board])",
+        )
+      )
+        return;
+      if (side && (payload.type === "over" || payload.type === "drop")) {
+        if (!payload.position) {
+          setDragOver(false);
+          return;
+        }
+        const rect = document
+          .querySelector("[data-chat-pane] .conversation-canvas")
+          ?.getBoundingClientRect();
+        const x = payload.position.x / window.devicePixelRatio;
+        const y = payload.position.y / window.devicePixelRatio;
+        if (
+          !rect ||
+          x < rect.left ||
+          x >= rect.right ||
+          y < rect.top ||
+          y >= rect.bottom
+        ) {
+          setDragOver(false);
+          return;
+        }
+      }
       if (payload.type === "over") setDragOver(writable());
       else if (payload.type === "leave") setDragOver(false);
       else if (payload.type === "drop") {
@@ -623,6 +665,7 @@ export function useAttachmentIntake(
     );
     return () => {
       listening = false;
+      setDragOver(false);
       void registered.then((stop) => stop?.());
     };
     // The subscription reads runtime state at each event and captures its own lease.
@@ -642,9 +685,15 @@ export function useAttachmentIntake(
       // Reserve a slot from microphone start through encoder completion. Clearing the
       // slot on account or policy changes invalidates this completion.
       const ticket = Symbol();
+      const owner = captureChatOwnership();
       drafts.current.set(key, ticket);
       return (file: File | null) => {
-        if (!mounted.current || drafts.current.get(key) !== ticket) return;
+        // A hidden chat retains its draft map. Only the reserving runtime may settle it.
+        if (drafts.current.get(key) !== ticket) return;
+        if (!owner.current()) {
+          drafts.current.delete(key);
+          return;
+        }
         if (file)
           drafts.current.set(key, {
             clip: file,

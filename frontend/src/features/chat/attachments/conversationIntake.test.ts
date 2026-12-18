@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ComponentProps } from "react";
+import { Activity, act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -2098,6 +2098,74 @@ it("never opens a local picker for a retired Mac selection", async () => {
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
 
+it("resumes screenshot editing and retries a rejected attachment only in the original chat", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  const show = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(Activity, { mode, children: createElement(Probe) }),
+      ),
+    );
+  await show("visible");
+  native.invoke.mockResolvedValue([1]);
+  await act(async () => intake.captureScreenshot(false));
+  expect(intake.screenshotBytes).toBeTruthy();
+  const image = file("retry.png", "image/png");
+  vi.mocked(image.arrayBuffer).mockRejectedValueOnce(new Error("read failed"));
+  native.invoke.mockResolvedValue("/tmp/retry.png");
+  await act(async () => {
+    await expect(intake.pasteFiles([image])).rejects.toThrow();
+  });
+  await show("hidden");
+  await show("visible");
+  expect(intake.screenshotBytes).toBeTruthy();
+  await act(async () => {
+    await intake.pasteFiles([image]);
+  });
+  expect(image.arrayBuffer).toHaveBeenCalledTimes(2);
+  const other = file("other.png");
+  vi.mocked(other.arrayBuffer).mockRejectedValueOnce(new Error("read failed"));
+  await act(async () => {
+    await expect(intake.pasteFiles([other])).rejects.toThrow();
+  });
+  await show("hidden");
+  await switchConversation();
+  await show("visible");
+  await act(async () => {
+    await intake.pasteFiles([other]);
+  });
+  expect(other.arrayBuffer).toHaveBeenCalledTimes(1);
+});
+it("settles an encoder reservation while chat is hidden and restores the take on return", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  const show = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(Activity, { mode, children: createElement(Probe) }),
+      ),
+    );
+  await show("visible");
+  await act(async () => intake.openVoice());
+  const settle = intake.reserveVoiceDraft()!;
+  const clip = file("voice-note-2s.m4a", "audio/mp4");
+  await show("hidden");
+  await act(async () => settle(clip));
+  await show("visible");
+  expect(intake.voiceTake?.clip).toBe(clip);
+  const retry = intake.reserveVoiceDraft()!;
+  await show("hidden");
+  await act(async () => retry(null));
+  await show("visible");
+  expect(intake.voiceTake?.clip).toBe(clip);
+});
 async function voiceIntake() {
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Probe() {

@@ -415,7 +415,7 @@ Measure the static import graph and the warmup cost together.
 
 Use [Early access](settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Show stage icons in the Drive, Moments and Nearby dialog titles.
+opt-out. Show stage icons in the Drive, Moments and Nearby page titles.
 Center each shortcut icon independently of its small upper-right stage badge.
 Disclose the name and stage on hover or deliberate keyboard focus. Returning
 focus after a dialog closes keeps the hint hidden until a new hover or focus.
@@ -1160,10 +1160,11 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Favorites, Drive, Moments and Nearby in one row with full accessible names.
-Hide their short labels only in sidebars up to 270 CSS pixels wide with a fine
-pointer and hover. Keep labels on touch screens. Follow the shortcut order for
-Tab navigation and return focus to the trigger when each dialog closes. In the
+Keep Chat, Forum, Moments, Drive and Favorites in a persistent navigation
+rail with accessible names. Load auxiliary pages on demand. Preserve their
+state within one unlocked runtime and suspend hidden effects. Wide windows
+can show chat alongside one page. Follow rail order for Tab navigation and
+restore shortcut focus on Escape. In the
 identity footer, omit the ready message and use one short line for discovery or
 connection issues. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
@@ -1679,8 +1680,9 @@ Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
 The author account owns the revision history; authorized synchronized devices
 can publish it under their own explicit sharing scopes. LAN opt-ins retain
 their original audience on upgrade. Readers retain private offline copies.
-A saved copy survives a withdrawal, identified as withdrawn, and cannot be
-served by the reader. See [Nearby posts](communication-channels.md#nearby-posts).
+A reader can distribute an exact signed revision only with a separate
+author signature and explicit device-local consent. A withdrawn saved
+copy remains private. A carrier can relay the signed withdrawal. See [Nearby posts](communication-channels.md#nearby-posts).
 
 ## Keep local GUI validation off the developer’s foreground desktop
 

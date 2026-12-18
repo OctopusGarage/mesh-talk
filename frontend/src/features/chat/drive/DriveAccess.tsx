@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -32,11 +32,17 @@ export function DriveAccess({
   const peers = useChat((s) => s.peers);
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<AccessPage>();
+  const visit = useRef(Symbol());
+  const [attempt, retry] = useState(0);
   const [error, fail] = useState("");
+  const trigger = useRef<HTMLButtonElement>(null);
   const [forget, confirm] = useState("");
   const { id, revision } = entry;
   useEffect(() => {
     let active = true;
+    setPage(undefined);
+    confirm("");
+    fail("");
     invoke<AccessPage>("owner_drive", {
       owner,
       action: { op: "access", id, revision, offset },
@@ -49,8 +55,9 @@ export function DriveAccess({
       });
     return () => {
       active = false;
+      visit.current = Symbol();
     };
-  }, [owner, id, revision, offset]);
+  }, [attempt, owner, id, revision, offset]);
   function go(next: number) {
     setPage(undefined);
     fail("");
@@ -58,11 +65,13 @@ export function DriveAccess({
     setOffset(next);
   }
   async function remove(account: string, expires: number | null) {
-    if (expires === null && forget !== account) {
+    fail("");
+    if (forget !== account) {
       confirm(account);
       return;
     }
     fail("");
+    const started = visit.current;
     working(true);
     try {
       const action =
@@ -70,11 +79,14 @@ export function DriveAccess({
           ? { op: "forgetReplica", id, revision, office: account }
           : { op: "removeGrant", id, revision, account, expires };
       await invoke("owner_drive", { owner, action });
-      onChange();
+      if (started === visit.current) onChange();
     } catch (e) {
-      fail(errorMessage(e));
+      if (started === visit.current) {
+        confirm("");
+        fail(errorMessage(e));
+      }
     } finally {
-      working(false);
+      if (started === visit.current) working(false);
     }
   }
   return (
@@ -131,7 +143,19 @@ export function DriveAccess({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => void remove(recipient, expires)}
+                  aria-label={[
+                    t(office ? "meshDrive.forget" : "meshDrive.remove"),
+                    label,
+                    recipient.slice(-6),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  aria-disabled={!!forget}
+                  onClick={(e) => {
+                    if (forget) return;
+                    trigger.current = e.currentTarget;
+                    void remove(recipient, expires);
+                  }}
                 >
                   {t(office ? "meshDrive.forget" : "meshDrive.remove")}
                 </Button>
@@ -141,7 +165,31 @@ export function DriveAccess({
         })}
         {forget && (
           <p role="alert">
-            {t("meshDrive.forgetWarning")} · {forget.slice(-6)}
+            {t(
+              page?.access?.some(([r, e]) => r === forget && e === null)
+                ? "meshDrive.forgetWarning"
+                : "meshDrive.remove",
+            )}{" "}
+            · {forget}
+            <Button
+              autoFocus
+              variant="ghost"
+              onClick={() => {
+                confirm("");
+                trigger.current?.focus();
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const grant = page?.access?.find(([r]) => r === forget);
+                if (grant) void remove(...grant);
+              }}
+            >
+              {t("common.remove")}
+            </Button>
           </p>
         )}
         {!error && !page?.access?.length && (
@@ -149,7 +197,14 @@ export function DriveAccess({
             {t(page ? "meshDrive.noAccess" : "meshDrive.loading")}
           </p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert">
+            {error}
+            <Button onClick={() => retry((n) => n + 1)}>
+              {t("common.retry")}
+            </Button>
+          </p>
+        )}
       </div>
       <div className="flex gap-2">
         {offset > 0 && (

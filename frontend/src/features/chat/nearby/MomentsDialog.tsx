@@ -27,8 +27,12 @@ export function MomentsDialog({ ready }: { ready: boolean }) {
         <MomentsContents
           text={text}
           images={images}
-          setText={setText}
-          setImages={setImages}
+          setText={(value) =>
+            setText((current) => (current === text ? value : current))
+          }
+          setImages={(value) =>
+            setImages((current) => (current === images ? value : current))
+          }
           cancelLoad={() => setOpen(false)}
         />
       )}

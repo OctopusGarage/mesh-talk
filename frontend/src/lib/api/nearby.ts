@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface NearbyPost {
+  carry?: boolean | null;
   id: string;
   device: string;
   author: string;
@@ -54,6 +55,12 @@ export function nearbyApi(owner: string, view: string) {
         owner,
         view,
         change: { kind: "draft", previous, draft },
+      }),
+    carry: (device: string, id: string, revision: number, enabled: boolean) =>
+      invoke<void>("nearby_personal", {
+        owner,
+        view,
+        change: { kind: "carry", device, id, revision, enabled },
       }),
     markRead: (author: string, id: string, revision: number) =>
       invoke<void>("nearby_personal", {
@@ -113,6 +120,8 @@ export function nearbyApi(owner: string, view: string) {
       invoke<void>("nearby_bookmark", { owner, device, id }),
     saveNote: (author: string, id: string, note: string) =>
       invoke<void>("nearby_set_saved_note", { owner, author, id, note }),
+    stopSavedCarry: (author: string, id: string) =>
+      invoke<void>("nearby_stop_saved_carry", { owner, author, id }),
     removeBookmark: (author: string, id: string) =>
       invoke<void>("nearby_remove_bookmark", { owner, author, id }),
     cacheBytes: () => invoke<number>("nearby_cache_bytes", { owner }),

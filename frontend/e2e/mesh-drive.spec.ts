@@ -93,26 +93,15 @@ test("Drive isolates library listings and resumes a local object from its receip
     };
   });
   const drive = page.getByRole("button", { name: "My drive", exact: true });
-  const shortcuts = [
-    page.getByTestId("open-message-favorites"),
-    drive,
-    page.getByRole("button", { name: "Moments", exact: true }),
-    page.getByRole("button", { name: "Forum", exact: true }),
-  ];
-  let previousRight = 0;
-  const top = (await drive.boundingBox())!.y;
-  for (const shortcut of shortcuts) {
-    await expect(shortcut).toBeVisible();
+  const rail = page.getByTestId("sidebar-shortcuts");
+  let bottom = 0;
+  for (const shortcut of await rail.getByRole("button").all()) {
     const box = (await shortcut.boundingBox())!;
-    expect(box.y).toBe(top);
-    expect(box.x).toBeGreaterThanOrEqual(previousRight);
-    previousRight = box.x + box.width;
-    expect(
-      await shortcut.evaluate((el) => el.scrollWidth <= el.clientWidth),
-    ).toBe(true);
+    expect(box.y).toBeGreaterThanOrEqual(bottom);
+    bottom = box.y + box.height;
   }
   await drive.click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator('[data-workspace="drive"]');
   await expect(
     dialog.getByRole("button", { name: /private.pdf/ }),
   ).toBeVisible();
@@ -121,7 +110,7 @@ test("Drive isolates library listings and resumes a local object from its receip
   await search.click({ trial: true });
   // Measure both edges in the same layout after the compact controls settle.
   const overflow = await search.evaluate((button) => {
-    const frame = button.closest('[role="dialog"]')!;
+    const frame = button.closest('[data-workspace="drive"]')!;
     return (
       button.getBoundingClientRect().right - frame.getBoundingClientRect().right
     );
@@ -201,7 +190,8 @@ test("Drive isolates library listings and resumes a local object from its receip
   await dialog.getByRole("button", { name: "My shares", exact: true }).click();
   await dialog.getByRole("button", { name: /private.pdf/ }).click();
   await expect(dialog.getByText("Until revoked")).toBeVisible();
-  await dialog.getByRole("button", { name: "Revoke", exact: true }).click();
+  await dialog.getByRole("button", { name: /^Revoke ·/ }).click();
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(
     dialog.getByText("No shares or storage replicas on this page."),
   ).toBeVisible();
@@ -225,7 +215,12 @@ test("Drive isolates library listings and resumes a local object from its receip
     dialog.getByRole("button", { name: "Resume from replicas" }),
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
+  await expect(dialog).toBeHidden();
+  await drive.click();
+  await expect(source).toHaveValue("office/" + "a".repeat(32));
+  await expect(
+    dialog.getByRole("strong").filter({ hasText: "catalog.pdf" }),
+  ).toBeVisible();
 });
 
 test("Manage one file from import through sharing, recovery and trash", async ({
@@ -316,7 +311,7 @@ test("Manage one file from import through sharing, recovery and trash", async ({
     };
   });
   await page.getByRole("button", { name: "My drive", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator('[data-workspace="drive"]');
   const button = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
   const more = () => dialog.getByText("More actions", { exact: true }).click();
@@ -324,7 +319,20 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await dialog.getByRole("button", { name: /design.pdf/ }).click();
   await more();
   await button("Rename").click();
-  await dialog.getByRole("textbox", { name: "Rename" }).fill("review.pdf");
+  const nameEditor = dialog.getByRole("textbox", { name: "Rename" });
+  await nameEditor.fill("review.pdf");
+  const rail = page.getByTestId("sidebar-shortcuts");
+  await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await rail.getByRole("button", { name: "My drive", exact: true }).click();
+  await expect(nameEditor).toBeFocused();
+  await expect(nameEditor).toHaveValue("review.pdf");
+  await nameEditor.press("Escape");
+  await expect(
+    dialog.getByRole("button", { name: /design.pdf/ }),
+  ).toBeFocused();
+  if (!(await button("Rename").isVisible())) await more();
+  await button("Rename").click();
+  await expect(nameEditor).toHaveValue("review.pdf");
   await button("Rename").click();
   const file = dialog.getByRole("button", { name: /review.pdf/ });
   await file.click();
@@ -452,7 +460,7 @@ test("Browse group files and manage storage nodes from the file library", async 
     };
   });
   await page.getByRole("button", { name: "My drive", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.locator('[data-workspace="drive"]');
   const button = (name: string) =>
     dialog.getByRole("button", { name, exact: true });
   await dialog.getByText("Storage nodes", { exact: true }).click();

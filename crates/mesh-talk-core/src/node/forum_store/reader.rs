@@ -43,7 +43,7 @@ impl ForumStore {
         Ok(())
     }
 
-    fn trim(&self, db: &Connection, peer: &[u8; 32], id: [u8; 16]) -> Result<()> {
+    pub(super) fn trim(&self, db: &Connection, peer: &[u8; 32], id: [u8; 16]) -> Result<()> {
         let (mut count, mut bytes): (i64, i64) = db.query_row(
             "SELECT count(*), coalesce(sum(charge),0) FROM nearby_forum_reader WHERE account=?1",
             [self.account],
@@ -450,7 +450,7 @@ impl ForumStore {
                 } else {
                     revision
                 };
-                entries.push(ForumEntry {
+                entries.push(ForumEntry {carry:self.carry_choice_on(db,&summary,&raw)?,
                     markdown: false,
                     summary,
                     body_revision,
@@ -470,6 +470,7 @@ impl ForumStore {
         if device_id == PublicIdentity::user_id_from(&self.device) {
             return Ok(self.record(id)?.and_then(|(summary, body)| {
                 body.map(|body| ForumEntry {
+                    carry: None,
                     markdown: mesh_talk_protocol::forum::is_signed_markdown(&summary, &body),
                     body_revision: Some(summary.revision),
                     summary,
@@ -499,6 +500,7 @@ impl ForumStore {
                 .optional()?;
             row.map(|(raw, body, body_revision, markdown)| {
                 Ok(ForumEntry {
+                    carry: None,
                     markdown,
                     summary: decode(&raw)?,
                     body,

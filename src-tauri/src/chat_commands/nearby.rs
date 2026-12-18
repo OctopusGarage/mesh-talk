@@ -94,6 +94,12 @@ pub struct BoardQuery {
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PersonalChange {
+    Carry {
+        device: String,
+        id: String,
+        revision: u64,
+        enabled: bool,
+    },
     Draft {
         previous: Option<String>,
         draft: Option<String>,
@@ -122,6 +128,12 @@ pub async fn nearby_personal(
             }
             let node = runtime.handle();
             match change {
+                PersonalChange::Carry {
+                    device,
+                    id,
+                    revision,
+                    enabled,
+                } => node.nearby_choose_carry(&device, post_id(&id)?, revision, enabled)?,
                 PersonalChange::Draft { previous, draft } => {
                     node.nearby_replace_draft(previous.as_deref(), draft.as_deref())?
                 }
@@ -392,6 +404,20 @@ pub async fn nearby_bookmark(
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_bookmark(&device, id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_stop_saved_carry(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    author: String,
+    id: String,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_stop_saved_carry(&author, id)?))
         .await
 }
 

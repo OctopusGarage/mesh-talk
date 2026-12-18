@@ -1793,6 +1793,13 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+A hidden React Activity retains refs and DOM while disconnecting effects.
+Use a distinct visit token for work that must end on hide. A boolean that
+becomes true again on return can revive an earlier result. Check the token
+before creating object URLs or continuing native operations. Route native
+drops by visible pane bounds. The [Favorites preview regression](../frontend/e2e/message-favorites.spec.ts)
+releases a pending read after reopening and checks that no URL was created.
+
 A paginated list owns its visible rows. Only an explicit edit decision or
 retirement of the owning runtime should discard an active edit. Preserve the
 original write precondition when a refresh replaces the page. Independently

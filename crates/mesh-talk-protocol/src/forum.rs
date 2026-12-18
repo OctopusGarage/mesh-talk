@@ -57,6 +57,20 @@ pub enum Request {
     StatusWithDigest {
         known: Vec<KnownRevision>,
     },
+    // Optional extension after a V2 index exchange. Old servers close the channel.
+    Carried,
+    CarriedBody {
+        author: [u8; 32],
+        id: [u8; 16],
+        digest: [u8; 32],
+    },
+    CarriedImage {
+        author: [u8; 32],
+        id: [u8; 16],
+        post_digest: [u8; 32],
+        digest: [u8; 32],
+        offset: u32,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -66,6 +80,7 @@ pub enum Response {
     Body(Box<ForumSummary>, String),
     Changed,
     Image(Vec<u8>),
+    Carried(Vec<(ForumSummary, Vec<u8>)>),
 }
 
 fn encode<T: Serialize>(value: &T) -> Option<Vec<u8>> {
@@ -94,7 +109,7 @@ impl Request {
         match &request {
             Self::Status { known } if known.is_empty() || known.len() > PAGE_SIZE => None,
             Self::StatusWithDigest { known } if known.is_empty() || known.len() > PAGE_SIZE => None,
-            Self::Image { offset, .. }
+            Self::Image { offset, .. } | Self::CarriedImage { offset, .. }
                 if *offset as usize >= MAX_IMAGE_BYTES
                     || !(*offset as usize).is_multiple_of(IMAGE_CHUNK_BYTES) =>
             {
@@ -113,6 +128,11 @@ impl Response {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let response = decode(bytes)?;
         match &response {
+            Self::Carried(rows)
+                if rows.len() > PAGE_SIZE || rows.iter().any(|(_, proof)| proof.len() != 64) =>
+            {
+                None
+            }
             Self::Page(rows) if rows.len() > PAGE_SIZE => None,
             Self::Status(rows) if rows.len() > PAGE_SIZE => None,
             Self::Image(bytes) if bytes.is_empty() || bytes.len() > IMAGE_CHUNK_BYTES => None,
@@ -146,6 +166,14 @@ mod tests {
         assert!(
             matches!(Request::decode(&valid), Some(Request::StatusWithDigest { known }) if known.len() == PAGE_SIZE)
         );
+        let image = Request::CarriedImage {
+            author: [1; 32],
+            id: [2; 16],
+            post_digest: [3; 32],
+            digest: [4; 32],
+            offset: 1,
+        };
+        assert!(Request::decode(&image.encode().unwrap()).is_none());
         let mut page = Request::Page { before: None }.encode().unwrap();
         page.push(1);
         assert!(Request::decode(&page).is_none());

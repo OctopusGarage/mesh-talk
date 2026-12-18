@@ -507,7 +507,7 @@ export interface ChatState
   loadFavorites: () => Promise<void>;
   togglePinned: (id: string, pinned: boolean) => Promise<void>;
   setChannelHidden: (id: string, hidden: boolean) => Promise<void>;
-  setAlias: (id: string, alias: string | null) => Promise<void>;
+  setAlias: (id: string, alias: string | null) => Promise<boolean>;
   dismissFile: (fileConv: string) => void;
   clearError: () => void;
   refreshRoster: () => Promise<void>;
@@ -1157,28 +1157,27 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     }
   },
 
-  // Optimistically update the local mirror, persist, then reconcile from disk so the
-  // truth on disk (which prunes empty entries) is reflected.
+  // Project only acknowledged writes, even when the follow-up read fails.
   togglePinned: async (id, pinned) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned,
-            custom_alias: prev?.custom_alias ?? null,
-            hidden: prev?.hidden ?? false,
-          },
-        },
-      };
-    });
     try {
       await favoritesApi.setFavorite(lease.owner!, id, pinned);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned,
+              custom_alias: prev?.custom_alias ?? null,
+              hidden: prev?.hidden ?? false,
+            },
+          },
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {
@@ -1190,56 +1189,59 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
   setAlias: async (id, alias) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
-    if (!lease.current()) return;
+    if (!lease.current()) return false;
     const trimmed = alias?.trim() ? alias.trim() : null;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned: prev?.pinned ?? false,
-            custom_alias: trimmed,
-            hidden: prev?.hidden ?? false,
-          },
-        },
-      };
-    });
     try {
       await favoritesApi.setAlias(lease.owner!, id, trimmed);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned: prev?.pinned ?? false,
+              custom_alias: trimmed,
+              hidden: prev?.hidden ?? false,
+            },
+          },
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {
       set({ error: `Couldn't rename contact: ${errorMessage(e)}` });
+      if (lease.current()) await get().loadFavorites();
+      return false;
     }
     if (lease.current()) await get().loadFavorites();
+    return lease.current();
   },
 
   setChannelHidden: async (id, hidden) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned: prev?.pinned ?? false,
-            custom_alias: prev?.custom_alias ?? null,
-            hidden,
-          },
-        },
-        active:
-          hidden && s.active?.kind === "channel" && s.active.id === id
-            ? null
-            : s.active,
-      };
-    });
     try {
       await favoritesApi.setChannelHidden(lease.owner!, id, hidden);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned: prev?.pinned ?? false,
+              custom_alias: prev?.custom_alias ?? null,
+              hidden,
+            },
+          },
+          active:
+            hidden && s.active?.kind === "channel" && s.active.id === id
+              ? null
+              : s.active,
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {

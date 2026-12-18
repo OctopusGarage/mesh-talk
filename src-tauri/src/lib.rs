@@ -697,6 +697,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::nearby_dropped_image,
                 crate::chat_commands::nearby_share,
                 crate::chat_commands::nearby_bookmark,
+                crate::chat_commands::nearby_stop_saved_carry,
                 crate::chat_commands::nearby_remove_bookmark,
                 crate::chat_commands::nearby_set_saved_note,
                 crate::chat_commands::nearby_cache_bytes,

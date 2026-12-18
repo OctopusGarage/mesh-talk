@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ interface Props {
   owner: string;
   entry: { id: string; revision: number; name: string };
   onChange: () => void;
+  onRetired?: () => void;
   onClose: () => void;
   working: (busy: boolean) => void;
 }
@@ -22,16 +23,22 @@ export function DriveVersions({
   owner,
   entry,
   onChange,
+  onRetired,
   onClose,
   working,
 }: Props) {
   const { t } = useTranslation();
   const { id, revision } = entry;
+  const visit = useRef(Symbol());
+  const [attempt, retry] = useState(0);
   const [error, fail] = useState("");
   const [versions, setVersions] = useState<Version[]>();
   const [pending, setPending] = useState<Operation>();
   useEffect(() => {
     let active = true;
+    setPending(undefined);
+    setVersions(undefined);
+    fail("");
     invoke<{ entries: Version[] }>("owner_drive", {
       owner,
       action: { op: "versions", id, revision },
@@ -44,9 +51,11 @@ export function DriveVersions({
       });
     return () => {
       active = false;
+      visit.current = Symbol();
     };
-  }, [owner, id, revision]);
+  }, [attempt, owner, id, revision]);
   async function execute(action: Operation) {
+    const started = visit.current;
     working(true);
     fail("");
     try {
@@ -54,7 +63,8 @@ export function DriveVersions({
         action.op === "replace"
           ? await open({ multiple: false, directory: false })
           : null;
-      if (action.op === "replace" && !path) return;
+      if (started !== visit.current || (action.op === "replace" && !path))
+        return;
       await invoke("owner_drive", {
         owner,
         action: {
@@ -64,16 +74,26 @@ export function DriveVersions({
           ...(action.op === "replace" ? { path } : { old: action.old }),
         },
       });
-      onChange();
+      if (started === visit.current) onChange();
+      else onRetired?.();
     } catch (e) {
-      fail(errorMessage(e));
+      if (started === visit.current) fail(errorMessage(e));
     } finally {
-      working(false);
+      if (started === visit.current) working(false);
     }
   }
   return (
-    <section className="grid gap-2 text-sm">
-      <strong className="truncate">
+    <section
+      className="grid gap-2 text-sm"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          if (pending) setPending(undefined);
+          else onClose();
+        }
+      }}
+    >
+      <strong className="break-all">
         {entry.name} · {t("meshDrive.versions")}
       </strong>
       {pending ? (
@@ -97,6 +117,7 @@ export function DriveVersions({
             <Button
               size="sm"
               variant="ghost"
+              autoFocus
               onClick={() => setPending(undefined)}
             >
               {t("meshDrive.cancel")}
@@ -143,7 +164,14 @@ export function DriveVersions({
           </div>
         </>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          {error}
+          <Button onClick={() => retry((n) => n + 1)}>
+            {t("common.retry")}
+          </Button>
+        </p>
+      )}
     </section>
   );
 }

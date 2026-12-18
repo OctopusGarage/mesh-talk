@@ -36,7 +36,11 @@ For different networks, read [Connect across networks](routed-networks.md). For 
 
 ## Read nearby posts
 
-Open **Forum** in the sidebar. Select a post to read it beside the list on wide
+Use the left rail to switch between Chat, Forum, Moments, Drive and Favorites.
+You can return to your reading position during the same session. On wide
+windows, choose **Show alongside chat** and drag the divider or use its arrow keys.
+
+Open **Forum** in the rail. Select a post to read it beside the list on wide
 screens. Search matches titles, excerpts and authors on this page. Press Enter
 to search from the first page, then use Next to continue. Select an author
 in a post to filter by account. Choose **Latest updates** to sort across pages. **Save draft** keeps one
@@ -64,10 +68,20 @@ a merged version.
 
 Open a post to download the verified text and embedded images. **Save post**
 keeps a private offline copy under **Saved posts**. A pending save still
-needs content from a reachable author device. Updates replace the complete
+needs a reachable source. Updates replace the complete
 saved version when available. If the author withdraws it, a completed saved
 copy remains marked as withdrawn. **Clear browsing cache** removes ordinary
 copies and preserves favorites. Remove a saved post separately to release it.
+
+To let others carry a post to another network, enable redistribution on that
+post. A reader must save it, explicitly enable sharing of the saved copy
+and choose a sharing scope on their device. Readers cannot edit your signed
+post. They can pass on a verified update after receiving it. Open **Saved posts**
+to stop sharing a copy while keeping the post and private note. Removing the
+save also stops forwarding. Clearing the browsing cache keeps saved copies
+and their sharing choices. Turning sharing
+off cannot recall copies already distributed. Older clients can still read
+directly from the author.
 
 ## Further reference
 

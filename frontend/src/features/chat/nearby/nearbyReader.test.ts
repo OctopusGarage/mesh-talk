@@ -117,3 +117,19 @@ it("projects a batch before waiting for the last author and stops on retirement"
   await reader.run(true);
   expect(order).toEqual(["local", "a", "b", "c", "d", "local"]);
 });
+
+it("retries a failed source on the next reconciliation without refetching healthy peers", async () => {
+  const refresh = vi
+    .fn(async (_device: string) => {})
+    .mockRejectedValueOnce(new Error("offline"));
+  const reader = createNearbyReader(
+    async () => ["cold", "ready"],
+    refresh,
+    () => true,
+    vi.fn(),
+  );
+  await reader.run(true);
+  await reader.run(false);
+  await reader.run(false);
+  expect(refresh.mock.calls.flat()).toEqual(["cold", "ready", "cold"]);
+});

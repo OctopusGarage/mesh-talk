@@ -13,7 +13,7 @@ test.use({ viewport: { width: 1100, height: 760 } });
 
 async function expectStageBadges(page: Page) {
   const shortcuts = page.getByTestId("sidebar-shortcuts");
-  await expect(shortcuts.locator("svg:not([data-stage])")).toHaveCount(4);
+  await expect(shortcuts.locator("svg:not([data-stage])")).toHaveCount(5);
   const badges = shortcuts.locator("svg[data-stage]");
   await expect(badges).toHaveCount(3);
   for (const badge of await badges.all()) {
@@ -256,11 +256,11 @@ for (const language of [
     await enterChat(page);
     const shortcuts = page.getByTestId("sidebar-shortcuts");
     const buttons = shortcuts.getByRole("button");
-    await expect(buttons).toHaveCount(4);
+    await expect(buttons).toHaveCount(5);
     await expectStageBadges(page);
     for (const button of await buttons.all()) {
       await expect(button).toHaveAccessibleName(/.+/);
-      await expect(button.locator("span:last-child")).toBeHidden();
+      await expect(button.locator(":scope > span:last-child")).toBeVisible();
       await expectMinTargetSize(button, 40, "compact shortcut");
     }
     await expect(page.getByTestId("connection-status")).toHaveCount(0);
@@ -312,16 +312,16 @@ test("Favorites keeps its name and hint as the sidebar resizes", async ({
   );
   await enterChat(page);
   const sidebar = page.getByTestId("sidebar");
-  const favorites = sidebar.getByRole("button", {
+  const favorites = page.getByTestId("sidebar-shortcuts").getByRole("button", {
     name: "Favorites",
     exact: true,
   });
-  await expect(favorites.locator("span")).toBeHidden();
+  await expect(favorites.locator("span")).toBeVisible();
   await sidebar.screenshot({ path: test.info().outputPath("narrow.png") });
   await favorites.hover();
   await expect(page.getByRole("tooltip")).toHaveText("Favorites");
   await favorites.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByTestId("message-favorites")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(favorites).toBeFocused();
   await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -348,7 +348,9 @@ test("cancelling a delayed shortcut restores keyboard focus", async ({
     const trigger = page.getByTestId("open-message-favorites");
     await trigger.press("Enter");
     await expect(
-      page.getByRole("dialog").getByRole("button", { name: "Cancel" }),
+      page
+        .getByRole("region", { name: "Favorites" })
+        .getByRole("button", { name: "Back" }),
     ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
@@ -371,7 +373,7 @@ test.describe("touch sidebar", () => {
     const labels = page
       .getByTestId("sidebar-shortcuts")
       .locator("button > span:last-child");
-    await expect(labels).toHaveCount(4);
+    await expect(labels).toHaveCount(5);
     for (const label of await labels.all()) {
       await expect(label).toBeVisible();
       expect(
@@ -393,7 +395,7 @@ test("shortcut hints explain feature stages on hover and focus without changing 
     localStorage.setItem("mesh-talk-sidebar-width", "230"),
   );
   await enterChat(page);
-  const sidebar = page.getByTestId("sidebar");
+  const sidebar = page.getByTestId("sidebar-shortcuts");
   const tip = page.getByRole("tooltip");
   for (const [name, label, stage, hint] of [
     ["Forum", "Forum", "experimental", "may change or disappear"],
@@ -404,7 +406,7 @@ test("shortcut hints explain feature stages on hover and focus without changing 
     await expect(action).toHaveText(label);
     await expect(action.locator(`svg[data-stage="${stage}"]`)).toBeVisible();
     await action.click();
-    const dialog = page.getByRole(name === "Forum" ? "main" : "dialog", {
+    const dialog = page.getByRole(name === "Forum" ? "main" : "region", {
       name,
       exact: true,
     });
@@ -413,14 +415,10 @@ test("shortcut hints explain feature stages on hover and focus without changing 
       dialog.locator('h2 svg[data-stage="' + stage + '"]'),
     ).toBeVisible();
     await expect(tip).toHaveCount(0);
-    await dialog
-      .getByRole("button", {
-        name: name === "Forum" ? "Back" : "Close",
-        exact: true,
-      })
-      .click();
+    await page.keyboard.press("Escape");
     await expect(action).toBeFocused();
     await expect(tip).toHaveCount(0);
+    await page.mouse.move(720, 370);
     await action.hover();
     await expect(tip).toContainText(hint);
     await page.mouse.move(720, 370);
@@ -435,7 +433,7 @@ test("shortcut hints explain feature stages on hover and focus without changing 
     await expect(page.getByRole("dialog")).toHaveCount(0);
   }
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByRole("region", { name: "My drive" })).toBeVisible();
   await expect(tip).toHaveCount(0);
 });
 

@@ -90,23 +90,7 @@ async fn routed_scope_edits_notify_one_registered_reader_and_revoke_live_reads()
         .nearby_write(Some(id), Some(0), Some("initial"))
         .unwrap();
     reader.refresh_forum_peer(&device).await.unwrap();
-    let mut jpeg = std::io::Cursor::new(Vec::new());
-    let pixels = image::RgbImage::from_fn(256, 256, |x, y| {
-        let n = (x + y * 256).wrapping_mul(0x9e3779b9).rotate_left(y & 31);
-        image::Rgb([n as u8, (n >> 8) as u8, (n >> 16) as u8])
-    });
-    image::DynamicImage::ImageRgb8(pixels)
-        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
-        .unwrap();
-    let jpeg = jpeg.into_inner();
-    assert!(jpeg.len() > forum::IMAGE_CHUNK_BYTES);
-    use sha2::Digest;
-    let digest = hex::encode(sha2::Sha256::digest(&jpeg));
-    let body = format!(
-        "{}{digest} {}\n\n![photo](mesh-image:{digest})",
-        forum::MARKDOWN_PREFIX,
-        jpeg.len()
-    );
+    let (jpeg, body) = multi_chunk_forum_photo();
     author
         .nearby_write_with_images(Some(id), Some(1), Some(&body), std::slice::from_ref(&jpeg))
         .unwrap();
@@ -267,7 +251,8 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
         author.serve_connection(ch).await;
     });
     assert_eq!(first.unwrap(), None);
-    assert_eq!(frames.load(std::sync::atomic::Ordering::Relaxed), 4);
+    // V2 adds one permission-index request and reply on the existing link.
+    assert_eq!(frames.load(std::sync::atomic::Ordering::Relaxed), 6);
     assert_eq!(reader.forum_readers.available_permits(), 2);
     eprintln!(
         "forum loopback cold local snapshot {cold_open:?}, one-summary refresh {:?}, {} encrypted application bytes",
@@ -693,4 +678,130 @@ async fn physical_forum_exchange() {
         signal("finish");
     }
     server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
+    let mut nodes = vec![];
+    let mut proofs = vec![];
+    let mut servers = vec![];
+    let root = tempfile::tempdir().unwrap();
+    for i in 0..3 {
+        let sock = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let key = DeviceIdentity::generate();
+        let account = Account::generate();
+        let own =
+            Announce::new_with_account(&key, &account, "test", sock.local_addr().unwrap().port());
+        let (node, _) = participant(
+            &root.path().join(i.to_string()),
+            key,
+            account,
+            &own,
+            proofs.last().unwrap_or(&own),
+        );
+        node.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        servers.push(tokio::spawn(
+            node.clone().run_inbound_connections_for_test(sock),
+        ));
+        nodes.push(node);
+        proofs.push(own);
+    }
+    for (i, j) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+        nodes[i].roster.lock().unwrap().update(
+            &proofs[j],
+            Ipv4Addr::LOCALHOST.into(),
+            &nodes[i].user_id(),
+        );
+    }
+    let (a, b, c) = (&nodes[0], &nodes[1], &nodes[2]);
+    let id = [49; 16];
+    a.nearby_write(Some(id), Some(0), Some("original")).unwrap();
+    b.refresh_forum_peer(&a.user_id()).await.unwrap();
+    b.nearby_read_author(&a.account_id(), id).await.unwrap();
+    b.nearby_bookmark(&a.user_id(), id).unwrap();
+    assert!(b.nearby_choose_carry(&a.user_id(), id, 1, true).is_err());
+    a.nearby_choose_carry(&a.user_id(), id, 1, true).unwrap();
+    b.refresh_forum_peer(&a.user_id()).await.unwrap();
+    c.refresh_forum_peer(&b.user_id()).await.unwrap();
+    assert!(c.nearby_page(0).unwrap().0.is_empty());
+    b.nearby_choose_carry(&a.user_id(), id, 1, true).unwrap();
+    let (summary, mut proof) = b.forum_store.carry_offers(&b.identity).unwrap().remove(0);
+    proof[0] ^= 1;
+    assert!(
+        c.forum_store
+            .accept_carry(&summary, &proof, &b.user_id())
+            .is_err()
+    );
+    let (jpeg, updated) = multi_chunk_forum_photo();
+    for (rev, text) in [(1, "original"), (2, updated.as_str())] {
+        if rev == 2 {
+            b.nearby_choose_carry(&a.user_id(), id, 1, false).unwrap();
+            assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
+            b.nearby_choose_carry(&a.user_id(), id, 1, true).unwrap();
+            a.nearby_write_with_images(Some(id), Some(1), Some(text), std::slice::from_ref(&jpeg))
+                .unwrap();
+            b.refresh_forum_peer(&a.user_id()).await.unwrap();
+            b.nearby_read_author(&a.account_id(), id).await.unwrap();
+        }
+        if rev == 2 {
+            a.nearby_set_sharing_if(false, |f| f()).await.unwrap();
+        }
+        c.refresh_forum_peer(&b.user_id()).await.unwrap();
+        let post = c.nearby_page(0).unwrap().0.remove(0);
+        assert_eq!(post.author, a.account_id());
+        assert_eq!(post.revision, rev);
+        assert_eq!(
+            c.nearby_read_author(&post.author, id).await.unwrap().body,
+            text
+        );
+    }
+    assert_eq!(c.forum_store.replica_images(&updated).unwrap(), vec![jpeg]);
+    b.nearby_clear_cache().unwrap();
+    assert_eq!(
+        b.nearby_favorite(&a.account_id(), id)
+            .unwrap()
+            .unwrap()
+            .post
+            .carry,
+        Some(true)
+    );
+    b.nearby_stop_saved_carry(&a.account_id(), id).unwrap();
+    assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
+    let saved = b.nearby_favorite(&a.account_id(), id).unwrap().unwrap();
+    assert_eq!(saved.body.as_deref(), Some(updated.as_str()));
+    assert!(saved.post.carry.is_none());
+    a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+    b.refresh_forum_peer(&a.user_id()).await.unwrap();
+    b.nearby_read_author(&a.account_id(), id).await.unwrap();
+    b.nearby_choose_carry(&a.user_id(), id, 2, true).unwrap();
+    a.nearby_write(Some(id), Some(2), None).unwrap();
+    b.refresh_forum_peer(&a.user_id()).await.unwrap();
+    c.refresh_forum_peer(&b.user_id()).await.unwrap();
+    assert!(c.nearby_page(0).unwrap().0.is_empty());
+    b.nearby_remove_bookmark(&a.account_id(), id).unwrap();
+    assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
+    for server in servers {
+        server.abort();
+    }
+}
+
+fn multi_chunk_forum_photo() -> (Vec<u8>, String) {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    let pixels = image::RgbImage::from_fn(256, 256, |x, y| {
+        let n = (x + y * 256).wrapping_mul(0x9e3779b9).rotate_left(y & 31);
+        image::Rgb([n as u8, (n >> 8) as u8, (n >> 16) as u8])
+    });
+    image::DynamicImage::ImageRgb8(pixels)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    assert!(jpeg.len() > forum::IMAGE_CHUNK_BYTES);
+    use sha2::Digest;
+    let digest = hex::encode(sha2::Sha256::digest(&jpeg));
+    let body = format!(
+        "{}{digest} {}\n\n![photo](mesh-image:{digest})",
+        forum::MARKDOWN_PREFIX,
+        jpeg.len()
+    );
+    (jpeg, body)
 }

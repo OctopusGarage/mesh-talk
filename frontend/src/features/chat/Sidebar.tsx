@@ -173,7 +173,13 @@ function PersonalShortcut({ row }: { row: ConversationListRow }) {
   );
 }
 
-export function Sidebar({ onForum }: { onForum?: () => void }) {
+export function Sidebar({
+  onForum,
+  rail,
+}: {
+  onForum?: () => void;
+  rail?: boolean;
+}) {
   const { t } = useTranslation();
   const [deletingChat, setDeletingChat] = useState<{
     id: string;
@@ -239,7 +245,11 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
   // Inline rename dialog state (a contact id + a draft alias). Kept local/primitive.
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [aliasSaving, setAliasSaving] = useState(false);
+  const [aliasFailed, setAliasFailed] = useState(false);
+  const renameVisit = useRef(Symbol());
   const renameOperation = useGroupControlOperation(renameId);
+  const submittingRename = renameOperation.busy && !renameOperation.outcome;
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
@@ -285,6 +295,8 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
     channels.find((c) => c.channel_id === id && canManageChannel(c, myId));
 
   const startRename = (id: string, current: string) => {
+    setAliasFailed(false);
+    renameVisit.current = Symbol();
     setRenameId(id);
     // For a channel I own we edit the real (synced) name; otherwise the personal alias.
     setRenameDraft(
@@ -296,15 +308,29 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
       const owned = ownedChannel(renameId);
       if (owned) {
         const next = renameDraft.trim();
-        if (next && next !== owned.name) {
+        if (!next) return;
+        if (next !== owned.name) {
+          const started = renameVisit.current;
           void renameOperation.run(
             () => renameChannel(renameId, next),
-            () => setRenameId(null),
+            () => {
+              if (started === renameVisit.current) setRenameId(null);
+            },
           );
           return;
         }
       } else {
-        void setAlias(renameId, renameDraft);
+        if (aliasSaving) return;
+        setAliasSaving(true);
+        setAliasFailed(false);
+        void setAlias(renameId, renameDraft)
+          .then((ok) => {
+            if (ok) setRenameId(null);
+            else setAliasFailed(true);
+          })
+          .catch(() => setAliasFailed(true))
+          .finally(() => setAliasSaving(false));
+        return;
       }
     }
     setRenameId(null);
@@ -455,29 +481,31 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
           </div>
         </div>
         <SearchDialog />
-        <div
-          data-testid="sidebar-shortcuts"
-          className="mt-1 grid grid-flow-col auto-cols-fr gap-0.5"
-        >
-          <FavoritesDialog key={sessionScope} />
-          {owner && (
-            <DriveDialog
-              key={`drive-${sessionScope}`}
-              owner={owner}
-              accounts={accounts}
-              channels={channels}
+        {!rail && (
+          <div
+            data-testid="sidebar-shortcuts"
+            className="mt-1 grid grid-flow-col auto-cols-fr gap-0.5"
+          >
+            <FavoritesDialog key={sessionScope} />
+            {owner && (
+              <DriveDialog
+                key={`drive-${sessionScope}`}
+                owner={owner}
+                accounts={accounts}
+                channels={channels}
+              />
+            )}
+            <MomentsDialog
+              key={`moments:${sessionScope}`}
+              ready={ready && !!owner}
             />
-          )}
-          <MomentsDialog
-            key={`moments:${sessionScope}`}
-            ready={ready && !!owner}
-          />
-          <ForumShortcut
-            onOpen={onForum ?? (() => {})}
-            key={`nearby:${sessionScope}`}
-            ready={ready && !!owner}
-          />
-        </div>
+            <ForumShortcut
+              onOpen={onForum ?? (() => {})}
+              key={`nearby:${sessionScope}`}
+              ready={ready && !!owner}
+            />
+          </div>
+        )}
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 
@@ -591,9 +619,10 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
                     rows={folded}
                     controls={offlineId}
                     expanded={showOffline}
-                    onToggle={() =>
-                      setExpandedScope(showOffline ? null : sessionScope)
-                    }
+                    onToggle={() => {
+                      cancelPendingFocus();
+                      setExpandedScope(showOffline ? null : sessionScope);
+                    }}
                   />
                   <div
                     id={offlineId}
@@ -668,6 +697,9 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
                   <button
                     type="button"
                     className="shrink-0 rounded-md px-2 py-1 text-signal hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    aria-label={
+                      t("sidebar.restoreChannel") + " · " + row.conv.name
+                    }
                     onClick={() => void setChannelHidden(row.id, false)}
                   >
                     {t("sidebar.restoreChannel")}
@@ -877,19 +909,28 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
 
       <Dialog
         open={renameId !== null}
-        onOpenChange={(o) => !o && setRenameId(null)}
+        onOpenChange={(o) =>
+          !o && !aliasSaving && !submittingRename && setRenameId(null)
+        }
       >
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>
               {renamingOwnedChannel
                 ? t("sidebar.renameChannelTitle")
-                : t("sidebar.renameTitle")}
+                : renameId && channels.some((c) => c.channel_id === renameId)
+                  ? t("workspace.channelAlias")
+                  : t("sidebar.renameTitle")}
             </DialogTitle>
           </DialogHeader>
           <Input
             autoFocus
-            disabled={renameOperation.busy}
+            disabled={aliasSaving || renameOperation.busy}
+            aria-label={t(
+              renamingOwnedChannel
+                ? "sidebar.renameChannelTitle"
+                : "sidebar.aliasPlaceholder",
+            )}
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -907,15 +948,27 @@ export function Sidebar({ onForum }: { onForum?: () => void }) {
                 : t("sidebar.aliasPlaceholder")
             }
           />
+          {aliasFailed && <p role="alert">{t("workspace.renameFailed")}</p>}
           <GroupControlStatus
             outcome={renameOperation.outcome}
             cancelRequested={renameOperation.cancelRequested}
           />
           <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setRenameId(null)}>
-              {t("common.cancel")}
+            <Button
+              variant="ghost"
+              disabled={aliasSaving || submittingRename}
+              onClick={() => setRenameId(null)}
+            >
+              {t(renameOperation.busy ? "common.close" : "common.cancel")}
             </Button>
-            <Button disabled={renameOperation.busy} onClick={commitRename}>
+            <Button
+              disabled={
+                aliasSaving ||
+                renameOperation.busy ||
+                (!!renameId && !!ownedChannel(renameId) && !renameDraft.trim())
+              }
+              onClick={commitRename}
+            >
               {t("common.save")}
             </Button>
           </div>

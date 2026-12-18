@@ -312,7 +312,7 @@ it("restores chat focus and notification context while isolating forum drafts by
   expect(contexts()[contexts().length - 1]).toMatchObject({
     activeChannel: null,
   });
-  expect(shortcut()).toBeNull();
+  expect(shortcut()).toBeTruthy();
   await act(async () => page().click());
   expect(document.activeElement).toBe(shortcut());
   expect(contexts()[contexts().length - 1]).toMatchObject({

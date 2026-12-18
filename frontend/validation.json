@@ -238,6 +238,8 @@
         "frontend/src/features/chat/nearby/",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
         "frontend/e2e/nearby-posts.spec.ts",
         "frontend/e2e/moments.spec.ts",
         "frontend/src/lib/api/nearby.ts",
@@ -262,7 +264,7 @@
             "reference": "docs/communication-channels.md#nearby-posts"
           },
           {
-            "name": "The Forum page retains active edits across list refreshes and restores a saved draft only for its local account and device.",
+            "name": "Desktop pages retain progress within one runtime, retire hidden requests and permit chat alongside one page. Forum edits survive list refreshes and saved drafts remain local to the account and device.",
             "reference": "docs/communication-channels.md#nearby-posts"
           },
           {

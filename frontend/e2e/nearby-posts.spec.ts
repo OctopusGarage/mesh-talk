@@ -1,5 +1,5 @@
 import { test, expect } from "./tauri-mock";
-import { enterChatShell } from "./helpers/session";
+import { BOB, enterChatShell } from "./helpers/session";
 import type { NearbyPost } from "../src/lib/api/nearby";
 
 test("publishes Markdown with selected and pasted images and opens its saved copy offline", async ({
@@ -109,6 +109,9 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       }
     };
   });
+  await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  const chatDraft = page.getByTestId("composer-input");
+  await chatDraft.fill("Still writing in chat");
   const automatic: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("tracker.invalid")) automatic.push(r.url());
@@ -126,6 +129,19 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     .fill("Image journal");
   const text = dialog.locator("textarea");
   await text.fill("**Hello**\n![remote](https://tracker.invalid/remote.png)\n");
+  const permission = dialog.getByRole("checkbox", {
+    name: /Let readers redistribute/,
+  });
+  await expect(permission).not.toBeChecked();
+  await permission.check();
+  await page
+    .getByTestId("sidebar-shortcuts")
+    .getByRole("button", { name: "Chat", exact: true })
+    .click();
+  await expect(chatDraft).toHaveValue("Still writing in chat");
+  await page.getByRole("button", { name: "Forum", exact: true }).click();
+  await expect(text).toHaveValue(/Hello/);
+  await expect(permission).toBeChecked();
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
     canvas.width = 8;
@@ -283,7 +299,7 @@ test("Forum preserves its two-pane reader and collapses cleanly on narrow screen
           body:
             posts[Number(args.id)].preview +
             "\n\n" +
-            "Local copies stay readable when the author is away. ".repeat(15),
+            "Local copies stay readable when the author is away. ".repeat(120),
           revision: 1,
         };
       return invoke(cmd, args);
@@ -301,6 +317,33 @@ test("Forum preserves its two-pane reader and collapses cleanly on narrow screen
   await entry.click();
   const article = forum.locator("article");
   await expect(article).toBeVisible();
+  await expect(entry).toBeVisible();
+  const reader = article.locator(
+    "xpath=ancestor::div[contains(@class,'overflow-y-auto')][1]",
+  );
+  await reader.evaluate((el) => {
+    el.scrollTop = 320;
+  });
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBe(320);
+  const rail = page.getByTestId("sidebar-shortcuts");
+  await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(article).toBeHidden();
+  await rail.getByRole("button", { name: "Forum" }).click();
+  await expect(article).toBeVisible();
+  await expect.poll(() => reader.evaluate((el) => el.scrollTop)).toBe(320);
+  const split = rail.getByRole("button", { name: "Show alongside chat" });
+  await split.click();
+  await expect(page.locator("[data-chat-pane]")).toBeVisible();
+  await expect(article).toBeVisible();
+  const divider = page.getByRole("separator", { name: "Resize chat and page" });
+  await divider.press("ArrowLeft");
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  await divider.press("Escape");
+  await expect(article).toBeHidden();
+  await expect(rail.getByRole("button", { name: "Forum" })).toBeFocused();
+  await rail.getByRole("button", { name: "Forum" }).click();
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  await split.click();
   await expect(entry).toBeVisible();
   const row = await entry.boundingBox(),
     body = await article.boundingBox();

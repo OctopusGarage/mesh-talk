@@ -1,3 +1,4 @@
+import { WorkspacePanel } from "../WorkspacePanel";
 import { DriveAudience } from "./DriveAudience";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -6,7 +7,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
-  DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
@@ -24,18 +24,22 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
   const [link, setLink] = useState("");
   const [once, setOnce] = useState(true);
   const [hours, setHours] = useState(24);
-  const [recipient, setRecipient] = useState("");
+  const [recipient, setRecipient] = useState<string>();
+  const valid =
+    recipient === "" ||
+    targets.some((item) => item.id === "account/" + recipient);
   const [copied, setCopied] = useState(false);
   const [busy, working] = useState(false);
   const [error, fail] = useState("");
-  const mounted = useRef(false);
+  const visit = useRef(Symbol());
   useEffect(() => {
-    mounted.current = true;
     return () => {
-      mounted.current = false;
+      visit.current = Symbol();
     };
   }, []);
   async function submit() {
+    if (entry && !valid) return;
+    const started = visit.current;
     working(true);
     fail("");
     try {
@@ -51,17 +55,17 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
             expires: Date.now() + hours * 3600000,
           },
         });
-        if (mounted.current) setLink(result.link);
+        setLink(result.link);
       } else {
         const path = await save({});
-        if (!path || !mounted.current) return;
+        if (!path || started !== visit.current) return;
         await invoke("owner_drive_remote", {
           owner,
           source: "",
           device: "",
           action: { op: "openLink", link: link.trim(), path },
         });
-        if (mounted.current) close("saved");
+        if (started === visit.current) close("saved");
       }
     } catch (e) {
       fail(errorMessage(e));
@@ -70,7 +74,7 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
     }
   }
   return (
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+    <WorkspacePanel frame="wide" className="mx-auto max-w-2xl overflow-y-auto">
       <DialogHeader>
         <DialogTitle>
           {t(entry ? "meshDrive.createLink" : "meshDrive.openLink")}
@@ -82,7 +86,13 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
         {entry && !link ? (
           <>
             <DriveAudience
-              value={recipient ? "account/" + recipient : "bearer/*"}
+              value={
+                recipient === undefined
+                  ? ""
+                  : recipient
+                    ? "account/" + recipient
+                    : "bearer/*"
+              }
               onChange={(id) =>
                 setRecipient(id.startsWith("account/") ? id.slice(8) : "")
               }
@@ -116,7 +126,9 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
           </>
         ) : (
           <Input
-            aria-label={t("meshDrive.createLink")}
+            aria-label={t(
+              entry ? "meshDrive.createLink" : "meshDrive.openLink",
+            )}
             placeholder="meshdrive://…"
             autoComplete="off"
             spellCheck={false}
@@ -146,7 +158,7 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
           )}
           {(!entry || !link) && (
             <Button
-              disabled={!entry && !link.trim()}
+              disabled={entry ? !valid : !link.trim()}
               onClick={() => void submit()}
             >
               {t(entry ? "meshDrive.createLink" : "meshDrive.openLink")}
@@ -160,6 +172,6 @@ export function DriveLinks({ owner, entry, targets, close }: Props) {
           </Button>
         </div>
       </fieldset>
-    </DialogContent>
+    </WorkspacePanel>
   );
 }

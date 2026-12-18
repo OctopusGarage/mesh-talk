@@ -169,3 +169,14 @@ CREATE TABLE IF NOT EXISTS nearby_forum_seen (
     UNIQUE(account, device, author, id)
 );
 CREATE INDEX IF NOT EXISTS nearby_forum_seen_recent ON nearby_forum_seen(account,device,seq DESC);
+
+-- Device-local opt-in. Reader permissions are bound to the exact signed revision.
+CREATE TABLE IF NOT EXISTS nearby_forum_carry (
+ account BLOB NOT NULL, device BLOB NOT NULL, author BLOB NOT NULL, id BLOB NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0, summary BLOB, proof BLOB, provider TEXT,
+ PRIMARY KEY(account,device,author,id)
+);
+CREATE INDEX IF NOT EXISTS nearby_forum_carry_enabled ON nearby_forum_carry(account,device,enabled);
+CREATE TRIGGER IF NOT EXISTS nearby_forum_forget_carry AFTER DELETE ON nearby_forum_favorite
+BEGIN DELETE FROM nearby_forum_carry WHERE account=OLD.account AND author=OLD.author
+ AND id=OLD.id AND author<>account; END;

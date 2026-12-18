@@ -210,6 +210,36 @@ it("retires an in-flight body when the same local user's runtime changes", async
   ).toHaveLength(1);
 });
 
+it("retains an open article displaced by newer posts using only adjacent local summaries", async () => {
+  await click("Forum");
+  await click("Latest preview");
+  expect(document.body.textContent).toContain("Last verified copy");
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_board") {
+      const { offset } = args as { offset: number };
+      return Promise.resolve(
+        offset === 128
+          ? board
+          : {
+              ...board,
+              more: true,
+              posts: [{ ...post, id: "newer", preview: "Newer article" }],
+            },
+      );
+    }
+    return base(cmd, args, opt);
+  });
+  await click("Refresh");
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_board",
+    expect.objectContaining({ offset: 128, open: false }),
+  );
+  expect(document.body.textContent).toContain("Last verified copy");
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_read"),
+  ).toHaveLength(1);
+});
 it("pages through the local index while every author is offline", async () => {
   board.more = true;
   await click("Forum");
@@ -247,6 +277,7 @@ it("keeps the saved revision as an edit precondition and requires confirmation t
   await click("Cancel");
   expect(document.body.textContent).toContain("My text");
   await click("Withdraw");
+  expect(document.activeElement).toBe(button("Cancel"));
   await click("Confirm withdrawal");
   expect(invoke).toHaveBeenCalledWith("nearby_write", {
     owner: "owner",
@@ -254,7 +285,7 @@ it("keeps the saved revision as an edit precondition and requires confirmation t
     revision: 2,
     body: null,
   });
-  expect(document.body.textContent).toContain("No nearby posts yet");
+  expect(document.body.textContent).toContain("Waiting for a reachable device");
 });
 
 it("advances an author's cursor without another body request", async () => {
@@ -340,7 +371,7 @@ it("rechecks changes in peer routes and hides a selected post when its author be
   board = { ...board, posts: [], peers: [] };
   await act(async () => useContactPolicy.setState({ contacts: {} }));
   expect(document.body.textContent).not.toContain("Last verified copy");
-  expect(document.body.textContent).toContain("No nearby posts yet");
+  expect(document.body.textContent).toContain("Waiting for a reachable device");
   board = { ...board, posts: [post], peers: [peer.user_id] };
   await act(async () =>
     usePrivacy.setState({
@@ -502,6 +533,7 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
   expect(document.body.textContent).toContain("Private offline copy");
   expect(document.body.textContent).toContain("Withdrawn by author");
   await click("Remove from saved posts");
+  await click("Remove");
   expect(document.body.textContent).toContain("No saved posts yet.");
 });
 
@@ -567,7 +599,15 @@ it("resolves the displayed conflicting heads with the reviewed body and permits 
   expect(field.value).toContain(image);
   await setText(field, "");
   expect(button("Save merged version").disabled).toBe(true);
+  await setText(field, "![new](mesh-image:" + "f".repeat(64) + ")");
+  expect(button("Save merged version").disabled).toBe(true);
+  expect(document.body.textContent).toContain(i18n.t("workspace.mergeImage"));
   await setText(field, "Merged text");
+  await click("Review concurrent edits");
+  expect(field.value).toBe("Merged text");
+  await click("Use this version");
+  await click("Cancel");
+  expect(field.value).toBe("Merged text");
   await act(async () =>
     document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
   );
@@ -638,6 +678,7 @@ it("keeps a private note editable after a failed save and returns to the previou
     note: "private update",
   });
   await click("Remove from saved posts");
+  await click("Remove");
   expect(document.body.textContent).toContain("Waiting for offline content");
   expect(document.body.textContent).not.toContain("Previous page");
   await click("Back to posts");
@@ -997,7 +1038,11 @@ it("pages through Moments, previews a photo and retries a confirmed deletion", a
     "moment_feed",
     expect.objectContaining({ offset: 8 }),
   );
-  await click(i18n.t("nearby.previous"));
+  // The last page disappeared between reads. Recover the previous page automatically.
+  expect(invoke).toHaveBeenLastCalledWith(
+    "moment_feed",
+    expect.objectContaining({ offset: 0 }),
+  );
   expect(document.body.textContent).toContain("Photo 0");
   const image = document.querySelector<HTMLImageElement>("article img[alt]")!;
   await act(async () => image.closest("button")!.click());
@@ -1210,7 +1255,7 @@ it("keeps a draft when returning to chat and resumes without publishing", async 
   await click("Write a post");
   await setText(document.querySelector("textarea")!, "Draft in progress");
   await click(i18n.t("nearby.keep"));
-  await click("Back");
+  await click(i18n.t("workspace.chat"));
   expect(document.querySelector("main")).toBeNull();
   await click("Forum");
   await click(i18n.t("nearby.resume"));
@@ -1249,6 +1294,37 @@ it("filters signed previews by tag and sorts the local page without fetching med
   expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
 });
 
+it("requires a fresh deletion confirmation when another visit replaces the parked draft", async () => {
+  const saved = (text: string) =>
+    JSON.stringify({
+      id: "a".repeat(32),
+      title: "Retained",
+      text,
+      revision: 0,
+      markdown: true,
+      images: [],
+    });
+  board.workspace = { draft: saved("first"), history: true, seen: [] };
+  await click("Forum");
+  await click(i18n.t("nearby.deleteDraft"));
+  expect(button(i18n.t("nearby.confirmDraft"))).toBeDefined();
+  board.workspace = { ...board.workspace, draft: saved("replacement") };
+  await click("Refresh");
+  await click(i18n.t("nearby.deleteDraft"));
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: expect.objectContaining({ kind: "draft", draft: null }),
+    }),
+  );
+  await click(i18n.t("nearby.confirmDraft"));
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: { kind: "draft", previous: saved("replacement"), draft: null },
+    }),
+  );
+});
 it("restores the encrypted workspace and preserves saved text if a replacement fails", async () => {
   const draft = JSON.stringify({
     id: "a".repeat(32),
@@ -1327,4 +1403,40 @@ it("asks the native index to filter the author before pagination", async () => {
     }),
   );
   expect(document.querySelector("h3")?.textContent).toBeTruthy();
+});
+
+it("keeps ordinary saves private and requests explicit redistribution only after saving a complete revision", async () => {
+  board = { ...board, posts: [{ ...post, carry: false }] };
+  read = async () => ({ body: "Verified", revision: 2 });
+  await click("Forum");
+  await click("Latest preview");
+  expect(
+    vi
+      .mocked(invoke)
+      .mock.calls.some(
+        ([cmd, args]) =>
+          cmd === "nearby_personal" &&
+          (args as { change: { kind: string } }).change.kind === "carry",
+      ),
+  ).toBe(false);
+  const check = [...document.querySelectorAll("input[type=checkbox]")].find(
+    (el) => el.parentElement?.textContent?.includes("Save and help distribute"),
+  ) as HTMLInputElement;
+  expect(check.checked).toBe(false);
+  await act(async () => check.click());
+  const calls = vi.mocked(invoke).mock.calls;
+  const save = calls.findIndex(([cmd]) => cmd === "nearby_bookmark");
+  expect(save).toBeGreaterThan(-1);
+  expect(calls[save + 1]).toMatchObject([
+    "nearby_personal",
+    {
+      change: {
+        kind: "carry",
+        revision: 2,
+        enabled: true,
+        device: post.device,
+        id: post.id,
+      },
+    },
+  ]);
 });

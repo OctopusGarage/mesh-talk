@@ -200,7 +200,7 @@ serving scope. Previous opt-ins retain LAN scope. An enabled authorized
 sibling with history synchronization can receive signed originals and media,
 edit them, and serve its copy under its own scope when hosting is enabled. Concurrent edits retain
 their parent-linked versions for explicit resolution. Withdrawal dominates
-an independently edited live branch. Only author replicas serve posts.
+an independently edited live branch. Only author replicas can edit posts.
 
 Use the existing discovery roster, direct authenticated TCP sessions and
 per-frame disclosure checks. Routed discovery and fresh publicly authenticated
@@ -226,10 +226,13 @@ account with 30-day access expiry. Users can clear it. Saved posts have a
 separate lifetime and retain the last complete revision, including after
 author withdrawal. Missing content is reported as pending. Reachability
 changes and one-shot author invalidations trigger conditional checks. No
-per-post timer or reader-to-reader forwarding is required. Up to 256 saves
+per-post timer is required. Up to 256 saves
 are retained per local account. The managed image store has a 96 MiB cap.
 
-The desktop Forum page replaces the conversation pane while open. The list
+The desktop navigation rail keeps Chat, Forum, Moments, Drive and Favorites
+available. At 960 CSS pixels or wider a user can place one page alongside
+chat and resize the divider. Hidden pages keep local navigation state and
+release their active effects. Changing runtime owner discards these pages. The list
 stays mounted beside the reader on wide screens and is hidden during narrow
 reading. Search matches local author names and signed previews. Enter and
 filtered page navigation scan at most eight local pages per action and retain
@@ -256,8 +259,30 @@ A hosting device must also enable sharing, stay unlocked and satisfy the same
 route and contact checks. History sync controls new replica acquisition.
 Disabling hosting invalidates open serving sessions and excludes revisions
 signed by other devices from pages, status, bodies and images. An edit signed
-on this device is its own publication. Reader copies cannot serve. No remote
-erasure of previously obtained copies is implied.
+on this device is its own publication. A private save alone never grants permission to serve.
+
+### Optional redistribution
+
+The signing device can authorize redistribution per post. It signs a
+domain-separated permission over each revision signature while enabled.
+Another device must verify both signatures, save the complete revision and
+opt in separately. Its own sharing scope and contact policy still apply.
+A carrier advertises the author's original identity, digest and revision.
+Body and image requests must match the authorized saved version. A newer
+known revision suspends serving until the matching authorized copy is
+complete. A signed withdrawal can travel onward without the saved body.
+A reader can stop forwarding from the saved copy even after clearing
+the browsing cache. Removing a save also stops forwarding. Previously distributed signed copies
+cannot be recalled from offline devices.
+
+The optional V2 index request follows the normal snapshot on the same link.
+Peers that close after the existing exchange still supply their own posts.
+Each device can offer up to 32 entries, including withdrawals reclaimed
+when space is needed, and retain up to 2,048 inactive permission records.
+The local participant database owns permissions and the last observed
+provider. A reader can carry a saved version between networks without
+the author online. Offline nodes learn changes only after another exchange.
+There is no post-office custody or automatic scope expansion.
 
 For a two-host transport check, run the ignored test
 `node::forum::tests::physical_forum_exchange` with `--nocapture --test-threads=1`

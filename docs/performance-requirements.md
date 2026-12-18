@@ -662,6 +662,23 @@ from a quiet disk, fast startup from a blank window, or bounded memory from one
 snapshot. Existing misses remain explicit follow-ups with an owning module and
 reproduction; never describe a passing correctness test as performance acceptance.
 
+### Desktop workspaces and forum refresh
+
+Load each auxiliary page on first use. Retain at most one view per destination
+in the current runtime and up to eight pending text merges and sixteen unfinished Drive names. Disconnect hidden readers, native drops and page
+subscriptions. Switching owners releases all retained views. Reopening a
+page projects local state before network refresh. If the open post leaves the
+current page, check at most two adjacent local summary pages per refresh. Check long-post scroll,
+native drop routing and late attachment completion after a hide and resume.
+
+The [forum exchange](communication-channels.md#optional-redistribution) uses
+one serial index reader and leaves a second slot for bodies. A V2 snapshot
+with one summary and no conditional lookups uses six application frames in
+the loopback regression, including one bounded redistribution request and
+reply. Reuse exact verified grants. Never poll for carriers. Inspect idle
+CPU and retained memory separately on native platforms before claiming the
+desktop budgets.
+
 ## Design and review rules
 
 1. **Trigger work from meaning.** Prefer committed changes, scoped invalidations,
