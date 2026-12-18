@@ -256,17 +256,19 @@ impl Node {
             .ok_or_else(|| NodeError::Channel("invalid reusable account request".into()))?;
         // A history negotiation failure says nothing about the current
         // document responder. Every page needs its own matching SessionReady.
+        // Release the decoded cursor and asset probe before any network await.
         let document = match &body {
-            AccountSessionRequest::Documents { body } => Some(
-                super::account_documents::wire::DocumentRequest::decode(body)
-                    .ok_or_else(|| NodeError::Channel("invalid account document request".into()))?,
-            ),
+            AccountSessionRequest::Documents { body } => {
+                let request = super::account_documents::wire::DocumentRequest::decode(body)
+                    .ok_or_else(|| NodeError::Channel("invalid account document request".into()))?;
+                Some((request.version, request.domain))
+            }
             _ => None,
         };
-        let retry_document = document.as_ref().is_some_and(|request| {
-            request.version == 1
+        let retry_document = document.is_some_and(|(version, domain)| {
+            version == 1
                 || matches!(
-                    request.domain,
+                    domain,
                     super::AccountDocumentDomain::GroupInventory
                         | super::AccountDocumentDomain::DeviceHostname
                         | super::AccountDocumentDomain::ChannelCustody
@@ -278,10 +280,10 @@ impl Node {
                 AccountSessionRequest::AttachmentChecked { .. }
                     | AccountSessionRequest::FileMessageIdentities { .. }
             );
-        let authentication_priority = if document
-            .as_ref()
-            .is_some_and(|request| request.domain == super::AccountDocumentDomain::GroupControl)
-        {
+        let authentication_priority = if matches!(
+            document,
+            Some((_, super::AccountDocumentDomain::GroupControl))
+        ) {
             super::session_pool::AuthenticationPriority::Control
         } else {
             super::session_pool::AuthenticationPriority::Ordinary

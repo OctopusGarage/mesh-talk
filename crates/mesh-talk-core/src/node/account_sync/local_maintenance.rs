@@ -1717,7 +1717,7 @@ mod tests {
             state.consume_data_retry(now);
             assert_eq!(
                 state.reserve_data([key.clone()], 1, &mut active, &retry, now, Clone::clone),
-                [key.clone()]
+                std::slice::from_ref(&key)
             );
             assert!(active.remove(&key));
             assert_eq!(state.maintenance_deadline(), None);
