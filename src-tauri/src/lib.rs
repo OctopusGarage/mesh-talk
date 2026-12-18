@@ -63,6 +63,7 @@ mod network_cost;
 mod notifications;
 pub mod owner_commands;
 pub mod perf;
+mod permissions;
 pub mod privacy_commands;
 mod reception_host;
 pub mod recovery;
@@ -463,6 +464,8 @@ pub fn run_tauri_configured(
                 speech::voice_input,
                 speech::speech_readiness,
                 speech::open_speech_settings,
+                permissions::device_permissions,
+                permissions::open_device_permission,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,
                 translation::translate_message,

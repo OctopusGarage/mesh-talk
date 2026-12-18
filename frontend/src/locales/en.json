@@ -2259,6 +2259,17 @@
     "online": "Read online",
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
+  "permissions": {
+    "linux": "Retry the device test and allow access in the desktop prompt. If it doesn’t appear, check your desktop privacy settings.",
+    "title": "Device permissions",
+    "screen": "Screen Recording",
+    "input": "Accessibility",
+    "microphone": "Microphone",
+    "camera": "Camera",
+    "speech": "Speech Recognition",
+    "off": "Access not confirmed",
+    "help": "To capture your screen, turn on Mesh Talk in Screen Recording. If it is missing, drag the app into the list. Restart Mesh Talk if prompted."
+  },
   "notificationPermission": {
     "macFirstRequest": "Click Allow notifications here first, then respond to the macOS permission prompt. If Mesh-Talk is missing from system notification settings, start with this permission request. If notifications are already allowed, quit other copies and reopen Mesh-Talk from Applications, then check again. If the mismatch persists, replace the app with a fresh signed build.",
     "denied": "Notifications are blocked in system settings",

@@ -162,3 +162,17 @@ it("closes an AudioContext when meter setup fails while keeping microphone captu
   expect(state.stop).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });
+
+it.each(["audio", "video"])(
+  "links the failed %s check to the correct Mac setting after cleanup",
+  async (kind) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    const { MediaDeviceCheckError } = await import("@/lib/mediaDeviceCheck");
+    state.open.mockRejectedValueOnce(new MediaDeviceCheckError("permission"));
+    await click("media-check-" + kind);
+    expect(host.querySelector('[role="alert"] button')?.textContent).toContain(
+      kind === "audio" ? "permissions.microphone" : "permissions.camera",
+    );
+  },
+);

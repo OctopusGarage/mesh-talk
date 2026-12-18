@@ -92,8 +92,13 @@ export function alerts(t: Translate, current: () => Selection) {
       if (op === "subscribe") {
         if (!globalThis.Notification || !globalThis.PushManager)
           throw Error("install");
-        if ((await Notification.requestPermission()) !== "granted")
-          throw Error("permission");
+        const permission =
+          Notification.permission === "default"
+            ? await Notification.requestPermission()
+            : Notification.permission;
+        requireCurrent();
+        if (permission !== "granted")
+          throw Error(permission === "denied" ? "permission" : "dismissed");
       }
       status.textContent = t("Checking…", "正在检查…");
       const device = await loadDevice();
@@ -181,9 +186,13 @@ export function alerts(t: Translate, current: () => Selection) {
           "Open from your Home Screen on a supported device.",
           "请在支持通知的设备上从主屏幕打开。",
         ),
+        dismissed: t(
+          "Notifications remain off. You can enable them later.",
+          "通知尚未开启，稍后可再次申请。",
+        ),
         permission: t(
-          "Allow notifications in system settings.",
-          "请在系统设置允许通知。",
+          "Allow notifications in site or system settings, then return and enable alerts.",
+          "请在网站或系统设置中允许通知，返回后再次开启提醒。",
         ),
         config: t(
           "Push is unavailable on this office.",

@@ -50,6 +50,29 @@ export function voiceSession(
     remember(sheet);
   };
 
+  function microphoneFailure(error: unknown) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "NotAllowedError")
+      return t(
+        "Allow the microphone in site or system settings, then test again.",
+        "请在网站或系统设置中允许使用麦克风，返回后重新测试。",
+      );
+    if (name === "NotFoundError")
+      return t(
+        "No microphone found. Connect one and test again.",
+        "未找到麦克风，请连接后重新测试。",
+      );
+    if (name === "NotReadableError")
+      return t(
+        "Close other apps using the microphone and retry.",
+        "请关闭占用麦克风的其他应用后重试。",
+      );
+    return t(
+      "Microphone unavailable. Check the device and retry.",
+      "麦克风不可用，请检查设备后重试。",
+    );
+  }
+
   // Browsers may limit local ICE candidates before microphone permission.
   // A deliberate local check never attaches a track to a network connection.
   check.onclick = async () => {
@@ -79,12 +102,8 @@ export function voiceSession(
           "Microphone available. Test finished.",
           "麦克风可用，测试已结束。",
         );
-    } catch {
-      if (stop === cancel)
-        state.textContent = t(
-          "Allow microphone access in your browser, then test again.",
-          "请在浏览器中允许麦克风权限后重试。",
-        );
+    } catch (error) {
+      if (stop === cancel) state.textContent = microphoneFailure(error);
     } finally {
       if (stop === cancel) {
         stop = undefined;
@@ -184,12 +203,14 @@ export function voiceSession(
           "Connected · Microphone on",
           "已接通 · 麦克风已开启",
         );
-      } catch {
+      } catch (error) {
         finish(
-          t(
-            "Check microphone and audio permissions, then try again.",
-            "请检查麦克风和音频权限后重试。",
-          ),
+          !microphone
+            ? microphoneFailure(error)
+            : t(
+                "Check microphone and audio permissions, then try again.",
+                "请检查麦克风和音频权限后重试。",
+              ),
         );
       }
     }

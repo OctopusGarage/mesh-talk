@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import {
   Popover,
   PopoverContent,
@@ -541,16 +542,16 @@ export function CallDialog() {
                 </p>
               )}
             {windowShareError === "shareNotStarted" ? (
-              <p
-                role="status"
-                className="px-4 pt-3 text-center text-sm text-muted-foreground"
-              >
-                {t(
-                  isMacOverlay()
-                    ? "call.shareNotStartedMac"
-                    : "call.shareNotStarted",
-                )}
-              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 px-4 pt-3 text-center text-sm text-muted-foreground">
+                <p role="status">
+                  {t(
+                    isMacOverlay()
+                      ? "call.shareNotStartedMac"
+                      : "call.shareNotStarted",
+                  )}
+                </p>
+                <PermissionLink target="screen" />
+              </div>
             ) : (
               windowShareError && (
                 <p role="alert" className="px-4 pt-3 text-sm text-destructive">

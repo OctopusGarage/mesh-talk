@@ -2,6 +2,9 @@
 export function scanCode(dialog: HTMLDialogElement, t: Translate) {
   return new Promise<string | null>((resolve, reject) => {
     const video = dialog.querySelector("video")!;
+    const retry = dialog.querySelector<HTMLButtonElement>("#retry-scan")!;
+    const hint = dialog.querySelector<HTMLElement>("#camera-help")!;
+    const finder = dialog.querySelector<HTMLElement>(".viewfinder")!;
     let stopped = false,
       timer: number | undefined,
       deadline: number | undefined,
@@ -19,6 +22,9 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", hide);
       dialog.querySelector("button")!.onclick = dialog.oncancel = null;
+      retry.onclick = null;
+      retry.hidden = hint.hidden = true;
+      finder.hidden = false;
       dialog.close();
       if (failure) reject(Error(failure));
       else resolve(code);
@@ -27,10 +33,7 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
     const failed = () =>
       stop(
         null,
-        t(
-          "Camera unavailable. Allow camera access and try again.",
-          "无法打开相机，请允许相机访问后重试。",
-        ),
+        t("Could not start the scanner. Try again.", "无法启动扫码，请重试。"),
       );
     dialog.oncancel = hide;
     dialog.querySelector("button")!.onclick = hide;
@@ -38,10 +41,44 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", hide);
     async function start() {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } },
-        audio: false,
-      });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+          },
+          audio: false,
+        });
+      } catch (error) {
+        if (stopped) return;
+        const name = error instanceof Error ? error.name : "";
+        clearTimeout(deadline);
+        finder.hidden = true;
+        hint.textContent =
+          name === "NotAllowedError"
+            ? t(
+                "Allow camera access in site or system settings. Return here and try again.",
+                "请在网站或系统设置中允许使用相机，返回后重试。",
+              )
+            : name === "NotFoundError"
+              ? t(
+                  "No camera found. Connect a camera and retry.",
+                  "未找到相机，请连接相机后重试。",
+                )
+              : name === "NotReadableError"
+                ? t(
+                    "Close other apps using the camera and retry.",
+                    "请关闭占用相机的其他应用，再重试。",
+                  )
+                : t(
+                    "Camera unavailable. Check browser support and try again.",
+                    "无法使用相机，请检查浏览器是否支持扫码。",
+                  );
+        retry.hidden = hint.hidden = false;
+        retry.focus();
+        return;
+      }
       if (stopped) {
         stream.getTracks().forEach((track) => track.stop());
         return;
@@ -88,17 +125,24 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
       };
       read();
     }
-    deadline = setTimeout(
-      () =>
-        stop(
-          null,
-          t(
-            "Scan timed out. Try again with a fresh code.",
-            "扫码超时，请用新二维码重试。",
+    function attempt() {
+      if (stopped || document.hidden) return;
+      retry.hidden = hint.hidden = true;
+      finder.hidden = false;
+      deadline = setTimeout(
+        () =>
+          stop(
+            null,
+            t(
+              "Scan timed out. Try again with a fresh code.",
+              "扫码超时，请用新二维码重试。",
+            ),
           ),
-        ),
-      60000,
-    );
-    start().catch(failed);
+        60000,
+      );
+      start().catch(failed);
+    }
+    retry.onclick = attempt;
+    attempt();
   });
 }

@@ -2259,6 +2259,17 @@
     "online": "上網閱讀",
     "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。"
   },
+  "permissions": {
+    "linux": "重新測試裝置，喺桌面提示中允許存取。如果冇提示，請檢查桌面私隱設定。",
+    "title": "裝置權限",
+    "screen": "螢幕錄製",
+    "input": "輔助使用",
+    "microphone": "咪高峰",
+    "camera": "相機",
+    "speech": "語音辨識",
+    "off": "未確認授權",
+    "help": "截圖需要螢幕錄製權限。打開 Mesh Talk 旁邊嘅開關。清單入面搵唔到就將應用程式圖示拖入去。按系統提示重新啟動 Mesh Talk。"
+  },
   "notificationPermission": {
     "macFirstRequest": "請先撳呢度嘅「允許通知」，再回應 macOS 權限提示。如果系統通知設定搵唔到 Mesh-Talk，請先喺呢度申請權限。 如果已經允許通知，請退出所有副本，喺「應用程式」重新開啟 Mesh-Talk 再檢查。如果仲係唔一致，請換用簽署完整嘅新版本。",
     "denied": "系統設定已封鎖通知",

@@ -1,3 +1,4 @@
+import { ScreenPermissionDialog } from "./DevicePermissions";
 import { Close as CloseMore } from "@radix-ui/react-popover";
 import { ConversationMain, ConversationMore } from "./ConversationTranslation";
 import {
@@ -1549,6 +1550,9 @@ export function ConversationView() {
             void attachments.pickMedia();
           }}
         />
+      )}
+      {attachments.permissionNeeded && (
+        <ScreenPermissionDialog close={attachments.dismissPermission} />
       )}
       {attachments.screenshotBytes && (
         <ScreenshotEditor

@@ -60,6 +60,22 @@ notifications).
 
 ## macOS
 
+### Device permissions
+
+Under notification and call settings, check screen capture, input, microphone,
+camera and speech access without opening any device. Refresh on return or
+select **Check again**. For Screen Recording or Accessibility, turn on the
+installed Mesh Talk app in System Settings. If absent, drag the app icon
+from the floating guide or use the system add button. Restart only if
+prompted. A development binary outside an app bundle cannot offer the drag.
+
+The guide uses one nonactivating panel, dismissed on app switch, session
+change, sleep or after 90 seconds. While visible it checks only the selected
+capability every 1.5 seconds with at most one native probe in flight.
+No idle polling or persisted permission cache. Verify with a signed bundle on each supported macOS release, including
+cancelled drags, existing entries, removal and restart. Recheck remote
+approval independently after any interruption.
+
 ### Permissions and Configurations
 
 1. **Entitlements**: The directly distributed desktop app keeps its existing non-containerized storage and networking behavior. The hardened runtime uses the camera and audio-input entitlements for calls.

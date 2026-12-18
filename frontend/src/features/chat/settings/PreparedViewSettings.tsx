@@ -1,3 +1,4 @@
+import { PermissionLink } from "../DevicePermissions";
 import { LinkedClipboard } from "../LinkedClipboard";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -348,7 +349,8 @@ function AccessSetup({
         <div className="space-y-2">
           <p className="break-all">
             {t("linkedView.remembered")} · {policy.saved.peer} ·{" "}
-            {t("linkedView.hostControlFailed")}
+            {t("linkedView.hostControlFailed")}{" "}
+            <PermissionLink target="input" />
           </p>
           <Button
             variant="outline"
@@ -495,7 +497,17 @@ function AccessSetup({
               </Button>
             </>
           )}
-          {failure && <p role="alert">{t(`linkedView.${failure}`)}</p>}
+          {failure && (
+            <p role="alert">
+              {t(`linkedView.${failure}`)}{" "}
+              {failure === "hostControlFailed" && (
+                <PermissionLink target="input" />
+              )}
+              {failure === "prepareFailed" && (
+                <PermissionLink target="screen" />
+              )}
+            </p>
+          )}
         </>
       )}
       <RecentVisits owner={owner} />

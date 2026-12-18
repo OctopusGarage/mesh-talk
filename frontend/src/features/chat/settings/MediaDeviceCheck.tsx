@@ -1,3 +1,4 @@
+import { PermissionLink } from "../DevicePermissions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ export function MediaDeviceCheck() {
   const busyCall = ["outgoing", "incoming", "connecting", "connected"].includes(
     phase,
   );
+  const [attempted, setAttempted] = useState<MediaDeviceKind>();
   const [kind, setKind] = useState<MediaDeviceKind | null>(null);
   const [status, setStatus] = useState(""),
     [error, setError] = useState<string | null>(null);
@@ -67,6 +69,7 @@ export function MediaDeviceCheck() {
       abort.current === controller &&
       !controller.signal.aborted &&
       lease.current();
+    setAttempted(next);
     setKind(next);
     setStatus("capturing");
     setError(null);
@@ -276,6 +279,11 @@ export function MediaDeviceCheck() {
           className="text-xs text-destructive"
         >
           {t(`mediaCheck.errors.${error}`)}
+          {error === "permission" && (
+            <PermissionLink
+              target={attempted === "audio" ? "microphone" : "camera"}
+            />
+          )}
         </p>
       )}
       {kind === "audio" && status === "audioReady" && (

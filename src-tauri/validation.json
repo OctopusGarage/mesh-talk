@@ -1761,6 +1761,8 @@
     {
       "id": "desktop-screenshot-capture",
       "paths": [
+        "src-tauri/src/permissions.rs",
+        "src-tauri/macos/PermissionGuide.m",
         "src-tauri/src/chat_commands/platform.rs",
         "src-tauri/src/chat_commands/linux_screenshot.rs",
         "src-tauri/src/window_visibility.rs",
@@ -1770,6 +1772,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "permissions::tests::only_screen_and_input_offer_bundle_drag",
             "chat_commands::platform::",
             "chat_commands::linux_screenshot::tests::"
           ]

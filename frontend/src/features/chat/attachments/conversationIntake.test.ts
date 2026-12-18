@@ -556,6 +556,48 @@ it("discards screenshot confirmation after the owning account changes", async ()
   );
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
+it("guides Mac screen access without recapturing or opening settings automatically", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const ua = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Macintosh");
+  try {
+    native.invoke
+      .mockClear()
+      .mockRejectedValueOnce(Error("screen-recording-permission"))
+      .mockResolvedValue([]);
+    await act(async () => {
+      await composer.onScreenshot!(false);
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      i18n.t("permissions.help"),
+    );
+    expect(
+      native.invoke.mock.calls
+        .map(([command]) => command)
+        .filter(
+          (command) =>
+            command === "capture_screen" || command.includes("permission"),
+        ),
+    ).toEqual(["capture_screen", "device_permissions"]);
+    native.invoke.mockResolvedValue(["screen"]);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      i18n.t("notificationPermission.granted"),
+    );
+    expect(editor).toBeNull();
+    await act(async () =>
+      useAuth.setState({ generation: useAuth.getState().generation + 1 }),
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    ua.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("preserves capture cancellation and permission-specific errors", async () => {
   native.invoke.mockResolvedValue([]);
   await act(async () => {

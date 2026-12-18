@@ -2259,6 +2259,17 @@
     "online": "Leer en línea",
     "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador."
   },
+  "permissions": {
+    "linux": "Repite la prueba y permite el acceso cuando se solicite. Si no se solicita, revisa la privacidad del escritorio.",
+    "title": "Permisos del dispositivo",
+    "screen": "Grabación de pantalla",
+    "input": "Accesibilidad",
+    "microphone": "Micrófono",
+    "camera": "Cámara",
+    "speech": "Reconocimiento de voz",
+    "off": "Acceso sin confirmar",
+    "help": "Activa Mesh Talk en Grabación de pantalla para hacer capturas. Si no aparece, arrastra la app a la lista. Reiníciala si el sistema lo solicita."
+  },
   "notificationPermission": {
     "macFirstRequest": "Pulsa Permitir notificaciones aquí y responde al aviso de macOS. Si Mesh-Talk no aparece en los ajustes del sistema, empieza con esta solicitud de permiso. Si ya están permitidas, cierra todas las copias, abre la app desde Aplicaciones y vuelve a comprobarlo. Si el problema persiste, instala una nueva versión firmada.",
     "denied": "Las notificaciones están bloqueadas en los ajustes del sistema",

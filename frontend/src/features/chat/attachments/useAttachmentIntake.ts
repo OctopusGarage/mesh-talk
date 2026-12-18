@@ -70,6 +70,7 @@ export function useAttachmentIntake(
   const capturing = useRef(false);
   const captureGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
+  const [permissionNeeded, setPermissionNeeded] = useState(false);
   const [screenshotAvailable, setScreenshotAvailable] = useState(false);
   const [screenshot, setScreenshot] = useState<{
     bytes: Uint8Array;
@@ -493,6 +494,10 @@ export function useAttachmentIntake(
     } catch (error) {
       if (!current() || request !== captureGeneration.current) return;
       const message = errorMessage(error);
+      if (message.includes("screen-recording-permission") && isMacOverlay()) {
+        setPermissionNeeded(true);
+        return;
+      }
       useChat
         .getState()
         .setError(
@@ -506,7 +511,7 @@ export function useAttachmentIntake(
   }
   useScreenshotShortcuts({
     available: screenshotAvailable,
-    blocked: !!screenshot || !!camera || capturing.current,
+    blocked: permissionNeeded || !!screenshot || !!camera || capturing.current,
     writable: writable(),
     capture: captureScreenshot,
   });
@@ -538,6 +543,7 @@ export function useAttachmentIntake(
       ) {
         cancelPicker();
         conversationEpoch.current++;
+        setPermissionNeeded(false);
         setScreenshot(null);
         setCamera(null);
         if (
@@ -558,6 +564,7 @@ export function useAttachmentIntake(
       ) {
         cancelPicker();
         conversationEpoch.current++;
+        setPermissionNeeded(false);
         setScreenshot(null);
         setCamera(null);
         drafts.current.clear();
@@ -795,6 +802,8 @@ export function useAttachmentIntake(
       ? stagedScreenshot.file
       : null,
     screenshotAvailable,
+    permissionNeeded,
+    dismissPermission: () => setPermissionNeeded(false),
     screenshotBytes: screenshot?.current() ? screenshot.bytes : null,
     attachFile: (mode?: AttachmentTransferMode) => pick("file", mode),
     attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),

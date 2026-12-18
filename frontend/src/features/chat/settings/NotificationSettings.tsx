@@ -1,3 +1,4 @@
+import { DevicePermissions } from "../DevicePermissions";
 import { PreparedViewSettings } from "./PreparedViewSettings";
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
@@ -288,6 +289,7 @@ export function NotificationSettings({
           )}
         </SettingsSection>
       </div>
+      <DevicePermissions remoteControl={s.calls_enabled} />
     </>
   );
 }
