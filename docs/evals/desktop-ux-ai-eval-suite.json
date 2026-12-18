@@ -624,6 +624,7 @@
       ],
       "context_files": [
         "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/ForumPostList.tsx",
         "frontend/src/features/chat/nearby/PostSummary.tsx",
         "frontend/src/features/chat/nearby/NearbySavedPanel.tsx"
       ]
