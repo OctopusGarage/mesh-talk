@@ -207,6 +207,52 @@ it("preserves call and ringtone controls in the notification page", async () => 
   );
   expect(mocks.preview).toHaveBeenLastCalledWith("digital");
 });
+
+it("updates the keep-awake preference from remote access settings", async () => {
+  const { PreparedViewSettings } = await import("./PreparedViewSettings");
+  const { useSettings } = await import("@/store/settings");
+  const { useChat } = await import("@/store/chat");
+  const update = vi.fn().mockResolvedValue(true);
+  const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getDisplayMedia: vi.fn() },
+  });
+  vi.stubGlobal("RTCPeerConnection", class {});
+  const previous = useSettings.getState();
+  const before = useChat.getState();
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    await act(async () =>
+      root.render(
+        createElement(PreparedViewSettings, {
+          owner: "alice",
+          controller: {
+            settings: { keep_awake_remote_access: true },
+            saving: false,
+            update,
+          },
+        }),
+      ),
+    );
+    const toggle = host.querySelector<HTMLButtonElement>(
+      "#setting-remote-keep-awake",
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle!.click());
+    expect(update).toHaveBeenCalledWith(
+      { keep_awake_remote_access: false },
+      "notifications",
+    );
+  } finally {
+    useSettings.setState(previous);
+    useChat.setState(before);
+    if (old) Object.defineProperty(navigator, "mediaDevices", old);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
 it("renders no controls until account settings are known", async () => {
   controller.settings = null;
   await render();

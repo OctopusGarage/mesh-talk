@@ -4,6 +4,7 @@ import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { chat } from "@/lib/api/chat";
 import { readWithDeadline } from "@/lib/readDeadline";
 import {
@@ -36,6 +37,7 @@ import {
   usePreparedView,
 } from "@/store/preparedView";
 import { SELECT_CLASS } from "./primitives";
+import type { SettingsController } from "./useSettingsController";
 
 function RecentVisits({ owner }: { owner: string }) {
   const { t } = useTranslation();
@@ -200,7 +202,13 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
 const runtimeKey = (s: ReturnType<typeof useChat.getState>) =>
   `${s.runEpoch}:${s.identityEpoch}`;
 
-export function PreparedViewSettings({ owner }: { owner: string }) {
+export function PreparedViewSettings({
+  owner,
+  controller,
+}: {
+  owner: string;
+  controller?: SettingsController;
+}) {
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const account = useChat((s) => s.myAccountId);
   const self = useChat((s) => s.myId);
@@ -211,6 +219,7 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
     <AccessSetup
       key={JSON.stringify([owner, account, self, runtime])}
       owner={owner}
+      controller={controller}
       account={account}
       self={self}
       runtime={runtime}
@@ -220,11 +229,13 @@ export function PreparedViewSettings({ owner }: { owner: string }) {
 
 function AccessSetup({
   owner,
+  controller,
   account,
   self,
   runtime,
 }: {
   owner: string;
+  controller?: SettingsController;
   account: string;
   self: string;
   runtime: string;
@@ -237,6 +248,12 @@ function AccessSetup({
   const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
   const [failure, setFailure] = useState<PreparationFailure>();
   const [busy, setBusy] = useState(false);
+  const controls: Pick<SettingsController, "settings" | "saving" | "update"> =
+    controller ?? {
+      settings: null,
+      saving: false,
+      update: async () => false,
+    };
   // A rendered button may still receive a click before React commits an
   // invalidation. Check the exact snapshot again in the picker gesture.
   const snapshot = useRef<Record<string, string> | null>(null);
@@ -497,6 +514,27 @@ function AccessSetup({
               </Button>
             </>
           )}
+          <label className="flex items-start justify-between gap-3 rounded border px-3 py-2">
+            <div className="space-y-1">
+              <p className="text-sm font-medium">
+                {t("linkedView.keepAwakeTitle")}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t("linkedView.keepAwakeDescription")}
+              </p>
+            </div>
+            <Switch
+              id="setting-remote-keep-awake"
+              checked={controls.settings?.keep_awake_remote_access ?? true}
+              disabled={controls.saving}
+              onCheckedChange={(on) =>
+                void controls.update(
+                  { keep_awake_remote_access: on },
+                  "notifications",
+                )
+              }
+            />
+          </label>
           {failure && (
             <p role="alert">
               {t(`linkedView.${failure}`)}{" "}

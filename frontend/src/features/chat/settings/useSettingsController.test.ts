@@ -56,6 +56,7 @@ const initial: AppSettings = {
   last_user: null,
   retention_days: 0,
   calls_enabled: false,
+  keep_awake_remote_access: true,
   post_office_enabled: false,
   post_office_send_enabled: true,
   post_office_receive_enabled: true,
@@ -425,4 +426,43 @@ it("retires settings reads on identity replacement even if the next read fails",
   );
   expect(controller.settings).toBeNull();
   expect(mocks.installLocal).not.toHaveBeenCalled();
+});
+
+it("discards superseded layout failures but preserves an unrelated field error", async () => {
+  await render();
+  mocks.update.mockRejectedValueOnce(new Error("spacing failed"));
+  await act(async () => {
+    await controller.update({ chat_message_spacing: "compact" }, "appearance");
+  });
+  expect(controller.layoutErrors.spacing?.detail).toContain("spacing failed");
+  const first = deferred<void>();
+  mocks.update.mockReturnValueOnce(first.promise);
+  await act(async () => {
+    const old = controller.update({ chat_message_side: "left" }, "appearance");
+    const latest = controller.update(
+      { chat_message_side: "right" },
+      "appearance",
+    );
+    first.reject(new Error("obsolete"));
+    await Promise.all([old, latest]);
+  });
+  expect(controller.layoutErrors.side).toBeUndefined();
+  expect(controller.layoutErrors.spacing?.detail).toContain("spacing failed");
+  expect(controller.errors.appearance).toBeUndefined();
+});
+
+it("shows the acknowledged layout while canonical readback is pending", async () => {
+  await render();
+  const readback = deferred<AppSettings>();
+  mocks.get.mockReturnValueOnce(readback.promise);
+  let saved!: Promise<boolean>;
+  await act(async () => {
+    saved = controller.update({ chat_message_side: "left" }, "appearance");
+  });
+  expect(controller.settings?.chat_message_side).toBe("left");
+  await act(async () => {
+    readback.resolve({ ...initial, chat_message_side: "left" });
+    await saved;
+  });
+  expect(controller.settings?.chat_message_side).toBe("left");
 });

@@ -242,6 +242,7 @@ export function NotificationSettings({
             <PreparedViewSettings
               key={`remote-view:${c.identity}`}
               owner={c.owner}
+              controller={c}
             />
           )}
           {s.calls_enabled && (

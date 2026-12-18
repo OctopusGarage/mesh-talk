@@ -510,6 +510,8 @@ export interface AppSettings extends Partial<ChatLayout> {
   message_tone?: string;
   /** Direct voice/video and group voice. Defaults to true in native settings. */
   calls_enabled: boolean;
+  /** Keep the host awake while a remote-access grant is active. */
+  keep_awake_remote_access?: boolean;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;
   peer_mailbox?: {

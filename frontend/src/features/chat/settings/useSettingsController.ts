@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import {
   useCallback,
   useEffect,
@@ -27,36 +28,60 @@ import { captureRuntimeOwner } from "@/store/ownership";
 import { readChatLayout } from "@/lib/chatLayout";
 import { readWithDeadline } from "@/lib/readDeadline";
 
-export function useLanguageChoice(identity: string | null, open: boolean) {
-  const languageRequest = useRef(0);
-  const [loadingLanguage, loadLanguage] = useState<Language>();
-  const [failedLanguage, failLanguage] = useState<Language>();
-  useLayoutEffect(
-    () => () => {
-      languageRequest.current++;
-    },
-    [identity, open],
+// Settings can close or reopen in another surface during catalog preparation.
+// The latest explicit request belongs to the runtime, not the dialog instance.
+const languageChoiceState = create<{
+  identity: string | null;
+  request?: symbol;
+  loadingLanguage?: Language;
+  failedLanguage?: Language;
+}>(() => ({ identity: null }));
+export function useLanguageChoice(identity: string | null) {
+  const choice = languageChoiceState((s) =>
+    s.identity === identity ? s : undefined,
   );
-  useLayoutEffect(() => {
-    loadLanguage(undefined);
-    failLanguage(undefined);
-  }, [identity, open]);
   async function chooseLanguage(next: Language) {
-    const request = ++languageRequest.current;
-    loadLanguage(next);
-    failLanguage(undefined);
+    const lease = captureRuntimeOwner();
+    const request = Symbol();
+    const current = () =>
+      languageChoiceState.getState().request === request &&
+      (identity === null || lease.current());
+    languageChoiceState.setState({
+      identity,
+      request,
+      loadingLanguage: next,
+      failedLanguage: undefined,
+    });
+    let ready = false;
     try {
-      const ready = await prepareAccountLanguage(next);
-      if (request !== languageRequest.current) return;
-      if (ready) setLanguage(next);
-      else failLanguage(next);
+      ready = await prepareAccountLanguage(next);
+      if (current() && ready) setLanguage(next);
     } catch {
-      if (request === languageRequest.current) failLanguage(next);
+      ready = false;
     } finally {
-      if (request === languageRequest.current) loadLanguage(undefined);
+      if (languageChoiceState.getState().request === request)
+        languageChoiceState.setState({
+          loadingLanguage: undefined,
+          failedLanguage: current() && !ready ? next : undefined,
+          request: undefined,
+        });
     }
   }
-  return { loadingLanguage, failedLanguage, chooseLanguage };
+  return {
+    cancelLanguage: () => {
+      if (
+        choice?.request &&
+        languageChoiceState.getState().request === choice.request
+      )
+        languageChoiceState.setState({
+          request: undefined,
+          loadingLanguage: undefined,
+        });
+    },
+    loadingLanguage: choice?.loadingLanguage,
+    failedLanguage: choice?.failedLanguage,
+    chooseLanguage,
+  };
 }
 interface SettingError {
   kind: "load" | "save" | "refresh";
@@ -65,6 +90,7 @@ interface SettingError {
 class LayoutSaveError extends Error {
   constructor(
     readonly field: string,
+    readonly edit: symbol,
     readonly choice: string,
     detail: string,
   ) {
@@ -87,17 +113,17 @@ export function useSettingsController(open: boolean) {
   const identity = useChat((s) => s.identityEpoch);
   const ownerKey =
     owner === null ? null : JSON.stringify([owner, generation, run, identity]);
-  const languageChoice = useLanguageChoice(ownerKey, open);
+  const languageChoice = useLanguageChoice(ownerKey);
   const [values, setValues] = useState<AppSettings | null>(null);
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
-  const confirmedLayout = useState<LayoutEdit>();
-  const latestLayout = useRef<LayoutEdit>(undefined);
+  const confirmedLayout = useState<Record<string, LayoutEdit>>({});
+  const latestLayout = useRef<Record<string, LayoutEdit>>({});
   const clearLayout = confirmedLayout[1];
   const layoutEdits = useState<LayoutEdit[]>([]);
   const resetLayoutEdits = layoutEdits[1];
   useLayoutEffect(() => {
-    latestLayout.current = undefined;
-    clearLayout(undefined);
+    latestLayout.current = {};
+    clearLayout({});
     resetLayoutEdits([]);
   }, [ownerKey, open, resetLayoutEdits, clearLayout]);
   const [savingCategory, setSavingCategory] = useState<SettingsCategory>();
@@ -106,6 +132,10 @@ export function useSettingsController(open: boolean) {
     null,
   );
   const [loadError, setLoadError] = useState<SettingError | null>(null);
+  const layoutRequests = useRef(new Map<string, symbol>());
+  const [layoutErrors, setLayoutErrors] = useState<
+    Record<string, SettingError | undefined>
+  >({});
   const [errors, setErrors] = useState<
     Partial<Record<SettingsCategory, SettingError>>
   >({});
@@ -126,6 +156,7 @@ export function useSettingsController(open: boolean) {
   const install = useCallback((settings: AppSettings) => {
     const next = {
       ...settings,
+      keep_awake_remote_access: settings.keep_awake_remote_access ?? true,
       post_office_send_enabled: settings.post_office_send_enabled ?? true,
       post_office_receive_enabled: settings.post_office_receive_enabled ?? true,
       physical_lan_only: settings.physical_lan_only ?? false,
@@ -157,6 +188,8 @@ export function useSettingsController(open: boolean) {
     setLoadedOwner(null);
     setLoadError(null);
     setErrors({});
+    layoutRequests.current.clear();
+    setLayoutErrors({});
     setSavedCategory(null);
     setAutostartError(undefined);
     setAutostart({ on: false, loaded: false });
@@ -229,6 +262,14 @@ export function useSettingsController(open: boolean) {
               : errorMessage(error);
           },
         };
+        if (error instanceof LayoutSaveError) {
+          if (layoutRequests.current.get(error.field) === error.edit)
+            setLayoutErrors((previous) => ({
+              ...previous,
+              [error.field]: failed,
+            }));
+          return;
+        }
         setErrors((previous) => ({ ...previous, [category]: failed }));
         if (failed.kind === "refresh") {
           setValues(null);
@@ -241,6 +282,23 @@ export function useSettingsController(open: boolean) {
 
   const update = (patch: Partial<AppSettings>, category: SettingsCategory) => {
     const lease = captureRuntimeOwner();
+    const view = session.current!.request();
+    const field = patch.chat_message_side
+      ? "side"
+      : patch.chat_message_spacing
+        ? "spacing"
+        : patch.chat_text_size
+          ? "size"
+          : undefined;
+    const value =
+      patch.chat_message_side ??
+      patch.chat_message_spacing ??
+      patch.chat_text_size;
+    const edit = Symbol();
+    if (field) {
+      layoutRequests.current.set(field, edit);
+      setLayoutErrors((previous) => ({ ...previous, [field]: undefined }));
+    }
     return save(
       category,
       async () => {
@@ -256,18 +314,8 @@ export function useSettingsController(open: boolean) {
             store.owner === lease.owner
           )
             void store.syncScreenshotShortcuts();
-          const value =
-            patch.chat_message_side ??
-            patch.chat_message_spacing ??
-            patch.chat_text_size;
-          if (value) {
-            const field = patch.chat_message_side
-              ? "side"
-              : patch.chat_message_spacing
-                ? "spacing"
-                : "size";
-            throw new LayoutSaveError(field, value, errorMessage(error));
-          }
+          if (field && value)
+            throw new LayoutSaveError(field, edit, value, errorMessage(error));
           throw error;
         }
         // A successful host write already replaced the OS bindings. Publish that exact
@@ -288,9 +336,27 @@ export function useSettingsController(open: boolean) {
           lease.current() &&
           store.owner === lease.owner
         ) {
-          store.setChatLayout(
-            readChatLayout({ ...store.chatLayout, ...patch }),
-          );
+          const layout = readChatLayout({ ...store.chatLayout, ...patch });
+          store.setChatLayout(layout);
+          if (session.current!.isCurrent(view)) {
+            setValues((previous) =>
+              previous ? { ...previous, ...layout } : previous,
+            );
+            // The writer already accepted this exact edit. A subsequent read
+            // reconciles other fields without extending this save indicator.
+            const accepted = Object.values(latestLayout.current).find(
+              (item) => item.patch === patch,
+            );
+            if (accepted) {
+              resetLayoutEdits((items) =>
+                items.filter((item) => item !== accepted),
+              );
+              confirmedLayout[1]((saved) => ({
+                ...saved,
+                [accepted.field]: accepted,
+              }));
+            }
+          }
         }
         if (
           (patch.assistance || patch.voice_relay) &&
@@ -380,6 +446,7 @@ export function useSettingsController(open: boolean) {
   return {
     owner,
     languageChoice,
+    layoutErrors,
     layoutEdits,
     confirmedLayout,
     latestLayout,

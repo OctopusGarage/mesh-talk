@@ -154,6 +154,10 @@ leaving. On the other PC, use Message Yourself → Devices → View screen.
 
 The host accepts fresh requests from that PC for eight hours by default, including
 after closing Settings, changing conversations or ending a viewing session.
+While this grant is active, macOS, Windows and Linux hosts hold a system-awake
+lease for the same lifetime and release it shortly after retirement with a
+small grace period to bridge immediate reconnects. Lock, display sleep or power
+interruption still retire the grant and end control eligibility.
 Choose a window of 1, 8, 24 or 168 hours or allow access until stopped
 or locked. Each visit defaults to ten minutes. Choose 30, 60 or 240 minutes
 or the rest of the grant. The earlier deadline wins. The host validates

@@ -56,3 +56,15 @@ it("keeps all supported locales aligned with the English interface", () => {
     }
   }
 });
+
+it.each(Object.entries(locales))(
+  "distinguishes proposed and confirmed layout values in %s",
+  (_file, locale) => {
+    const template = values(locale)["settings.layoutPending"];
+    expect(variables(template)).toEqual(["current", "pending"]);
+    expect(
+      template.replace("{{pending}}", "").replace("{{current}}", "").trim()
+        .length,
+    ).toBeGreaterThan(2);
+  },
+);

@@ -109,6 +109,7 @@ impl AccessLimits {
 struct Capture {
     limits: AccessLimits,
     started: TimeSample,
+    _wake: Option<crate::power::WakeLease>,
     #[cfg(windows)]
     observer: usize,
     generation: u32,
@@ -164,6 +165,7 @@ pub(crate) async fn watch_linked_display(
     handle: tauri::AppHandle,
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
     owner: String,
     invalidated: tauri::ipc::Channel<()>,
     window_hours: Option<u16>,
@@ -175,6 +177,21 @@ pub(crate) async fn watch_linked_display(
     RuntimeAdmission::capture(&app, &state, &owner)?;
     let generation = rand::random::<u32>().max(1);
     let started = TimeSample::now();
+    let keep_awake = settings
+        .get_for_owner(&owner)
+        .map_err(|_| denied())?
+        .keep_awake_remote_access;
+    let wake = if keep_awake {
+        match crate::power::acquire() {
+            Ok(lease) => Some(lease),
+            Err(_) => {
+                log::warn!("linked-input could not acquire keep-awake lease");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (retired, cancelled) = tokio::sync::oneshot::channel();
     {
         let mut slot = CAPTURE.lock().map_err(|_| denied())?;
@@ -184,6 +201,7 @@ pub(crate) async fn watch_linked_display(
         *slot = Some(Capture {
             limits,
             started,
+            _wake: wake,
             #[cfg(windows)]
             observer: 0,
             generation,

@@ -195,6 +195,9 @@ pub struct AppSettings {
     pub calls_enabled: bool,
     #[serde(default)]
     pub optional_features: OptionalFeatures,
+    /// Hold a system keep-awake lease while a remote-access grant is active.
+    #[serde(default = "default_true")]
+    pub keep_awake_remote_access: bool,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
     #[serde(default)]
@@ -301,6 +304,7 @@ impl Default for AppSettings {
             retention_seconds: 0,
             calls_enabled: true,
             optional_features: Default::default(),
+            keep_awake_remote_access: true,
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -392,6 +396,8 @@ struct AccountSettings {
     retention_seconds: u32,
     calls_enabled: bool,
     optional_features: OptionalFeatures,
+    #[serde(default = "default_true")]
+    keep_awake_remote_access: bool,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
@@ -451,6 +457,7 @@ impl From<&AppSettings> for AccountSettings {
             retention_seconds: value.retention_seconds,
             calls_enabled: value.calls_enabled,
             optional_features: value.optional_features,
+            keep_awake_remote_access: value.keep_awake_remote_access,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
@@ -505,6 +512,7 @@ impl AccountSettings {
             retention_seconds: self.retention_seconds,
             calls_enabled: self.calls_enabled,
             optional_features: self.optional_features,
+            keep_awake_remote_access: self.keep_awake_remote_access,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
@@ -1482,6 +1490,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.optional_features = previous.optional_features;
+    next.keep_awake_remote_access = previous.keep_awake_remote_access;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.speech_language.clone_from(&previous.speech_language);

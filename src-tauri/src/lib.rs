@@ -64,6 +64,8 @@ mod notifications;
 pub mod owner_commands;
 pub mod perf;
 mod permissions;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod power;
 pub mod privacy_commands;
 mod reception_host;
 pub mod recovery;

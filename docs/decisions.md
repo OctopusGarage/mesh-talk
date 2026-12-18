@@ -257,6 +257,16 @@ local runtime memory only. Clear them on request or session teardown.
 See the
 [remote control requirements](remote-control-requirements.md).
 
+## Bind host keep-awake to linked display grants
+
+When a host opens a linked display grant on macOS, Windows or Linux, keep one
+system-awake lease for that grant's lifetime and release it after a short grace
+period on retirement. Keep lock, display-sleep and power-interruption
+retirement rules unchanged so wake retention never extends input authorization.
+This keeps
+pre-authorized remote visits reachable during the existing grant window
+without introducing a separate polling owner or persistent wake setting.
+
 ## Keep range completion distinct from direct attachment negotiation
 
 Preserve both deployed `MRF1` encodings. Use the minimum attachment opening
@@ -1182,7 +1192,9 @@ Focus mode and narrow-window adjustments are temporary. Compute split weights
 after subtracting the bar and separator. Load auxiliary pages on demand. Preserve their
 state within one unlocked runtime and suspend hidden effects. Wide windows
 can show chat alongside one page. Follow rail order for Tab navigation and
-restore shortcut focus on Escape. In the
+restore shortcut focus on Escape. The embedded Forum uses the common Chat
+destination. Its noninteractive title shares the macOS drag band when the
+rail is visible. Other workspace insets use the page background. In the
 identity footer, omit the ready message and use one short line for discovery or
 connection issues. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
