@@ -4,7 +4,7 @@ import {
   text,
   verify,
 } from "../../packages/web-protocol/envelope.js";
-import { capabilities } from "./mobile.mjs";
+import { capabilities, snapshotCredentialId } from "./mobile.mjs";
 
 const domain = "mesh-talk-public-office-snapshot-v1\n";
 const maxPayloadBytes = 20 * 1024 * 1024;
@@ -225,6 +225,20 @@ export async function importOfficeSnapshot(
       !positiveInteger(row[1]))
   )
     throw Error("Invalid office account routes");
+  const { passkey, revoked, settings } = record.state;
+  if (!Array.isArray(passkey) || passkey.length > 256 ||
+      !Array.isArray(revoked) || revoked.length > maxRows ||
+      !Array.isArray(settings) || (passkey.length && settings.length))
+    throw Error("Invalid office credential state");
+  const denied = new Set(revoked.map((row) => row[0]));
+  const ids = new Set();
+  for (const row of passkey) {
+    if (!Array.isArray(row) || !accountKey(row[0]) || denied.has(row[0]))
+      throw Error("Invalid office credential owner");
+    const id = await snapshotCredentialId(row[1]);
+    if (ids.has(id)) throw Error("Duplicate office credential");
+    ids.add(id);
+  }
   const directory = record.state?.directory;
   if (!Array.isArray(directory) || directory.length > checks.directoryMaxRows)
     throw Error("Invalid office directory size");

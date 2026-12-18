@@ -1228,7 +1228,7 @@ the same transaction as the sealed directory. Only signed requests trigger
 verification. At most 256 ceremonies remain in memory across accounts.
 A new challenge replaces the previous challenge for that device and account.
 A response consumes it once. Challenges expire after two minutes and are
-discarded at restart. Worker credential import remains disabled.
+discarded at restart.
 
 For private alerts configure three additional office secrets. Use a dedicated
 P-256 VAPID pair per notification provider and preserve it across updates.
@@ -1408,8 +1408,14 @@ has a separate acceptance gate.
 Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
-capabilities. Restore rejects accounts with passkeys, push settings or
-alerts. Leave such accounts on their current host. Never strip rows to
+capabilities. Restore imports current Worker and Node office ES256
+credentials together with their account and device. It requires the verified
+registration flag, credential ID, P-256 public key, counter and backup flags.
+A duplicate credential ID, duplicate device, revoked device or disabled
+account with credentials invalidates the import. The original authenticator
+must answer a fresh challenge on the same HTTPS origin after cutover.
+
+Restore rejects accounts with push settings or alerts. Leave such accounts on their current host. Never strip rows to
 make a snapshot pass. A disabled account can retain encrypted mail and
 its cursor. Its imported policy blocks access after restart and rejects
 conflicting local grants. Restore rejects a disabled account with residual

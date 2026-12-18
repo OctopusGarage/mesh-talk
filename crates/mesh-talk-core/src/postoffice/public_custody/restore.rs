@@ -21,6 +21,7 @@ pub struct Authority {
 
 #[derive(Default)]
 pub struct RetainedRows {
+    pub passkeys: Vec<(Key, webauthn_rs::prelude::Passkey)>,
     pub mail: Vec<RetainedMail>,
     pub directory: Vec<DirectoryEntry>,
     pub routes: Vec<(Key, u64)>,
@@ -49,6 +50,7 @@ impl IndexedPostOffice {
         rows: RetainedRows,
     ) -> Result<(), LogError> {
         let RetainedRows {
+            passkeys,
             mail,
             directory,
             routes,
@@ -66,8 +68,13 @@ impl IndexedPostOffice {
                     || !policy.grants.is_empty()
                     || !policy.bridges.is_empty()
                     || !policy.paired_access.is_empty()
+                    || !passkeys.is_empty()
                     || !directory.is_empty()
                     || !routes.is_empty()))
+            || passkeys.len() > 256
+            || passkeys
+                .iter()
+                .any(|(device, _)| policy.revoked.contains(device))
             || policy.account_bridges.len() > 4
             || routes.len() > super::routes::account_route_limit() as usize
             || routes.iter().any(|(key, expires)| {
@@ -134,6 +141,11 @@ impl IndexedPostOffice {
             )?;
             for (mailbox,expires) in routes {
                 db.execute("INSERT INTO public_routes VALUES(?1,?2,?3)",params![account,mailbox,expires as i64])?;
+            }
+            for (device,key) in passkeys {
+                let credential = serde_json::to_string(&key).map_err(|_| rejected())?;
+                db.execute("INSERT INTO public_passkeys(account,device,origin,credential) VALUES(?1,?2,?3,?4)",
+                    params![account,device,origin,credential])?;
             }
             for row in directory {
                 db.execute("INSERT INTO public_directory VALUES(?1,?2,?3,?4,?5)",
@@ -251,6 +263,7 @@ mod tests {
                     42,
                     Authority::default(),
                     RetainedRows {
+                        passkeys: vec![],
                         mail: vec![first, next],
                         routes: vec![(box_id, 1)],
                         directory: vec![DirectoryEntry {

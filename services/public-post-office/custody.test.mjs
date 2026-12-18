@@ -14,6 +14,7 @@ import {
   watchSocket,
 } from "./office-cli.mjs";
 import { build } from "esbuild";
+import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
@@ -450,6 +451,26 @@ test("custody survives process replacement, retries and account revocation", asy
         ],
         { cwd: import.meta.dirname, timeout: 10000 },
       );
+    const mobileProof = (data) => signed("mobile", account, {
+      mailbox: contacts, packet: JSON.stringify(data),
+    });
+    const mobile = async (data, expected = 200) => {
+      const reply = await call("mobile", account, await mobileProof(data));
+      assert.equal(reply.status, expected, "migration " + data.op);
+      if (expected === 200) return reply.json();
+    };
+    async function signSnapshot(value) {
+      const payload = JSON.stringify(value).replace(
+        /[^\x00-\x7f]/g,
+        (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+      );
+      const signature = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", nodeKeys.privateKey,
+        text("mesh-talk-public-office-snapshot-v1\n" + payload),
+      )));
+      return { payload, signature };
+    }
+    let authenticator, sourceId;
     async function checkNativeRestore(file) {
       const { spawn } = await import("node:child_process");
       const { createServer } = await import("node:net");
@@ -471,6 +492,28 @@ test("custody survives process replacement, retries and account revocation", asy
           ...(provision ? ["--provision-signing-key-file", key] : []),
         ], { timeout: 15000 });
       await assert.rejects(restore(archived, true), /unsupported native account state/);
+      if (authenticator) {
+        const rejectCredential = async (change) => {
+          const source = JSON.parse(JSON.parse(await readFile(file, "utf8")).payload);
+          change(source.state);
+          const { payload, signature } = await signSnapshot(source);
+          const bad = pathJoin(from, "invalid-credential.snapshot");
+          await writeFile(bad, JSON.stringify({ payload, signature }), { mode: 0o600 });
+          await assert.rejects(restore(bad, true), /invalid or incompatible public office snapshot/);
+        };
+        await rejectCredential(({ passkey }) => passkey.push(passkey[0]));
+        await rejectCredential(({ revoked }) => revoked.push([pub]));
+        for (const patch of [
+          { publicKey: [0] },
+          { userVerified: false },
+          { backupEligible: false, backupState: true },
+          { counter: -1 },
+        ]) {
+          await rejectCredential(({ passkey }) => {
+            passkey[0][1] = JSON.stringify({ ...JSON.parse(passkey[0][1]), ...patch });
+          });
+        }
+      }
       const { stdout } = await restore(file, true);
       assert.equal(JSON.parse(stdout).restored, true);
       await assert.rejects(restore(file, true));
@@ -484,11 +527,7 @@ test("custody survives process replacement, retries and account revocation", asy
       }
       disabled.state.settings = [[1]];
       const importDisabled = async () => {
-        const payload = JSON.stringify(disabled);
-        const signature = hex(new Uint8Array(await crypto.subtle.sign(
-          "Ed25519", nodeKeys.privateKey,
-          text("mesh-talk-public-office-snapshot-v1\n" + payload),
-        )));
+        const { payload, signature } = await signSnapshot(disabled);
         await writeFile(disabledFile, JSON.stringify({ payload, signature }), { mode: 0o600 });
         return restore(disabledFile, false, disabledAccount);
       };
@@ -547,19 +586,17 @@ test("custody survives process replacement, retries and account revocation", asy
       };
       const delegatedAccess = () =>
         call("challenge", account, { mailbox: delegated, certificate });
-      const mobileProof = (data) => signed("mobile", account, {
-        mailbox: contacts, packet: JSON.stringify(data),
-      });
-      const mobile = async (data, expected = 200) => {
-        const reply = await call("mobile", account, await mobileProof(data));
-        assert.equal(reply.status, expected, "native " + data.op);
-        if (expected === 200) return reply.json();
-      };
       let credential, beforeRestart;
       await withNative(async () => {
         await checkDirectory(initial);
         if (push) {
           const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+          assert.equal(await authenticator.submit(mobile, "remove", 403), sourceId);
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+          assert.equal(await authenticator.submit(mobile, "remove"), sourceId);
+          assert.equal((await mobile({ op: "status" })).id, null);
+          console.log("Original authenticator verified across Node, Worker and native. Repeated counter rejected");
           beforeRestart = await checkMobile(mobile, { push: false });
           credential = (await mobile({ op: "status" })).id;
           assert.ok(credential);
@@ -602,10 +639,10 @@ test("custody survives process replacement, retries and account revocation", asy
       });
     }
     let provider;
-    async function startProvider(maintenance) {
+    async function startProvider(maintenance, folder = "migration-worker") {
       await provider?.dispose();
       provider = new Miniflare({
-        durableObjectsPersist: pathJoin(dir, "migration-worker"),
+        durableObjectsPersist: pathJoin(dir, folder),
         workers: [
           {
             ...source,
@@ -697,6 +734,12 @@ test("custody survives process replacement, retries and account revocation", asy
         await checkInventory();
         receipt = await deposit(account, event, 201);
         retired = await deposit(account, await makeEnvelope(), 201);
+        if (push && process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+          const { startOfficeAuthenticator } = await import("../../scripts/validation/pwa-mobile.mjs");
+          authenticator = await startOfficeAuthenticator();
+          sourceId = await authenticator.submit(mobile, "register");
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+        }
         pending = await signed("read", account, { after: 0 });
         await assert.rejects(
           nodeSnapshot("export", from, archived),
@@ -720,9 +763,16 @@ test("custody survives process replacement, retries and account revocation", asy
         await nodeSnapshot("export", from, nativeArchive);
       const db = new DatabaseSync(hostFile);
       try {
-        db.prepare("INSERT INTO passkey(device,credential) VALUES(?,?)").run(
+        const point = Uint8Array.from(Buffer.from(pubKey, "base64url"));
+        const publicKey = isoCBOR.encode(new Map([
+          [1, 2], [3, -7], [-1, 1], [-2, point.slice(1, 33)], [-3, point.slice(33)],
+        ]));
+        db.prepare("INSERT OR IGNORE INTO passkey(device,credential) VALUES(?,?)").run(
           pub,
-          JSON.stringify({ id: "fixture", counter: 3 }),
+          JSON.stringify({
+            id: "AQID", counter: 3, publicKey: Array.from(publicKey),
+            userVerified: true, backupEligible: false, backupState: false,
+          }),
         );
         db.prepare("INSERT INTO alerts VALUES(?,?,?,?,?,?,?)").run(
           pub,
@@ -767,7 +817,28 @@ test("custody survives process replacement, retries and account revocation", asy
           retainedEnvelopes: 1,
           ciphertextBytes: event.length / 2,
         });
-        await checkNativeRestore(nativeArchive);
+        let sourceFile = nativeArchive;
+        if (authenticator) {
+          const folder = "migration-credential-worker";
+          await startProvider(true, folder);
+          const input = JSON.parse(await readFile(nativeArchive, "utf8"));
+          assert.equal((await rpc("import", input)).status, 200);
+          await startProvider(false, folder);
+          await authenticator.saveCounter();
+          // The Worker verifies and advances the counter before reporting
+          // that this mailbox has no alert subscription.
+          assert.equal(await authenticator.submit(mobile, "test", 404), sourceId);
+          await startProvider(true, folder);
+          const result = await rpc("export");
+          assert.equal(result.status, 200);
+          const output = await result.json();
+          const counter = (snapshot) =>
+            JSON.parse(JSON.parse(snapshot.payload).state.passkey[0][1]).counter;
+          assert.ok(counter(output) > counter(input));
+          sourceFile = pathJoin(from, "worker-credential.snapshot");
+          await writeFile(sourceFile, JSON.stringify(output), { mode: 0o600 });
+        }
+        await checkNativeRestore(sourceFile);
       }
 
       await startProvider(true);
@@ -786,16 +857,12 @@ test("custody survives process replacement, retries and account revocation", asy
       async function rejectRows(change) {
         const invalid = JSON.parse(snapshot.payload);
         change(invalid.state);
-        const payload = JSON.stringify(invalid).replace(
-          /[^\x00-\x7f]/g,
-          (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
-        );
-        const signature = hex(new Uint8Array(await crypto.subtle.sign(
-          "Ed25519", nodeKeys.privateKey,
-          text("mesh-talk-public-office-snapshot-v1\n" + payload),
-        )));
+        const { payload, signature } = await signSnapshot(invalid);
         assert.equal((await rpc("import", { payload, signature })).status, 409);
       }
+      await rejectRows(({ passkey }) => { passkey[0][1] = "{}"; });
+      await rejectRows(({ passkey }) => passkey.push(["34".repeat(32), passkey[0][1]]));
+      await rejectRows(({ revoked }) => revoked.push([pub]));
       await rejectRows(({ routes }) => { routes[0][1] = 0; });
       await rejectRows(({ routes }) => { routes[0][0] = "4d544633" + "00".repeat(28); });
       await rejectRows(({ account_bridges }) => { account_bridges[0][0] = "invalid"; });
@@ -881,6 +948,7 @@ test("custody survives process replacement, retries and account revocation", asy
       });
     } finally {
       await provider?.dispose();
+      await authenticator?.close();
       runtime = original;
     }
   }

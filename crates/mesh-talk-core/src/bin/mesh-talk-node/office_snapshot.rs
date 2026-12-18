@@ -1,4 +1,5 @@
 //! Offline verification and restore for the logical account snapshot shared by the public hosts.
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Parser;
 use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
 use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail, RetainedRows};
@@ -9,6 +10,12 @@ use mesh_talk_protocol::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, ffi::OsString, fs::File, io::Read, path::PathBuf};
+use webauthn_rs::prelude::Passkey;
+use webauthn_rs_core::proto::{
+    AttestationFormat, AttestationMetadata, COSEAlgorithm, COSEKey, COSEKeyType, Credential,
+    ECDSACurve, ParsedAttestation, ParsedAttestationData, RegisteredExtensions,
+    UserVerificationPolicy,
+};
 use zeroize::Zeroizing;
 
 const DOMAIN: &str = "mesh-talk-public-office-snapshot-v1\n";
@@ -79,6 +86,58 @@ struct SnapshotState {
     revoked: Vec<(String,)>,
     routes: Vec<(String, u64)>,
     settings: Vec<(u8,)>,
+}
+
+// Only the pinned office may supply registration evidence. No challenge or
+// private authenticator material crosses the offline snapshot boundary.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OfficeCredential {
+    id: String,
+    public_key: Vec<u8>,
+    counter: u32,
+    user_verified: bool,
+    backup_eligible: bool,
+    backup_state: bool,
+}
+
+fn import_passkey(encoded: &str) -> std::io::Result<Passkey> {
+    if encoded.len() > 8192 {
+        return Err(invalid());
+    }
+    let row: OfficeCredential = serde_json::from_str(encoded).map_err(|_| invalid())?;
+    let cred_id = URL_SAFE_NO_PAD.decode(&row.id).map_err(|_| invalid())?;
+    if !(1..=1023).contains(&cred_id.len())
+        || !row.user_verified
+        || row.public_key.len() > 1024
+        || (row.backup_state && !row.backup_eligible)
+    {
+        return Err(invalid());
+    }
+    let cbor: serde_cbor_2::Value =
+        serde_cbor_2::from_slice(&row.public_key).map_err(|_| invalid())?;
+    let cred = COSEKey::try_from(&cbor).map_err(|_| invalid())?;
+    if cred.type_ != COSEAlgorithm::ES256
+        || !matches!(&cred.key, COSEKeyType::EC_EC2(k) if k.curve == ECDSACurve::SECP256R1)
+    {
+        return Err(invalid());
+    }
+    Ok(Passkey::from(Credential {
+        cred_id,
+        cred,
+        counter: row.counter,
+        transports: None,
+        user_verified: row.user_verified,
+        registration_policy: UserVerificationPolicy::Required,
+        backup_eligible: row.backup_eligible,
+        backup_state: row.backup_state,
+        extensions: RegisteredExtensions::none(),
+        attestation: ParsedAttestation {
+            data: ParsedAttestationData::None,
+            metadata: AttestationMetadata::None,
+        },
+        attestation_format: AttestationFormat::None,
+    }))
 }
 
 fn invalid() -> std::io::Error {
@@ -244,7 +303,7 @@ fn restore(
     let state = snapshot.state;
     if snapshot.push_key.is_some()
         || !state.alerts.is_empty()
-        || !state.passkey.is_empty()
+        || state.passkey.len() > 256
         || !matches!(state.settings.as_slice(), [] | [(1,)])
         || !matches!(state.account_access.as_slice(), [] | [(1,)])
     {
@@ -289,6 +348,21 @@ fn restore(
         return Err(invalid());
     }
     policy.grants.retain(|pair| !bridges.contains(pair));
+    let mut devices = HashSet::new();
+    let mut ids = HashSet::new();
+    let mut passkeys = Vec::new();
+    for (device, encoded) in state.passkey {
+        let device = decode::<32>(&device)?;
+        let key = import_passkey(&encoded)?;
+        if policy.disabled
+            || policy.revoked.contains(&device)
+            || !devices.insert(device)
+            || !ids.insert(key.cred_id().clone())
+        {
+            return Err(invalid());
+        }
+        passkeys.push((device, key));
+    }
     let routes = state
         .routes
         .into_iter()
@@ -363,6 +437,7 @@ fn restore(
             snapshot.cursor,
             policy,
             RetainedRows {
+                passkeys,
                 mail,
                 directory,
                 routes,

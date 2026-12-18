@@ -4,49 +4,91 @@ import {
 } from "../../frontend/node_modules/playwright/index.mjs";
 import assert from "node:assert/strict";
 
+async function install(browser, model, origin = "https://example.org") {
+  const page = await browser.newPage(devices[model]);
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", (e) => console.error(e.message));
+  await page.route(origin + "/**", async (route) => {
+    const file =
+      new URL(route.request().url()).pathname.split("/").pop() || "index.html";
+    try {
+      await route.fulfill({
+        path: new URL("../../tmp/site/pwa/" + file, import.meta.url).pathname,
+      });
+    } catch {
+      await route.abort();
+    }
+  });
+  const client = await page.context().newCDPSession(page);
+  await client.send("WebAuthn.enable");
+  const { authenticatorId } = await client.send(
+    "WebAuthn.addVirtualAuthenticator",
+    {
+      options: {
+        protocol: "ctap2",
+        ctap2Version: "ctap2_1",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        hasPrf: true,
+        automaticPresenceSimulation: true,
+      },
+    },
+  );
+  await page.goto(origin + "/mesh-talk/pwa/");
+  const ready = () =>
+    page.waitForFunction(() => document.querySelector("#launch").hidden);
+  await ready();
+  return { page, client, authenticatorId, ready };
+}
+
+// Keep the same authenticator alive across the offline host change. The
+// snapshot only transports the registered public credential.
+export async function startOfficeAuthenticator() {
+  const browser = await chromium.launch();
+  try {
+    const phone = await install(browser, "iPhone 13");
+    let stale;
+
+    return {
+      async saveCounter() {
+        const { credentials } = await phone.client.send(
+          "WebAuthn.getCredentials",
+          {
+            authenticatorId: phone.authenticatorId,
+          },
+        );
+        assert.equal(credentials.length, 1);
+        stale = await install(browser, "iPad Pro 11");
+        await stale.client.send("WebAuthn.addCredential", {
+          authenticatorId: stale.authenticatorId,
+          credential: credentials[0],
+        });
+      },
+      async submit(request, op, expected = 200) {
+        const { page } = expected === 403 ? stale : phone;
+        const info = await request({ op });
+        const response = await page.evaluate(
+          async ({ op, info }) =>
+            (await import("./alerts.js")).credential(op, info),
+          { op, info },
+        );
+        const result = await request({ op, response }, expected);
+        if (expected === 200) assert.equal(result.ok, true);
+        return response.id;
+      },
+      close: () => browser.close(),
+    };
+  } catch (error) {
+    await browser.close();
+    throw error;
+  }
+}
+
 export async function checkMobile(request, { push = true } = {}) {
   const browser = await chromium.launch();
   try {
-    async function install(model, origin = "https://example.org") {
-      const page = await browser.newPage(devices[model]);
-      page.setDefaultTimeout(6000);
-      page.on("pageerror", (e) => console.error(e.message));
-      await page.route(origin + "/**", async (route) => {
-        const file =
-          new URL(route.request().url()).pathname.split("/").pop() ||
-          "index.html";
-        try {
-          await route.fulfill({
-            path: new URL("../../tmp/site/pwa/" + file, import.meta.url)
-              .pathname,
-          });
-        } catch {
-          await route.abort();
-        }
-      });
-      const client = await page.context().newCDPSession(page);
-      await client.send("WebAuthn.enable");
-      const { authenticatorId } = await client.send(
-        "WebAuthn.addVirtualAuthenticator",
-        {
-          options: {
-            protocol: "ctap2",
-            ctap2Version: "ctap2_1",
-            transport: "internal",
-            hasResidentKey: true,
-            hasUserVerification: true,
-            isUserVerified: true,
-            hasPrf: true,
-            automaticPresenceSimulation: true,
-          },
-        },
-      );
-      await page.goto(origin + "/mesh-talk/pwa/");
-      const ready = () =>
-        page.waitForFunction(() => document.querySelector("#launch").hidden);
-      await ready();
-      return { page, client, authenticatorId, ready };
-    }
     const identity = (page) =>
       page.evaluate(async () => {
         const { loadDevice, deviceId, savedBinding } =
@@ -56,7 +98,10 @@ export async function checkMobile(request, { push = true } = {}) {
           paired: !!(await savedBinding()),
         };
       });
-    const { page, client, authenticatorId, ready } = await install("iPhone 13");
+    const { page, client, authenticatorId, ready } = await install(
+      browser,
+      "iPhone 13",
+    );
     const phone = await identity(page);
     const read = (value) =>
       page.evaluate(
@@ -114,7 +159,11 @@ export async function checkMobile(request, { push = true } = {}) {
       if (expected === 200) assert.equal(result.ok, true);
       return packet;
     };
-    const foreign = await install("iPhone 13", "https://example.org:8443");
+    const foreign = await install(
+      browser,
+      "iPhone 13",
+      "https://example.org:8443",
+    );
     await run("register", {}, foreign.page, 403);
     await foreign.page.context().close();
     assert.equal((await request({ op: "status" })).id, null);
@@ -122,7 +171,7 @@ export async function checkMobile(request, { push = true } = {}) {
     assert.ok((await request({ op: "status" })).id);
     const state = await request({ op: "status" });
     // Model an OS-synced office passkey. Never copy PWA storage or the PRF lock.
-    const tablet = await install("iPad Pro 11");
+    const tablet = await install(browser, "iPad Pro 11");
     const fresh = await identity(tablet.page);
     assert.notEqual(fresh.id, phone.id);
     assert.equal(fresh.paired, false);
@@ -146,7 +195,8 @@ export async function checkMobile(request, { push = true } = {}) {
       await request({ op: "register" }, 409);
       const info = await request({ op: "remove" });
       const response = await page.evaluate(
-        async (info) => (await import("./alerts.js")).credential("remove", info),
+        async (info) =>
+          (await import("./alerts.js")).credential("remove", info),
         info,
       );
       const invalid = structuredClone(response);
@@ -167,7 +217,8 @@ export async function checkMobile(request, { push = true } = {}) {
       return {
         op: "remove",
         response: await page.evaluate(
-          async (info) => (await import("./alerts.js")).credential("remove", info),
+          async (info) =>
+            (await import("./alerts.js")).credential("remove", info),
           pending,
         ),
       };

@@ -76,7 +76,9 @@ tempfile = { workspace = true }
 memmap2 = "0.9.11"
 tar = "0.4.46"
 image = { version = "0.25.10", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
-webauthn-rs = { version = "0.6.3", default-features = false }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["danger-credential-internals"] }
+webauthn-rs-core = "0.6.3"
+serde_cbor_2 = "0.13"
 
 # Unix-only: safe lockfile open flags and a `kill(pid, 0)` probe for conservative
 # legacy CLI lock detection. Already in the build graph via socket2/snow.

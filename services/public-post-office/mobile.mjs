@@ -2,6 +2,12 @@ import {
   verifyRegistrationResponse,
   verifyAuthenticationResponse,
 } from "@simplewebauthn/server";
+import {
+  decodeCredentialPublicKey,
+  convertCOSEtoPKCS,
+  isoBase64URL,
+  isoCBOR,
+} from "@simplewebauthn/server/helpers";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
 const first = (sql, q, ...args) => sql.exec(q, ...args).toArray()[0];
@@ -26,6 +32,51 @@ export function capabilities(env) {
       null,
   };
 }
+// Validate the current PWA ES256 registration before restoring any SQL rows.
+export async function snapshotCredentialId(encoded) {
+  if (typeof encoded !== "string" || encoded.length > 8192)
+    throw Error("Invalid office credential size");
+  const c = JSON.parse(encoded);
+  if (
+    !c ||
+    Object.keys(c).length !== 6 ||
+    typeof c.id !== "string" ||
+    !/^[A-Za-z0-9_-]{2,1364}$/.test(c.id) ||
+    isoBase64URL.fromBuffer(isoBase64URL.toBuffer(c.id)) !== c.id ||
+    c.userVerified !== true ||
+    typeof c.backupEligible !== "boolean" ||
+    typeof c.backupState !== "boolean" ||
+    (c.backupState && !c.backupEligible) ||
+    !Number.isInteger(c.counter) ||
+    c.counter < 0 ||
+    c.counter > 0xffffffff ||
+    !Array.isArray(c.publicKey) ||
+    c.publicKey.length > 1024 ||
+    c.publicKey.some((n) => !Number.isInteger(n) || n < 0 || n > 255)
+  )
+    throw Error("Invalid office credential");
+  const bytes = Uint8Array.from(c.publicKey);
+  const key = decodeCredentialPublicKey(bytes);
+  if (
+    key.get(1) !== 2 ||
+    key.get(3) !== -7 ||
+    key.get(-1) !== 1 ||
+    ![-2, -3].every(
+      (n) => key.get(n) instanceof Uint8Array && key.get(n).length === 32,
+    ) ||
+    isoCBOR.encode(key).length !== bytes.length
+  )
+    throw Error("Invalid office public key");
+  await crypto.subtle.importKey(
+    "raw",
+    convertCOSEtoPKCS(bytes),
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  return c.id;
+}
+
 function subscriptionValid(s) {
   try {
     const u = new URL(s.endpoint);
@@ -144,6 +195,10 @@ export async function mobile(ctx, env, b, p, allowed) {
           id: c.id,
           publicKey: Array.from(c.publicKey),
           counter: c.counter,
+          userVerified: r.registrationInfo.userVerified,
+          backupEligible:
+            r.registrationInfo.credentialDeviceType === "multiDevice",
+          backupState: r.registrationInfo.credentialBackedUp,
         });
       } else {
         const c = JSON.parse(existing);
@@ -155,6 +210,9 @@ export async function mobile(ctx, env, b, p, allowed) {
         key = JSON.stringify({
           ...c,
           counter: r.authenticationInfo.newCounter,
+          backupEligible:
+            r.authenticationInfo.credentialDeviceType === "multiDevice",
+          backupState: r.authenticationInfo.credentialBackedUp,
         });
       }
     } catch {
