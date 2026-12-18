@@ -229,7 +229,11 @@ it("updates the keep-awake preference from remote access settings", async () => 
         createElement(PreparedViewSettings, {
           owner: "alice",
           controller: {
-            settings: { keep_awake_remote_access: true },
+            ...controller,
+            settings: {
+              ...controller.settings!,
+              keep_awake_remote_access: true,
+            },
             saving: false,
             update,
           },

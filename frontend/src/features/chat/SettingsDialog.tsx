@@ -246,6 +246,16 @@ export function SettingsDialog({
       <DialogContent
         onEscapeKeyDown={(event) => {
           if (
+            event.isComposing ||
+            event.keyCode === 229 ||
+            (document.activeElement instanceof HTMLSelectElement &&
+              CSS.supports("selector(:open)") &&
+              document.activeElement.matches(":open"))
+          ) {
+            event.preventDefault();
+            return;
+          }
+          if (
             event.target instanceof Element &&
             event.target.closest(
               '[data-shortcut-recording], [data-confirming-removal], [role="combobox"][aria-expanded="true"]',
@@ -391,6 +401,11 @@ export function SettingsDialog({
         <div
           role="status"
           aria-live="polite"
+          tabIndex={
+            category === "appearance" && !controller.layoutEdits?.[0].length
+              ? undefined
+              : 0
+          }
           className="min-h-5 max-h-14 overflow-y-auto [overflow-wrap:anywhere] text-xs text-muted-foreground"
         >
           {category === "appearance" &&
@@ -399,27 +414,15 @@ export function SettingsDialog({
                 {t("settings.chatLayout.title")} · {t("settings.saving")}
               </span>
             )}
-          {category === "appearance" && controller.errors.appearance
-            ? t(
-                controller.errors.appearance.kind === "refresh"
-                  ? "settings.refreshFailed"
-                  : controller.errors.appearance.kind === "load"
-                    ? "settings.loadFailed"
-                    : "settings.saveFailed",
-                {
-                  error: controller.errors.appearance.detail,
-                },
-              )
-            : category === "appearance" && controller.layoutEdits?.[0].length
-              ? null
-              : controller.savingCategory === category && controller.saving
-                ? t("settings.saving")
-                : category === "privacy" && presetDraft
-                  ? t("settings.presetNotApplied")
-                  : category !== "appearance" &&
-                      controller.savedCategory === category
-                    ? t("settings.saved")
-                    : t("settings.saveImmediately")}
+          {category === "appearance"
+            ? null
+            : controller.savingCategory === category && controller.saving
+              ? t("settings.saving")
+              : category === "privacy" && presetDraft
+                ? t("settings.presetNotApplied")
+                : controller.savedCategory === category
+                  ? t("settings.saved")
+                  : t("settings.saveImmediately")}
         </div>
       </DialogContent>
     </Dialog>

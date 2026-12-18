@@ -499,6 +499,7 @@ export function Sidebar({
   return (
     <aside
       data-testid="sidebar"
+      tabIndex={-1}
       style={{ width }}
       className="sidebar-container relative flex shrink-0 flex-col border-r bg-[hsl(var(--shell-rail))]"
     >

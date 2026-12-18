@@ -1,3 +1,5 @@
+import { create } from "zustand";
+import { useAppearanceWrites } from "@/lib/appearancePersistence";
 import { Check, Image } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./settings/primitives";
@@ -8,61 +10,118 @@ import { ALL_THEMES, selectedPackWallpaper, useTheme } from "@/lib/theme";
 import { usePacks } from "@/store/packs";
 import { useThemePreview } from "@/lib/usePack";
 
+export function SaveFeedback({
+  field,
+  value,
+  label,
+}: {
+  field: "theme" | "language";
+  value: string;
+  label: string;
+}) {
+  const { t } = useTranslation();
+  const write = useAppearanceWrites((s) => s[field]);
+  if (!write || write.value !== value) return null;
+  return (
+    <div
+      role={write.state === "failed" ? "alert" : "status"}
+      className="my-1 text-xs [overflow-wrap:anywhere]"
+    >
+      {label} ·{" "}
+      {write.state === "saving" ? (
+        t("settings.saving")
+      ) : write.state === "saved" ? (
+        t("settings.savedLocally")
+      ) : (
+        <>
+          {t("settings.saveFailed", { error: write.error })}{" "}
+          <button
+            type="button"
+            className="min-h-8 underline"
+            aria-label={
+              t("common.retry") +
+              " · " +
+              t("common.save") +
+              " · " +
+              t("settings." + field) +
+              " · " +
+              label
+            }
+            onClick={() => {
+              const target =
+                document.getElementById(
+                  field === "theme"
+                    ? "theme-card-" + value
+                    : "setting-language",
+                ) ?? document.getElementById("theme-card-" + ALL_THEMES[0]);
+              target?.focus({ preventScroll: true });
+              target?.scrollIntoView?.({ block: "nearest" });
+              write.retry();
+            }}
+          >
+            {t("common.retry")} · {t("common.save")}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 const BASE_SWATCH: Record<string, [string, string, string]> = {
   dark: ["hsl(176 13% 9%)", "hsl(163 42% 61%)", "hsl(176 11% 14%)"],
   light: ["hsl(44 19% 96%)", "hsl(163 43% 30%)", "hsl(43 17% 92%)"],
   oled: ["hsl(0 0% 0%)", "hsl(163 42% 61%)", "hsl(220 12% 5%)"],
 };
 
+type Choice = {
+  id: string;
+  name: string;
+  scope: ReturnType<typeof usePacks.getState>["scope"];
+};
+const useThemeChoice = create<{ pending?: Choice; failed?: Choice }>(
+  () => ({}),
+);
 export function ThemePicker() {
   const { t } = useTranslation();
   const wallpaper = useTheme((s) => s.wallpaperEnabled);
   const setWallpaperEnabled = useTheme((s) => s.setWallpaperEnabled);
-  const selection = useRef(0);
   const currentScope = usePacks((s) => s.scope);
-  useEffect(
-    () => () => {
-      selection.current++;
-    },
-    [],
-  );
-  const [preparing, setPreparing] = useState<{
-    id: string;
-    scope: typeof currentScope;
-  }>();
-  const [failedSelection, setFailedSelection] = useState<{
-    id: string;
-    scope: ReturnType<typeof usePacks.getState>["scope"];
-  }>();
-  const selectTheme = async (id: string) => {
-    setFailedSelection(undefined);
-    setPreparing(undefined);
-    const request = ++selection.current;
+  const { pending: preparing, failed: failedSelection } = useThemeChoice();
+  async function selectTheme(id: string) {
     const scope = usePacks.getState().scope;
-    if (ALL_THEMES.includes(id)) {
-      setTheme(id);
-      return;
-    }
+    const request = {
+      id,
+      scope,
+      name: packs.find((p) => p.id === id)?.name ?? id,
+    };
+    const current = () =>
+      useThemeChoice.getState().pending === request &&
+      usePacks.getState().scope === scope;
+    useThemeChoice.setState({ pending: request, failed: undefined });
     try {
-      setPreparing({ id, scope });
-      const prepared = await usePacks
-        .getState()
-        .prepareTheme(
-          id,
-          () =>
-            selection.current === request &&
-            usePacks.getState().scope === scope,
-        );
-      if (!prepared) throw new Error("Theme preparation superseded");
-      if (selection.current === request && usePacks.getState().scope === scope)
+      if (
+        !ALL_THEMES.includes(id) &&
+        !(await usePacks.getState().prepareTheme(id, current))
+      )
+        throw new Error("Theme preparation superseded");
+      if (current()) {
+        if (
+          !ALL_THEMES.includes(id) &&
+          !usePacks
+            .getState()
+            .packs.some((pack) => pack.kind === "theme" && pack.id === id)
+        ) {
+          useThemeChoice.setState({ failed: request });
+          return;
+        }
         setTheme(id);
+      }
     } catch {
-      if (selection.current === request && usePacks.getState().scope === scope)
-        setFailedSelection({ id, scope });
+      if (current()) useThemeChoice.setState({ failed: request });
     } finally {
-      if (selection.current === request) setPreparing(undefined);
+      if (useThemeChoice.getState().pending === request)
+        useThemeChoice.setState({ pending: undefined });
     }
-  };
+  }
   const theme = useTheme((s) => s.theme);
   const setTheme = useTheme((s) => s.set);
   const wallpaperIds = useTheme((s) => s.packWallpaperIds);
@@ -91,6 +150,9 @@ export function ThemePicker() {
           selected={theme === item.id}
           select={() => void selectTheme(item.id)}
         />
+        {theme === item.id && (
+          <SaveFeedback field="theme" value={item.id} label={item.name} />
+        )}
         {failedSelection?.id === item.id &&
           failedSelection.scope === currentScope && (
             <p role="alert" className="[overflow-wrap:anywhere] text-sm">
@@ -102,7 +164,13 @@ export function ThemePicker() {
               <button
                 type="button"
                 className="underline"
-                aria-label={t("common.retry") + " · " + item.name}
+                aria-label={
+                  t("common.retry") +
+                  " · " +
+                  t("settings.theme") +
+                  " · " +
+                  t("settings.themeApplyFailed", { name: item.name })
+                }
                 onClick={() => {
                   document
                     .getElementById("theme-card-" + failedSelection.id)
@@ -110,7 +178,7 @@ export function ThemePicker() {
                   void selectTheme(failedSelection.id);
                 }}
               >
-                {t("common.retry")}
+                {t("common.retry")} · {t("settings.theme")}
               </button>
             </p>
           )}
@@ -119,7 +187,41 @@ export function ThemePicker() {
 
   return (
     <div data-testid="theme-picker" className="space-y-4">
-      <div className="grid grid-cols-3 gap-2">
+      {!ALL_THEMES.includes(theme) &&
+        !current &&
+        !packs.some((p) => p.id === theme) && (
+          <div className="text-sm [overflow-wrap:anywhere]">
+            <p role="status">
+              {t("settings.themeUnavailable", {
+                name: theme,
+                fallback: t("settings.theme_dark"),
+              })}
+            </p>
+            <SaveFeedback field="theme" value={theme} label={theme} />
+          </div>
+        )}
+      {failedSelection &&
+        failedSelection.scope === currentScope &&
+        !ALL_THEMES.includes(failedSelection.id) &&
+        !packs.some((p) => p.id === failedSelection.id) && (
+          <p role="alert" className="text-sm [overflow-wrap:anywhere]">
+            {t("settings.themeApplyFailed", { name: failedSelection.name })}{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                (
+                  document.getElementById("theme-card-" + theme) ??
+                  document.getElementById("theme-card-" + ALL_THEMES[0])
+                )?.focus();
+                useThemeChoice.setState({ failed: undefined });
+              }}
+            >
+              {t("common.dismiss")}
+            </button>
+          </p>
+        )}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-2">
         {cards(
           ALL_THEMES.map((id) => ({
             id,
@@ -135,7 +237,7 @@ export function ThemePicker() {
               {t("redesign.personalThemes")}
             </p>
 
-            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,10rem),1fr))] gap-2">
               {cards(
                 packs.map((pack) => ({
                   id: pack.id,
@@ -181,10 +283,10 @@ export function ThemePicker() {
                   ? "settings.natureWallpapers"
                   : current.id === "cat-acrylic"
                     ? "settings.catAcrylicWallpapers"
-                    : "settings.wallpaper",
+                    : "redesign.wallpaper",
               )}
             </p>
-            <div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto rounded-lg border border-border bg-card p-2 sm:grid-cols-4">
+            <div className="grid max-h-64 grid-cols-[repeat(auto-fill,minmax(min(100%,7rem),1fr))] gap-2 overflow-y-auto rounded-lg border border-border bg-card p-2">
               {current.wallpapers.map((wallpaper) => (
                 <button
                   key={wallpaper.id}
@@ -238,10 +340,11 @@ function ThemePreviewCard({
   select: () => void;
 }) {
   const { t } = useTranslation();
+  const card = useRef<HTMLDivElement>(null);
   const target = useRef<HTMLButtonElement>(null);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!target.current) return;
+    if (!card.current) return;
     if (typeof IntersectionObserver === "undefined") {
       setVisible(true);
       return;
@@ -249,12 +352,12 @@ function ThemePreviewCard({
     const observer = new IntersectionObserver((entries) =>
       setVisible(entries.some((entry) => entry.isIntersecting)),
     );
-    observer.observe(target.current);
+    observer.observe(card.current);
     return () => observer.disconnect();
   }, []);
   const preview = useThemePreview(id, wallpaperId, visible);
   return (
-    <div className="min-w-0">
+    <div ref={card} className="min-w-0">
       <button
         ref={target}
         type="button"
@@ -302,6 +405,11 @@ function ThemePreviewCard({
           {name}
         </span>
       </button>
+      {preview.loading && (
+        <p role="status" className="text-xs [overflow-wrap:anywhere]">
+          {t("settings.themePreviewLoading", { name })}
+        </p>
+      )}
       {preparing && (
         <p role="status" className="text-xs [overflow-wrap:anywhere]">
           {t("settings.themePreparing", { name })}
@@ -312,14 +420,20 @@ function ThemePreviewCard({
           {t("settings.themePreviewFailed", { name })}{" "}
           <button
             type="button"
-            aria-label={t("common.retry") + " · " + name}
+            aria-label={
+              t("common.retry") +
+              " · " +
+              t("settings.chatLayout.preview") +
+              " · " +
+              t("settings.themePreviewFailed", { name })
+            }
             onClick={() => {
               target.current?.focus();
               preview.retry();
             }}
             className="underline"
           >
-            {t("common.retry")}
+            {t("common.retry")} · {t("settings.chatLayout.preview")}
           </button>
         </p>
       )}

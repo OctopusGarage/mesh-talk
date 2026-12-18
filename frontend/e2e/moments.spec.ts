@@ -51,13 +51,12 @@ for (const [theme, width, height] of [
         text: "Finished the first chapter today.",
         images: [] as string[],
       };
-      let failPage = true;
+      let failures = 2;
       let deleted = false,
         fail = true;
       api.invoke = async (cmd, args) => {
         if (cmd === "moment_feed" && args.offset === 8) {
-          if (failPage) {
-            failPage = false;
+          if (failures-- > 0) {
             throw new Error("local read interrupted");
           }
           return {
@@ -127,6 +126,10 @@ for (const [theme, width, height] of [
     await button("Back").click();
     await button("Next page").focus();
     await page.keyboard.press("Enter");
+    await expect(button("Retry")).toBeVisible();
+    await button("Back").click();
+    await expect(dialog.getByRole("article")).toHaveCount(2);
+    await button("Next page").click();
     await button("Retry").click();
     await expect(dialog.getByText("Earlier chapter")).toBeVisible();
     await expect(dialog.getByRole("heading")).toBeFocused();

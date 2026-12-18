@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { useState, useRef, useLayoutEffect } from "react";
 import { Palette, Languages } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ThemePicker } from "../ThemePicker";
+import { ThemePicker, SaveFeedback } from "../ThemePicker";
 import {
   AppearanceMarketplace,
   type AppearanceMarketCategory,
@@ -28,16 +28,24 @@ export function AppearanceSettings({
 }) {
   const { t, i18n } = useTranslation();
   const icons = useAppIconSettings();
-  const { loadingLanguage, failedLanguage, chooseLanguage } =
+  const language = resolveLanguage(i18n.language) ?? "en";
+  const { loadingLanguage, failedLanguage, chooseLanguage, cancelLanguage } =
     controller.languageChoice;
   const retry = useRef<HTMLButtonElement>(null);
   const control = useRef<HTMLSelectElement>(null);
+  const cancelFocused = useRef(false);
   const retrying = useRef(false);
   useLayoutEffect(() => {
-    if (!retrying.current || loadingLanguage) return;
+    if (loadingLanguage) return;
+    if (cancelFocused.current) {
+      cancelFocused.current = false;
+      if (document.activeElement === document.body) control.current?.focus();
+    }
+    if (!retrying.current) return;
     retrying.current = false;
     if (
       document.activeElement === document.body ||
+      document.activeElement === control.current ||
       document.activeElement === retry.current
     )
       (retry.current ?? control.current)?.focus();
@@ -95,16 +103,53 @@ export function AppearanceSettings({
         }
       />
 
+      <SaveFeedback
+        field="language"
+        value={language}
+        label={LANGUAGE_LABELS[language]}
+      />
       {loadingLanguage && (
-        <p id="language-status" role="status">
-          {t("common.loading")} · {LANGUAGE_LABELS[loadingLanguage]}
+        <p
+          className="min-w-0 [overflow-wrap:anywhere]"
+          id="language-status"
+          role="status"
+        >
+          {t("common.loading")} · {LANGUAGE_LABELS[loadingLanguage]}{" "}
+          <button
+            className="min-h-8 underline"
+            type="button"
+            onFocus={() => {
+              cancelFocused.current = true;
+            }}
+            onBlur={() => {
+              cancelFocused.current = false;
+            }}
+            onClick={() => {
+              control.current?.focus();
+              cancelLanguage();
+            }}
+          >
+            {t("common.cancel")}
+          </button>
         </p>
       )}
       {failedLanguage && (
-        <p id="language-status" role="alert">
-          {t("common.loadFailed")} · {LANGUAGE_LABELS[failedLanguage]}{" "}
+        <p
+          className="min-w-0 [overflow-wrap:anywhere]"
+          id="language-status"
+          role="alert"
+        >
+          {t("settings.languageLoadFailed", {
+            name: LANGUAGE_LABELS[failedLanguage],
+          })}{" "}
           <button
             className="underline"
+            type="button"
+            aria-label={[
+              t("common.retry"),
+              t("settings.language"),
+              LANGUAGE_LABELS[failedLanguage],
+            ].join(" · ")}
             ref={retry}
             onClick={() => {
               control.current?.focus();
@@ -112,12 +157,10 @@ export function AppearanceSettings({
               void chooseLanguage(failedLanguage);
             }}
           >
-            {t("common.retry")}
+            {t("common.retry")} · {t("settings.language")}
           </button>
         </p>
       )}
-      <TranslationDefaults />
-      <NavigationPreferences />
       <div id="setting-theme" tabIndex={-1} className="pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -137,12 +180,9 @@ export function AppearanceSettings({
         </p>
         <ThemePicker />
       </div>
-      <AppIconSettings
-        controller={icons}
-        onBrowse={() => openMarketplace("app-icon")}
-      />
       {controller.settings && (
         <ChatLayoutSettings
+          layoutErrors={controller.layoutErrors}
           layoutEdits={controller.layoutEdits}
           latestLayout={controller.latestLayout}
           confirmedLayout={controller.confirmedLayout}
@@ -150,6 +190,12 @@ export function AppearanceSettings({
           update={controller.update}
         />
       )}
+      <TranslationDefaults />
+      <NavigationPreferences />
+      <AppIconSettings
+        controller={icons}
+        onBrowse={() => openMarketplace("app-icon")}
+      />
       <div ref={marketplace}>
         <AppearanceMarketplace
           category={category}

@@ -1540,3 +1540,62 @@ it("keeps ordinary saves private and requests explicit redistribution only after
     },
   ]);
 });
+
+it("resumes the replacement saved draft after cancelling a parked editor", async () => {
+  const saved = (text: string) =>
+    JSON.stringify({
+      id: "a".repeat(32),
+      title: "Saved",
+      text,
+      revision: 0,
+      markdown: true,
+      images: [],
+    });
+  board.workspace = { draft: saved("first"), history: true, seen: [] };
+  await show("visible");
+  await click("Forum");
+  await click(i18n.t("nearby.resume"));
+  await show("hidden");
+  board.workspace = { ...board.workspace, draft: saved("replacement") };
+  await show("visible");
+  expect(document.querySelector("textarea")?.value).toBe("first");
+  await click(i18n.t("common.cancel"));
+  await click(i18n.t("nearby.resume"));
+  expect(document.querySelector("textarea")?.value).toBe("replacement");
+});
+
+it("reports both unconfirmed redistribution and retained draft after a hidden write", async () => {
+  board.workspace = {
+    draft: JSON.stringify({
+      id: "a".repeat(32),
+      title: "Saved",
+      text: "Pending publication",
+      revision: 0,
+      markdown: true,
+      images: [],
+    }),
+    history: true,
+    seen: [],
+  };
+  await show("visible");
+  await click("Forum");
+  await click(i18n.t("nearby.resume"));
+  const label = Array.from(document.querySelectorAll("label")).find((el) =>
+    el.textContent?.includes(i18n.t("workspace.permission")),
+  );
+  await act(async () => label!.querySelector("input")!.click());
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementationOnce(async () => pending);
+  await click("Publish");
+  expect(invoke).toHaveBeenCalledWith("nearby_write", expect.anything());
+  await show("hidden");
+  await act(async () => finish());
+  await show("visible");
+  expect(document.body.textContent).toContain(i18n.t("workspace.partial"));
+  expect(document.body.textContent).toContain(
+    i18n.t("nearby.savedDraftRemains"),
+  );
+});

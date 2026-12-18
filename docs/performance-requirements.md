@@ -696,6 +696,13 @@ chat and workspace elements when the bar changes. At 1040 CSS pixels the
 1034 px. Check long-history frame times and native title-bar hit testing on
 the target platform separately from headless component geometry.
 
+Keep one pending focus key per retained pane. Resolve it during the existing
+local read completion without polling. Appearance settings keep at most one
+current choice per language and theme and one acknowledgement per layout field.
+Use the existing native writer and recovery events. Closing Settings adds no
+refresh timer. At 970 × 630 CSS pixels the macOS Forum test checks a zero top
+offset with the rail visible. Native traffic-light hit testing remains separate.
+
 Load each auxiliary page on first use. Retain at most one view per destination
 in the current runtime and up to eight pending text merges and sixteen unfinished Drive names. Disconnect hidden readers, native drops and page
 subscriptions. Switching owners releases all retained views. Reopening a

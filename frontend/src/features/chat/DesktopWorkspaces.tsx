@@ -1,5 +1,6 @@
 import {
   visibleInPane,
+  rememberWorkspaceRow,
   workspaceTools as tools,
   type WorkspaceTool,
 } from "@/lib/chatLayout";
@@ -148,7 +149,7 @@ export function DesktopWorkspaces({
   const listLabel = t(closed ? "workspace.showList" : "workspace.hideList");
   const focusLabel = t(focused ? "workspace.exitFocus" : "workspace.focus");
 
-  const drag = useRef<number | null>(null);
+  const drag = useRef<{ id: number; start: number } | null>(null);
   const titles = {
     chat: t("workspace.chat"),
     forum: t("earlyAccess.forumAlias"),
@@ -156,12 +157,32 @@ export function DesktopWorkspaces({
     moments: t("moments.title"),
     favorites: t("messageFavorites.title"),
   };
+  const splitButtonFocused = useRef(false);
+  const dividerHadFocus = useRef(false);
   useLayoutEffect(() => {
-    if (!split && active !== "chat" && document.activeElement === document.body)
-      rail.current?.parentElement
-        ?.querySelector<HTMLElement>('[data-active-workspace="true"]')
-        ?.focus({ preventScroll: true });
-  }, [split, active]);
+    if (
+      !split &&
+      active !== "chat" &&
+      ((!wide && splitButtonFocused.current) ||
+        dividerHadFocus.current ||
+        document.activeElement === document.body ||
+        document.activeElement?.closest("[data-chat-pane]"))
+    ) {
+      const region = rail.current?.parentElement?.querySelector<HTMLElement>(
+        '[data-active-workspace="true"]',
+      );
+      (
+        region?.querySelector<HTMLElement>(
+          "[data-forum-surface], [data-workspace-panel]",
+        ) ?? region
+      )?.focus({ preventScroll: true });
+    }
+    if (!split) {
+      dividerHadFocus.current = false;
+      drag.current = null;
+    }
+    if (!wide) splitButtonFocused.current = false;
+  }, [split, active, wide]);
   const escapeAfterRemoval = useEffectEvent((event: KeyboardEvent) => {
     // Removing a focused row (for example the last favorite) leaves focus on body.
     if (
@@ -186,8 +207,10 @@ export function DesktopWorkspaces({
       '[data-active-workspace="true"]',
     );
     const previous = lastFocus.current.get(active);
+    if (region) rememberWorkspaceRow(region, previous);
     if (
       previous &&
+      !previous.matches("[data-workspace-row],[data-forum-focus]") &&
       region?.contains(previous) &&
       !previous.matches(":disabled,[data-skip-restore]") &&
       !previous.closest("[inert],[hidden]") &&
@@ -198,7 +221,9 @@ export function DesktopWorkspaces({
       previous.focus({ preventScroll: true });
     if (!region?.contains(document.activeElement))
       (
-        region?.querySelector<HTMLElement>("[data-forum-surface]") ?? region
+        region?.querySelector<HTMLElement>(
+          "[data-forum-surface], [data-workspace-panel]",
+        ) ?? region
       )?.focus({ preventScroll: true });
     document.addEventListener("keydown", escapeAfterRemoval);
     return () => document.removeEventListener("keydown", escapeAfterRemoval);
@@ -248,6 +273,8 @@ export function DesktopWorkspaces({
           rail={rail}
           split={split}
           active={active}
+          activeTitle={titles[active]}
+          inOverflow={extra.some((k) => k === active)}
           back={back}
           unreadSummary={unreadSummary}
           badge={<ChatBadge count={unread} />}
@@ -271,6 +298,12 @@ export function DesktopWorkspaces({
           {wide && !focused && active !== "chat" && (
             <Button
               className="workspace-split-toggle mt-auto"
+              onFocus={() => {
+                splitButtonFocused.current = true;
+              }}
+              onBlur={(event) => {
+                if (event.relatedTarget) splitButtonFocused.current = false;
+              }}
               variant="ghost"
               title={t(split ? "workspace.single" : "workspace.split")}
               aria-label={t(split ? "workspace.single" : "workspace.split")}
@@ -284,7 +317,10 @@ export function DesktopWorkspaces({
         </WorkspaceNavigation>
       )}
       {owner && ready && (
-        <div className="workspace-layout-controls">
+        <div
+          className="workspace-layout-controls"
+          data-forum-toolbar={(active === "forum" && !split) || undefined}
+        >
           {chatVisible && !focused && (
             <Button
               ref={list.trigger}
@@ -332,6 +368,12 @@ export function DesktopWorkspaces({
       {split && (
         <div
           role="separator"
+          onFocus={() => {
+            dividerHadFocus.current = true;
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget) dividerHadFocus.current = false;
+          }}
           aria-label={t("workspace.resize")}
           aria-orientation="vertical"
           aria-valuemin={min}
@@ -339,14 +381,28 @@ export function DesktopWorkspaces({
           aria-valuenow={width}
           aria-valuetext={titles[active] + " " + width + "%"}
           tabIndex={0}
-          className="w-1.5 shrink-0 cursor-col-resize touch-none bg-border hover:bg-primary focus-visible:bg-primary"
+          className="relative z-10 w-1.5 shrink-0 cursor-col-resize touch-none before:absolute before:-inset-x-1 before:inset-y-0 bg-border hover:bg-primary focus-visible:bg-primary"
           onPointerDown={(e) => {
-            drag.current = e.pointerId;
+            if (e.button !== 0 || !e.isPrimary) return;
+            drag.current = { id: e.pointerId, start: preferredWidth };
+            e.currentTarget.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
-          onLostPointerCapture={() => (drag.current = null)}
+          onPointerUp={(event) => {
+            if (drag.current?.id === event.pointerId) drag.current = null;
+          }}
+          onPointerCancel={(event) => {
+            if (drag.current?.id !== event.pointerId) return;
+            setWidth(drag.current.start);
+            drag.current = null;
+          }}
+          onLostPointerCapture={(event) => {
+            if (drag.current?.id !== event.pointerId) return;
+            setWidth(drag.current.start);
+            drag.current = null;
+          }}
           onPointerMove={(e) => {
-            if (drag.current !== e.pointerId) return;
+            if (drag.current?.id !== e.pointerId) return;
             const shell = e.currentTarget.parentElement!;
             const r = shell.getBoundingClientRect();
             const available =
@@ -377,17 +433,24 @@ export function DesktopWorkspaces({
               e.nativeEvent.keyCode !== 229
             ) {
               e.preventDefault();
+              if (drag.current) {
+                const { id, start } = drag.current;
+                drag.current = null;
+                if (e.currentTarget.hasPointerCapture(id))
+                  e.currentTarget.releasePointerCapture(id);
+                setWidth(start);
+                return;
+              }
               back();
               return;
             }
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
               e.preventDefault();
-              setWidth(
-                Math.max(
-                  min,
-                  Math.min(max, width + (e.key === "ArrowLeft" ? 2 : -2)),
-                ),
+              const next = Math.max(
+                min,
+                Math.min(max, width + (e.key === "ArrowLeft" ? 2 : -2)),
               );
+              if (next !== width) setWidth(next);
             }
           }}
         />
@@ -401,8 +464,18 @@ export function DesktopWorkspaces({
               data-active-workspace={active === k}
               onFocusCapture={(event) => {
                 workspaceFocused.current = true;
+                if (event.target === event.currentTarget) {
+                  event.currentTarget
+                    .querySelector<HTMLElement>(
+                      "[data-workspace-panel], [data-forum-surface]",
+                    )
+                    ?.focus({ preventScroll: true });
+                  return;
+                }
                 if (
-                  event.currentTarget !== event.target &&
+                  !event.target.matches(
+                    "[data-workspace-panel],[data-forum-surface]",
+                  ) &&
                   event.currentTarget.contains(event.target)
                 )
                   lastFocus.current.set(k, event.target);
@@ -418,12 +491,25 @@ export function DesktopWorkspaces({
               style={split ? { flex: `${width} 1 0%` } : undefined}
               onKeyDown={(e) => {
                 if (
+                  !(
+                    e.target instanceof HTMLSelectElement &&
+                    CSS.supports("selector(:open)") &&
+                    e.target.matches(":open")
+                  ) &&
                   list.layout !== "overlay" &&
+                  !(
+                    e.target === e.currentTarget &&
+                    e.currentTarget.querySelector("[data-revalidating-editor]")
+                  ) &&
                   (k !== "forum" || e.target === e.currentTarget) &&
                   e.key === "Escape" &&
                   !e.nativeEvent.isComposing &&
                   e.nativeEvent.keyCode !== 229 &&
-                  (!e.defaultPrevented || e.target === e.currentTarget) &&
+                  (!e.defaultPrevented ||
+                    e.target === e.currentTarget ||
+                    (e.target instanceof HTMLElement &&
+                      e.target.matches("[data-workspace-panel]") &&
+                      !document.querySelector('[aria-modal="true"]'))) &&
                   e.currentTarget.contains(e.target as Node)
                 )
                   back();

@@ -22,6 +22,10 @@ test("Drive isolates library listings and resumes a local object from its receip
     let resumed = false;
     let placed = false;
     let shared = false;
+    let scope = "public:reachable";
+    window.addEventListener("drive-scope", (event) => {
+      scope = (event as CustomEvent<string>).detail;
+    });
     const key = "a".repeat(32);
     win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
       if (cmd === "owner_drive_send_copy") {
@@ -39,6 +43,7 @@ test("Drive isolates library listings and resumes a local object from its receip
         op: string;
         id?: string;
         revision?: number;
+        offset?: number;
       };
       if (
         action.op === "resume" &&
@@ -58,9 +63,22 @@ test("Drive isolates library listings and resumes a local object from its receip
       }
       if (action.op === "grant") shared = true;
       if (action.op === "removeGrant") shared = false;
+      if (action.op === "access" && shared && scope === "paged")
+        return action.offset === 50
+          ? {
+              access: [["acc_bob_bbbb2222", Number.MAX_SAFE_INTEGER]],
+              more: false,
+            }
+          : {
+              access: Array.from({ length: 50 }, (_, i) => [
+                "office-" + i,
+                null,
+              ]),
+              more: true,
+            };
       if (action.op === "access")
         return {
-          access: shared ? [["public:reachable", Number.MAX_SAFE_INTEGER]] : [],
+          access: shared ? [[scope, Number.MAX_SAFE_INTEGER]] : [],
           more: false,
         };
       const remote = cmd === "owner_drive_remote";
@@ -185,12 +203,44 @@ test("Drive isolates library listings and resumes a local object from its receip
   });
   await expect(dialog.getByText("Until revoked")).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
+  const setScope = (detail: string) =>
+    page.evaluate(
+      (detail) =>
+        window.dispatchEvent(new CustomEvent("drive-scope", { detail })),
+      detail,
+    );
+  await setScope("public:lan");
+  const rename = dialog.getByRole("button", { name: "Rename", exact: true });
+  if (!(await rename.isVisible())) await more.click();
+  await rename.click();
+  const name = dialog.getByRole("textbox", { name: "Rename" });
+  await name.fill("pending.pdf");
+  await expect(dialog.getByText("Anyone on this LAN").first()).toBeVisible();
+  await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await setScope("public:reachable");
+  await drive.click();
+  await expect(dialog.getByText(/Sharing changed/)).toBeVisible();
+  await expect(name).toHaveValue("pending.pdf");
+  await expect(rename).toBeDisabled();
+  await name.press("Escape");
   await page.keyboard.press("Escape");
   await drive.click();
+  await setScope("paged");
   await dialog.getByRole("button", { name: "My shares", exact: true }).click();
   await dialog.getByRole("button", { name: /private.pdf/ }).click();
+  await dialog.getByRole("button", { name: "Next", exact: true }).click();
   await expect(dialog.getByText("Until revoked")).toBeVisible();
-  await dialog.getByRole("button", { name: /^Revoke ·/ }).click();
+  const revoke = dialog.getByRole("button", { name: /^Revoke ·/ });
+  await revoke.click();
+  await page.keyboard.press("Escape");
+  await expect(revoke).toBeFocused();
+  await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await drive.click();
+  await expect(revoke).toBeFocused();
+  await expect(
+    dialog.getByRole("button", { name: "Remove", exact: true }),
+  ).toBeHidden();
+  await revoke.click();
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   // Removing the last grant exits My shares details. Verify the persisted
   // access list by reopening the original file from Files.
@@ -247,6 +297,10 @@ test("Manage one file from import through sharing, recovery and trash", async ({
       }
     ).__TAURI_INTERNALS__;
     const original = bridge.invoke;
+    let displaced = false;
+    window.addEventListener("displace-drive-file", () => {
+      displaced = true;
+    });
     let name = "",
       trash = false,
       linked = false;
@@ -258,6 +312,7 @@ test("Manage one file from import through sharing, recovery and trash", async ({
         op: string;
         name: string;
         trash: boolean;
+        offset?: number;
         recipient?: string;
       };
       switch (action.op) {
@@ -265,6 +320,20 @@ test("Manage one file from import through sharing, recovery and trash", async ({
           name = "design.pdf";
           return {};
         case "list":
+          if (displaced && !action.offset)
+            return {
+              entries: Array.from({ length: 100 }, (_, i) => ({
+                id: "new-" + i,
+                name: "added-" + i,
+                revision: 1,
+                size: 1,
+                folder: false,
+                shared: false,
+                replicas: 0,
+              })),
+              more: true,
+              bytes: 4196,
+            };
           return {
             entries:
               name && action.trash === trash
@@ -284,6 +353,7 @@ test("Manage one file from import through sharing, recovery and trash", async ({
             more: false,
           };
         case "rename":
+          displaced = false;
           name = action.name;
           return {};
         case "trash":
@@ -329,10 +399,20 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await button("Rename").click();
   const nameEditor = dialog.getByRole("textbox", { name: "Rename" });
   await nameEditor.fill("review.pdf");
+  await nameEditor.evaluate((node: HTMLInputElement) =>
+    node.setSelectionRange(1, 5),
+  );
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(nameEditor).toHaveJSProperty("selectionEnd", 6);
   const rail = page.getByTestId("sidebar-shortcuts");
   await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("displace-drive-file")),
+  );
   await rail.getByRole("button", { name: "My drive", exact: true }).click();
   await expect(nameEditor).toBeFocused();
+  await expect(nameEditor).toHaveJSProperty("selectionStart", 1);
+  await expect(nameEditor).toHaveJSProperty("selectionEnd", 6);
   await expect(nameEditor).toHaveValue("review.pdf");
   await nameEditor.press("Escape");
   await expect(
@@ -341,6 +421,8 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   if (!(await button("Rename").isVisible())) await more();
   await button("Rename").click();
   await expect(nameEditor).toHaveValue("review.pdf");
+  await expect(nameEditor).toHaveJSProperty("selectionStart", 1);
+  await expect(nameEditor).toHaveJSProperty("selectionEnd", 6);
   await button("Rename").click();
   const file = dialog.getByRole("button", { name: /review.pdf/ });
   await file.click();
@@ -351,7 +433,12 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await button("Cancel").click();
   await more();
   await button("Temporary link").click();
-  await dialog.getByRole("searchbox").fill("carol");
+  const filter = dialog.getByRole("searchbox");
+  await filter.fill("missing");
+  await filter.press("Escape");
+  await expect(filter).toHaveValue("");
+  await expect(filter).toBeFocused();
+  await filter.fill("carol");
   await dialog.getByRole("radio", { name: /carol/i }).check();
   await button("Temporary link").click();
   await expect(dialog.getByRole("textbox")).toHaveValue(
@@ -488,6 +575,13 @@ test("Browse group files and manage storage nodes from the file library", async 
     dialog.locator("details").getByText("192.0.2.1:47481 · office"),
   ).toBeVisible();
   await button("Remove").click();
+  await expect(button("Cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(button("Remove")).toBeFocused();
+  await button("Remove").click();
+  await button("Cancel").click();
+  await button("Remove").click();
+  await button("Remove · office").click();
   await expect(
     dialog.locator("details").getByText("192.0.2.1:47481 · office"),
   ).toHaveCount(0);

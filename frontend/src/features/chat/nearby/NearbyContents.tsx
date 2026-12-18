@@ -1,3 +1,4 @@
+import { resumeWorkspaceRow, visibleInPane } from "@/lib/chatLayout";
 import type { ForumPageProps } from "./NearbyDialog";
 import { prefetchCandidate, restoreDraft } from "./forumWorkspace";
 import { FeatureStage } from "../FeatureStage";
@@ -86,6 +87,7 @@ function rosterRoutes(peers: PeerInfo[]) {
 
 export default function NearbyContents({
   onRetry,
+  embedded,
   onClose,
   parked,
   setParked,
@@ -205,6 +207,22 @@ export default function NearbyContents({
   const readingPost = useEffectEvent(() => selected?.post);
   const currentFilter = useEffectEvent(() => ({ author, recent }));
   const editing = useEffectEvent(() => draft !== null);
+  // Preserve the editor's compare-and-swap base. A concurrent saved copy
+  // becomes resumable only after the local edit has been dismissed.
+  const savedDuringEdit = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (draft || savedDuringEdit.current === undefined) return;
+    const saved = savedDuringEdit.current;
+    savedDuringEdit.current = undefined;
+    try {
+      setParked(saved ? restoreDraft(saved) : null);
+      lastDraft.current = saved;
+    } catch (e) {
+      setParked(null);
+      lastDraft.current = null;
+      setError(errorMessage(e));
+    }
+  }, [draft, setParked]);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!lease.owner) return;
@@ -241,10 +259,11 @@ export default function NearbyContents({
       if (current() && request === version && data.workspace) {
         const { draft, seen, history } = data.workspace;
         // A reconnected editor still owns its original compare-and-swap value.
-        const reconcile =
-          !editing() &&
-          !writing.current &&
-          beforeDraft === draftRevision.current;
+        const fresh = !writing.current && beforeDraft === draftRevision.current;
+        const reconcile = fresh && !editing();
+        if (fresh)
+          savedDuringEdit.current =
+            reconcile || draft === lastDraft.current ? undefined : draft;
         if (reconcile) {
           if (lastDraft.current !== draft) setDeleting(null);
           lastDraft.current = draft;
@@ -350,6 +369,10 @@ export default function NearbyContents({
         resumeOffset.current = nextOffset;
         setOffset(nextOffset);
         setBoard(data);
+        if ((data.scope ?? (data.sharing ? "lan" : "off")) !== "off")
+          setNotice((previous) =>
+            previous === "nearby.localPublish" ? "" : previous,
+          );
         setPages((previous) =>
           Object.fromEntries(
             Object.entries(previous).filter(([key]) =>
@@ -477,6 +500,7 @@ export default function NearbyContents({
       }
       if (!owner.current()) return;
       draftRevision.current++;
+      savedDuringEdit.current = undefined;
       lastDraft.current = raw;
       setDeleting(null);
       setParked(next);
@@ -538,6 +562,8 @@ export default function NearbyContents({
           if (!owner.current()) return;
           allow("");
         }
+        const addFailure = (message: string) =>
+          setError((current) => [current, message].filter(Boolean).join(" "));
         if (body && resumed && id === parked?.id) {
           if (context.current()) {
             try {
@@ -546,9 +572,9 @@ export default function NearbyContents({
               lastDraft.current = null;
               setParked(null);
             } catch (e) {
-              if (owner.current()) setError(errorMessage(e));
+              if (owner.current()) addFailure(errorMessage(e));
             }
-          } else setError(t("nearby.savedDraftRemains"));
+          } else addFailure(t("nearby.savedDraftRemains"));
         }
         if (!owner.current()) return;
         if (body && !revision) {
@@ -558,7 +584,7 @@ export default function NearbyContents({
           setAuthor(null);
         }
         if (body && !revision && scope === "off")
-          setNotice(t("nearby.localPublish"));
+          setNotice("nearby.localPublish");
         setResumed(false);
         setDraft(null);
         setDirty(false);
@@ -568,7 +594,7 @@ export default function NearbyContents({
         const latest = view.current;
         if (latest?.current())
           await latest.snapshot(0).catch(() => {
-            if (latest.current()) setError(t("common.loadFailed"));
+            if (latest.current()) addFailure(t("common.loadFailed"));
           });
       } catch (e) {
         if (owner.current()) setError(errorMessage(e));
@@ -688,21 +714,29 @@ export default function NearbyContents({
       : screen;
   const position = useRef({ list: 0, panel: 0, key: "" });
   const restorePosition = useRef(false);
+  const restoreList = useRef(false);
   useLayoutEffect(() => {
     if (!board) {
+      restoreList.current = true;
       restorePosition.current = true;
       return;
     }
+    if (restoreList.current && list.current?.clientHeight) {
+      list.current.scrollTop = position.current.list;
+      resumeWorkspaceRow(list.current);
+      restoreList.current = false;
+    }
     if (!restorePosition.current) return;
     restorePosition.current = false;
-    if (list.current) list.current.scrollTop = position.current.list;
     if (panel.current && position.current.key === focusKey)
       panel.current.scrollTop = position.current.panel;
   }, [board, focusKey]);
+  const [interruptedImage, setInterruptedImage] = useState("");
   const editorPreview = useRef(false);
   const editorSelection = useRef<ForumSelection | null>(null);
   useLayoutEffect(() => {
     if (!draft) {
+      setInterruptedImage("");
       editorPreview.current = false;
       editorSelection.current = null;
     }
@@ -714,7 +748,10 @@ export default function NearbyContents({
     previousScreen.current = focusKey;
     if (
       screen === "editor" ||
-      document.activeElement?.closest("[data-chat-pane]")
+      (document.activeElement !== document.body &&
+        !document.activeElement?.closest(
+          "[data-forum-surface],[data-workspace=forum]",
+        ))
     )
       return;
     const target =
@@ -723,6 +760,8 @@ export default function NearbyContents({
             `[data-forum-focus="${CSS.escape(returnTarget.current)}"]:not(:disabled)`,
           )
         : null;
+    if (target && list.current && !visibleInPane(target, list.current))
+      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     (target ?? (screen === "board" ? list.current : panel.current))?.focus({
       preventScroll: true,
     });
@@ -735,10 +774,14 @@ export default function NearbyContents({
       onKeyDown={(e) => {
         if (
           e.key !== "Escape" ||
+          (e.target instanceof HTMLSelectElement &&
+            CSS.supports("selector(:open)") &&
+            e.target.matches(":open")) ||
           e.nativeEvent.isComposing ||
           e.nativeEvent.keyCode === 229 ||
           !e.currentTarget.contains(e.target as Node) ||
           (e.defaultPrevented &&
+            e.target !== e.currentTarget &&
             e.target !== backButton.current &&
             e.target !== list.current &&
             e.target !== panel.current) ||
@@ -765,11 +808,6 @@ export default function NearbyContents({
           setCacheBytes(null);
           return;
         }
-        if (sharingPanel.current?.open) {
-          sharingPanel.current.open = false;
-          sharingPanel.current.querySelector("summary")?.focus();
-          return;
-        }
         if (deleting) {
           cancelDelete();
           return;
@@ -779,24 +817,39 @@ export default function NearbyContents({
           setWithdraw(false);
           return;
         }
+        if (sharingPanel.current?.open) {
+          sharingPanel.current.open = false;
+          sharingPanel.current.querySelector("summary")?.focus();
+          return;
+        }
         if (selected) {
+          if (!board) return;
           setSelected(null);
         } else if (query) setQuery("");
         else onClose();
       }}
     >
-      <header className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 py-3">
-        <Button
-          ref={backButton}
-          autoFocus
-          className="justify-self-start"
-          variant="ghost"
-          disabled={!!draft || savedOpen}
-          onClick={onClose}
-        >
-          <ArrowLeft />
-          {t("workspace.chat")}
-        </Button>
+      <header
+        data-forum-heading=""
+        className={
+          embedded
+            ? "flex min-h-12 shrink-0 items-center justify-center border-b px-4 py-2"
+            : "grid grid-cols-[1fr_auto_1fr] items-center gap-3 border-b px-4 py-3"
+        }
+      >
+        {!embedded && (
+          <Button
+            ref={backButton}
+            autoFocus
+            className="justify-self-start"
+            variant="ghost"
+            disabled={!!draft || savedOpen}
+            onClick={onClose}
+          >
+            <ArrowLeft />
+            {t("workspace.chat")}
+          </Button>
+        )}
         <h2 className="flex items-center gap-2 text-base font-semibold">
           {t(
             savedOpen
@@ -810,15 +863,17 @@ export default function NearbyContents({
           {!savedOpen && !draft && <FeatureStage feature="forum" />}
         </h2>
       </header>
-      {notice && !error && (
-        <p
-          role="status"
-          className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm"
-        >
-          <CircleCheck size={16} className="shrink-0 text-primary" />
-          {notice}
-        </p>
-      )}
+      {notice &&
+        !error &&
+        (notice !== "nearby.localPublish" || (board && scope === "off")) && (
+          <p
+            role="status"
+            className="flex items-center gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm"
+          >
+            <CircleCheck size={16} className="shrink-0 text-primary" />
+            {t(notice)}
+          </p>
+        )}
       {error && (
         <div
           role="alert"
@@ -873,9 +928,19 @@ export default function NearbyContents({
           className={
             board && screen === "board"
               ? "contents"
-              : "mx-auto grid min-w-0 max-w-3xl flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain p-5 outline-none sm:p-8"
+              : "mx-auto grid min-w-0 max-w-3xl flex-1 grid-cols-[minmax(0,1fr)] content-start gap-5 overflow-y-auto overscroll-contain p-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:p-8"
           }
         >
+          {!board && selected && !draft && !savedOpen && (
+            <Button
+              variant="ghost"
+              className="justify-self-start"
+              onClick={() => setSelected(null)}
+            >
+              <ArrowLeft size={16} />
+              {t("nearby.back")}
+            </Button>
+          )}
           {!board && (
             <Button
               disabled={refreshing}
@@ -933,7 +998,7 @@ export default function NearbyContents({
                       onResolved={() => {
                         review(false);
                         setError("");
-                        setNotice(t("common.done"));
+                        setNotice("common.done");
                         if (resumed && draft.id === parked?.id) {
                           const ctx = view.current;
                           const old = lastDraft.current;
@@ -968,6 +1033,7 @@ export default function NearbyContents({
                     className="min-w-0 grid gap-3"
                   >
                     <ForumEditor
+                      interruption={[interruptedImage, setInterruptedImage]}
                       previewState={editorPreview}
                       selection={editorSelection}
                       api={view.current!.api}
@@ -1130,7 +1196,7 @@ export default function NearbyContents({
                       onClick={() =>
                         void act(async (c) => {
                           await c.api.bookmark(post.device, post.id);
-                          if (c.current()) setNotice(t("nearby.bookmarked"));
+                          if (c.current()) setNotice("nearby.bookmarked");
                         })
                       }
                     >
@@ -1263,14 +1329,15 @@ export default function NearbyContents({
           <div
             ref={list}
             onScroll={(event) => {
-              position.current.list = event.currentTarget.scrollTop;
+              if (event.currentTarget.clientHeight)
+                position.current.list = event.currentTarget.scrollTop;
             }}
             tabIndex={-1}
             className={
               screen === "board"
-                ? "mx-auto grid min-w-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-y-auto p-5 outline-none"
+                ? "mx-auto grid min-w-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-y-auto p-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 : screen === "reader"
-                  ? "order-first hidden w-[36%] min-w-80 max-w-md grid-cols-[minmax(0,1fr)] shrink-0 content-start gap-4 overflow-y-auto border-e p-4 outline-none @min-[850px]:grid"
+                  ? "order-first hidden w-[36%] min-w-80 max-w-md grid-cols-[minmax(0,1fr)] shrink-0 content-start gap-4 overflow-y-auto border-e p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[850px]:grid"
                   : "hidden"
             }
           >
@@ -1392,13 +1459,22 @@ export default function NearbyContents({
                 <Bookmark size={16} />
                 {t("nearby.saved")}
               </Button>
-              <span role="status" className="text-xs text-muted-foreground">
-                {refreshing
-                  ? t("workspace.sync")
-                  : board?.peers.length
-                    ? t("workspace.sources", { count: board.peers.length })
-                    : t("workspace.wait")}
-              </span>
+              {(visible.length > 0 ||
+                query ||
+                filter !== "all" ||
+                author ||
+                (!refreshing && !!board.peers.length)) && (
+                <span
+                  role="status"
+                  className="self-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                >
+                  {refreshing
+                    ? t("workspace.sync")
+                    : board?.peers.length
+                      ? t("workspace.sources", { count: board.peers.length })
+                      : t("workspace.wait")}
+                </span>
+              )}
               <details
                 ref={sharingPanel}
                 key={screen}
@@ -1524,6 +1600,7 @@ export default function NearbyContents({
             </div>
             <div className="grid gap-2">
               <input
+                data-workspace-row="forum-search"
                 type="search"
                 className="w-full rounded-lg border bg-background px-3 py-2 text-sm"
                 value={query}
@@ -1612,7 +1689,7 @@ export default function NearbyContents({
                 onSave={(p) =>
                   void act(async (c) => {
                     await c.api.bookmark(p.device, p.id);
-                    if (c.current()) setNotice(t("nearby.bookmarked"));
+                    if (c.current()) setNotice("nearby.bookmarked");
                   })
                 }
               />

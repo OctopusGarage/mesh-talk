@@ -119,8 +119,11 @@ it("projects only a remembered theme preview while visible", async () => {
     crest: "crest-image",
   });
   let preview!: ReturnType<typeof useThemePreview>;
+  let choice = "remembered";
+  const paints: (string | undefined)[] = [];
   function PreviewProbe({ visible }: { visible: boolean }) {
-    preview = useThemePreview("one", "remembered", visible);
+    preview = useThemePreview("one", choice, visible);
+    paints.push(preview.value);
     return createElement("span", null, preview.value ?? "swatch");
   }
   await act(async () =>
@@ -132,6 +135,14 @@ it("projects only a remembered theme preview while visible", async () => {
   );
   expect(preview.value).toBe("selected-image");
   expect(typeof preview.value).toBe("string");
+  paints.length = 0;
+  choice = "first";
+  fixture.read.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () =>
+    previewRoot.render(createElement(PreviewProbe, { visible: true })),
+  );
+  expect(paints).not.toContain("selected-image");
+  expect(preview.loading).toBe(true);
   await act(async () =>
     previewRoot.render(createElement(PreviewProbe, { visible: false })),
   );

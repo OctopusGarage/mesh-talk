@@ -276,6 +276,8 @@ export function WorkspaceNavigation({
   badge,
   back,
   active,
+  activeTitle,
+  inOverflow,
 }: {
   extra?: ReactNode;
   focused: boolean;
@@ -287,6 +289,8 @@ export function WorkspaceNavigation({
   badge: ReactNode;
   back: () => void;
   active: string;
+  activeTitle: string;
+  inOverflow: boolean;
 }) {
   const { t } = useTranslation();
   const mode = useSettings((s) => s.navigationMode);
@@ -344,6 +348,8 @@ export function WorkspaceNavigation({
         return;
       e.preventDefault();
       if (focused) {
+        restore.current =
+          open || !!rail.current?.contains(document.activeElement);
         close();
         toggleFocus?.();
         return;
@@ -395,17 +401,25 @@ export function WorkspaceNavigation({
               data-navigation-trigger=""
               variant="ghost"
               aria-description={
-                hidden
-                  ? unreadSummary
-                  : extra
-                    ? t("workspace.moreHint")
-                    : undefined
+                [
+                  hidden || inOverflow ? activeTitle : null,
+                  hidden ? unreadSummary : null,
+                  extra ? t("workspace.moreHint") : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || undefined
+              }
+              data-current-destination={
+                hidden || inOverflow ? active : undefined
               }
               aria-label={menuLabel}
-
-              title={
-                extra ? menuLabel + " · " + t("workspace.moreHint") : menuLabel
-              }
+              title={[
+                menuLabel,
+                hidden || inOverflow ? activeTitle : null,
+                extra ? t("workspace.moreHint") : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
               className="relative shrink-0"
             >
               {hidden ? (

@@ -1973,6 +1973,11 @@ inside the scrollable panel. A focused control can remain clipped when focus
 restoration suppresses scrolling. The [minimum window test](../frontend/e2e/minimum-window.spec.ts)
 checks the translation target and service at 760 × 520 with a 20 px root font.
 
+A parked workspace can briefly reconnect an old control before a local read
+recreates it. Restore a stable row key and input range after the read, only
+while the pane still owns focus. The [Forum browser test](../frontend/e2e/nearby-posts.spec.ts)
+checks the search selection after returning from Chat and the separator on collapse.
+
 When multiple buttons open the same choices, anchor the popover to the button
 that opened it. A hidden toolbar trigger has no layout box. The
 [composer regression](../frontend/e2e/message-expiry.spec.ts) collapses the

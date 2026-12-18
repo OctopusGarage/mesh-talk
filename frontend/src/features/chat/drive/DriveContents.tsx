@@ -1,4 +1,5 @@
-import { visibleInPane } from "@/lib/chatLayout";
+import { readWithDeadline } from "@/lib/readDeadline";
+import { visibleInPane, resumeWorkspaceRow } from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { FeatureStage } from "../FeatureStage";
@@ -8,7 +9,14 @@ import { DriveLinks } from "./DriveLinks";
 import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
-import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -41,6 +49,11 @@ import { errorMessage } from "@/lib/error";
 import { displayName, useChat } from "@/store/chat";
 import type { AccountInfo, ChannelInfo } from "@/lib/types";
 
+type NameRange = {
+  start: number;
+  end: number;
+  direction: "forward" | "backward" | "none";
+};
 interface Entry {
   shared: boolean;
   replicas: number;
@@ -51,6 +64,11 @@ interface Entry {
   size: number;
   revision: number;
   modified: number;
+}
+function sameFile(candidate: Entry, previous: Entry) {
+  return (
+    candidate.id === previous.id && candidate.revision === previous.revision
+  );
 }
 interface Page {
   protection?: [string, number][];
@@ -123,6 +141,15 @@ export default function Contents({
   const [offset, setOffset] = useState(0);
   const [refresh, reload] = useState(0);
   const [page, setPage] = useState<Page>();
+  const [removeStore, confirmStore] = useState<string>();
+  const storeTrigger = useRef<HTMLButtonElement | null>(null);
+  const cancelStore = () => {
+    confirmStore(undefined);
+    storeTrigger.current?.focus();
+  };
+  useLayoutEffect(() => {
+    confirmStore(undefined);
+  }, []);
   const [stores, setStores] = useState<[string, string][]>([]);
   const [actionError, fail] = useState("");
   const [listingError, failListing] = useState("");
@@ -131,7 +158,9 @@ export default function Contents({
   const returnToLink = useRef(false);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const returnToFolder = useRef(false);
-  const [pendingNames, updateNames] = useState(() => new Map<string, string>());
+  const [pendingNames, updateNames] = useState(
+    () => new Map<string, { name: string; range: NameRange | null }>(),
+  );
   const [discardName, confirmName] = useState<string>();
   const discardTrigger = useRef<HTMLButtonElement | null>(null);
   function cancelDiscard() {
@@ -142,11 +171,15 @@ export default function Contents({
   useLayoutEffect(() => {
     confirmName(undefined);
   }, []);
-  function changeName(key: string, name?: string) {
+  function changeName(
+    key: string,
+    name?: string,
+    range: NameRange | null = null,
+  ) {
     updateNames((old) => {
       const next = new Map(old);
       if (name === undefined) next.delete(key);
-      else next.set(key, name);
+      else next.set(key, { name, range });
       return next;
     });
     confirmName(undefined);
@@ -159,8 +192,28 @@ export default function Contents({
   const selectedRow = useRef<HTMLButtonElement>(null);
   const restoreRow = useRef(false);
   const [selected, select] = useState<Entry>();
+  const returningFile = useRef<Entry | undefined>(undefined);
+  const captureFile = useEffectEvent(() => {
+    returningFile.current = selected;
+  });
+  useLayoutEffect(() => {
+    captureFile();
+  }, []);
+  const openingName = useRef(false);
+  const nameRange = useRef<NameRange | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const [moving, move] = useState<Entry>();
+  const [moving, move] = useState<
+    Entry & {
+      visit: symbol;
+      origin: {
+        op: string;
+        parent: string;
+        query: string;
+        trash: boolean;
+        offset: number;
+      };
+    }
+  >();
   useLayoutEffect(() => {
     edit((mode) =>
       mode === "trash" ||
@@ -172,21 +225,87 @@ export default function Contents({
     );
   }, []);
   const [editor, edit] = useState<Editor>();
+  // Sharing changes are expected after a grant. Only a pending rename
+  // requires the user to review the changed audience before submitting.
+  const audienceChanged = useRef(false);
+  const visitGeneration = useRef(Symbol());
+  const renameVisit = useRef<symbol | undefined>(undefined);
+  const [accessPosition, rememberAccess] = useState({
+    offset: 0,
+    recipient: "",
+  });
+  useLayoutEffect(() => {
+    if (editor !== "access")
+      rememberAccess((old) =>
+        old.offset || old.recipient ? { offset: 0, recipient: "" } : old,
+      );
+  }, [editor]);
+  const grantReady = useCallback((ready: boolean) => setAccessReady(ready), []);
+  const renameSummary = useRef<string | undefined>(undefined);
+  const reviewRename = useCallback(
+    (ready: boolean, summary?: string, more?: boolean) => {
+      if (
+        ready &&
+        renameSummary.current !== undefined &&
+        (renameSummary.current !== summary ||
+          (more && renameVisit.current !== visitGeneration.current))
+      ) {
+        audienceChanged.current = true;
+        select(undefined);
+        setAccessReady(false);
+        return;
+      }
+      if (ready) {
+        renameSummary.current = summary;
+        renameVisit.current = visitGeneration.current;
+      }
+      setAccessReady(ready);
+    },
+    [],
+  );
+  const renameShared = useRef<boolean | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (
+      editor === "rename" &&
+      selected &&
+      selected.shared !== renameShared.current
+    ) {
+      audienceChanged.current = true;
+      select(undefined);
+    }
+  }, [editor, selected]);
   useEffect(() => {
     if (!linkMode && !editor && restoreRow.current) {
       restoreRow.current = false;
-      (returnToLink.current
-        ? openLinkTrigger.current
-        : returnToFolder.current
-          ? folderTrigger.current
-          : (selectedRow.current ?? namesMenu.current ?? folderTrigger.current)
-      )?.focus();
+      const active = document.activeElement;
+      if (
+        active === document.body ||
+        active?.closest("[data-workspace=drive]") ===
+          listing.current?.closest("[data-workspace=drive]")
+      )
+        (returnToLink.current
+          ? openLinkTrigger.current
+          : returnToFolder.current
+            ? folderTrigger.current
+            : (selectedRow.current ??
+              namesMenu.current ??
+              folderTrigger.current)
+        )?.focus();
     }
     returnToLink.current = false;
   }, [editor, linkMode]);
   const [value, setValue] = useState("");
+  const listing = useRef<HTMLFieldSetElement>(null);
   const [checking, setChecking] = useState(true);
   useLayoutEffect(() => {
+    notify("");
+    // A child listing does not attest to its ancestors' display names.
+    // Keep navigation IDs and mark names from a previous visit as unknown.
+    setTrail((previous) =>
+      previous.length
+        ? previous.map((folder) => ({ ...folder, name: "" }))
+        : previous,
+    );
     setChecking(true);
   }, []);
   useEffect(() => {
@@ -197,21 +316,32 @@ export default function Contents({
       !linkMode &&
       page &&
       (document.activeElement === document.body ||
-        document.activeElement?.matches('[data-workspace="drive"]'))
+        (openingName.current &&
+          editor &&
+          document.activeElement?.closest('[data-workspace="drive"]')) ||
+        document.activeElement?.matches(
+          '[data-workspace="drive"],[data-workspace="drive"] [data-workspace-panel]',
+        ))
     ) {
+      openingName.current = false;
       const target = editor ? nameInput.current : selectedRow.current;
       const pane = target?.closest<HTMLElement>('[data-workspace="drive"]');
-      if (target && (!pane || visibleInPane(target, pane)))
+      if (target && (!pane || visibleInPane(target, pane))) {
         target.focus({ preventScroll: true });
+        const range = nameRange.current;
+        if (range && target instanceof HTMLInputElement)
+          target.setSelectionRange(range.start, range.end, range.direction);
+      }
     }
   }, [checking, busy, editor, linkMode, page]);
+  const [queued, setQueued] = useState("");
   const [notice, notify] = useState("");
   const protectedIds = new Map(page?.protection);
   const parent = trail[trail.length - 1]?.id ?? "";
   const sending = useRef(false);
   const savingEditor = useRef(false);
   const revoking = useRef(false);
-  const visitGeneration = useRef(Symbol());
+
   useEffect(() => {
     working(sending.current || savingEditor.current || revoking.current);
     return () => {
@@ -223,33 +353,101 @@ export default function Contents({
     setChecking(true);
     setPlacing(undefined);
     let cancelWaiting: (() => void) | undefined;
-    (remote
-      ? invoke<Page>("owner_drive_remote", {
-          owner,
-          source,
-          device,
-          action: { op: "list", offset, ...(group ? { group } : {}) },
-        })
-      : invoke<Page>("owner_drive", {
-          owner,
-          action: archive
-            ? { op: "archiveList", group, offset }
-            : myShares
-              ? { op: "sharedList", offset }
-              : { op: "list", parent, query, trash, offset },
-        })
-    )
-      .then((result) => {
+    const readPage = (offset: number) =>
+      readWithDeadline(() =>
+        remote
+          ? invoke<Page>("owner_drive_remote", {
+              owner,
+              source,
+              device,
+              action: { op: "list", offset, ...(group ? { group } : {}) },
+            })
+          : invoke<Page>("owner_drive", {
+              owner,
+              action: archive
+                ? { op: "archiveList", group, offset }
+                : myShares
+                  ? { op: "sharedList", offset }
+                  : { op: "list", parent, query, trash, offset },
+            }),
+      );
+    readPage(offset)
+      .then(async (result) => {
         if (!active) return;
+        const expected = returningFile.current;
+        if (
+          expected &&
+          !result.entries.some((entry) => entry.id === expected.id)
+        ) {
+          for (const adjacent of [offset + step, offset - step]) {
+            if (adjacent < 0 || (adjacent > offset && !result.more)) continue;
+            const candidate = await readPage(adjacent);
+            if (!active) return;
+            if (candidate.entries.some((entry) => sameFile(entry, expected))) {
+              returningFile.current = undefined;
+              setOffset(adjacent);
+              return;
+            }
+          }
+        }
+        if (
+          expected &&
+          !result.entries.some((entry) => sameFile(entry, expected))
+        )
+          fail(t("workspace.changedFile"));
+        returningFile.current = undefined;
+        if (moving && moving.visit !== visitGeneration.current) {
+          const origin = moving.origin;
+          const original =
+            origin.parent === parent &&
+            origin.query === query &&
+            origin.offset === offset &&
+            origin.trash === trash &&
+            !remote &&
+            !archive &&
+            !myShares
+              ? result
+              : await readWithDeadline(() =>
+                  invoke<Page>("owner_drive", { owner, action: origin }),
+                );
+          if (!active) return;
+          let sourceFile = original.entries.find(
+            (entry) => entry.id === moving.id,
+          );
+          if (!sourceFile) {
+            // Move sources are always local library entries, 100 per page.
+            for (const adjacent of [origin.offset + 100, origin.offset - 100]) {
+              if (adjacent < 0 || (adjacent > origin.offset && !original.more))
+                continue;
+              const candidate = await readWithDeadline(() =>
+                invoke<Page>("owner_drive", {
+                  owner,
+                  action: { ...origin, offset: adjacent },
+                }),
+              );
+              if (!active) return;
+              sourceFile = candidate.entries.find(
+                (entry) => entry.id === moving.id,
+              );
+              if (sourceFile) break;
+            }
+          }
+          if (
+            !sourceFile ||
+            !sameFile(sourceFile, moving) ||
+            sourceFile.name !== moving.name ||
+            sourceFile.shared !== moving.shared
+          ) {
+            move(undefined);
+            fail(t("workspace.changedFile"));
+          }
+        }
         setChecking(false);
         failListing("");
         setPage(result);
         select(
           (previous) =>
-            previous &&
-            result.entries.find(
-              (e) => e.id === previous.id && e.revision === previous.revision,
-            ),
+            previous && result.entries.find((e) => sameFile(e, previous)),
         );
         if (!remote && !archive) setStores(result.stores ?? []);
         if (
@@ -288,19 +486,18 @@ export default function Contents({
               }
             }
             if (!active) return;
-            const updated = await invoke<Page>("owner_drive", {
-              owner,
-              action: { op: "list", parent, query, trash, offset },
-            });
+            const updated = await readWithDeadline(() =>
+              invoke<Page>("owner_drive", {
+                owner,
+                action: { op: "list", parent, query, trash, offset },
+              }),
+            );
             if (active) {
               setPage(updated);
               select(
                 (previous) =>
                   previous &&
-                  updated.entries.find(
-                    (e) =>
-                      e.id === previous.id && e.revision === previous.revision,
-                  ),
+                  updated.entries.find((e) => sameFile(e, previous)),
               );
             }
           } catch (e) {
@@ -316,6 +513,8 @@ export default function Contents({
           if (retryScroll.current === null)
             retryScroll.current = rows.current?.scrollTop ?? 0;
           setPage(undefined);
+          setStores([]);
+          confirmStore(undefined);
           // Keep the source and its expected revision for an explicit retry.
           notify("");
           failListing(errorMessage(e));
@@ -327,6 +526,9 @@ export default function Contents({
     };
   }, [
     myShares,
+    step,
+    moving,
+    t,
     placement,
     owner,
     parent,
@@ -352,7 +554,13 @@ export default function Contents({
         edit(undefined);
       }
       setLinkMode(undefined);
-      fail(t("workspace.changedFile"));
+      fail(
+        t(
+          editor === "rename" && audienceChanged.current
+            ? "workspace.sharingChanged"
+            : "workspace.changedFile",
+        ),
+      );
     }
   }, [checking, page, selected, editor, linkMode, t]);
   useLayoutEffect(() => {
@@ -361,7 +569,12 @@ export default function Contents({
     rows.current.scrollTop = retryScroll.current;
     retryScroll.current = null;
   }, [page, checking]);
+  useLayoutEffect(() => {
+    if (!checking && !busy && page && listing.current)
+      resumeWorkspaceRow(listing.current);
+  }, [checking, busy, page]);
   const reset = () => {
+    returningFile.current = undefined;
     retryScroll.current = null;
     select(undefined);
     edit(undefined);
@@ -391,7 +604,11 @@ export default function Contents({
       const unavailable = !page || (editor === "rename" && !selected);
       changeName(
         editingKey.current,
-        keepName || unavailable ? value : undefined,
+        unavailable ||
+          (keepName && value !== (editor === "folder" ? "" : selected?.name))
+          ? value
+          : undefined,
+        nameRange.current,
       );
     }
     if (!page) select(undefined);
@@ -415,11 +632,17 @@ export default function Contents({
       return;
     }
     confirmName(undefined);
+    audienceChanged.current = false;
+    renameSummary.current = undefined;
+    setAccessReady(false);
+    if (mode === "rename") renameShared.current = selected?.shared;
+    openingName.current = mode === "rename" || mode === "folder";
+    nameRange.current = pendingNames.get(nameKey(mode))?.range ?? null;
     edit(mode);
     setDays(7);
     editingKey.current = nameKey(mode);
     setValue(
-      pendingNames.get(editingKey.current) ??
+      pendingNames.get(editingKey.current)?.name ??
         (mode === "rename" ? (selected?.name ?? "") : ""),
     );
   };
@@ -427,7 +650,7 @@ export default function Contents({
     if (
       checking ||
       (!page && (op === "rename" || op === "folder")) ||
-      (op === "rename" && !item) ||
+      (op === "rename" && (!item || (item.shared && !accessReady))) ||
       busy ||
       (op === "grant" && (!sharing || !accessReady)) ||
       ((op === "grant" || op === "send") && !validRecipient)
@@ -435,9 +658,10 @@ export default function Contents({
       return;
     const started = visitGeneration.current;
     // The editor stays locked across Activity visits until this write settles.
+    const destructive = ["trash", "release", "purge", "revoke"].includes(op);
     const editorWrite =
       op === "move" || op === "rename" || op === "folder" || op === "grant";
-    if (editorWrite) savingEditor.current = true;
+    if (editorWrite || destructive) savingEditor.current = true;
     const current = () => editorWrite || started === visitGeneration.current;
     working(true);
     fail("");
@@ -459,7 +683,7 @@ export default function Contents({
             op === "addStore" ? { op, pin: pin.trim() } : { op, device: store },
         });
         if (!current()) return;
-        setPin("");
+        if (op === "addStore") setPin("");
         reset();
         return;
       }
@@ -490,6 +714,7 @@ export default function Contents({
         return;
       }
       if (op === "send") {
+        setQueued("");
         sending.current = true;
         const [kind, target] = value.split("/");
         await invoke("owner_drive_send_copy", {
@@ -499,7 +724,7 @@ export default function Contents({
           target,
         });
         edit(undefined);
-        notify(
+        setQueued(
           t("meshDrive.queued", {
             file: item?.name,
             recipient:
@@ -601,12 +826,17 @@ export default function Contents({
       else if (op === "export") notify(t("meshDrive.exportDone", { path }));
       else if (op === "save" || op === "pin") notify(t("meshDrive.saved"));
     } catch (e) {
-      if (current() || op === "send") fail(errorMessage(e));
+      if (destructive && item)
+        fail([t("meshDrive." + op), item.name, errorMessage(e)].join(" · "));
+      else if (current() || op === "send") fail(errorMessage(e));
     } finally {
-      if (editorWrite) savingEditor.current = false;
+      if (editorWrite || destructive) savingEditor.current = false;
       if (op === "send") sending.current = false;
       if (current() || op === "send") working(false);
-      else reload((n) => n + 1);
+      else {
+        if (destructive) working(false);
+        reload((n) => n + 1);
+      }
     }
   }
   const inspecting = editor === "access" || editor === "versions";
@@ -729,6 +959,11 @@ export default function Contents({
   return (
     <WorkspacePanel
       frame="workspace"
+      onEscapeKeyDown={(event) => {
+        if (!editor) return;
+        event.preventDefault();
+        if (!checking && !busy) leaveEditor(true);
+      }}
       className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
     >
       <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
@@ -836,7 +1071,7 @@ export default function Contents({
                     maxLength={255}
                     onChange={(e) => changeName(key, e.target.value)}
                     aria-label={t("meshDrive." + kind)}
-                    value={proposal}
+                    value={proposal.name}
                     onDoubleClick={(e) => e.currentTarget.select()}
                   />
                   <Button
@@ -883,14 +1118,19 @@ export default function Contents({
         )}
         {((editor === "rename" && !selected) ||
           (!page && (editor === "folder" || editor === "rename"))) && (
-          <Button
-            disabled={busy}
-            onClick={() => {
-              leaveEditor(true);
-            }}
-          >
-            {t("workspace.keepName")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {t("meshDrive." + editor)} · {value}
+            </span>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                leaveEditor(true);
+              }}
+            >
+              {t("workspace.keepName")}
+            </Button>
+          </div>
         )}
         {listingError &&
           !page &&
@@ -917,6 +1157,18 @@ export default function Contents({
             {t("common.retry")}
           </Button>
         )}
+        {queued && (
+          <p role="status" className="mb-2 text-sm [overflow-wrap:anywhere]">
+            {queued}{" "}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setQueued("")}
+            >
+              {t("common.dismiss")}
+            </button>
+          </p>
+        )}
         {notice && !checking && !listingError && (
           <p
             role="status"
@@ -932,6 +1184,8 @@ export default function Contents({
           </p>
         )}
         <fieldset
+          ref={listing}
+          data-revalidating-editor={(checking && !!editor) || undefined}
           style={{
             visibility:
               checking ||
@@ -956,6 +1210,8 @@ export default function Contents({
             editor === "purge" ||
             editor === "revoke" ||
             editor === "release" ||
+            editor === "retain" ||
+            editor === "repair" ||
             undefined
           }
           className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden data-[inspecting]:[&>:not(section)]:hidden"
@@ -1027,6 +1283,13 @@ export default function Contents({
                 }}
               >
                 <option value="">{t("meshDrive.incoming")}</option>
+                {source === "office" &&
+                  !stores.some(([id]) => id === device) &&
+                  !peers.some((p) => p.post_office && p.user_id === device) && (
+                    <option value={remote} disabled>
+                      {t("meshDrive.incoming")} · {device.slice(-6)}
+                    </option>
+                  )}
                 {stores.map(([id, pin]) => (
                   <option key={id} value={"office/" + id}>
                     {pin.split("@")[1]} · {id.slice(-6)}
@@ -1108,6 +1371,7 @@ export default function Contents({
                   type="search"
                   autoComplete="off"
                   spellCheck={false}
+                  data-workspace-row="drive-search"
                   value={search}
                   onChange={(e) => {
                     setSearch(e.target.value);
@@ -1179,7 +1443,7 @@ export default function Contents({
                 {t("meshDrive.back")}
               </Button>
               <span className="truncate">
-                {trail.map((e) => e.name).join(" / ")}
+                {trail.map((e) => e.name || "… #" + e.id.slice(-8)).join(" / ")}
               </span>
             </div>
           )}
@@ -1206,6 +1470,7 @@ export default function Contents({
               <button
                 type="button"
                 key={entry.id}
+                data-workspace-row={"file:" + entry.id}
                 ref={entry.id === selected?.id ? selectedRow : null}
                 disabled={
                   (!!moving && !entry.folder) ||
@@ -1532,7 +1797,17 @@ export default function Contents({
                         size="sm"
                         variant="ghost"
                         onClick={() => {
-                          move(selected);
+                          move({
+                            ...selected,
+                            visit: visitGeneration.current,
+                            origin: {
+                              op: "list",
+                              parent,
+                              query,
+                              trash,
+                              offset,
+                            },
+                          });
                           visit([]);
                         }}
                       >
@@ -1555,6 +1830,8 @@ export default function Contents({
           {editor === "access" && selected && page && !checking && (
             <DriveAccess
               key={selected.id + "/" + refresh}
+              position={accessPosition}
+              remember={rememberAccess}
               blocked={busy || checking || !page}
               owner={owner}
               entry={selected}
@@ -1608,8 +1885,16 @@ export default function Contents({
                   !e.nativeEvent.isComposing &&
                   e.nativeEvent.keyCode !== 229
                 ) {
+                  if (
+                    e.target instanceof HTMLSelectElement &&
+                    CSS.supports("selector(:open)") &&
+                    e.target.matches(":open")
+                  ) {
+                    e.stopPropagation();
+                    return;
+                  }
                   e.preventDefault();
-                  leaveEditor(true);
+                  if (!busy && !checking) leaveEditor(true);
                 }
               }}
               onSubmit={(e) => {
@@ -1617,26 +1902,30 @@ export default function Contents({
                 void run(editor);
               }}
             >
+              {(editor === "grant" ||
+                (editor === "rename" && selected?.shared)) &&
+                selected &&
+                page &&
+                !checking && (
+                  <DriveAccess
+                    key={JSON.stringify([
+                      owner,
+                      selected.id,
+                      selected.revision,
+                    ])}
+                    readOnly
+                    onReady={editor === "rename" ? reviewRename : grantReady}
+                    owner={owner}
+                    entry={selected}
+                    targets={targets}
+                    trash={false}
+                    working={working}
+                    onChange={() => {}}
+                    onClose={() => {}}
+                  />
+                )}
               {(editor === "grant" || editor === "send") && (
                 <div className="grid w-full min-w-0 gap-1">
-                  {editor === "grant" && selected && page && !checking && (
-                    <DriveAccess
-                      key={JSON.stringify([
-                        owner,
-                        selected.id,
-                        selected.revision,
-                      ])}
-                      readOnly
-                      onReady={setAccessReady}
-                      owner={owner}
-                      entry={selected}
-                      targets={targets}
-                      trash={false}
-                      working={working}
-                      onChange={() => {}}
-                      onClose={() => {}}
-                    />
-                  )}
                   <p className="text-sm text-muted-foreground">
                     {t(
                       editor === "grant"
@@ -1664,7 +1953,9 @@ export default function Contents({
                           ?.name
                       : null,
                     archive ? selected?.parent || group : group,
-                    ...trail.map((folder) => folder.name),
+                    ...trail.map(
+                      (folder) => folder.name || "… #" + folder.id.slice(-8),
+                    ),
                     selected?.name,
                   ]
                     .filter(Boolean)
@@ -1718,6 +2009,18 @@ export default function Contents({
                     editor === "rename" || editor === "folder" ? 255 : undefined
                   }
                   ref={nameInput}
+                  onSelect={(event) => {
+                    const node = event.currentTarget;
+                    if (
+                      (editor === "rename" || editor === "folder") &&
+                      !checking
+                    )
+                      nameRange.current = {
+                        start: node.selectionStart ?? 0,
+                        end: node.selectionEnd ?? 0,
+                        direction: node.selectionDirection ?? "none",
+                      };
+                  }}
                   aria-label={t("meshDrive." + editor)}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
@@ -1756,6 +2059,7 @@ export default function Contents({
                 disabled={
                   checking ||
                   !page ||
+                  (editor === "rename" && selected?.shared && !accessReady) ||
                   (editor === "grant" && (!sharing || !accessReady)) ||
                   (editor === "rename" && !selected) ||
                   ((editor === "grant" || editor === "send") && !validRecipient)
@@ -1782,7 +2086,7 @@ export default function Contents({
                   editor === "release"
                 }
                 onClick={() => {
-                  leaveEditor(pendingNames.has(editingKey.current));
+                  leaveEditor(true);
                 }}
               >
                 {t("meshDrive.cancel")}
@@ -1812,12 +2116,36 @@ export default function Contents({
               </div>
               {!remote && !archive && !moving && (
                 <fieldset
-                  disabled={!!placing || !!uploading}
+                  hidden={!page}
+                  disabled={!page || !!placing || !!uploading}
                   className="min-w-0"
                 >
-                  <details className="text-sm" onKeyDown={closeDisclosure}>
+                  <details
+                    className="text-sm"
+                    onToggle={(event) => {
+                      if (!event.currentTarget.open) confirmStore(undefined);
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        removeStore &&
+                        event.key === "Escape" &&
+                        !event.nativeEvent.isComposing &&
+                        event.nativeEvent.keyCode !== 229
+                      ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        cancelStore();
+                      } else closeDisclosure(event);
+                    }}
+                  >
                     <summary className="cursor-pointer">
                       {t("meshDrive.stores")}
+                      {pin && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · {t("meshDrive.unsavedAddress")}
+                        </span>
+                      )}
                     </summary>
                     <form
                       className="flex gap-2 my-2"
@@ -1829,6 +2157,7 @@ export default function Contents({
                       <Input
                         required
                         maxLength={200}
+                        data-workspace-row="drive-store-address"
                         aria-label={t("meshDrive.storeAddress")}
                         placeholder={t("meshDrive.storeAddress")}
                         value={pin}
@@ -1839,17 +2168,51 @@ export default function Contents({
                       </Button>
                     </form>
                     {stores.map(([id, address]) => (
-                      <div className="flex items-center gap-2" key={id}>
+                      <div
+                        className="flex flex-wrap items-center gap-2"
+                        key={id}
+                      >
                         <span className="break-all">
                           {address.split("@")[1]} · {id}
                         </span>
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => void run("removeStore", undefined, id)}
+                          aria-expanded={removeStore === address}
+                          onClick={(event) => {
+                            storeTrigger.current = event.currentTarget;
+                            confirmStore(address);
+                          }}
                         >
                           {t("meshDrive.removeStore")}
                         </Button>
+                        {removeStore === address && (
+                          <div
+                            role="group"
+                            aria-label={t("meshDrive.removeStore") + " · " + id}
+                            className="flex flex-wrap items-center gap-2"
+                          >
+                            <Button
+                              autoFocus
+                              size="sm"
+                              variant="ghost"
+                              onClick={cancelStore}
+                            >
+                              {t("common.cancel")}
+                            </Button>
+                            <Button
+                              data-skip-restore=""
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => {
+                                confirmStore(undefined);
+                                void run("removeStore", undefined, id);
+                              }}
+                            >
+                              {t("meshDrive.removeStore")} · {id}
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </details>

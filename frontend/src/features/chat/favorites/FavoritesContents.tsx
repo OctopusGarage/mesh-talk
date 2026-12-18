@@ -1,3 +1,4 @@
+import { resumeWorkspaceRow, rememberWorkspaceRow } from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { useFavoriteClock } from "./useFavoriteClock";
@@ -105,11 +106,67 @@ export default function FavoritesContents({
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<MessageFavorite | null>(null);
   const results = useRef<HTMLDivElement>(null);
+  const retryDetail = useRef<HTMLButtonElement>(null);
+  const paginationFocus = useRef<number | string | null>(null);
+  useLayoutEffect(
+    () =>
+      useMessageFavorites.subscribe((state, previous) => {
+        if (!state.loading || previous.loading) return;
+        const target = document.activeElement;
+        const pane = results.current;
+        const region = detail.current?.closest<HTMLElement>(
+          '[data-active-workspace="true"]',
+        );
+        if (
+          region &&
+          target instanceof HTMLElement &&
+          detail.current?.contains(target) &&
+          target.dataset.workspaceRow
+        ) {
+          rememberWorkspaceRow(region, target);
+          region.focus({ preventScroll: true });
+        }
+        if (
+          target instanceof HTMLElement &&
+          pane?.contains(target) &&
+          target.dataset.workspaceRow
+        ) {
+          paginationFocus.current = target.dataset.workspaceRow;
+          pane.focus({ preventScroll: true });
+        }
+      }),
+    [],
+  );
   const position = useRef({ query, top: 0 });
   useLayoutEffect(() => {
-    if (!loading && !error && results.current)
+    const pane = results.current;
+    if (!loading && paginationFocus.current !== null) {
+      const first = paginationFocus.current;
+      paginationFocus.current = null;
+      if (pane && pane === document.activeElement) {
+        const rows = pane.querySelectorAll<HTMLElement>("[data-workspace-row]");
+        const target = error
+          ? pane.querySelector<HTMLElement>('[role="alert"] button')
+          : typeof first === "string"
+            ? (Array.from(rows).find(
+                (row) => row.dataset.workspaceRow === first,
+              ) ?? rows[0])
+            : (rows[first] ?? rows[rows.length - 1]);
+        if (target) {
+          target.focus();
+          target.scrollIntoView?.({ block: "nearest" });
+          return;
+        }
+      }
+    }
+    if (!loading && !error && results.current) {
       results.current.scrollTop =
         position.current.query === query ? position.current.top : 0;
+      resumeWorkspaceRow(
+        results.current.closest<HTMLElement>("[data-workspace-panel]") ??
+          results.current,
+      );
+    }
   }, [loading, error, query, storage, posts, selected]);
   const paginate =
     (selected?.messages.filter((message) => message.file).length ?? 0) >
@@ -119,8 +176,57 @@ export default function FavoritesContents({
   const searchAfterRemove = useRef(false);
   const detailBack = useRef<HTMLButtonElement>(null);
   const originRow = useRef<HTMLButtonElement>(null);
+  const checkedOverflow = useRef<string | undefined>(undefined);
   const lastItem = useRef<string | null>(null);
   const itemId = selected?.id;
+  const detail = useRef<HTMLDivElement>(null);
+  const detailScroll = useRef<HTMLDivElement>(null);
+  const readingPosition = useRef<{
+    id: string;
+    offset: number;
+    top: number;
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!selected) {
+      readingPosition.current = null;
+      return;
+    }
+    if (
+      loading ||
+      readError ||
+      !storedItems.includes(selected) ||
+      !detailScroll.current
+    )
+      return;
+    const saved = readingPosition.current;
+    if (saved?.id === selected.id && saved.offset === offset)
+      detailScroll.current.scrollTop = saved.top;
+    else readingPosition.current = null;
+  }, [selected, offset, loading, readError, storedItems]);
+  useLayoutEffect(() => {
+    const container = detail.current;
+    if (
+      !selected ||
+      !container ||
+      loading ||
+      readError ||
+      removing ||
+      editing ||
+      !storedItems.includes(selected)
+    )
+      return;
+    const region = container.closest('[data-active-workspace="true"]');
+    const active = document.activeElement;
+    if (
+      region &&
+      (region === active ||
+        region.querySelector("[data-workspace-panel]") === active)
+    ) {
+      resumeWorkspaceRow(container);
+      if (active === document.activeElement)
+        detailBack.current?.focus({ preventScroll: true });
+    }
+  }, [loading, readError, selected, storedItems, editing, removing]);
   useEffect(() => {
     if (itemId && lastItem.current !== itemId) {
       lastItem.current = itemId;
@@ -132,6 +238,8 @@ export default function FavoritesContents({
     }
   }, [itemId, reading]);
   const removeTrigger = useRef<HTMLButtonElement>(null);
+  const cancelRemoval = useRef<HTMLButtonElement>(null);
+  const failedRemoval = useRef(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
@@ -169,7 +277,30 @@ export default function FavoritesContents({
     },
     [],
   );
-  const refresh = () => void useMessageFavorites.getState().refresh();
+  useLayoutEffect(() => {
+    if (!failedRemoval.current || removing) return;
+    failedRemoval.current = false;
+    if (
+      confirmRemove &&
+      (document.activeElement === document.body ||
+        detail.current?.contains(document.activeElement))
+    )
+      cancelRemoval.current?.focus();
+  }, [removing, confirmRemove]);
+  const eligible = useRef<() => boolean>(() => false);
+  useLayoutEffect(() => {
+    let active = true;
+    eligible.current = () => active && lease.current() && isRefreshVisible();
+    return () => {
+      active = false;
+    };
+  }, [lease, query]);
+  // Explicit retry gets a new sequence under the native read budget.
+  // Passive refreshes still coalesce behind their existing physical read.
+  const refresh = () =>
+    void useMessageFavorites
+      .getState()
+      .load(query, false, true, eligible.current);
   useEffect(() => {
     let active = true;
     setOpening(false);
@@ -192,7 +323,7 @@ export default function FavoritesContents({
           if (initial) {
             initial = false;
             setStarted(true);
-            await store.load(query);
+            await store.load(query, false, store.query === query, visible);
           } else {
             await store.refresh(visible);
           }
@@ -235,6 +366,13 @@ export default function FavoritesContents({
     if (!selected || !matching || reading || removing || editing) return;
     const fresh = storedItems.find((item) => item.id === selected.id);
     if (readError) {
+      if (
+        document.activeElement ===
+        detail.current?.closest("[data-workspace-panel]")
+      )
+        retryDetail.current?.focus();
+      actions.current++;
+      setOpening(false);
       setConfirmRemove(false);
       return;
     }
@@ -247,9 +385,21 @@ export default function FavoritesContents({
       setOpening(false);
     }
     if (!fresh) {
-      setSelected(null);
       setConfirmRemove(false);
+      // A new favorite may shift the open item beyond the loaded range.
+      // Check one extra page automatically, then require explicit pagination.
+      if (hasMore) {
+        if (checkedOverflow.current !== selected.id) {
+          checkedOverflow.current = selected.id;
+          void useMessageFavorites
+            .getState()
+            .load(query, true, false, eligible.current);
+        }
+        return;
+      }
+      setSelected(null);
     } else if (fresh !== selected) {
+      checkedOverflow.current = undefined;
       if (
         fresh.revision !== selected.revision ||
         fresh.device_id !== selected.device_id
@@ -258,7 +408,18 @@ export default function FavoritesContents({
       setOffset((start) => (start >= fresh.messages.length ? 0 : start));
       setSelected(fresh);
     }
-  }, [matching, storedItems, selected, reading, removing, editing, readError]);
+  }, [
+    matching,
+    storedItems,
+    selected,
+    reading,
+    removing,
+    editing,
+    readError,
+    hasMore,
+    query,
+    lease,
+  ]);
   const retireDetailActions = (keepConfirmation = false) => {
     if (!keepConfirmation) setConfirmRemove(false);
     actions.current++;
@@ -282,7 +443,10 @@ export default function FavoritesContents({
         setConfirmRemove(false);
       }
     } catch (e) {
-      if (current()) setActionError(errorMessage(e));
+      if (current()) {
+        failedRemoval.current = true;
+        setActionError(errorMessage(e));
+      }
     } finally {
       if (current()) setRemoving(false);
     }
@@ -381,7 +545,7 @@ export default function FavoritesContents({
             {readError && (
               <div role="alert">
                 {readError}
-                <Button disabled={reading} onClick={refresh}>
+                <Button ref={retryDetail} disabled={reading} onClick={refresh}>
                   {t("common.retry")}
                 </Button>
                 <Button
@@ -395,7 +559,34 @@ export default function FavoritesContents({
               </div>
             )}
             {loading && <p role="status">{t("common.loading")}</p>}
+            {!loading &&
+              !readError &&
+              !editing &&
+              !removing &&
+              hasMore &&
+              !storedItems.some((item) => item.id === selected.id) && (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    onClick={() =>
+                      void useMessageFavorites
+                        .getState()
+                        .load(query, true, false, eligible.current)
+                    }
+                  >
+                    {t("messageFavorites.loadMore")}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      retireDetailActions();
+                      setSelected(null);
+                    }}
+                  >
+                    {t("messageFavorites.back")}
+                  </Button>
+                </div>
+              )}
             <div
+              ref={detail}
               inert={removing || !!readError || loading}
               className={
                 loading ||
@@ -408,6 +599,7 @@ export default function FavoritesContents({
               <div className="flex flex-wrap items-center gap-2 border-b pb-3">
                 <Button
                   size="sm"
+                  data-workspace-row={"back:" + selected.id}
                   ref={detailBack}
                   variant="ghost"
                   onClick={() => {
@@ -422,6 +614,7 @@ export default function FavoritesContents({
                 </Button>
                 <div className="flex-1" />
                 <Button
+                  data-workspace-row={"edit:" + selected.id}
                   size="sm"
                   variant="outline"
                   onClick={async () => {
@@ -455,8 +648,12 @@ export default function FavoritesContents({
                 <Button
                   size="sm"
                   variant="ghost"
+                  data-skip-restore=""
                   ref={removeTrigger}
-                  onClick={() => setConfirmRemove(true)}
+                  onClick={() => {
+                    retireDetailActions(true);
+                    setConfirmRemove(true);
+                  }}
                 >
                   <Trash2 className="mr-1 h-4 w-4" aria-hidden="true" />
                   {t("messageFavorites.remove")}
@@ -467,6 +664,15 @@ export default function FavoritesContents({
                 key={offset}
                 style={{
                   visibility: readError || loading ? "hidden" : undefined,
+                }}
+                ref={detailScroll}
+                onScroll={(e) => {
+                  if (e.currentTarget.clientHeight && !loading && !readError)
+                    readingPosition.current = {
+                      id: selected.id,
+                      offset,
+                      top: e.currentTarget.scrollTop,
+                    };
                 }}
                 data-expiry-clock={clock}
               >
@@ -541,6 +747,9 @@ export default function FavoritesContents({
                           size="sm"
                           variant="link"
                           className="h-auto px-0 text-xs"
+                          data-workspace-row={
+                            "original:" + selected.id + ":" + message.id
+                          }
                           disabled={opening || expired(message, clock)}
                           onClick={() => original(selected, message)}
                         >
@@ -579,6 +788,7 @@ export default function FavoritesContents({
                       size="sm"
                       variant="ghost"
                       disabled={removing}
+                      ref={cancelRemoval}
                       autoFocus
                       onClick={() => {
                         setConfirmRemove(false);
@@ -610,6 +820,7 @@ export default function FavoritesContents({
                     }
                   }}
                   data-testid="favorites-search"
+                  data-workspace-row="favorites-search"
                   className="pl-9"
                   type="search"
                   autoComplete="off"
@@ -640,6 +851,7 @@ export default function FavoritesContents({
             <div
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
               ref={results}
+              tabIndex={-1}
               onScroll={(e) => {
                 if (!loading && !error)
                   position.current = { query, top: e.currentTarget.scrollTop };
@@ -682,6 +894,7 @@ export default function FavoritesContents({
                     <button
                       type="button"
                       data-testid="favorite-item"
+                      data-workspace-row={item.id}
                       ref={item.id === lastItem.current ? originRow : null}
                       className="block w-full space-y-1.5 rounded-md px-3 py-4 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       onClick={() => {
@@ -749,9 +962,13 @@ export default function FavoritesContents({
                   variant="ghost"
                   className="mt-3 w-full"
                   disabled={loading}
-                  onClick={() =>
-                    void useMessageFavorites.getState().load(query, true)
-                  }
+                  onClick={() => {
+                    paginationFocus.current = items.length;
+                    results.current?.focus({ preventScroll: true });
+                    void useMessageFavorites
+                      .getState()
+                      .load(query, true, false, eligible.current);
+                  }}
                 >
                   {t("messageFavorites.loadMore")}
                 </Button>

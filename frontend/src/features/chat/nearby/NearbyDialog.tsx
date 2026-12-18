@@ -31,6 +31,7 @@ export function ForumShortcut({
 }
 
 export interface ForumPageProps {
+  embedded?: boolean;
   onClose: () => void;
   parked: ForumDraft | null;
   setParked: (draft: ForumDraft | null) => void;

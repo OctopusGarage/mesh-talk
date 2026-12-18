@@ -266,7 +266,7 @@
             "reference": "docs/communication-channels.md#nearby-posts"
           },
           {
-            "name": "Navigation changes preserve mounted panes and keep disabled destinations absent. Unpinned tools remain in the menu. Focus and adaptive split sizing preserve the saved list preference and restore the requested divider position.",
+            "name": "Revalidated rows recover focus only in their active pane. Embedded Forum uses the shared Chat destination and reserves native controls. Navigation changes preserve mounted panes and keep disabled destinations absent. Unpinned tools remain in the menu. Focus and adaptive split sizing preserve the saved list preference and restore the requested divider position.",
             "reference": "docs/settings.md#workspace-navigation"
           },
           {
@@ -915,7 +915,7 @@
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
           {
-            "name": "Native installation appearance contains explicit public choices. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
+            "name": "Native installation appearance contains explicit public choices. Account-local theme and language feedback follows the latest native edit independently of linked publication. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
           },
           {

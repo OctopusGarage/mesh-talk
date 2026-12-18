@@ -231,6 +231,9 @@ it("retires pending image preparation across a hidden and resumed editor", async
   await show("hidden");
   expect(busy.mock.calls.flat()).toEqual([true, false]);
   await show("visible");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "late.jpg",
+  );
   await act(async () => finish(image));
   expect(host.querySelector("textarea")!.value).toBe("before after");
   expect(busy.mock.calls.flat()).toEqual([true, false]);

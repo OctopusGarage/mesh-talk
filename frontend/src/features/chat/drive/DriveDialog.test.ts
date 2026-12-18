@@ -655,7 +655,27 @@ it("retains a pending move through a failed listing and only moves the selected 
     bridge.invoke.mockRejectedValueOnce(new Error("listing interrupted"));
     await act(async () => button(i18n.t("meshDrive.move")).click());
     expect(document.body.textContent).toContain("listing interrupted");
-    await act(async () => button(i18n.t("common.retry")).click());
+    vi.useFakeTimers();
+    try {
+      let finish!: (result: typeof page) => void;
+      bridge.invoke.mockReturnValueOnce(
+        new Promise<typeof page>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await act(async () => button(i18n.t("common.retry")).click());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10001);
+      });
+      expect(button(i18n.t("common.retry"))).toBeDefined();
+      await act(async () => button(i18n.t("common.retry")).click());
+      await act(async () =>
+        finish({ ...page, entries: [{ ...source, name: "stale.txt" }] }),
+      );
+      expect(document.body.textContent).not.toContain("stale.txt");
+    } finally {
+      vi.useRealTimers();
+    }
     const moves = () =>
       bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "move");
     expect(moves()).toHaveLength(0);

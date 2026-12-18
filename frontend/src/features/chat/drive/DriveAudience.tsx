@@ -17,11 +17,10 @@ export function DriveAudience({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const term = query.trim().toLocaleLowerCase();
-  const visible = choices.filter(
-    ({ label, id }) =>
-      label.toLocaleLowerCase().includes(term) ||
-      id.split("/")[1]?.includes(term),
-  );
+  const matches = ({ label, id }: (typeof choices)[number], search: string) =>
+    label.toLocaleLowerCase().includes(search) ||
+    id.split("/")[1]?.toLocaleLowerCase().includes(search);
+  const visible = choices.filter((choice) => matches(choice, term));
   const counts = new Map<string, number>();
   for (const { label } of choices)
     counts.set(label, (counts.get(label) ?? 0) + 1);
@@ -38,6 +37,7 @@ export function DriveAudience({
           className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
         />
         <Input
+          data-workspace-row="drive-recipient-search"
           type="search"
           autoFocus
           className="pl-9"
@@ -48,14 +48,22 @@ export function DriveAudience({
             access ? "meshDrive.audienceSearch" : "messageForwarding.search",
           )}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            const next = e.target.value;
+            setQuery(next);
+            if (selected && !matches(selected, next.trim().toLocaleLowerCase()))
+              onChange("");
+          }}
           onKeyDown={(e) => {
-            if (
-              e.key === "Enter" &&
-              !e.nativeEvent.isComposing &&
-              e.nativeEvent.keyCode !== 229
-            )
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
+              return;
+            if (e.key === "Escape" && query) {
               e.preventDefault();
+              e.stopPropagation();
+              setQuery("");
+              return;
+            }
+            if (e.key === "Enter") e.preventDefault();
           }}
         />
       </div>
@@ -83,6 +91,7 @@ export function DriveAudience({
                 <small className="text-muted-foreground">{key.slice(-6)}</small>
               )}
               <input
+                data-workspace-row={"drive-recipient:" + id}
                 type="radio"
                 className="accent-primary"
                 name="drive-audience"

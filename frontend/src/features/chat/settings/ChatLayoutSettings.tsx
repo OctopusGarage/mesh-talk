@@ -30,6 +30,7 @@ const previewMessages = [
 ] as const;
 
 type Props = Pick<SettingsController, "update"> & {
+  layoutErrors?: SettingsController["layoutErrors"];
   layoutEdits?: SettingsController["layoutEdits"];
   confirmedLayout?: SettingsController["confirmedLayout"];
   latestLayout?: SettingsController["latestLayout"];
@@ -44,14 +45,16 @@ export type LayoutEdit = {
 export function ChatLayoutSettings({
   settings,
   update,
+  layoutErrors,
   layoutEdits,
   confirmedLayout,
   latestLayout,
 }: Props) {
   const { t } = useTranslation();
+  const jump = useRef<HTMLButtonElement>(null);
   const preview = useRef<HTMLElement>(null);
-  const localSaved = useState<LayoutEdit>();
-  const localLatest = useRef<LayoutEdit>(undefined);
+  const localSaved = useState<Record<string, LayoutEdit>>({});
+  const localLatest = useRef<Record<string, LayoutEdit>>({});
   const [saved, setSaved] = confirmedLayout ?? localSaved;
   const latest = latestLayout ?? localLatest;
   const localEdits = useState<LayoutEdit[]>([]);
@@ -67,15 +70,20 @@ export function ChatLayoutSettings({
     value: ChatLayout[K],
   ) => {
     const edit = { field, patch: { [field]: value } };
-    latest.current = edit;
-    setSaved(undefined);
+    latest.current[field] = edit;
+    setSaved((previous) => {
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
     setPending((previous) => [
       ...previous.filter((item) => item.field !== field),
       edit,
     ]);
     try {
       const accepted = await update(edit.patch, "appearance");
-      if (accepted && latest.current === edit) setSaved(edit);
+      if (accepted && latest.current[field] === edit)
+        setSaved((previous) => ({ ...previous, [field]: edit }));
     } finally {
       setPending((previous) => previous.filter((item) => item !== edit));
     }
@@ -98,8 +106,9 @@ export function ChatLayoutSettings({
           </h3>
           <button
             type="button"
+            ref={jump}
             aria-controls="chat-layout-preview"
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring @min-[25rem]:hidden"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => {
               preview.current?.focus({ preventScroll: true });
               preview.current?.scrollIntoView({ block: "nearest" });
@@ -130,6 +139,7 @@ export function ChatLayoutSettings({
                       type="radio"
                       className="peer size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       name={field}
+                      aria-describedby={`feedback-${field}`}
                       value={value}
                       checked={layout[field] === value}
                       onChange={() => void choose(field, value)}
@@ -140,24 +150,38 @@ export function ChatLayoutSettings({
                   </label>
                 ))}
               </div>
-              {saved?.field === field &&
-                saved.patch[field] === confirmed[field] && (
+              <div id={`feedback-${field}`}>
+                {layoutErrors?.[label] && (
+                  <p
+                    role="alert"
+                    className="mt-1 text-xs text-destructive [overflow-wrap:anywhere]"
+                  >
+                    {t("settings.saveFailed", {
+                      error: layoutErrors[label].detail,
+                    })}
+                  </p>
+                )}
+                {saved[field]?.patch[field] === confirmed[field] && (
                   <p
                     role="status"
-                    className="mt-1 text-xs text-muted-foreground"
+                    className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
                   >
                     {t("settings.saved")} ·{" "}
                     {t(`settings.chatLayout.${confirmed[field]}`)}
                   </p>
                 )}
-              {pending.some((edit) => edit.field === field) && (
-                <p role="status" className="mt-1 text-xs text-muted-foreground">
-                  {t("settings.layoutPending", {
-                    pending: t(`settings.chatLayout.${layout[field]}`),
-                    current: t(`settings.chatLayout.${confirmed[field]}`),
-                  })}
-                </p>
-              )}
+                {pending.some((edit) => edit.field === field) && (
+                  <p
+                    role="status"
+                    className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {t("settings.layoutPending", {
+                      pending: t(`settings.chatLayout.${layout[field]}`),
+                      current: t(`settings.chatLayout.${confirmed[field]}`),
+                    })}
+                  </p>
+                )}
+              </div>
             </fieldset>
           ))}
         </div>
@@ -174,6 +198,13 @@ export function ChatLayoutSettings({
           >
             {t("settings.chatLayout.preview")}
           </figcaption>
+          <button
+            type="button"
+            className="mb-2 text-xs text-primary underline"
+            onClick={() => jump.current?.focus()}
+          >
+            {t("common.back")} · {t("settings.chatLayout.title")}
+          </button>
           <div
             className={cn(
               "flex flex-col leading-[1.55]",

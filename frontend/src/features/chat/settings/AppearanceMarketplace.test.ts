@@ -125,9 +125,10 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
   const controller: Omit<SettingsController, "languageChoice"> = {
     owner: null,
     identity: null,
+    layoutErrors: {},
     layoutEdits: [[], vi.fn()],
-    latestLayout: { current: undefined },
-    confirmedLayout: [undefined, vi.fn()],
+    latestLayout: { current: {} },
+    confirmedLayout: [{}, vi.fn()],
     settings: null,
     saving: false,
     savingCategory: undefined,
@@ -169,7 +170,7 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     );
   try {
     function Appearance() {
-      const languageChoice = useLanguageChoice(null, true);
+      const languageChoice = useLanguageChoice(null);
       return createElement(AppearanceSettings, {
         controller: { ...controller, languageChoice },
       });
@@ -184,7 +185,7 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
       language.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(setLanguage).not.toHaveBeenCalled();
-    await click("common.retry");
+    await click("common.retry · settings.language");
     expect(setLanguage).toHaveBeenCalledWith("ja");
     const wallpaper =
       host.querySelector<HTMLButtonElement>("#setting-wallpaper")!;
@@ -208,13 +209,21 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     expect(host.textContent).toContain("redesign.personalThemes");
     await click("Forest");
     expect(host.textContent).toContain("settings.themePreparing");
-    await act(async () => finish(false));
+    await act(async () => root.render(null));
+    const installed = usePacks.getState().packs;
+    usePacks.setState({ packs: [] });
+    await act(async () => finish(true));
+    await act(async () => root.render(createElement(Appearance)));
     expect(host.textContent).not.toContain("settings.themePreparing");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
       "settings.themeApplyFailed",
     );
     expect(setTheme).not.toHaveBeenCalled();
-    await click("common.retry");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "common.dismiss",
+    );
+    await act(async () => usePacks.setState({ packs: installed }));
+    await click("common.retry · settings.theme");
     expect(setTheme).toHaveBeenCalledWith("forest");
     await click("packs.browseThemes");
     const toggle = host.querySelector(
@@ -247,5 +256,56 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     localStorage.clear();
+  }
+});
+
+it("keeps the latest language preparation alive when Settings closes", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  let choice!: ReturnType<typeof useLanguageChoice>;
+  function Control() {
+    choice = useLanguageChoice(null);
+    return null;
+  }
+  let finish!: (ok: boolean) => void;
+  vi.mocked(setLanguage).mockClear();
+  vi.mocked(prepareAccountLanguage).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  try {
+    await act(async () => root.render(createElement(Control)));
+    let pending!: Promise<void>;
+    await act(async () => {
+      pending = choice.chooseLanguage("ja");
+    });
+    await act(async () => root.render(null));
+    await act(async () => {
+      finish(true);
+      await pending;
+    });
+    expect(setLanguage).toHaveBeenCalledWith("ja");
+    await act(async () => root.render(createElement(Control)));
+    vi.mocked(prepareAccountLanguage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => {
+      pending = choice.chooseLanguage("es");
+    });
+    await act(async () => {
+      choice.cancelLanguage();
+      finish(true);
+      await pending;
+    });
+    expect(setLanguage).toHaveBeenCalledTimes(1);
+    expect(choice.loadingLanguage).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
   }
 });

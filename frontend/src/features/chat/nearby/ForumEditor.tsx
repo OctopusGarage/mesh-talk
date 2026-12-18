@@ -30,11 +30,13 @@ export interface ForumDraft {
 
 export type ForumSelection = {
   field: "title" | "body";
+  bodyScroll?: number;
   start: number;
   end: number;
   direction: "forward" | "backward" | "none";
 };
 export function ForumEditor({
+  interruption,
   previewState,
   selection,
   draft,
@@ -44,6 +46,7 @@ export function ForumEditor({
   onBusy,
   onError,
 }: {
+  interruption?: [string, (name: string) => void];
   previewState?: { current: boolean };
   selection?: { current: ForumSelection | null };
   draft: ForumDraft;
@@ -54,6 +57,8 @@ export function ForumEditor({
   onError: (error: string) => void;
 }) {
   const { t } = useTranslation();
+  const localInterruption = useState("");
+  const [interrupted, setInterrupted] = interruption ?? localInterruption;
   const [preview, setPreview] = useState(previewState?.current ?? false);
   const [dropFailed, setDropFailed] = useState(false);
   const restored = useRef(false);
@@ -73,6 +78,7 @@ export function ForumEditor({
     if (selection)
       selection.current = {
         field,
+        bodyScroll: input.current?.scrollTop ?? selection.current?.bodyScroll,
         start: node.selectionStart ?? 0,
         end: node.selectionEnd ?? 0,
         direction: node.selectionDirection ?? "none",
@@ -92,6 +98,8 @@ export function ForumEditor({
       active === node.closest("[data-forum-surface]")
     )
       node.focus({ preventScroll: true });
+    if (input.current && saved?.bodyScroll != null)
+      input.current.scrollTop = saved.bodyScroll;
   }, [selection, disabled, preview]);
   const picker = useRef<HTMLInputElement>(null);
   const working = useRef<null | (() => void)>(null);
@@ -105,7 +113,19 @@ export function ForumEditor({
   const add = async (files: (File | string)[]) => {
     const field = input.current;
     if (!field || disabled || working.current || !files.length) return;
-    const finish = () => onBusy(false);
+    const names = files
+      .slice(0, maxImages)
+      .map((file) =>
+        (typeof file === "string"
+          ? file.split(/[\\/]/).pop()
+          : file.name
+        )?.slice(0, 100),
+      )
+      .join(", ");
+    const finish = () => {
+      setInterrupted(names);
+      onBusy(false);
+    };
     const current = () => working.current === finish && field.isConnected;
     const existing = draft.images.filter((i) =>
       draft.text.includes(`](mesh-image:${i.digest})`),
@@ -114,6 +134,7 @@ export function ForumEditor({
       onError(t("nearby.imageLimit"));
       return;
     }
+    setInterrupted("");
     working.current = finish;
     onBusy(true);
     const { selectionStart: start, selectionEnd: end } = field;
@@ -151,7 +172,7 @@ export function ForumEditor({
     } finally {
       if (working.current === finish) {
         working.current = null;
-        finish();
+        onBusy(false);
       }
     }
   };
@@ -194,6 +215,26 @@ export function ForumEditor({
     onChange({ ...draft, text: e.currentTarget.value });
   return (
     <>
+      {interrupted && (
+        <p role="alert" className="text-sm [overflow-wrap:anywhere]">
+          {t("common.loadFailed")} · {interrupted}{" "}
+          <button
+            type="button"
+            className="underline"
+            disabled={disabled || preview}
+            onClick={() => picker.current?.click()}
+          >
+            {t("common.retry")} · {t("nearby.addImage")}
+          </button>{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => setInterrupted("")}
+          >
+            {t("common.dismiss")}
+          </button>
+        </p>
+      )}
       {dropFailed && (
         <p role="alert" className="text-sm">
           {t("common.loadFailed")} · {t("nearby.addImage")}
@@ -244,6 +285,10 @@ export function ForumEditor({
           <span className="sr-only">{t("nearby.text")}</span>
           <textarea
             ref={input}
+            onScroll={(e) => {
+              if (selection?.current && e.currentTarget.getClientRects().length)
+                selection.current.bodyScroll = e.currentTarget.scrollTop;
+            }}
             onSelect={(e) => remember("body", e.currentTarget)}
             disabled={disabled}
             value={draft.text}

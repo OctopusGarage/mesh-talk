@@ -186,7 +186,7 @@ async function startOriginal() {
   ).toBe(before + 1);
   return { pending: bridge.tasks[before] };
 }
-it.each(["close", "edit", "owner", "conversation"])(
+it.each(["close", "edit", "owner", "conversation", "confirm", "failed read"])(
   "awaits the actual original-navigation consumer after %s retires it",
   async (mode) => {
     const { pending } = await startOriginal();
@@ -201,6 +201,11 @@ it.each(["close", "edit", "owner", "conversation"])(
           active: { kind: "channel", id: "replacement", name: "Replacement" },
         }),
       );
+    } else if (mode === "failed read") {
+      bridge.invoke.mockRejectedValueOnce(new Error("Read interrupted"));
+      await act(async () => window.dispatchEvent(new Event("focus")));
+    } else if (mode === "confirm") {
+      await textClick("Remove favorite");
     } else if (mode === "conversation") {
       await act(async () =>
         useChat.setState({
@@ -229,6 +234,10 @@ it.each(["close", "edit", "owner", "conversation"])(
         document.querySelector('[data-testid="message-favorites"]'),
       ).toBeNull();
       expect(useChat.getState().active?.id).toBe("replacement");
+    } else if (mode === "failed read") {
+      expect(document.body.textContent).toContain("Retry");
+    } else if (mode === "confirm") {
+      expect(document.body.textContent).toContain("Cancel");
     } else if (mode === "edit" || mode === "conversation") {
       expect(
         document.querySelector('[data-testid="message-favorites"]'),
@@ -637,6 +646,7 @@ it("requires confirmation, then retains the favorite when removal fails and allo
   bridge.invoke.mockRejectedValueOnce(new Error("cannot remove"));
   await confirm();
   expect(document.body.textContent).toContain("cannot remove");
+  expect(document.activeElement?.textContent).toBe("Cancel");
   await confirm();
   expect(document.body.textContent).not.toContain("View original");
 });
@@ -755,4 +765,32 @@ it("refuses an expired message in the original context", async () => {
     await pending;
   });
   expect(open).not.toHaveBeenCalled();
+});
+it("keeps the open favorite when newer results push it onto the next page", async () => {
+  const before = listReads();
+  bridge.invoke
+    .mockResolvedValueOnce({
+      items: Array.from({ length: 20 }, (_, n) => ({
+        ...favorite,
+        id: "new-" + n,
+      })),
+      has_more: true,
+    })
+    .mockResolvedValueOnce({ items: [favorite], has_more: false });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(listReads()).toBe(before + 2);
+  expect(document.body.textContent).toContain("View original");
+  expect(useMessageFavorites.getState().items[20]?.id).toBe(favorite.id);
+});
+it("retries a timed out favorite without waiting for the older read", async () => {
+  const held = deferred<{ items: MessageFavorite[]; has_more: boolean }>();
+  bridge.invoke.mockReturnValueOnce(held.promise);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10001);
+  });
+  await textClick("Retry");
+  expect(document.body.textContent).toContain("View original");
+  await act(async () => held.resolve({ items: [], has_more: false }));
+  expect(document.body.textContent).toContain("View original");
 });

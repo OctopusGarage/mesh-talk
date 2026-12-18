@@ -788,9 +788,20 @@
       "rubric": [
         "Keep preview, current selection and saving feedback distinct across long translations."
       ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["settings", "common", "packs", "redesign", "contactVisibility"],
+        "frontend/src/locales/zh-Hans.json": ["settings", "common", "packs", "redesign", "contactVisibility"]
+      },
       "context_files": [
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/lib/localeParity.test.ts",
         "frontend/src/lib/i18n.ts",
         "frontend/src/lib/api/settings.ts",
+        "frontend/src/lib/appearancePersistence.ts",
+        "frontend/src/lib/usePack.test.ts",
+        "frontend/src/lib/linkedAppearance.test.ts",
         "frontend/src/lib/linkedAppearance.ts",
         "frontend/src/features/chat/settings/primitives.tsx",
         "frontend/src/features/chat/settings/useSettingsController.test.ts",
@@ -851,6 +862,7 @@
         "Check that experimental remote control is labeled before authorization. Require an explicit device, display and separate input grant. Verify the host can see the expiry and stop access after leaving settings."
       ],
       "context_files": [
+        "frontend/src/features/chat/DevicePermissions.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx"
@@ -1218,9 +1230,14 @@
         "Check the split view at its minimum width, mouse and keyboard resizing, collapse on narrow windows and native drop routing to the visible pane."
       ],
       "context_files": [
+        "frontend/src/components/ui/popover.tsx",
+        "frontend/src/features/chat/drive/DriveAudience.tsx",
         "frontend/src/features/chat/nearby/ForumEditor.test.ts",
         "frontend/src/features/chat/nearby/ForumEditor.tsx",
         "frontend/src/features/chat/favorites/FavoritesDialog.test.ts",
+        "frontend/src/store/messageFavorites.ts",
+        "frontend/src/store/messageFavorites.test.ts",
+        "frontend/src/lib/readDeadline.ts",
         "frontend/src/store/ownership.ts",
         "frontend/src/lib/api/settings.ts",
         "frontend/src/features/chat/drive/DriveDialog.test.ts",
@@ -1240,6 +1257,7 @@
         "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
         "frontend/src/features/chat/nearby/MomentsContents.tsx",
         "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveAccess.tsx",
         "frontend/src/features/chat/favorites/FavoritesContents.tsx",
         "frontend/e2e/nearby-posts.spec.ts",
         "frontend/e2e/message-favorites.spec.ts",

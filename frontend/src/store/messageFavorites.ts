@@ -209,7 +209,10 @@ export function createMessageFavoritesStore(
             epoch === lifetime &&
             observer === loadObserver
           )
-            set({ error: errorMessage(e), loading: false });
+            set({
+              error: eligible && !eligible() ? null : errorMessage(e),
+              loading: false,
+            });
         }
       },
       save: (source, metadata) =>

@@ -14,6 +14,7 @@ function usePackProjection<T>(
   const [result, setResult] = useState<{
     scope: typeof scope;
     entry: typeof entry;
+    project: typeof project;
     value?: T;
     error?: boolean;
   }>();
@@ -40,8 +41,8 @@ function usePackProjection<T>(
         )
           setResult(
             pack
-              ? { scope, entry, value: project(pack) }
-              : { scope, entry, error: true },
+              ? { scope, entry, project, value: project(pack) }
+              : { scope, entry, project, error: true },
           );
       })
       .catch(() => {
@@ -50,14 +51,17 @@ function usePackProjection<T>(
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
         )
-          setResult({ scope, entry, error: true });
+          setResult({ scope, entry, project, error: true });
       });
     return () => {
       current = false;
     };
   }, [scope, entry, id, active, project, attempt]);
   const settled =
-    active && result?.scope === scope && result?.entry === entry
+    active &&
+    result?.scope === scope &&
+    result?.entry === entry &&
+    result?.project === project
       ? result
       : undefined;
   return {

@@ -405,3 +405,12 @@ it("checks view eligibility before another page or a deferred physical retry", a
   expect(store.getState().items).toHaveLength(40);
   expect(store.getState().loading).toBe(false);
 });
+it("settles a rejected read without publishing an error for a parked view", async () => {
+  const { api, store } = setup();
+  let visible = true;
+  api.list.mockRejectedValueOnce(new Error("retired"));
+  const request = store.getState().load("", false, false, () => visible);
+  visible = false;
+  await request;
+  expect(store.getState()).toMatchObject({ loading: false, error: null });
+});

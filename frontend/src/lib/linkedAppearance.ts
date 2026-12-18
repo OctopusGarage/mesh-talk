@@ -1,5 +1,6 @@
 import {
   appearanceRequest,
+  useAppearanceWrites,
   nativeAppearance,
   publicAppearanceReady,
   publicChoice,
@@ -158,20 +159,50 @@ export function startLinkedAppearance(owner: string): () => void {
     writes = task.then(
       () => {},
       (error) => {
-        if (current()) useChat.setState({ error: errorMessage(error) });
+        if (
+          current() &&
+          (operation.kind !== "edit" ||
+            pendingWrites.get(operation.key) === task)
+        )
+          useChat.setState({ error: errorMessage(error) });
       },
     );
     return task;
   };
+  const feedback = new Map<string, object>();
   const pendingWrites = new Map<string, Promise<unknown>>();
   const failedWrites = new Map<string, string>();
   const persistEdit = (key: string, value: string) => {
     failedWrites.delete(key);
     const task = save({ kind: "edit", key, value });
     pendingWrites.set(key, task);
-    void task.catch(() => {
-      if (pendingWrites.get(key) === task) failedWrites.set(key, value);
-    });
+    const latest = () => current() && pendingWrites.get(key) === task;
+    const report = (
+      state: NonNullable<
+        ReturnType<typeof useAppearanceWrites.getState>["theme"]
+      >,
+    ) => {
+      if ((key === "theme" || key === "language") && latest()) {
+        feedback.set(key, state);
+        useAppearanceWrites.setState({ [key]: state });
+      }
+    };
+    report({ value, state: "saving" });
+    void task.then(
+      () => report({ value, state: "saved" }),
+      (error) => {
+        if (!latest()) return;
+        failedWrites.set(key, value);
+        report({
+          value,
+          state: "failed",
+          error: errorMessage(error),
+          retry: () => {
+            if (latest() && failedWrites.get(key) === value) edit(key, value);
+          },
+        });
+      },
+    );
   };
   const publisher = createLinkedPreferencePublisher(
     async (key, value) => {
@@ -379,6 +410,13 @@ export function startLinkedAppearance(owner: string): () => void {
   const stopRecovery = startRecoveryRefresh(() => void reconcile());
   return () => {
     active = false;
+    for (const key of ["theme", "language"] as const) {
+      if (
+        feedback.has(key) &&
+        useAppearanceWrites.getState()[key] === feedback.get(key)
+      )
+        useAppearanceWrites.setState({ [key]: undefined });
+    }
     publisher.stop();
     const ownsPackScope = usePacks.getState().scope === installedPackScope;
     stopPacks();

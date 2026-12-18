@@ -596,6 +596,20 @@ html[data-os="macos"] [data-titlebar-inset] {
   padding-top: 1.75rem;
 }
 
+/* Paint the native drag inset with the page. On macOS the noninteractive
+   Forum title can share the drag band when the rail clears the traffic lights. */
+[data-titlebar-inset="workspace"] {
+  background-color: hsl(var(--background));
+}
+html[data-os="macos"]
+  .workspace-navigation:not([data-navigation="hidden"])
+  ~ [data-workspace="forum"]:has([data-forum-heading]) {
+  padding-top: 0;
+}
+html[data-os="macos"] [data-workspace="forum"] [data-forum-heading] {
+  padding-inline: 32px;
+}
+
 /* A quiet architectural frame: conversation remains the reading surface, while
    navigation and composition have their own material weight. The same geometry
    carries through every optional palette without overriding its colors. */
@@ -674,6 +688,7 @@ html[data-os="macos"] [data-titlebar-inset] {
   width: 20px;
   height: 20px;
 }
+.workspace-navigation [data-current-destination],
 :is(.workspace-navigation, .workspace-flyout) [aria-current="page"] {
   background: hsl(var(--accent));
   color: hsl(var(--primary));
@@ -752,6 +767,11 @@ html[data-os="macos"] [data-navigation="hidden"] ~ .workspace-layout-controls {
 }
 html[data-os="macos"] .workspace-layout-controls > button {
   height: 28px;
+}
+html[data-os="macos"]
+  [data-navigation]:not([data-navigation="hidden"])
+  ~ .workspace-layout-controls[data-forum-toolbar] {
+  top: 10px;
 }
 [data-list="closed"] .sidebar-container {
   display: none;

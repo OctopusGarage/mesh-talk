@@ -1,3 +1,4 @@
+import { selectSettingsCategory } from "./helpers/settings";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
@@ -526,4 +527,80 @@ test("workspace navigation collapses independently, can be hidden and restored f
   expect((await sidebar.boundingBox())?.width).toBe(before?.width);
   await page.keyboard.press("Control+Shift+B");
   await expect(rail).toHaveAttribute("data-navigation", "labels");
+});
+
+test("Appearance keeps long choices, pending layout and preview distinct", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 560 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await enterChat(page);
+  await page.evaluate(async () => {
+    const path = "/src/lib/i18n.ts";
+    const { default: i18n } = await import(/* @vite-ignore */ path);
+    i18n.addResource(
+      "en",
+      "translation",
+      "settings.chatLayout.left",
+      "Align my outgoing messages with the left edge of this conversation",
+    );
+    i18n.addResource(
+      "en",
+      "translation",
+      "settings.chatLayout.right",
+      "Keep my own messages on the right edge of the conversation",
+    );
+    const system = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: unknown) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = system.invoke.bind(system);
+    system.invoke = async (cmd, args) => {
+      if (cmd === "set_app_settings") {
+        await new Promise<void>((resolve) =>
+          window.addEventListener("reject-layout", () => resolve(), {
+            once: true,
+          }),
+        );
+        throw Error("Layout unavailable");
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "appearance");
+  const dialog = page.getByTestId("settings-dialog");
+  await expect(dialog.getByTestId("settings-language-select")).toBeVisible();
+  await expect(dialog.getByTestId("theme-dark")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  const radio = dialog.locator(
+    'input[name="chat_message_side"][value="right"]',
+  );
+  await radio.focus();
+  await page.keyboard.press("ArrowLeft");
+  const feedback = dialog.locator("#feedback-chat_message_side");
+  await expect(feedback).toContainText("Saving Align my outgoing");
+  await expect(feedback).toContainText("Current setting is Keep my own");
+  const preview = dialog.locator("#chat-layout-preview");
+  for (const item of [
+    feedback,
+    preview,
+    dialog.getByTestId("theme-picker"),
+    dialog,
+  ]) {
+    await item.scrollIntoViewIfNeeded();
+    expect(
+      await item.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  await dialog.locator('[aria-controls="chat-layout-preview"]').click();
+  await expect(preview).toBeFocused();
+  await page.evaluate(() => window.dispatchEvent(new Event("reject-layout")));
+  await expect(feedback.getByRole("alert")).toBeVisible();
+  await expect(radio).toBeChecked();
 });

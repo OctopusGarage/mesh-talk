@@ -76,3 +76,61 @@ export function visibleInPane(target: HTMLElement, region: HTMLElement) {
   }
   return true;
 }
+
+// A parked page can rebuild its rows while checking local data. Only restore
+// focus while the workspace fallback still owns it, never from another pane.
+const pendingRow = new WeakMap<
+  HTMLElement,
+  { key: string; start?: number | null; end?: number | null }
+>();
+export function rememberWorkspaceRow(
+  region: HTMLElement,
+  previous?: HTMLElement,
+) {
+  const key = previous?.dataset.workspaceRow ?? previous?.dataset.forumFocus;
+  if (key)
+    pendingRow.set(
+      region,
+      previous instanceof HTMLInputElement
+        ? { key, start: previous.selectionStart, end: previous.selectionEnd }
+        : { key },
+    );
+  else pendingRow.delete(region);
+}
+export function resumeWorkspaceRow(list: HTMLElement) {
+  const region = list.closest<HTMLElement>('[data-active-workspace="true"]');
+  if (
+    !region ||
+    (!list.clientHeight && getComputedStyle(list).display !== "contents")
+  )
+    return;
+  const saved = pendingRow.get(region);
+  if (!saved) return;
+  pendingRow.delete(region);
+  const focused = document.activeElement;
+  if (
+    focused !== region &&
+    focused !== list &&
+    focused !==
+      region.querySelector("[data-forum-surface], [data-workspace-panel]")
+  )
+    return;
+  const id = CSS.escape(saved.key);
+  const row = list.querySelector<HTMLElement>(
+    `[data-workspace-row="${id}"],[data-forum-focus="${id}"]`,
+  );
+  if (
+    row &&
+    !row.matches(":disabled") &&
+    !row.closest("[inert],[hidden]") &&
+    visibleInPane(row, region)
+  ) {
+    row.focus({ preventScroll: true });
+    if (
+      row instanceof HTMLInputElement &&
+      saved.start != null &&
+      saved.end != null
+    )
+      row.setSelectionRange(saved.start, saved.end);
+  }
+}

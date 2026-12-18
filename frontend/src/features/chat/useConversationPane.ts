@@ -25,7 +25,16 @@ export function useConversationPane(
     if (!visible || !node || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       if (!node.clientWidth) return;
-      setNarrow(node.clientWidth < 620);
+      const compact = node.clientWidth < 620;
+      if (
+        compact &&
+        node.dataset.list === "inline" &&
+        node
+          .querySelector(".sidebar-container")
+          ?.contains(document.activeElement)
+      )
+        trigger.current?.focus({ preventScroll: true });
+      setNarrow(compact);
       if (!split) return;
       const other = node.parentElement?.querySelector<HTMLElement>(
         '[data-active-workspace="true"]',
@@ -42,14 +51,20 @@ export function useConversationPane(
     observer.observe(node);
     return () => observer.disconnect();
   }, [visible, split]);
-  const toggle = () => {
-    if (narrow) setPeek(!peek);
-    else if (!saving) void save({ conversation_list_collapsed: !collapsed });
+  const keyboardOpen = useRef(false);
+  const toggle = (event?: { detail: number }) => {
+    if (narrow) {
+      keyboardOpen.current = !peek && !event?.detail;
+      setPeek(!peek);
+    } else if (!saving) void save({ conversation_list_collapsed: !collapsed });
   };
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
       (!(overlay && event.key === "Escape") && event.code !== "KeyB") ||
       event.defaultPrevented ||
+      (event.target instanceof HTMLSelectElement &&
+        CSS.supports("selector(:open)") &&
+        event.target.matches(":open")) ||
       event.isComposing ||
       event.keyCode === 229 ||
       event.repeat ||
@@ -59,6 +74,14 @@ export function useConversationPane(
     )
       return;
     if (overlay && event.key === "Escape") {
+      if (
+        !(event.target instanceof Element) ||
+        !(
+          event.target.closest(".sidebar-container") ||
+          trigger.current?.contains(event.target)
+        )
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       setPeek(false);
@@ -87,7 +110,13 @@ export function useConversationPane(
   }, [visible, focused]);
   useLayoutEffect(() => {
     if (!overlay) return;
-    const outside = (e: PointerEvent) => {
+    if (keyboardOpen.current) {
+      keyboardOpen.current = false;
+      pane.current
+        ?.querySelector<HTMLElement>(".sidebar-container")
+        ?.focus({ preventScroll: true });
+    }
+    const outside = (e: PointerEvent | FocusEvent) => {
       if (
         e.target instanceof Element &&
         e.target.closest('[data-testid="chat-shell"]') &&
@@ -97,12 +126,14 @@ export function useConversationPane(
         setPeek(false);
     };
     document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
     const unsubscribe = useChat.subscribe((current, previous) => {
       if (current.active !== previous.active) setPeek(false);
     });
     return () => {
       unsubscribe();
       document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
     };
   }, [overlay]);
   return {

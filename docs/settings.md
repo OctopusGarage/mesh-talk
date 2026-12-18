@@ -11,6 +11,14 @@ settings to confirm the value before editing it again.
 
 Installation startup and account sign-in load their respective native settings files. A missing file uses defaults. Unreadable or invalid settings stop that activation and preserve the original file for recovery. Older documents retain their values and receive defaults for omitted fields.
 
+## Appearance feedback
+
+Language and personal theme choices can finish loading after Settings closes.
+Cancel a pending language switch or choose another language to supersede it.
+A local save confirmation refers to this account on this device. Linked-device
+synchronization may still be pending. Retry a failed save beside the choice.
+Chat layout confirms message position, spacing and text size independently.
+
 ## Workspace navigation
 
 Use **Settings → Appearance & language → Navigation bar** or the bar's

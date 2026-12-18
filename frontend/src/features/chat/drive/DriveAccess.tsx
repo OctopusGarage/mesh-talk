@@ -5,7 +5,13 @@ import { Button } from "@/components/ui/button";
 import { errorMessage } from "@/lib/error";
 import { useChat } from "@/store/chat";
 
+interface Position {
+  offset: number;
+  recipient: string;
+}
 interface Props {
+  position?: Position;
+  remember?: (position: Position) => void;
   blocked?: boolean;
   readOnly?: boolean;
   owner: string;
@@ -14,7 +20,7 @@ interface Props {
   targets: { id: string; label: string }[];
   onChange: (revision: number) => void;
   onInterruptedFailure?: (message: string) => void;
-  onReady?: (ready: boolean) => void;
+  onReady?: (ready: boolean, summary?: string, more?: boolean) => void;
   onClose: () => void;
   working: (busy: boolean) => void;
 }
@@ -24,6 +30,8 @@ interface AccessPage {
 }
 
 export function DriveAccess({
+  position,
+  remember,
   blocked = false,
   readOnly = false,
   owner,
@@ -38,7 +46,9 @@ export function DriveAccess({
 }: Props) {
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(position?.offset ?? 0);
+  const resume = useRef(position?.recipient);
+  const recipientButton = useRef<HTMLButtonElement>(null);
   const [page, setPage] = useState<AccessPage>();
   const visit = useRef(Symbol());
   const [attempt, retry] = useState(0);
@@ -88,6 +98,7 @@ export function DriveAccess({
         if (offset && Math.min(summaryDeadline.current, nextDeadline) <= now) {
           summaryDeadline.current = Number.MAX_SAFE_INTEGER;
           returnToReview.current = true;
+          remember?.({ offset: 0, recipient: "" });
           setOffset(0);
           return;
         }
@@ -100,9 +111,19 @@ export function DriveAccess({
             ([, until]) => until === null || until > now,
           ),
         });
+        if (offset && !current(result).access?.length) {
+          resume.current = undefined;
+          remember?.({ offset: 0, recipient: "" });
+          setOffset(0);
+          return;
+        }
         setFirst(current(head));
         setPage(current(result));
-        onReady?.(true);
+        onReady?.(
+          true,
+          JSON.stringify([current(head).access, head.more]),
+          head.more,
+        );
       })
       .catch((e) => {
         if (active) fail(errorMessage(e));
@@ -112,7 +133,7 @@ export function DriveAccess({
       onReady?.(false);
       visit.current = Symbol();
     };
-  }, [attempt, owner, id, revision, offset, onReady]);
+  }, [attempt, owner, id, revision, offset, onReady, remember]);
   useEffect(() => {
     if (blocked) return;
     if (error && !forget && document.activeElement === document.body)
@@ -126,6 +147,17 @@ export function DriveAccess({
         )
           review.current?.focus();
       }
+      return;
+    }
+    if (page && resume.current) {
+      resume.current = undefined;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement ===
+          review.current?.closest("[data-workspace-panel]") ||
+        review.current?.contains(document.activeElement)
+      )
+        (recipientButton.current ?? done.current)?.focus();
       return;
     }
     if (!pending && error && forget)
@@ -159,18 +191,20 @@ export function DriveAccess({
         setFirst(undefined);
         onReady?.(false);
         setPage(undefined);
+        remember?.({ offset: 0, recipient: "" });
         setOffset(0);
         retry((n) => n + 1);
       } else timer = window.setTimeout(check, Math.min(remaining, 2147483647));
     }
     check();
     return () => window.clearTimeout(timer);
-  }, [first, page, onReady, pending]);
+  }, [first, page, onReady, pending, remember]);
   function go(next: number) {
     returnToReview.current = true;
     setPage(undefined);
     fail("");
     confirm("");
+    remember?.({ offset: next, recipient: "" });
     setOffset(next);
   }
   async function remove(account: string, expires: number | null) {
@@ -206,8 +240,27 @@ export function DriveAccess({
       working(false);
     }
   }
+  function cancelRemoval() {
+    setRemoveFailure("");
+    confirm("");
+    fail("");
+    trigger.current?.focus();
+  }
   return (
     <section
+      onKeyDown={(e) => {
+        if (
+          forget &&
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          !e.nativeEvent.isComposing &&
+          e.nativeEvent.keyCode !== 229
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!pending) cancelRemoval();
+        }
+      }}
       ref={review}
       tabIndex={-1}
       aria-label={t("meshDrive.access")}
@@ -224,7 +277,8 @@ export function DriveAccess({
       {readOnly && page && (
         <strong role="status">
           {t(
-            first?.access?.some(([, until]) => until !== null) ||
+            (entry.shared && first?.more) ||
+              first?.access?.some(([, until]) => until !== null) ||
               page.access?.some(([, until]) => until !== null)
               ? "meshDrive.shared"
               : "workspace.private",
@@ -305,6 +359,12 @@ export function DriveAccess({
                   ]
                     .filter(Boolean)
                     .join(" · ")}
+                  ref={
+                    position?.recipient === recipient
+                      ? recipientButton
+                      : undefined
+                  }
+                  onFocus={() => remember?.({ offset, recipient })}
                   aria-disabled={!!forget}
                   onClick={(e) => {
                     if (forget) return;
@@ -336,12 +396,7 @@ export function DriveAccess({
               autoFocus
               disabled={pending}
               variant="ghost"
-              onClick={() => {
-                setRemoveFailure("");
-                confirm("");
-                fail("");
-                trigger.current?.focus();
-              }}
+              onClick={cancelRemoval}
             >
               {t("common.cancel")}
             </Button>
@@ -354,6 +409,7 @@ export function DriveAccess({
                 if (error && grant && grant[1] !== null) {
                   setRemoveFailure("");
                   confirm("");
+                  remember?.({ offset: 0, recipient: "" });
                   setOffset(0);
                   retry((n) => n + 1);
                 } else if (grant) void remove(...grant);

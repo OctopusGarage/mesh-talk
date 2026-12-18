@@ -77,22 +77,20 @@ export function ChatApp() {
   const [focusScope, setFocusScope] = useState<string>();
   const focused = focusScope === scope && ready;
   if (focusScope && !focused) setFocusScope(undefined);
-  const mode = useSettings((s) => s.navigationMode);
   const [wide, setWide] = useState(false);
-  useEffect(() => {
-    if (!window.matchMedia) return;
-    // Reserve 400px for chat, 420px for the other page and room for rounding.
-    const railWidth = mode === "hidden" ? 0 : mode === "icons" ? 48 : 72;
-    const media = window.matchMedia(
-      mode === "auto"
-        ? "(min-width: 912px), (min-width: 888px) and (hover: hover) and (pointer: fine)"
-        : `(min-width: ${840 + railWidth}px)`,
-    );
-    const resize = () => setWide(media.matches);
-    resize();
-    media.addEventListener?.("change", resize);
-    return () => media.removeEventListener?.("change", resize);
-  }, [mode]);
+  useLayoutEffect(() => {
+    const shell = recoveryFocus.current;
+    if (!ready || !shell || typeof ResizeObserver === "undefined") return;
+    const rail = shell.querySelector<HTMLElement>(".workspace-navigation");
+    // 400px chat + 420px workspace + separator and percentage rounding.
+    const measure = () =>
+      setWide(shell.clientWidth - (rail?.offsetWidth ?? 0) >= 840);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    if (rail) observer.observe(rail);
+    return () => observer.disconnect();
+  }, [ready, scope]);
   const features = useSettings((s) => s.local.features);
   useEffect(() => {
     if (!features.remoteControl) {
@@ -338,6 +336,7 @@ export function ChatApp() {
             toggle={() => setPlace({ scope, active, split: !split })}
             forum={
               <ForumPage
+                embedded
                 parked={forumDraft?.draft ?? null}
                 setParked={parkDraft}
                 onClose={() => {
