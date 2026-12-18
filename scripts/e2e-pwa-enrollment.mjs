@@ -704,17 +704,25 @@ try {
   await page.goBack();
   await page.locator("#camera").waitFor({ state: "hidden" });
   assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
-  await page.evaluate(() =>
+  await page.evaluate(() => {
+    let attempts = 0;
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       configurable: true,
       value: async () => {
-        throw Error("denied");
+        const name = attempts++ === 0 ? "NotAllowedError" : "NotFoundError";
+        throw new DOMException("Camera unavailable", name);
       },
-    }),
-  );
+    });
+  });
   await page.locator("#scan").click();
-  await page.getByText(/Camera unavailable/).waitFor();
+  await page
+    .getByText(/Allow camera access in site or system settings/)
+    .waitFor();
   await capture("denied");
+  await page.locator("#retry-scan").click();
+  await page.getByText(/No camera found/).waitFor();
+  await page.locator("#stop-scan").click();
+  await page.locator("#camera").waitFor({ state: "hidden" });
   await page.evaluate(() => Reflect.deleteProperty(navigator, "mediaDevices"));
   await page.locator("#manual summary").click();
   await page.locator("#pair button").waitFor();
@@ -1441,7 +1449,7 @@ try {
     const peer = await localPreference("last-recipient");
     const db = await openDatabase();
     const eventId = "synthetic-hidden-entry";
-    async function change(add) {
+    async function change(add, officeKey) {
       const tx = db.transaction("outbox", "readwrite");
       const done = new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
@@ -1452,11 +1460,12 @@ try {
         const load = store.getAll();
         load.onsuccess = () => {
           const { account, recipient } = load.result[0];
-          store.add({
+          store.put({
             account,
             recipient,
             eventId,
             route: "office",
+            officeKey,
             requiresRetry: true,
           });
         };
@@ -1464,9 +1473,14 @@ try {
       await done;
     }
     try {
+      const office = { key: "selected-office" };
       await change(true);
+      if ((await pendingWork(peer, office)) !== "route")
+        throw Error("An unassigned row cannot borrow the selected office");
+      await change(true, office.key);
       if (
-        (await pendingWork(peer, {})) !== "manual" ||
+        (await pendingWork(peer, office)) !== "manual" ||
+        (await pendingWork(peer, { key: "other-office" })) !== "route" ||
         (await pendingWork(peer, null)) !== "ready" ||
         (await pendingWork({ ...peer, device: "other" }, {})) !== null
       )
@@ -2478,13 +2492,9 @@ try {
               await import("./outbox.js");
             const { GatewayError } = await import("./recipient.js");
             const target = await localPreference("last-recipient");
-            await queueText(
-              target,
-              marker,
-              undefined,
-              undefined,
+            await queueText(target, marker, undefined, undefined, [
               "test-backup",
-            );
+            ]);
             const reason =
               failure === "denied"
                 ? new GatewayError("/v1/challenge", 403)

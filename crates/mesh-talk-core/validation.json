@@ -65,6 +65,7 @@
       "escalation": [
         "Run the Chromium standalone shell with simulated push and notification clicks. Require private content, malformed payload rejection and an exact same-scope alert URL even when badging fails.",
         "Run the browser WASM conformance check in docs/shared-client-office-architecture.md with a fresh release binding.",
+        "Verify that a queued office message with a missing or different office key cannot use the selected route. A matching manual retry stays pending until requested.",
         "Keep the desktop conversation open during phone submission. Require one history refresh, one native delivery and no duplicate after a lost HTTP response.",
         "Grant the paired computer a separate mailbox. Drop its first custody reply, reload and require byte-identical retry. With direct phone backfill locked, verify both office texts in the native account history before permitting repair. Check one row per logical ID afterwards.",
         "From a fresh phone profile, evict delivered texts from the recent window, reload and check encrypted pending copies. After both office routes deliver with the computer unavailable, restore the paired desktop. Verify exactly one outgoing history entry per logical ID without another contact submission. Use the opt-in live office check only with a dedicated operator test account.",

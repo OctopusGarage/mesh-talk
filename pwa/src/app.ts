@@ -33,7 +33,7 @@ import {
   mailProof,
   leaseDelay,
   officeListener,
-  legacyListener,
+  longPollListener,
 } from "./office.js";
 import { federatedMailbox } from "./mailbox.js";
 import { fingerprint, hex, unhex } from "./wire.js";
@@ -512,7 +512,7 @@ function show(next: string) {
     returnDevice = recipient?.device;
   }
   if (screen === "chat" && next !== "chat") {
-    legacy.reset();
+    longPoll.reset();
     savePosition();
     void flushDraft();
   }
@@ -897,7 +897,7 @@ function openDetails(opener?: HTMLElement) {
   // WebKit taps may leave focus on the body. Let the native dialog
   // remember the actual trigger without scrolling or retaining it ourselves.
   opener?.focus({ preventScroll: true });
-  legacy.reset();
+  longPoll.reset();
   dialog.showModal();
   dialog.dispatchEvent(new Event("check-offline"));
   void checkSentCopy();
@@ -1875,7 +1875,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
     );
     const hints = await localPreference<Suggestion[]>(hintKey());
     await restoreEditor(peer);
-    legacy.reset();
+    longPoll.reset();
     dirty.clear();
     voice.reset();
     routeEpoch++;
@@ -2180,7 +2180,7 @@ function discoverAccountOffices() {
             .catch(() => {});
           await commits;
         } catch {
-          // TLS, policy and legacy offices stay in the manual setup sheet.
+          // Keep offices that fail automatic verification in manual setup.
         }
       }
     }
@@ -2624,7 +2624,7 @@ async function renderReplies(
       !sending &&
       !listener.ready(office)
     )
-      rows.listen?.(legacy);
+      rows.listen?.(longPoll);
     if (remote && active() && rows.presence)
       observe(
         peer.account,
@@ -2646,7 +2646,7 @@ async function renderReplies(
 let notified = false;
 const dirty = new Map<string | undefined, Endpoint>();
 let directoryTimer: number | undefined;
-const legacy = legacyListener(() => invalidate(officeRoute));
+const longPoll = longPollListener(() => invalidate(officeRoute));
 function invalidate(office: Endpoint) {
   const pending = dirty.size;
   dirty.set(office?.key, office);
@@ -2775,7 +2775,7 @@ const listener = officeListener(
       }, 1200);
     }
     if (!recipient) return;
-    if (office?.key === officeRoute?.key) legacy.reset();
+    if (office?.key === officeRoute?.key) longPoll.reset();
     invalidate(office);
   },
   (office, ready, rtt) => {
@@ -2887,7 +2887,7 @@ function suspendListener() {
   subscriptions.clear();
   otherMail.clear();
   activeMailbox = undefined;
-  legacy.reset();
+  longPoll.reset();
   dirty.clear();
   clearTimeout(directoryTimer);
   directoryTimer = undefined;
@@ -3031,7 +3031,7 @@ async function restoreDesktop(
     return;
   officeRoute = undefined;
   updateNodes();
-  legacy.reset();
+  longPoll.reset();
   voice.reset();
   routeEpoch++;
   paint(rows);
@@ -3474,7 +3474,7 @@ async function saveRoute() {
 }
 async function useBackup(next = backupOffice) {
   if (!next || next === officeRoute) return;
-  legacy.reset();
+  longPoll.reset();
   voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;
@@ -3524,7 +3524,7 @@ async function enableOffice(office: Office) {
   if (!peer) return;
   const pinned = officeRoute && (await hasOfficeWork(peer, officeRoute));
   if (peer !== recipient || epoch !== routeEpoch || sending) return;
-  legacy.reset();
+  longPoll.reset();
   voice.reset();
   routeEpoch++;
   nextProbe = Date.now() + 30000;

@@ -281,7 +281,7 @@ export function officeListener(
 }
 
 // A proxy may pass HTTPS but reject upgrades. Keep one cancellable long poll.
-export function legacyListener(changed: () => void) {
+export function longPollListener(changed: () => void) {
   let current: AbortController | undefined;
   function reset() {
     current?.abort();

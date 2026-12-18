@@ -44,7 +44,7 @@ import type {
   Sealed,
 } from "./message-storage.js";
 import type { Office, CustodyReceipt, Page } from "./office-request.js";
-import type { legacyListener } from "./office.js";
+import type { longPollListener } from "./office.js";
 
 type Target = Pick<Contact, "device" | "account" | "public">;
 type Paired = DeviceKeys & { certificate: Binding["certificate"] };
@@ -100,7 +100,7 @@ export interface View extends Array<
   more?: boolean;
   presence?: number | boolean;
   offices?: unknown;
-  listen?: (listener: ReturnType<typeof legacyListener>) => unknown;
+  listen?: (listener: ReturnType<typeof longPollListener>) => unknown;
 }
 interface SubmitOptions {
   recoveryOnly?: boolean;
@@ -211,9 +211,10 @@ export async function queueText(
   text: string,
   office?: Office,
   editor?: { name: string; revision?: string },
-  fallbackKey?: string | string[],
+  fallbackKeys?: string[],
   intent?: Row,
 ) {
+  if (office && !office.key) throw Error("Missing office key");
   if (!text.length || utf8(text).length > 8192)
     throw Error("Message must contain 1–8192 UTF-8 bytes");
   const binding = await savedBinding();
@@ -331,15 +332,14 @@ export async function queueText(
       tx.objectStore("sessions").put(saved, scope);
       if (intent) outbox.delete(intent.eventId);
       const row: Row = {
-        ...(fallbackKey && !office
-          ? Array.isArray(fallbackKey)
+        ...(office
+          ? { officeKey: office.key }
+          : fallbackKeys?.length
             ? {
-                fallbackKey: fallbackKey[0],
-                alternates: fallbackKey.slice(1, 8),
+                fallbackKey: fallbackKeys[0],
+                alternates: fallbackKeys.slice(1, 8),
               }
-            : { fallbackKey }
-          : {}),
-        ...(office?.key ? { officeKey: office.key } : {}),
+            : {}),
         eventId: prepared.eventId,
         logicalId: prepared.logicalId,
         recipient: peer.device,
@@ -507,23 +507,21 @@ export function temporaryDeliveryFailure(error: unknown) {
   );
 }
 function canSubmit(row: Row, office?: Office, transfer = false) {
-  if (!office) return row.route !== "office" && !row.custody && !row.officeKey;
+  if (!office) return row.route === "desktop" && !row.custody && !row.officeKey;
   if (row.route === "desktop")
     return (
       !!row.fallbackKey &&
       (row.fallbackKey === office.key || row.alternates?.includes(office.key))
     );
-  // Previous builds retained the office only after custody or chain repair.
-  const owner = row.officeKey ?? row.custody?.office ?? row.recoveryOffice;
+  if (row.route !== "office" || !row.officeKey || !office.key) return false;
   // A verified custody receipt authorizes a deliberate copy of the signed
   // event. An ambiguous attempt must first be resolved at the original office.
   return (
-    !owner ||
-    owner === office.key ||
-    (transfer && row.custody?.office === owner)
+    row.officeKey === office.key ||
+    (transfer && row.custody?.office === row.officeKey)
   );
 }
-// Pin before I/O, including manual transfers and legacy unassigned rows.
+// Pin a manual transfer or retire desktop fallback before I/O.
 // Re-read in the write transaction so a receipt cannot be resurrected.
 async function pinRoute(
   db: IDBDatabase,
@@ -606,8 +604,7 @@ export async function deliverPending(
       );
       rows.sort(
         (a, b) =>
-          a.recipient.localeCompare(b.recipient) ||
-          (a.sequence ?? a.created) - (b.sequence ?? b.created),
+          a.recipient.localeCompare(b.recipient) || a.sequence - b.sequence,
       );
       let delivered = 0;
       const key = await storageKey(db);
@@ -658,11 +655,7 @@ export async function deliverPending(
             throw Error("Missing assigned message");
           row = converted;
           attempted = row.eventId;
-        } else if (
-          office
-            ? row.officeKey !== office.key
-            : row.route !== "desktop" || row.fallbackKey
-        ) {
+        } else if (office ? row.officeKey !== office.key : row.fallbackKey) {
           const pinned = await pinRoute(db, row, office, transfer);
           if (!pinned) {
             attempted = undefined;
@@ -1153,7 +1146,7 @@ export async function replies(
             certificate: binding.certificate,
           };
           const box = await federatedMailbox(device, peer);
-          listen = (listener: ReturnType<typeof legacyListener>) =>
+          listen = (listener: ReturnType<typeof longPollListener>) =>
             listener.start(
               office,
               device,
