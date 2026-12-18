@@ -438,6 +438,7 @@
             "group_recovery_reused_close_",
             "group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change",
             "group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect",
+            "large_channel_member_forwards_to_peer_without_author_route",
             "group_recovery_whole_attempt_timeout_defers_repeat_wakes_until_route_change",
             "group_recovery_finish_diagnostics_keep_counts_across_bursts_without_sliding",
             "early_retry_only_contacts_the_failed_member_of_a_mixed_group",

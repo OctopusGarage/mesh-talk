@@ -1072,7 +1072,10 @@ hints per node. A failed channel and device pair backs off for 3–60 seconds
 on unchanged endpoints, network and privacy generations. Selection skips
 cooling members before allocating the three peer slots. Successful exchange
 clears the hint. Local capacity pressure and child cancellation leave no peer
-failure evidence. The existing failed-group sweep owns retry opportunities.
+failure evidence. The existing failed-group sweep owns retry opportunities. When only cooling
+members remain, wake at the earliest retained route deadline. Skipping a
+cooling route consumes neither a peer slot nor another failure backoff step.
+A failed attempt still advances the sweep backoff.
 Local dial pressure and whole-attempt timeouts use a separate delay in the
 same table. Start at three seconds and double after consecutive deferrals
 up to 60 seconds. An observed exchange outcome resets the local streak.

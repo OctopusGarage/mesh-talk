@@ -135,19 +135,21 @@ const CHANNEL_RECOVERY_QUIET_INTERVAL: Duration = Duration::from_secs(300);
 /// again on every attempt; periodic repair selects its own rotating peer batch.
 enum ChannelRetry {
     Group,
-    Members(Vec<PublicIdentity>),
+    // Only cooling members remain when there is a deadline.
+    Members(Vec<PublicIdentity>, Option<Instant>),
 }
 
 impl ChannelRetry {
     fn members(&self) -> Option<&[PublicIdentity]> {
         match self {
             Self::Group => None,
-            Self::Members(peers) => Some(peers),
+            Self::Members(peers, _) => Some(peers),
         }
     }
 
     fn merge(&mut self, other: Self) {
-        if let (Self::Members(previous), Self::Members(new)) = (&mut *self, other) {
+        if let (Self::Members(previous, due), Self::Members(new, other_due)) = (&mut *self, other) {
+            *due = due.zip(other_due).map(|(a, b)| a.min(b));
             for peer in new {
                 if !previous.contains(&peer) {
                     previous.push(peer);
@@ -158,6 +160,34 @@ impl ChannelRetry {
             }
         }
         *self = Self::Group;
+    }
+}
+
+// Carry only the earliest skipped member across the bounded batches of one
+// sweep. A sweep that made no failed attempt must not double its backoff.
+#[derive(Default)]
+struct RecoverySweep {
+    cooling_until: Option<Instant>,
+    attempted_failure: bool,
+}
+
+impl RecoverySweep {
+    fn observe(&mut self, retry: &ChannelRetry) {
+        match retry {
+            ChannelRetry::Members(_, Some(at)) => {
+                self.cooling_until = Some(self.cooling_until.map_or(*at, |old| old.min(*at)));
+            }
+            _ => self.attempted_failure = true,
+        }
+    }
+
+    fn delay(&self, backoff: &mut ChannelRecoveryBackoff, jitter: u8, now: Instant) -> Duration {
+        if !self.attempted_failure
+            && let Some(at) = self.cooling_until
+        {
+            return at.saturating_duration_since(now);
+        }
+        backoff.next_delay(jitter)
     }
 }
 
@@ -1781,6 +1811,7 @@ impl Node {
         let mut sweep_groups = Vec::new();
         let mut retry_cursor = 0usize;
         let mut retry_sweep = false;
+        let mut sweep = RecoverySweep::default();
         let mut fallback_resweep = false;
         let mut fallback_retry = false;
         let node = &self;
@@ -1994,7 +2025,7 @@ impl Node {
                 self.trace_account_client(&self.identity.public(), || {
                     format!("channel_recovery_targets_begin count={}", targets.len())
                 });
-                let mut targeted_failure = false;
+                let mut targeted: Option<RecoverySweep> = None;
                 let mut attempts = stream::iter(targets)
                     .map(|(channel, cycle)| async move {
                         (
@@ -2006,7 +2037,7 @@ impl Node {
                     .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
                 while let Some((channel, failed)) = attempts.next().await {
                     if let Some(retry) = failed {
-                        targeted_failure = true;
+                        targeted.get_or_insert_default().observe(&retry);
                         if self.channel_recovery_periodic_enabled(periodic) {
                             match failed_groups.entry(channel) {
                                 std::collections::hash_map::Entry::Vacant(entry) => {
@@ -2037,6 +2068,7 @@ impl Node {
                         fallback_resweep |= fallback_remaining != 0;
                     }
                     if fallback_remaining == 0 {
+                        sweep = RecoverySweep::default();
                         retry_sweep = tokio::time::Instant::now() < full_repair_at;
                         if retry_sweep {
                             sweep_groups.extend(failed_groups.keys().copied());
@@ -2093,6 +2125,7 @@ impl Node {
                         .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
                     while let Some((channel, failed)) = pulls.next().await {
                         if let Some(retry) = failed {
+                            sweep.observe(&retry);
                             failed_groups.insert(channel, retry);
                         } else {
                             failed_groups.remove(&channel);
@@ -2114,7 +2147,7 @@ impl Node {
                         result.more = true;
                         Duration::ZERO
                     } else if !failed_groups.is_empty() {
-                        let delay = backoff.next_delay(jitter);
+                        let delay = sweep.delay(&mut backoff, jitter, Instant::now());
                         failure_delay = Some(delay);
                         delay
                     } else {
@@ -2131,11 +2164,12 @@ impl Node {
                 self.trace_account_client(&self.identity.public(), || {
                     "channel_recovery_fallback_done".into()
                 });
-                if failure_delay.is_none() && fallback_remaining == 0 && targeted_failure {
-                    failure_delay = Some(backoff.next_delay(0));
+                if failure_delay.is_none() && fallback_remaining == 0 {
+                    failure_delay =
+                        targeted.map(|turn| turn.delay(&mut backoff, 0, Instant::now()));
                 }
                 if let Some(delay) = failure_delay {
-                    // Only failed attempted work owns an early repair deadline.
+                    // Preserve the existing deadline when all remaining routes are cooling.
                     // Successful target invalidations do not rearm quiet scans.
                     fallback_retry = self.channel_recovery_periodic_enabled(periodic);
                     fallback_at = fallback_at.min(tokio::time::Instant::now() + delay);
@@ -5272,8 +5306,9 @@ impl Node {
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
         let mut pending = Vec::new();
+        let mut cooling_until: Option<Instant> = None;
         let selected = {
-            let mut retries = self.channel_recovery_retries.lock().unwrap();
+            let retries = self.channel_recovery_retries.lock().unwrap();
             let now = Instant::now();
             peers
                 .iter()
@@ -5283,7 +5318,9 @@ impl Node {
                 .filter_map(|peer| {
                     let key = (channel, peer.public.ed25519_pub, peer.public.x25519_pub);
                     let route = (peer.scheduling_endpoints(), network, privacy);
-                    if !retries.members.ready(&key, &route, now) {
+                    if let Some(remaining) = retries.members.remaining(&key, &route, now) {
+                        let due = now + remaining;
+                        cooling_until = Some(cooling_until.map_or(due, |at| at.min(due)));
                         // Keep repair eligible without spending a slot or renewing the deadline.
                         if pending.len() <= CHANNEL_RECOVERY_PEERS_PER_TICK {
                             pending.push(peer.public.clone());
@@ -5438,7 +5475,10 @@ impl Node {
         {
             return Some(ChannelRetry::Group);
         }
-        (!pending.is_empty()).then_some(ChannelRetry::Members(pending))
+        (!pending.is_empty()).then_some(ChannelRetry::Members(
+            pending,
+            if failures == 0 { cooling_until } else { None },
+        ))
     }
 }
 
@@ -9661,7 +9701,7 @@ mod fanout_tests {
         if matches!(case, ProbeCase::Recover) {
             assert!(result.is_none());
         } else {
-            assert!(matches!(result, Some(ChannelRetry::Members(_))));
+            assert!(matches!(result, Some(ChannelRetry::Members(..))));
         }
     }
 
@@ -9760,7 +9800,7 @@ mod fanout_tests {
             })
             .await
             .expect("a timed-out peer must release its connection");
-            assert!(matches!(retry, Some(ChannelRetry::Members(_))));
+            assert!(matches!(retry, Some(ChannelRetry::Members(..))));
         } else {
             let mut held = Vec::new();
             while let Some(permits) = node.sessions.try_outbound() {
@@ -9768,14 +9808,14 @@ mod fanout_tests {
             }
             assert!(matches!(
                 node.pull_channel_from_members(group, 0, false, None).await,
-                Some(ChannelRetry::Members(_))
+                Some(ChannelRetry::Members(..))
             ));
             drop(held);
         }
         tokio::select! {
             biased;
             accepted = listener.accept() => panic!("duplicate dial after deferral: {accepted:?}"),
-            result = node.pull_channel_from_members(group, 1, true, None) => assert!(matches!(result, Some(ChannelRetry::Members(_)))),
+            result = node.pull_channel_from_members(group, 1, true, None) => assert!(matches!(result, Some(ChannelRetry::Members(..)))),
         }
         node.network_changes
             .send_modify(|generation| *generation += 1);
@@ -9824,11 +9864,25 @@ mod fanout_tests {
             close_exchange()
         );
         assert!(
-            matches!(failed, Some(ChannelRetry::Members(ref members)) if members == &[remote.identity.public()])
+            matches!(failed, Some(ChannelRetry::Members(ref members, None)) if members == &[remote.identity.public()])
         );
         tokio::select! {
             accepted = listener.accept() => panic!("early duplicate dial: {accepted:?}"),
-            failed = node.pull_channel_from_members(group, 1, true, None) => assert!(matches!(failed, Some(ChannelRetry::Members(ref members)) if members == &[remote.identity.public()])),
+            failed = node.pull_channel_from_members(group, 1, true, None) => {
+                let skipped = failed.unwrap();
+                assert_eq!(skipped.members(), Some(&[remote.identity.public()][..]));
+                let mut sweep = RecoverySweep::default();
+                sweep.observe(&skipped);
+                let mut backoff = ChannelRecoveryBackoff::default();
+                let now = Instant::now();
+                let delay = sweep.delay(&mut backoff, 0, now);
+                assert!(delay <= CHANNEL_RECOVERY_INTERVAL + Duration::from_millis(250));
+                assert_eq!(backoff.idle_rounds, 0);
+                assert_eq!(sweep.delay(&mut backoff, 0, now + delay), Duration::ZERO);
+                sweep.observe(&ChannelRetry::Group);
+                assert_eq!(sweep.delay(&mut backoff, 0, now), CHANNEL_RECOVERY_INTERVAL);
+                assert_eq!(backoff.idle_rounds, 1);
+            }
         }
         node.network_changes.send_modify(|revision| *revision += 1);
         tokio::time::timeout(Duration::from_secs(3), async {
