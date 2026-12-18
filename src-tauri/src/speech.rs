@@ -21,7 +21,15 @@ fn release(key: &str) {
 }
 
 fn valid_locale(locale: &str) -> bool {
-    (2..=24).contains(&locale.len()) && locale.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+    // Bound the IPC token. The native recognizer checks exact locale support.
+    let mut parts = locale.split('-');
+    let language = parts.next().unwrap_or_default();
+    locale.len() <= 64
+        && (2..=8).contains(&language.len())
+        && language.bytes().all(|b| b.is_ascii_alphabetic())
+        && parts.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
 }
 
 #[derive(serde::Serialize)]
@@ -35,13 +43,15 @@ pub(crate) async fn speech_readiness(
     locales: Vec<String>,
 ) -> Result<SpeechReadiness, CommandError> {
     // The ten menu entries plus the current system locale.
-    if locales.len() > 11 || !locales.iter().all(|s| valid_locale(s)) {
+    if locales.len() > 11 || !locales.iter().any(|s| valid_locale(s)) {
         return Err(CommandError::InvalidInput("invalid speech locales".into()));
     }
     tokio::task::spawn_blocking(move || SpeechReadiness {
         permission: native("", "permissions", &[]),
         languages: locales
             .into_iter()
+            // A malformed extra system locale cannot suppress the other menu items.
+            .filter(|locale| valid_locale(locale))
             .map(|locale| {
                 let status = native("", &format!("check:{locale}"), &[]);
                 (locale, status)
@@ -229,14 +239,22 @@ mod tests {
     async fn probe_real_recognizers_without_prompting_or_opening_audio() {
         assert!(speech_readiness(vec!["en-US".into(); 12]).await.is_err());
         assert!(speech_readiness(vec!["../".into()]).await.is_err());
-        let report = speech_readiness(vec!["zh-CN".into(), "en-US".into()])
-            .await
-            .unwrap();
+        let report = speech_readiness(vec![
+            "zh-CN".into(),
+            "en-US".into(),
+            "es-419".into(),
+            "../".into(),
+        ])
+        .await
+        .unwrap();
         assert!(matches!(
             report.permission.as_str(),
             "" | "speech" | "microphone" | "both"
         ));
-        assert_eq!(report.languages.len(), 2);
+        assert_eq!(report.languages.len(), 3);
+        assert!(report.languages.contains_key("es-419"));
+        assert!(report.languages.contains_key("en-US"));
+        assert!(!report.languages.contains_key("../"));
         for state in report.languages.values() {
             assert!(matches!(
                 state.as_str(),
@@ -249,6 +267,9 @@ mod tests {
     fn bound_audio_and_reject_unknown_operations() {
         let id = "30ac3e41-91d2-46ba-bc3e-f0ffe877b0ea";
         assert!(valid(id, "start:zh-CN", 0));
+        assert!(valid(id, "start:es-419", 0));
+        assert!(!valid(id, "start:es--419", 0));
+        assert!(!valid(id, "start:419", 0));
         assert!(valid(id, "append", 8192));
         assert!(!valid(id, "append", 8193));
         assert!(!valid(id, "append", 0));

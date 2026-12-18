@@ -1024,3 +1024,48 @@ it("labels both actions explicitly when cancelling a live take", async () => {
   expect(button("common.cancel")).toBeTruthy();
   expect(onSend).not.toHaveBeenCalled();
 });
+
+it("retains an es-419 take while showing other available languages and setup", async () => {
+  vi.stubGlobal("navigator", { language: "es-419" });
+  const clip = new File(["take"], "voice-note-1s.m4a");
+  const onSend = vi.fn();
+  speechStart.mockClear();
+  ipc.mockImplementation(async (cmd) =>
+    cmd === "speech_readiness"
+      ? {
+          permission: "",
+          languages: {
+            "es-419": "!unsupported",
+            "en-US": "ready",
+            "zh-CN": "!setup",
+          },
+        }
+      : undefined,
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip, previous: null },
+        speech: {
+          scope: { owner: "a", account: "b" },
+          auto: false,
+          language: "system",
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend,
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.openKeyboard").click());
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  const select = host.querySelector("select")!;
+  expect(select.value).toBe("system");
+  expect(select.options[0].text).toContain("Latin America");
+  expect(select.options[1].value).toBe("en-US");
+  expect(host.querySelector("[data-voice-message]")).not.toBeNull();
+  expect(speechStart).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+});

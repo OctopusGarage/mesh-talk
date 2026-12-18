@@ -63,6 +63,7 @@ describe("local speech bridge", () => {
 });
 
 it.each([
+  ["es-419", "es-419"],
   ["en-GB", "en-GB"],
   ["en-JP", "en-JP"],
   ["zh-Hant-HK", "zh-HK"],
