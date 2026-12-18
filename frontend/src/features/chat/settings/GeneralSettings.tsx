@@ -1,3 +1,17 @@
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { useState, useRef } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  defaultFeatures,
+  readFeatures,
+  disabledFeatures,
+  type OptionalFeatures,
+} from "@/lib/types";
 import { ControlHint } from "@/components/ui/control-hint";
 import { FeatureStage, useStageHint } from "../FeatureStage";
 import { earlyAccessTargets } from "./model";
@@ -18,6 +32,30 @@ export function GeneralSettings({
   const { t } = useTranslation();
   const appName = useAppDisplayName();
   const s = c.settings;
+  const features = readFeatures(s?.optional_features);
+  const initiator = useRef<HTMLElement | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [pending, setPending] = useState<OptionalFeatures>();
+  const saveFeatures = async (next: OptionalFeatures) => {
+    if (await c.update({ optional_features: next }, "general"))
+      setPending(undefined);
+  };
+  const change = (next: OptionalFeatures) => {
+    initiator.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    c.clearError("general");
+    if (!next.drive) next.driveSharing = false;
+    if (
+      earlyAccessTargets.some(
+        ({ feature }) => features[feature] && !next[feature],
+      ) ||
+      (!features.driveSharing && next.driveSharing)
+    )
+      setPending(next);
+    else saveFeatures(next);
+  };
   const language = s?.speech_language || "system";
   const readiness = useSpeechReadiness(!!s && isMacOverlay(), language);
   return (
@@ -38,6 +76,22 @@ export function GeneralSettings({
               />
             }
           />
+          {c.autostartError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 text-xs"
+            >
+              {t("settings.loadFailed", { error: c.autostartError })}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={c.saving}
+                onClick={c.reload}
+              >
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
           <SettingsRow
             id="setting-close-to-tray"
             icon={<MinusSquare className="h-4 w-4" />}
@@ -111,17 +165,143 @@ export function GeneralSettings({
             aria-labelledby="setting-early-access"
           >
             <h3
+              ref={heading}
               id="setting-early-access"
               tabIndex={-1}
               className="text-sm font-semibold"
             >
               {t("earlyAccess.title")}
             </h3>
+            <p className="text-xs text-muted-foreground">
+              {t("earlyAccess.local")}
+            </p>
             <ul className="divide-y">
               {earlyAccessTargets.map((target) => (
-                <EarlyAccessRow key={target.feature} {...target} />
+                <EarlyAccessRow
+                  key={target.feature}
+                  {...target}
+                  features={features}
+                  disabled={c.saving}
+                  change={change}
+                />
               ))}
             </ul>
+            {pending && (
+              <Dialog
+                open
+                onOpenChange={(open) => {
+                  if (!open && !c.saving) setPending(undefined);
+                }}
+              >
+                <DialogContent
+                  closeDisabled={c.saving}
+                  aria-busy={c.saving}
+                  onCloseAutoFocus={(event) => {
+                    if (!heading.current?.isConnected) return;
+                    event.preventDefault();
+                    const target = initiator.current;
+                    (target?.isConnected &&
+                    target !== document.body &&
+                    !target.matches(":disabled")
+                      ? target
+                      : heading.current
+                    ).focus();
+                  }}
+                >
+                  <DialogTitle>
+                    {!features.driveSharing && pending.driveSharing
+                      ? t("earlyAccess.sharing")
+                      : t("earlyAccess.title")}
+                  </DialogTitle>
+                  <DialogDescription>
+                    {!features.driveSharing && pending.driveSharing
+                      ? t("earlyAccess.resume")
+                      : t("earlyAccess.warning")}
+                  </DialogDescription>
+                  {[false, true].map((on) => {
+                    const names = earlyAccessTargets
+                      .filter(
+                        ({ feature }) =>
+                          features[feature] !== pending[feature] &&
+                          pending[feature] === on,
+                      )
+                      .map(({ entry }) => t(entry.title));
+                    return names.length ? (
+                      <p key={String(on)} className="text-sm">
+                        <strong>
+                          {t(on ? "translation.on" : "translation.off")}
+                        </strong>{" "}
+                        · {names.join(" · ")}
+                      </p>
+                    ) : null;
+                  })}
+                  {c.errors.general?.kind === "save" && (
+                    <p role="alert">
+                      {t("settings.saveFailed", {
+                        error: c.errors.general.detail,
+                      })}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={c.saving}
+                      onClick={() => setPending(undefined)}
+                    >
+                      {t("common.cancel")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={c.saving}
+                      onClick={() => saveFeatures(pending)}
+                    >
+                      <span role="status">
+                        {t(
+                          c.saving
+                            ? "settings.saving"
+                            : !features.driveSharing && pending.driveSharing
+                              ? "earlyAccess.sharing"
+                              : "common.save",
+                        )}
+                      </span>
+                    </Button>
+                  </div>
+                </DialogContent>
+              </Dialog>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={
+                  c.saving ||
+                  !earlyAccessTargets.some(({ feature }) => features[feature])
+                }
+                onClick={() => change({ ...disabledFeatures })}
+              >
+                {t("earlyAccess.off")}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={
+                  c.saving ||
+                  earlyAccessTargets.every(
+                    ({ feature }) =>
+                      features[feature] === defaultFeatures[feature],
+                  )
+                }
+                onClick={() =>
+                  change({
+                    ...defaultFeatures,
+                    driveSharing: features.driveSharing,
+                  })
+                }
+              >
+                {t("earlyAccess.reset")}
+              </Button>
+            </div>
           </section>
         </>
       )}
@@ -133,27 +313,68 @@ function EarlyAccessRow({
   feature,
   id,
   entry,
-}: (typeof earlyAccessTargets)[number]) {
+  features,
+  disabled,
+  change,
+}: (typeof earlyAccessTargets)[number] & {
+  features: OptionalFeatures;
+  disabled: boolean;
+  change: (next: OptionalFeatures) => void;
+}) {
   const { t } = useTranslation();
   const { label, hint, content } = useStageHint(feature);
   return (
     <ControlHint content={content}>
       <li
         id={id}
-        tabIndex={0}
+        tabIndex={-1}
         aria-description={label + " · " + hint}
         className="group scroll-mt-3 py-3"
       >
         <div className="flex items-center gap-2 text-sm font-medium">
           <FeatureStage feature={feature} />
-          {t(entry.title)}
+          <span className="min-w-0 break-words" title={t(entry.title)}>
+            {t(entry.title)}
+          </span>
+          <span className="ms-auto" />
+          <Switch
+            aria-label={t(entry.title)}
+            aria-description={[
+              label,
+              hint,
+              t("earlyAccess." + entry.availability),
+              t(entry.detail),
+            ].join(" · ")}
+            checked={features[feature]}
+            disabled={disabled}
+            onCheckedChange={(on) => change({ ...features, [feature]: on })}
+          />
         </div>
         <p className="ms-[1.375rem] mt-1 text-xs leading-relaxed text-muted-foreground">
+          {feature === "forum" &&
+            t("earlyAccess.forumAlias") !== t(entry.title) &&
+            t("earlyAccess.forumAlias") + " · "}
           {t("earlyAccess." + entry.availability)} · {t(entry.detail)}
-          <span className="hidden [@media(hover:none)]:block">
+          <span className="hidden group-focus-within:block [@media(hover:none)]:block">
             {label} · {hint}
           </span>
         </p>
+        {feature === "drive" && features.drive && (
+          <div className="ms-[1.375rem] mt-2 flex items-center justify-between gap-2 text-xs">
+            {t("earlyAccess.sharing")}
+            <Switch
+              aria-label={t("earlyAccess.sharing")}
+              aria-description={
+                features.driveSharing ? undefined : t("earlyAccess.resume")
+              }
+              disabled={disabled}
+              checked={features.driveSharing}
+              onCheckedChange={(on) =>
+                change({ ...features, driveSharing: on })
+              }
+            />
+          </div>
+        )}
       </li>
     </ControlHint>
   );

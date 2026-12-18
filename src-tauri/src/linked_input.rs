@@ -650,7 +650,9 @@ pub(crate) async fn linked_input(
     let mut watchdog = None;
     admission
         .with_runtime(|runtime| {
-            if !settings.get_for_owner(&owner)?.calls_enabled
+            let prefs = settings.get_for_owner(&owner)?;
+            if !prefs.calls_enabled
+                || !prefs.optional_features.remote_control
                 || !runtime
                     .handle()
                     .linked_devices()

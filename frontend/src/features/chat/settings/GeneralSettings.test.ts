@@ -14,7 +14,7 @@ afterEach(() => {
 
 it("interpolates the active display name into launch-at-login copy and updates switches", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const update = vi.fn().mockResolvedValue(undefined);
+  const update = vi.fn().mockResolvedValue(true);
   const setAutostartEnabled = vi.fn().mockResolvedValue(undefined);
   const controller = {
     owner: "alice",
@@ -86,6 +86,75 @@ it("interpolates the active display name into launch-at-login copy and updates s
       "experimental",
     ]);
     expect(update).not.toHaveBeenCalled();
+    const toggle = (id: string) =>
+      catalog.querySelector<HTMLButtonElement>(
+        "#setting-early-access-" + id + ' [role="switch"]',
+      )!;
+    const action = (name: string) =>
+      [...document.querySelectorAll("button")].find(
+        (b) => b.textContent === name,
+      )!;
+    expect(toggle("remoteControl").getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle("drive").click());
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => action("Cancel").click());
+    expect(update).not.toHaveBeenCalled();
+    await act(async () => toggle("drive").click());
+    expect(toggle("drive").getAttribute("aria-description")).toContain(
+      "Preview",
+    );
+    await act(async () =>
+      root.render(
+        createElement(GeneralSettings, {
+          controller: { ...controller, saving: true },
+        }),
+      ),
+    );
+    expect(action("Close").disabled).toBe(true);
+    expect(action("Cancel").disabled).toBe(true);
+    expect(action("Saving…").disabled).toBe(true);
+    await act(async () =>
+      root.render(createElement(GeneralSettings, { controller })),
+    );
+    expect(action("Close").disabled).toBe(false);
+    update.mockResolvedValueOnce(false);
+    await act(async () => action("Save").click());
+    expect(action("Save")).toBeDefined();
+    await act(async () => action("Save").click());
+    const paused = {
+      drive: false,
+      driveSharing: false,
+      forum: true,
+      moments: true,
+      status: true,
+      remoteControl: false,
+    };
+    expect(update).toHaveBeenLastCalledWith(
+      { optional_features: paused },
+      "general",
+    );
+    controller.settings!.optional_features = { ...paused, driveSharing: true };
+    await act(async () =>
+      root.render(createElement(GeneralSettings, { controller })),
+    );
+    await act(async () => toggle("drive").click());
+    expect(update).toHaveBeenLastCalledWith(
+      { optional_features: { ...paused, drive: true } },
+      "general",
+    );
+    await act(async () => action("Turn all off").click());
+    await act(async () => action("Save").click());
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        optional_features: {
+          ...paused,
+          forum: false,
+          moments: false,
+          status: false,
+        },
+      },
+      "general",
+    );
     const switches = [
       ...host.querySelectorAll<HTMLButtonElement>('[role="switch"]'),
     ];

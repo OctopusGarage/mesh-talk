@@ -130,6 +130,9 @@ impl Node {
     }
 
     pub fn personal_status(&self, id: &str) -> Result<Option<(StatusText, u64)>, LogError> {
+        if !self.feature_enabled(super::OptionalFeature::Status) {
+            return Ok(None);
+        }
         Ok(self
             .profiles
             .lock()
@@ -151,6 +154,9 @@ impl Node {
         display_name: String,
         value: Option<StatusText>,
     ) -> Result<(), NodeError> {
+        if !self.feature_enabled(super::OptionalFeature::Status) {
+            return Err(NodeError::InvalidInput("Personal status disabled".into()));
+        }
         if value.as_ref().is_some_and(|text| !text.valid()) {
             return Err(NodeError::InvalidInput("Invalid personal status".into()));
         }
@@ -180,8 +186,10 @@ impl Node {
                 .lock()
                 .expect("profiles mutex")
                 .status(&self.account_id())?;
-            if let Some(s) = status.filter(|s| s.publishable(super::node::now_millis()))
-                && self.prepare_profile_delivery(peer, &s.wire()).is_none()
+            if let Some(s) = status.filter(|s| {
+                self.feature_enabled(super::OptionalFeature::Status)
+                    && s.publishable(super::node::now_millis())
+            }) && self.prepare_profile_delivery(peer, &s.wire()).is_none()
             {
                 return Ok(None);
             }

@@ -13,6 +13,7 @@ pub struct RuntimeStartup<'a> {
     pub(super) network: RuntimeNetworkOptions,
     pub(super) peer_mailbox: super::PeerMailboxPolicy,
     pub(super) assistance: super::NetworkAssistance,
+    pub(super) features: Option<[(super::OptionalFeature, bool); 5]>,
     pub(super) network_cost: super::NetworkCost,
     pub(super) discovery_socket: Option<tokio::net::UdpSocket>,
     pub(super) lease: Option<ProfileStorageLease>,
@@ -38,6 +39,7 @@ impl<'a> RuntimeStartup<'a> {
             network: RuntimeNetworkOptions::default(),
             peer_mailbox: Default::default(),
             assistance: Default::default(),
+            features: None,
             network_cost: super::NetworkCost::Unknown,
             discovery_socket: None,
             lease: None,
@@ -56,6 +58,11 @@ impl<'a> RuntimeStartup<'a> {
 
     pub fn with_assistance(mut self, policy: super::NetworkAssistance) -> Self {
         self.assistance = policy;
+        self
+    }
+    /// Install host policy before accept, replication and profile delivery start.
+    pub fn with_optional_features(mut self, features: [(super::OptionalFeature, bool); 5]) -> Self {
+        self.features = Some(features);
         self
     }
     pub fn with_network_cost(mut self, cost: super::NetworkCost) -> Self {

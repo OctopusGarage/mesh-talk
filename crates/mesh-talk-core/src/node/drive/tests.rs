@@ -292,6 +292,12 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     };
     publish("public:lan");
     assert_eq!(shared().len(), 1);
+    use crate::node::OptionalFeature;
+    alice.set_optional_feature(OptionalFeature::DriveSharing, false);
+    assert!(bob.drive_browse(&source, &device, 0).await.is_err());
+    assert_eq!(shared().len(), 1);
+    alice.set_optional_feature(OptionalFeature::Forum, false);
+    alice.set_optional_feature(OptionalFeature::DriveSharing, true);
     assert_eq!(
         bob.drive_browse(&source, &device, 0)
             .await
@@ -739,6 +745,50 @@ fn incoming_names_must_be_portable_single_components() {
 }
 
 #[test]
+fn public_grant_precedes_paginated_individual_access() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let path = root.path().join("doc");
+    std::fs::write(&path, b"text").unwrap();
+    run(
+        &node,
+        Import {
+            path,
+            parent: String::new(),
+        },
+    )
+    .unwrap();
+    let id = list(&node, false).remove(0).id;
+    let expires = super::super::node::now_millis() as i64 + 60_000;
+    for account in (1..=50)
+        .map(|i| format!("{i:032x}"))
+        .chain(["public:lan".to_owned()])
+    {
+        run(
+            &node,
+            Grant {
+                id: id.clone(),
+                revision: 1,
+                account,
+                expires,
+            },
+        )
+        .unwrap();
+    }
+    let page = run(
+        &node,
+        Access {
+            id,
+            revision: 1,
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert!(page.more);
+    assert_eq!(page.access[0].0, "public:lan");
+}
+
+#[test]
 fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
     let root = tempfile::tempdir().unwrap();
     let node = open(root.path());
@@ -766,6 +816,10 @@ fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
         )
         .unwrap();
     }
+    node.set_optional_feature(crate::node::OptionalFeature::DriveSharing, false);
+    drop(node);
+    let node = open(root.path());
+    node.set_optional_feature(crate::node::OptionalFeature::DriveSharing, false);
     let remove = |expires| RemoveGrant {
         id: id.clone(),
         revision: 1,

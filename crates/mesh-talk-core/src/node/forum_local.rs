@@ -5,6 +5,7 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct NearbyPost {
+    pub digest: String,
     pub carry: Option<bool>,
     pub id: String,
     pub device: String,
@@ -18,6 +19,7 @@ pub struct NearbyPost {
 
 #[derive(Serialize)]
 pub struct NearbyEntry {
+    pub digest: Option<String>,
     pub markdown: bool,
     pub images: Vec<String>,
     pub body: String,
@@ -30,6 +32,7 @@ impl From<ForumEntry> for NearbyPost {
     fn from(entry: ForumEntry) -> Self {
         let s = entry.summary;
         Self {
+            digest: hex::encode(s.digest),
             carry: entry.carry,
             id: hex::encode(s.post_id),
             device: PublicIdentity::user_id_from(&s.certificate.device_ed25519_pub),
@@ -118,7 +121,21 @@ impl Node {
         recent: bool,
         author: Option<&str>,
     ) -> Result<(Vec<NearbyPost>, bool), NodeError> {
-        let (entries, more) = self.forum_store.board_page(offset, recent, author)?;
+        self.nearby_board_selection(offset, recent, author, None)
+    }
+    pub fn nearby_board_selection(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+        post: Option<[u8; 16]>,
+    ) -> Result<(Vec<NearbyPost>, bool), NodeError> {
+        let (entries, more) = match post {
+            Some(_) => self
+                .forum_store
+                .board_selection(offset, recent, author, post)?,
+            None => self.forum_store.board_page(offset, recent, author)?,
+        };
         let posts = entries
             .into_iter()
             .filter(|entry| self.nearby_entry_visible(entry))
@@ -207,6 +224,7 @@ impl Node {
             } else {
                 vec![]
             },
+            digest: (revision == entry.summary.revision).then(|| hex::encode(entry.summary.digest)),
             current: revision == entry.summary.revision,
             body,
             revision,

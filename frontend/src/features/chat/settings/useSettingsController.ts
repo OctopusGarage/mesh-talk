@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import i18n from "@/lib/i18n";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { settings as settingsApi } from "@/lib/api";
 import { errorMessage, isVerificationCanceled } from "@/lib/error";
@@ -48,6 +49,7 @@ export function useSettingsController(open: boolean) {
   const [errors, setErrors] = useState<
     Partial<Record<SettingsCategory, SettingError>>
   >({});
+  const [autostartError, setAutostartError] = useState<string>();
   const [autostart, setAutostart] = useState<{ on: boolean; loaded: boolean }>({
     on: false,
     loaded: false,
@@ -95,6 +97,7 @@ export function useSettingsController(open: boolean) {
     setLoadError(null);
     setErrors({});
     setSavedCategory(null);
+    setAutostartError(undefined);
     setAutostart({ on: false, loaded: false });
     void session.current!.load(
       request,
@@ -111,11 +114,7 @@ export function useSettingsController(open: boolean) {
       (on) => {
         setAutostart({ on, loaded: true });
       },
-      (error) =>
-        setErrors((previous) => ({
-          ...previous,
-          general: { kind: "load", detail: errorMessage(error) },
-        })),
+      (error) => setAutostartError(errorMessage(error)),
     );
   }, [ownerKey, install]);
 
@@ -150,13 +149,13 @@ export function useSettingsController(open: boolean) {
       },
       (error) => {
         if (isVerificationCanceled(error)) return;
+        if (error instanceof AutostartRefreshError) {
+          setAutostartError(errorMessage(error));
+          setAutostart((previous) => ({ ...previous, loaded: false }));
+          return;
+        }
         const failed: SettingError = {
-          kind:
-            error instanceof SavedRefreshError
-              ? "refresh"
-              : error instanceof AutostartRefreshError
-                ? "load"
-                : "save",
+          kind: error instanceof SavedRefreshError ? "refresh" : "save",
           detail: errorMessage(error),
         };
         setErrors((previous) => ({ ...previous, [category]: failed }));
@@ -164,8 +163,6 @@ export function useSettingsController(open: boolean) {
           setValues(null);
           setLoadError(failed);
         }
-        if (error instanceof AutostartRefreshError)
-          setAutostart((previous) => ({ ...previous, loaded: false }));
       },
     );
     return accepted;
@@ -226,6 +223,7 @@ export function useSettingsController(open: boolean) {
         // The dialog may close while a save is pending. Keep the active chat's
         // presentation policy in step with acknowledged writes in that case too.
         const localEdit =
+          patch.optional_features !== undefined ||
           patch.speech_auto_transcribe !== undefined ||
           patch.speech_language !== undefined ||
           patch.speech_shortcut !== undefined ||
@@ -259,7 +257,16 @@ export function useSettingsController(open: boolean) {
       async () => {
         await settingsApi.setAutostart(on);
         try {
-          return await readWithDeadline(() => settingsApi.autostartEnabled());
+          const effective = await readWithDeadline(() =>
+            settingsApi.autostartEnabled(),
+          );
+          if (effective !== on)
+            throw new Error(
+              i18n.t("settings.launchAtLogin") +
+                " · " +
+                i18n.t(effective ? "translation.on" : "translation.off"),
+            );
+          return effective;
         } catch (error) {
           throw new AutostartRefreshError(errorMessage(error));
         }
@@ -296,6 +303,7 @@ export function useSettingsController(open: boolean) {
     loadError,
     errors,
     autostart,
+    autostartError,
     reload,
     clearError,
     update,

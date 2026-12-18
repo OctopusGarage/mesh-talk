@@ -2882,7 +2882,7 @@
         "guide": "docs/settings.md",
         "invariants": [
           {
-            "name": "Early access labels appear at primary entry points and share one localized catalog with search. Search by name, alias or stage focuses the matching entry without starting feature work or granting access.",
+            "name": "Early access switches apply to this local account, remove disabled entry points and preserve saved data. Restoring Drive does not resume paused shares. Labels share one localized catalog with search. Search by name, alias or stage focuses the matching entry without starting feature work or granting access.",
             "reference": "docs/settings.md#early-access"
           },
           {

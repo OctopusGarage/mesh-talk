@@ -13,7 +13,9 @@ impl Node {
         let mut hinted = None;
         loop {
             if reload {
-                if self.forum_host_available() {
+                if self.feature_enabled(crate::node::OptionalFeature::Forum)
+                    && self.forum_host_available()
+                {
                     authors = self.forum_store.watched_authors().unwrap_or_default();
                 } else {
                     authors.clear();
@@ -22,7 +24,10 @@ impl Node {
                 hints = (!authors.is_empty()).then(|| self.subscribe_forum_catalog_changes());
                 reload = false;
             }
-            if !authors.is_empty() && self.forum_host_available() {
+            if !authors.is_empty()
+                && self.feature_enabled(crate::node::OptionalFeature::Forum)
+                && self.forum_host_available()
+            {
                 let mut routes = BTreeMap::new();
                 for device in self.forum_peers() {
                     let route = {

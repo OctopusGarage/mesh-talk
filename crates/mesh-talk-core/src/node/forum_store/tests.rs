@@ -748,6 +748,20 @@ fn forum_workspace_reopens_and_orders_before_paging() {
     assert!(!more);
     assert_eq!(last.len(), 2);
     assert_eq!(last[0].summary.post_id, expected[128].post_id);
+    let id = expected[128].post_id;
+    let (anchor, more) = store
+        .board_selection(0, true, Some(&cert.account_id()), Some(id))
+        .unwrap();
+    assert!(!more);
+    assert_eq!(anchor.len(), 1);
+    assert_eq!(anchor[0].summary.post_id, id);
+    assert!(
+        store
+            .board_selection(0, true, Some("another"), Some(id))
+            .unwrap()
+            .0
+            .is_empty()
+    );
     assert!(
         store
             .board_page(0, true, None)

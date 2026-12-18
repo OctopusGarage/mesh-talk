@@ -2210,6 +2210,13 @@ acknowledgement and one read from a fresh WebView. Ask what the user would lose,
 what private content could become visible, or what work would repeat if the
 renderer disappeared immediately after reporting success.
 
+Apply nested settings patches to the latest acknowledged fields under the
+native writer. Migration defaults belong to legacy reads. Omitted choices
+in a patch must keep their current values, particularly sharing permissions.
+Exercise disabling, reloading and partially re-enabling through the same
+patch path as the UI. See `optional_features_are_local_and_drive_sharing_stays_paused`
+in [desktop settings](../src-tauri/src/settings.rs).
+
 | What the value represents | Where it belongs | Review question |
 | --- | --- | --- |
 | A user decision, user-created content, installed asset, or progress needed to resume work | The existing Rust domain owner or native profile store, accessed through scoped IPC | Can the native owner restore the action and its dependent data with browser storage empty and account sync disabled? |

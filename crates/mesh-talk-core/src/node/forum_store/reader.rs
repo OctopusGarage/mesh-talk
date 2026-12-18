@@ -405,6 +405,15 @@ impl ForumStore {
         recent: bool,
         author: Option<&str>,
     ) -> Result<(Vec<ForumEntry>, bool)> {
+        self.board_selection(offset, recent, author, None)
+    }
+    pub(crate) fn board_selection(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+        post: Option<[u8; 16]>,
+    ) -> Result<(Vec<ForumEntry>, bool)> {
         const PAGE: usize = 128;
         if offset > (author::MAX_RECORDS + CACHE_ENTRIES) as usize {
             return Ok((Vec::new(), false));
@@ -414,6 +423,7 @@ impl ForumStore {
             // SQLite streams each branch from its ordered partial index. OFFSET skips
             // rows within this local view. Only a page of summary blobs enters Rust.
             let filter = if author.is_some() { "AND publisher=?5" } else { "AND ?5 IS NULL" };
+            let filter = if post.is_some() { format!("{filter} AND id=?6") } else { format!("{filter} AND ?6 IS NULL") };
             let originals = format!("SELECT summary,1 AS owned,NULL AS cached,forum_updated,ordinal
                 FROM nearby_forum_original WHERE account=?1 AND device=?2 AND body IS NOT NULL {filter}");
             let copies = format!("SELECT summary,0,body_revision,forum_updated,ordinal
@@ -429,7 +439,7 @@ impl ForumStore {
             };
             let mut stmt = db.prepare_cached(&query)?;
             let rows = stmt.query_map(
-                params![self.account, self.device, (PAGE + 1) as i64, offset as i64,author],
+                params![self.account, self.device, (PAGE + 1) as i64, offset as i64,author,post],
                 |r| {
                     Ok((
                         r.get::<_, Vec<u8>>(0)?,

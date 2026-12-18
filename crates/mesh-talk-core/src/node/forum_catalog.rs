@@ -146,14 +146,18 @@ impl Node {
                 if self.runtime_work.is_closed() {
                     return;
                 }
-                if self.forum_catalog.sharing_epoch() != epoch {
+                if !self.feature_enabled(super::OptionalFeature::Forum)
+                    || self.forum_catalog.sharing_epoch() != epoch
+                {
                     break;
                 }
                 // One outbound socket at a time. Socket admission and every
                 // application-frame commit recheck scope, privacy and authority.
                 let _ = tokio::time::timeout(Duration::from_secs(3), async {
                     let (link, mut channel) = self.forum_open(&device, true).await?;
-                    if self.forum_catalog.sharing_epoch() != epoch {
+                    if !self.feature_enabled(super::OptionalFeature::Forum)
+                        || self.forum_catalog.sharing_epoch() != epoch
+                    {
                         return Ok(());
                     }
                     link.send(

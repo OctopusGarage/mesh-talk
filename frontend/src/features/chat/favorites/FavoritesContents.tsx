@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { useFavoriteClock } from "./useFavoriteClock";
 import {
@@ -6,7 +7,14 @@ import {
   startRecoveryRefresh,
 } from "@/lib/recoveryRefresh";
 import { FavoriteMessageText } from "./FavoriteMessageText";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { nearbyApi } from "@/lib/api/nearby";
 import { NearbySavedPanel } from "../nearby/NearbySavedPanel";
 import { Star, ChevronLeft, Pencil, Search, Trash2 } from "lucide-react";
@@ -76,19 +84,33 @@ export default function FavoritesContents({
   const storedItems = useMessageFavorites((s) => s.items);
   const storedQuery = useMessageFavorites((s) => s.query);
   const [started, setStarted] = useState(false);
+  useLayoutEffect(() => {
+    setStarted(false);
+    setConfirmRemove(false);
+  }, []);
   const reading = useMessageFavorites((s) => s.loading);
   const readError = useMessageFavorites((s) => s.error);
   const hasMore = useMessageFavorites((s) => s.hasMore);
+  const forumEnabled = useSettings((s) => s.local.features.forum);
   const [posts, setPosts] = useState(false);
+  if (posts && !forumEnabled) setPosts(false);
   const [storageDraft, setStorageDraft] = useState<string>();
   const [storage, setStorage] = useState(false);
   const [query, setQuery] = useState("");
   const matching = storedQuery === query;
-  const items = matching ? storedItems : [];
+  const items =
+    matching && started && !reading && !readError ? storedItems : [];
   const loading = !started || !matching || reading;
   const error = started && matching ? readError : null;
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<MessageFavorite | null>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const position = useRef({ query, top: 0 });
+  useLayoutEffect(() => {
+    if (!loading && !error && results.current)
+      results.current.scrollTop =
+        position.current.query === query ? position.current.top : 0;
+  }, [loading, error, query, storage, posts, selected]);
   const paginate =
     (selected?.messages.filter((message) => message.file).length ?? 0) >
     FILE_PAGE;
@@ -215,6 +237,14 @@ export default function FavoritesContents({
       setConfirmRemove(false);
       return;
     }
+    if (
+      !fresh ||
+      fresh.revision !== selected.revision ||
+      fresh.device_id !== selected.device_id
+    ) {
+      actions.current++;
+      setOpening(false);
+    }
     if (!fresh) {
       setSelected(null);
       setConfirmRemove(false);
@@ -327,7 +357,7 @@ export default function FavoritesContents({
             </Button>
           </p>
         )}
-        {posts && forum ? (
+        {forumEnabled && posts && forum ? (
           <div className="min-h-0 overflow-y-auto">
             <NearbySavedPanel api={forum} onClose={() => setPosts(false)} />
           </div>
@@ -360,7 +390,11 @@ export default function FavoritesContents({
                 </Button>
               </div>
             )}
-            <div inert={removing || !!readError} className="contents">
+            {loading && <p role="status">{t("common.loading")}</p>}
+            <div
+              inert={removing || !!readError || loading}
+              className="contents"
+            >
               <div className="flex flex-wrap items-center gap-2 border-b pb-3">
                 <Button
                   size="sm"
@@ -421,7 +455,9 @@ export default function FavoritesContents({
               <div
                 className="min-h-0 space-y-4 overflow-y-auto overscroll-contain px-1"
                 key={offset}
-                style={{ visibility: readError ? "hidden" : undefined }}
+                style={{
+                  visibility: readError || loading ? "hidden" : undefined,
+                }}
                 data-expiry-clock={clock}
               >
                 {selected.metadata.title && (
@@ -522,6 +558,7 @@ export default function FavoritesContents({
                   <div className="flex gap-2">
                     <Button
                       size="sm"
+                      data-skip-restore=""
                       variant="destructive"
                       disabled={removing}
                       onClick={() => void remove()}
@@ -572,13 +609,15 @@ export default function FavoritesContents({
                   placeholder={t("messageFavorites.search")}
                 />
               </label>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPosts(true)}
-              >
-                {t("nearby.saved")}
-              </Button>
+              {forumEnabled && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPosts(true)}
+                >
+                  {t("nearby.saved")}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -589,6 +628,11 @@ export default function FavoritesContents({
             </div>
             <div
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              ref={results}
+              onScroll={(e) => {
+                if (!loading && !error)
+                  position.current = { query, top: e.currentTarget.scrollTop };
+              }}
               aria-busy={loading}
             >
               {error && (

@@ -179,6 +179,7 @@
     "wait": "Waiting for a reachable device"
   },
   "nearby": {
+    "savedDraftRemains": "Published. The saved draft was kept.",
     "search": "Search this page by title, excerpt or author",
     "all": "Discover",
     "offline": "Offline",
@@ -246,8 +247,11 @@
     "merge": "Save merged version"
   },
   "meshDrive": {
+    "audienceSearch": "Search access options",
+    "audienceEmpty": "No matching access options",
     "untilRevoked": "Until revoked",
     "publicReachable": "Anyone on permitted reachable networks",
+    "existingAccess": "A new public scope replaces the previous public scope. Other grants and links stay active.",
     "publicLan": "Anyone on this LAN",
     "myShares": "My shares",
     "selectFile": "Select a file to send, share or export it.",
@@ -469,6 +473,13 @@
     "allHidden": "All contacts are hidden. Restore them in Settings."
   },
   "earlyAccess": {
+    "paused": "All Drive sharing on this device is paused. Resume it in Settings → App behavior → Early access.",
+    "local": "Applies to this account on this device. Saved data is kept. Reopening Nearby posts or Moments restores the previous audience.",
+    "off": "Turn all off",
+    "reset": "Restore defaults",
+    "sharing": "Allow access to existing Drive shares",
+    "resume": "Previous access permissions will apply again.",
+    "warning": "Affected views will close. Unsaved edits may be lost. Turning off Drive pauses sharing until you explicitly resume it.",
     "forumAlias": "Forum",
     "driveAlias": "Mesh Drive",
     "title": "Early access",

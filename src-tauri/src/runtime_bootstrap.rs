@@ -121,6 +121,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 physical_lan_only: relay_settings.physical_lan_only,
             })
             .with_assistance(relay_settings.assistance)
+            .with_optional_features(relay_settings.optional_features.policy())
             .with_peer_mailbox(relay_settings.peer_mailbox.clone())
             .with_network_cost(mesh_talk_core::node::NetworkCost::Unknown);
         let startup = match discovery_socket {
@@ -165,7 +166,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 runtime.handle().set_forum_host_guard(move || {
                     session.generation() == generation && !lock.is_locked()
                 });
-                relay_settings.install_history(&runtime.handle());
+                relay_settings.install_local_policy(&runtime.handle());
                 // The conservative default remains effective if startup loses
                 // its session, settings revision, or unlocked authority.
                 let _ = crate::settings::prepare_origin_for_publication(

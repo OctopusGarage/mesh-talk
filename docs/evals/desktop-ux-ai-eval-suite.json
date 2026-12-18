@@ -670,9 +670,34 @@
         "Keep selected recipients visible during filtering and distinguish private, shared and public access before confirmation."
       ],
       "context_files": [
+        "crates/mesh-talk-core/src/node/drive/catalog.rs",
+        "crates/mesh-talk-core/src/node/drive/tests.rs",
         "frontend/src/features/chat/drive/DriveAudience.tsx",
-        "frontend/src/features/chat/drive/DriveLinks.tsx"
-      ]
+        "frontend/src/features/chat/drive/DriveLinks.tsx",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveDialog.test.ts",
+        "frontend/src/components/ui/button.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "meshDrive",
+          "lanReview",
+          "workspace",
+          "earlyAccess",
+          "messageForwarding",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "meshDrive",
+          "lanReview",
+          "workspace",
+          "earlyAccess",
+          "messageForwarding",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-046",
@@ -703,9 +728,43 @@
         "Keep stage icons distinct from enabled state. Reveal localized explanations on hover or focus without wrapping names at minimum sidebar width. Preserve sharing and backup guidance."
       ],
       "context_files": [
+        "frontend/src/index.css",
         "frontend/src/features/chat/FeatureStage.tsx",
-        "frontend/src/features/chat/featureStages.ts"
-      ]
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/features/chat/settings/primitives.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
+        "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/switch.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "earlyAccess",
+          "translation",
+          "meshDrive",
+          "personalStatus",
+          "moments",
+          "linkedView",
+          "nearby",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "settings",
+          "earlyAccess",
+          "translation",
+          "meshDrive",
+          "personalStatus",
+          "moments",
+          "linkedView",
+          "nearby",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-048",
@@ -1002,7 +1061,7 @@
       "name": "Identify sidebar shortcuts and read connection feedback",
       "subject_file": "frontend/src/features/chat/Sidebar.tsx",
       "min_score": 0.85,
-      "scenario": "Find Favorites, Drive, Moments and Nearby in narrow and wide sidebars. Inspect feature maturity, open and close each entry and distinguish discovery, connection loss and recovery in the identity footer.",
+      "scenario": "Find Favorites, Drive, Moments and Nearby (labeled Forum) on the desktop rail beside narrow and wide sidebars. Inspect feature maturity, open and close each entry and distinguish discovery, connection loss and recovery in the identity footer. Account for the separate compact sidebar fallback and disabled features.",
       "rubric": [
         "Keep one centered primary icon per shortcut, with a small upper-right eye for Drive and flask for Moments and Nearby. Keep Favorites unmarked. Preserve full accessible names, keyboard and hover hints, and visible labels for touch and wider sidebars. Preserve dialog focus return and feature stage information.",
         "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
@@ -1024,7 +1083,11 @@
         "frontend/src/locales/en.json",
         "frontend/src/locales/zh-Hans.json",
         "frontend/e2e/ui-audit-shell.spec.ts",
-        "frontend/e2e/person-presence.spec.ts"
+        "frontend/e2e/person-presence.spec.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/Sidebar.test.ts",
+        "frontend/src/features/chat/WorkspacePanel.tsx"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
@@ -1140,7 +1203,12 @@
         "frontend/e2e/mesh-drive.spec.ts",
         "frontend/e2e/moments.spec.ts",
         "frontend/e2e/ui-audit-shell.spec.ts",
-        "frontend/src/locales/en.json"
+        "frontend/src/locales/en.json",
+        "frontend/src/lib/api/nearby.ts",
+        "src-tauri/src/chat_commands/nearby.rs",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "crates/mesh-talk-core/src/node/forum_store/reader.rs",
+        "frontend/src/features/chat/Sidebar.test.ts"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [

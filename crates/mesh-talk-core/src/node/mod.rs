@@ -220,7 +220,7 @@ pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{
     BoundedNodeOpenRequest, ChannelSummary, FileHistoryInfo, HistoryEntry, LinkedAccount, Node,
-    NodeError, NodeOpenRequest, ReceivedDm, ReceivedProfile, SearchHit,
+    NodeError, NodeOpenRequest, OptionalFeature, ReceivedDm, ReceivedProfile, SearchHit,
 };
 pub use pairing::{BackfillRecord, PairingCode, PairingRequest, PairingResponse};
 pub use participant_runtime::{

@@ -1102,21 +1102,34 @@ impl Node {
             return;
         }
         if first == mesh_talk_protocol::forum::INDEX_CHANGED {
-            self.receive_forum_catalog_hint(&channel);
+            if self.feature_enabled(super::OptionalFeature::Forum) {
+                self.receive_forum_catalog_hint(&channel);
+            }
             return;
         }
         if first == mesh_talk_protocol::forum::MOMENTS_PROBE {
-            self.serve_moments(&mut channel).await;
+            self.serve_optional(
+                super::OptionalFeature::Moments,
+                self.serve_moments(&mut channel),
+            )
+            .await;
             return;
         }
         if first == mesh_talk_protocol::forum::PROBE || first == mesh_talk_protocol::forum::PROBE_V2
         {
-            self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2)
-                .await;
+            self.serve_optional(
+                super::OptionalFeature::Forum,
+                self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2),
+            )
+            .await;
             return;
         }
         if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
-            self.serve_drive(&mut channel, request).await;
+            self.serve_optional(
+                super::OptionalFeature::DriveSharing,
+                self.serve_drive(&mut channel, request),
+            )
+            .await;
             return;
         }
         if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {

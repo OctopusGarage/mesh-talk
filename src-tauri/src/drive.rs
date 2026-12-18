@@ -22,7 +22,9 @@ pub async fn owner_drive(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<DrivePage, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let permit = reserve()?;
     admission
         .blocking_at_commit(move |runtime, session, revision| {
@@ -45,7 +47,9 @@ pub async fn owner_drive_send_copy(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let permit = reserve()?;
     let (dir, path, lock, permit) = admission
         .clone()
@@ -138,7 +142,9 @@ pub async fn owner_drive_remote(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<DrivePage, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let lock = app.app_lock().authorization_revision()?;
     let permit = reserve()?;
     if let RemoteAction::Save {

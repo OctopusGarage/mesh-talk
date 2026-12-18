@@ -19,6 +19,7 @@ impl Node {
         let (policy, current) = self.device_sync_policy_snapshot();
         policy.history
             && current == revision
+            && self.feature_enabled(crate::node::OptionalFeature::Forum)
             && self.forum_host_available()
             && !self
                 .delivery_suspended

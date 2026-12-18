@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
 import { languageName } from "./translationQueue";
@@ -941,6 +942,7 @@ export function MessageBubble({
   onReEdit: (text: string) => void;
 }) {
   const motionOK = useMotionOK();
+  const driveEnabled = useSettings((s) => s.local.features.drive);
   const arrivalAnimation = useAnimationControls();
   useLayoutEffect(() => {
     if (motionOK) void arrivalAnimation.start("visible");
@@ -1770,7 +1772,8 @@ export function MessageBubble({
                       {t("message.reactionsMore")}
                     </ContextMenuItem>
                   )}
-                  {conversation &&
+                  {driveEnabled &&
+                    conversation &&
                     !readOnly &&
                     m.file &&
                     !masked &&

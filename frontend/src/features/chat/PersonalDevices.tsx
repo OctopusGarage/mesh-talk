@@ -64,7 +64,9 @@ function AccountDevices({
   const callsEnabled = useSettings((s) =>
     s.owner === owner ? s.callsEnabled : undefined,
   );
-  const enabled = callsEnabled === true;
+  const remote = useSettings((s) => s.local.features.remoteControl);
+  const enabled = remote && callsEnabled === true;
+
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<string | null>(null);
@@ -138,8 +140,13 @@ function AccountDevices({
       (p) => p.user_id === id && p.account_id === accountId && !p.post_office,
     );
   const showAccess =
-    !failed && linked.length > 0 && callsEnabled !== undefined && isTauri();
-  if (selection)
+    remote &&
+    !failed &&
+    linked.length > 0 &&
+    callsEnabled !== undefined &&
+    isTauri();
+  if (selection && !remote) setSelection(null);
+  if (remote && selection)
     return (
       <LinkedViewDialog
         {...selection}

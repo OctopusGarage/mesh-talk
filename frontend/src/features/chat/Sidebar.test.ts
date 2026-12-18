@@ -853,3 +853,57 @@ it("keeps the unread review at its opening height while sources change", async (
     height.mockRestore();
   }
 });
+
+it("retires disabled workspaces without replacing chat or hiding message favorites", async () => {
+  const { DesktopWorkspaces } = await import("./DesktopWorkspaces");
+  const original = useSettings.getState();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  original.installLocal({});
+  const render = (active: "chat" | "forum") =>
+    root.render(
+      createElement(DesktopWorkspaces, {
+        active,
+        owner: "alice",
+        go: vi.fn(),
+        toggle: vi.fn(),
+        wide: true,
+        split: false,
+        forum: createElement("div", { "data-post": "open" }),
+        children: createElement("input", { "data-chat": "open" }),
+      }),
+    );
+  try {
+    await act(async () => render("chat"));
+    const chat = host.querySelector("[data-chat]")!;
+    expect(chat).not.toBeNull();
+    await act(async () => render("forum"));
+    await act(async () => render("chat"));
+    expect(host.querySelector("[data-post]")).not.toBeNull();
+    await act(async () =>
+      original.installLocal({
+        optional_features: {
+          forum: false,
+          drive: false,
+          driveSharing: false,
+          moments: false,
+          status: false,
+          remoteControl: false,
+        },
+      }),
+    );
+    expect(host.querySelector("[data-post]")).toBeNull();
+    for (const key of ["forum", "drive", "moments"])
+      expect(host.querySelector('[data-tool="' + key + '"]')).toBeNull();
+    expect(host.querySelector('[data-tool="favorites"]')).not.toBeNull();
+    expect(host.querySelector("[data-chat]")).toBe(chat);
+    await act(async () => original.installLocal({}));
+    expect(host.querySelector('[data-tool="drive"]')).not.toBeNull();
+    expect(host.querySelector("[data-chat]")).toBe(chat);
+  } finally {
+    await act(async () => root.unmount());
+    useSettings.setState(original);
+    host.remove();
+  }
+});

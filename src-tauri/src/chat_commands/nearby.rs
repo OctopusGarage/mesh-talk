@@ -87,6 +87,7 @@ pub struct Board {
 
 #[derive(serde::Deserialize, Default)]
 pub struct BoardQuery {
+    post: Option<String>,
     recent: bool,
     author: Option<String>,
 }
@@ -119,7 +120,9 @@ pub async fn nearby_personal(
     view: String,
     change: PersonalChange,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let lifetime = app.nearby_view.subscribe(admission.lease(), &view, false)?;
     admission
         .blocking(move |runtime, _| {
@@ -158,7 +161,9 @@ pub async fn nearby_board(
     offset: Option<usize>,
     query: Option<BoardQuery>,
 ) -> Result<Board, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let lifetime = app
         .session()
         .matching(admission.lease(), |_| {
@@ -173,10 +178,11 @@ pub async fn nearby_board(
             }
             let node = runtime.handle();
             let query = query.unwrap_or_default();
-            let (posts, more) = node.nearby_filtered_page(
+            let (posts, more) = node.nearby_board_selection(
                 offset.unwrap_or(0),
                 query.recent,
                 query.author.as_deref(),
+                query.post.as_deref().map(post_id).transpose()?,
             )?;
             let board = Board {
                 hosting: node.nearby_hosting()?,
@@ -211,6 +217,7 @@ pub async fn nearby_close(
 }
 
 struct ViewLifetime {
+    feature: watch::Receiver<bool>,
     view: watch::Receiver<Option<(SessionLease, String)>>,
     lock: watch::Receiver<()>,
     session: watch::Receiver<()>,
@@ -226,6 +233,7 @@ impl ViewLifetime {
             view: app.nearby_view.subscribe(admission.lease(), view, false)?,
             lock: app.app_lock().subscribe_authorization()?,
             session: app.session().subscribe_changes(),
+            feature: admission.feature_lease().ok_or_else(closed)?,
         })
     }
     async fn during<T>(
@@ -233,6 +241,7 @@ impl ViewLifetime {
         operation: impl std::future::Future<Output = Result<T, CommandError>>,
     ) -> Result<T, CommandError> {
         tokio::select! { biased;
+            _=self.feature.changed()=>Err(closed()),
             _=self.view.changed()=>Err(closed()),
             _=self.lock.changed()=>Err(closed()),
             _=self.session.changed()=>Err(closed()),
@@ -255,7 +264,9 @@ pub async fn nearby_refresh(
     device: String,
     before: Option<i64>,
 ) -> Result<Page, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {
@@ -290,7 +301,9 @@ pub async fn nearby_read(
     id: String,
 ) -> Result<NearbyEntry, CommandError> {
     let id = post_id(&id)?;
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {
@@ -334,6 +347,8 @@ pub async fn nearby_share(
     enabled: bool,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 runtime
@@ -361,6 +376,8 @@ pub async fn nearby_write(
 ) -> Result<(), CommandError> {
     let id = id.as_deref().map(post_id).transpose()?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
             use base64::{Engine, engine::general_purpose::STANDARD};
             use mesh_talk_core::node::{
@@ -403,6 +420,8 @@ pub async fn nearby_bookmark(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_bookmark(&device, id)?))
         .await
 }
@@ -417,6 +436,8 @@ pub async fn nearby_stop_saved_carry(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_stop_saved_carry(&author, id)?))
         .await
 }
@@ -431,6 +452,8 @@ pub async fn nearby_remove_bookmark(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_remove_bookmark(&author, id)?))
         .await
 }
@@ -446,6 +469,8 @@ pub async fn nearby_set_saved_note(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
             Ok(runtime.handle().nearby_set_saved_note(&author, id, &note)?)
         })
@@ -459,6 +484,8 @@ pub async fn nearby_cache_bytes(
     owner: String,
 ) -> Result<i64, CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_cache_bytes()?))
         .await
 }
@@ -470,6 +497,8 @@ pub async fn nearby_clear_cache(
     owner: String,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_clear_cache()?))
         .await
 }
@@ -482,6 +511,8 @@ pub async fn nearby_favorites(
     offset: usize,
 ) -> Result<(Vec<NearbyFavorite>, bool), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorites(offset)?))
         .await
 }
@@ -496,6 +527,8 @@ pub async fn nearby_favorite(
 ) -> Result<Option<NearbyFavorite>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorite(&author, id)?))
         .await
 }
@@ -509,6 +542,8 @@ pub async fn nearby_conflicts(
 ) -> Result<Vec<NearbyConflict>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflicts(id)?))
         .await
 }
@@ -523,6 +558,8 @@ pub async fn nearby_conflict_images(
 ) -> Result<Vec<String>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflict_images(id, &head)?))
         .await
 }
@@ -539,6 +576,8 @@ pub async fn nearby_resolve(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
             Ok(runtime.handle().nearby_resolve_content(
                 id,
@@ -559,6 +598,8 @@ pub async fn nearby_scope(
     hosting: Option<bool>,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 if let Some(enabled) = hosting {
@@ -623,7 +664,9 @@ mod tests {
         assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
         let lock = crate::app_lock::AppLock::default();
+        let (_feature, feature) = watch::channel(true);
         let mut lifetime = ViewLifetime {
+            feature,
             view: views.subscribe(&lease, "first", true).unwrap(),
             lock: lock.subscribe_authorization().unwrap(),
             session: session.subscribe_changes(),
@@ -651,7 +694,9 @@ pub async fn nearby_watch(
     view: String,
     updates: tauri::ipc::Channel<Option<String>>,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     let mut changes = admission
         .blocking(|runtime, _| Ok(runtime.handle().subscribe_forum_catalog_changes()))
@@ -690,7 +735,9 @@ pub async fn moment_feed(
     offset: usize,
     author: Option<String>,
 ) -> Result<MomentFeed, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let lifetime = app
         .session()
         .matching(admission.lease(), |_| {
@@ -727,7 +774,9 @@ pub async fn moment_write(
     body: Option<mesh_talk_core::node::MomentBody>,
     remove: Option<String>,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .blocking(move |runtime, _| {
@@ -753,7 +802,9 @@ pub async fn moment_refresh(
     view: String,
     device: String,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {

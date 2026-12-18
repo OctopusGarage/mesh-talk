@@ -160,11 +160,11 @@ test("Drive isolates library listings and resumes a local object from its receip
   });
   await grant.click();
   const searchRecipients = dialog.getByRole("searchbox", {
-    name: "Search contacts and groups",
+    name: "Search access options",
   });
   await expect(searchRecipients).toBeFocused();
   await searchRecipients.fill("unmatched-name");
-  await expect(dialog.getByText("No matching conversations")).toBeVisible();
+  await expect(dialog.getByText("No matching access options")).toBeVisible();
   await searchRecipients.fill("");
   await dialog
     .getByRole("radio", { name: "Anyone on permitted reachable networks" })

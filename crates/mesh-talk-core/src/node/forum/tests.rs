@@ -200,6 +200,26 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
     );
     let author_id = author.user_id();
     assert_eq!(reader.forum_peers(), vec![author_id.clone()]);
+    use crate::node::OptionalFeature;
+    let lease = author.feature_lease(OptionalFeature::Forum).unwrap();
+    author.set_optional_feature(OptionalFeature::Forum, false);
+    assert!(author.feature_lease(OptionalFeature::Forum).is_none());
+    assert!(author.feature_enabled(OptionalFeature::Drive));
+    let (reply, ()) = tokio::join!(
+        async {
+            let mut channel = reader.forum_open(&author_id, false).await.unwrap().1;
+            channel.send(forum::PROBE_V2).await.unwrap();
+            channel.recv().await
+        },
+        async {
+            let (stream, _) = author_listener.accept().await.unwrap();
+            let channel = author.privacy_accept(stream).await.unwrap();
+            author.serve_connection(channel).await;
+        }
+    );
+    assert!(reply.is_err());
+    author.set_optional_feature(OptionalFeature::Forum, true);
+    assert!(lease.has_changed().unwrap());
     let cold_open = Instant::now();
     assert!(reader.nearby_page(0).unwrap().0.is_empty());
     let cold_open = cold_open.elapsed();

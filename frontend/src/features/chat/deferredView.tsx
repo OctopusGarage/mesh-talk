@@ -61,7 +61,8 @@ export function deferredView<P extends object>(
     }, [View, failed]);
     const { cancelLoad, ...rest } = props;
     if (View) return <View {...(rest as P)} />;
-    if (!failed && !slow) return null;
+    if (!failed && !slow && (!cancelLoad || dialogOwner === "page"))
+      return null;
     const label = t(failed ? "common.loadFailed" : "common.loading");
     const retry = failed && (
       <Button variant="outline" onClick={() => setFailed(false)}>
@@ -70,7 +71,20 @@ export function deferredView<P extends object>(
     );
     if (!cancelLoad || dialogOwner === "page")
       return (
-        <div role={failed ? "alert" : "status"}>
+        <div
+          role={failed ? "alert" : "status"}
+          onKeyDown={(e) => {
+            if (
+              cancelLoad &&
+              e.key === "Escape" &&
+              !e.defaultPrevented &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              cancelLoad();
+            }
+          }}
+        >
           {label} {retry}
           {cancelLoad && (
             <Button onClick={cancelLoad}>{t("common.back")}</Button>

@@ -1,3 +1,4 @@
+import { disabledFeatures, readFeatures } from "@/lib/types";
 import {
   DEFAULT_CHAT_LAYOUT,
   readChatLayout,
@@ -45,6 +46,7 @@ let expiryUpdate: Promise<void> = Promise.resolve();
 
 function localPreferences(settings: Partial<AppSettings>) {
   return {
+    features: readFeatures(settings.optional_features),
     speechLanguage: settings.speech_language || "system",
     speechAuto: settings.speech_auto_transcribe ?? !!settings.speech_language,
     speechShortcut: settings.speech_shortcut,
@@ -132,7 +134,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     )
       set({ chatLayout: layout });
   },
-  local: localPreferences({}),
+  local: localPreferences({ optional_features: disabledFeatures }),
   installLocal: (settings) => {
     preferenceRevision++;
     set({ local: localPreferences(settings) });
@@ -203,7 +205,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       mutedGroups: [],
       preferenceState: "loading",
       expiryByChat: {},
-      local: localPreferences({}),
+      local: localPreferences({ optional_features: disabledFeatures }),
       notificationsEnabled: null,
       ringtone: DEFAULT_RINGTONE,
       privacy: balancedPrivacy,

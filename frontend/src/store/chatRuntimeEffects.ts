@@ -1,5 +1,10 @@
 import { prepareIncomingView, revokePreparedView } from "./preparedView";
-import { dispatchLinkedView, stopLinkedView } from "./linkedView";
+import { useSettings } from "./settings";
+import {
+  dispatchLinkedView,
+  stopLinkedView,
+  LINKED_PREFIX,
+} from "./linkedView";
 import { rosterProjection } from "@/lib/rosterProjection";
 import type {
   PeerInfo,
@@ -62,6 +67,11 @@ export function applyChatCallSignal(
   self: string,
   peers: readonly PeerInfo[],
 ) {
+  if (
+    event.payload.startsWith(LINKED_PREFIX) &&
+    !useSettings.getState().local.features.remoteControl
+  )
+    return;
   prepareIncomingView(event);
   if (dispatchLinkedView(event)) return;
   if (!handleGroupVoiceSignal(event, self))

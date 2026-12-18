@@ -238,7 +238,7 @@ export function NotificationSettings({
               />
             }
           />
-          {s.calls_enabled && c.owner && (
+          {s.optional_features?.remoteControl && s.calls_enabled && c.owner && (
             <PreparedViewSettings
               key={`remote-view:${c.identity}`}
               owner={c.owner}
@@ -289,7 +289,9 @@ export function NotificationSettings({
           )}
         </SettingsSection>
       </div>
-      <DevicePermissions remoteControl={s.calls_enabled} />
+      <DevicePermissions
+        remoteControl={s.calls_enabled && !!s.optional_features?.remoteControl}
+      />
     </>
   );
 }

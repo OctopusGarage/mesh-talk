@@ -60,6 +60,42 @@ pub enum ChatTextSize {
     Larger,
 }
 
+/// Account preferences on this device only. Excluded from shared settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OptionalFeatures {
+    pub forum: bool,
+    pub moments: bool,
+    pub status: bool,
+    pub drive: bool,
+    pub drive_sharing: bool,
+    pub remote_control: bool,
+}
+impl Default for OptionalFeatures {
+    fn default() -> Self {
+        Self {
+            forum: true,
+            moments: true,
+            status: true,
+            drive: true,
+            drive_sharing: true,
+            remote_control: false,
+        }
+    }
+}
+impl OptionalFeatures {
+    pub(crate) fn policy(self) -> [(mesh_talk_core::node::OptionalFeature, bool); 5] {
+        use mesh_talk_core::node::OptionalFeature::*;
+        [
+            (DriveSharing, self.drive && self.drive_sharing),
+            (Drive, self.drive),
+            (Forum, self.forum),
+            (Moments, self.moments),
+            (Status, self.status),
+        ]
+    }
+}
+
 /// The persisted, user-facing toggles (both default on: a messenger should keep
 /// running in the background and tell you when something arrives).
 ///
@@ -112,6 +148,8 @@ pub struct AppSettings {
     /// Direct calls and group voice are available unless the account has disabled them.
     #[serde(default = "default_true")]
     pub calls_enabled: bool,
+    #[serde(default)]
+    pub optional_features: OptionalFeatures,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
     #[serde(default)]
@@ -209,6 +247,7 @@ impl Default for AppSettings {
             hidden_through_ms: 0,
             retention_seconds: 0,
             calls_enabled: true,
+            optional_features: Default::default(),
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -295,6 +334,7 @@ struct AccountSettings {
     hidden_through_ms: u64,
     retention_seconds: u32,
     calls_enabled: bool,
+    optional_features: OptionalFeatures,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
@@ -349,6 +389,7 @@ impl From<&AppSettings> for AccountSettings {
             hidden_through_ms: value.hidden_through_ms,
             retention_seconds: value.retention_seconds,
             calls_enabled: value.calls_enabled,
+            optional_features: value.optional_features,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
@@ -398,6 +439,7 @@ impl AccountSettings {
             hidden_through_ms: self.hidden_through_ms,
             retention_seconds: self.retention_seconds,
             calls_enabled: self.calls_enabled,
+            optional_features: self.optional_features,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
@@ -506,7 +548,10 @@ impl AppSettings {
         };
         Some(self.hidden_through_ms.max(rolling).saturating_add(1))
     }
-    pub(crate) fn install_history(&self, node: &mesh_talk_core::node::Node) {
+    pub(crate) fn install_local_policy(&self, node: &mesh_talk_core::node::Node) {
+        for (feature, enabled) in self.optional_features.policy() {
+            node.set_optional_feature(feature, enabled);
+        }
         node.set_local_history_policy(self.window_ms(), self.hidden_through_ms);
     }
     fn validate_local(&self) -> Result<(), CommandError> {
@@ -1023,7 +1068,7 @@ async fn apply_relay_settings(
 ) -> Result<(), CommandError> {
     let node = runtime.handle();
     state.commit_current(owner, revision, || {
-        settings.install_history(&node);
+        settings.install_local_policy(&node);
         Ok(())
     })?;
     node.set_physical_lan_only_if(settings.physical_lan_only, |commit| {
@@ -1318,6 +1363,9 @@ fn require_settings_account(
 }
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
+    if !settings.optional_features.drive {
+        settings.optional_features.drive_sharing = false;
+    }
     settings.validate_local()?;
     settings.peer_mailbox.normalize();
     settings.screenshot_shortcuts.validate()?;
@@ -1364,6 +1412,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Linked preference records are not fresh local consent to relax protection.
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
+    next.optional_features = previous.optional_features;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.speech_language.clone_from(&previous.speech_language);
@@ -1745,7 +1794,7 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                         }
                         return Err(error);
                     }
-                    settings.install_history(&runtime.handle());
+                    settings.install_local_policy(&runtime.handle());
                     state.update_for_owner(owner, settings)?;
                     Ok(clear_user)
                 })
@@ -2955,6 +3004,58 @@ mod tests {
     }
 
     #[test]
+    fn optional_features_are_local_and_drive_sharing_stays_paused() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.optional_features, OptionalFeatures::default());
+        let change = |current: &AppSettings, switches: serde_json::Value| {
+            normalize_settings(
+                shared::patch(current, &serde_json::json!({"optional_features":switches})).unwrap(),
+            )
+            .unwrap()
+        };
+        let app = change(
+            &AppSettings::default(),
+            serde_json::json!({"drive":false,"forum":false}),
+        );
+        assert_eq!(
+            protect_imported_settings(&app, AppSettings::default()).optional_features,
+            app.optional_features
+        );
+        let bytes = serde_json::to_vec(&AccountSettings::from(&app)).unwrap();
+        let stored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
+        let restored = change(
+            &stored.with_global(&GlobalSettings::from(&app)),
+            serde_json::json!({"drive":true}),
+        );
+        assert!(restored.optional_features.drive);
+        assert!(
+            change(&restored, serde_json::json!({"driveSharing":true}))
+                .optional_features
+                .drive_sharing
+        );
+        for invalid in [
+            serde_json::json!({"other":true}),
+            serde_json::json!({"drive":null}),
+            serde_json::json!(false),
+        ] {
+            assert!(
+                shared::patch(&restored, &serde_json::json!({"optional_features":invalid}))
+                    .is_err()
+            );
+        }
+        assert!(!restored.optional_features.drive_sharing);
+        assert!(!restored.optional_features.forum);
+        assert!(legacy.optional_features.forum);
+        assert!(
+            !serde_json::to_value(GlobalSettings::from(&app))
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("optional_features")
+        );
+    }
+
+    #[test]
     fn account_settings_keep_private_values_separate_from_device_settings() {
         let alice = AccountSettings {
             retention_days: 7,
@@ -3119,6 +3220,8 @@ mod tests {
         let json = r#"{"minimize_to_tray":true,"notifications":false}"#;
         let s: AppSettings = serde_json::from_str(json).expect("loads with defaults");
         assert!(s.calls_enabled);
+        assert_eq!(s.optional_features, OptionalFeatures::default());
+        assert!(!s.optional_features.remote_control);
         assert_eq!(s.ringtone, "classic", "ringtone defaults to classic");
         assert!(s.minimize_to_tray);
         assert!(!s.notifications);

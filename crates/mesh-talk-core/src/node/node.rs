@@ -579,6 +579,7 @@ pub struct Node {
     /// [`Node::take_profile_receiver`].
     pub(in crate::node) profile_incoming: super::runtime_delivery::HostPayload<ReceivedProfile>,
     pub(in crate::node) profile_rx: Mutex<Option<mpsc::UnboundedReceiver<ReceivedProfile>>>,
+    optional_features: [tokio::sync::watch::Sender<bool>; 5],
     /// Live stream of inbound call signals (WebRTC SDP/bye), surfaced to the app. Like
     /// `profile_incoming`, the node owns BOTH ends (created in `open_with_account`) so the
     /// constructor signature is unchanged; the runtime claims the receiver once via
@@ -633,7 +634,54 @@ pub(crate) struct LegacyPayloadTargets {
     pub file_incoming: mpsc::UnboundedSender<ReceivedFile>,
 }
 
+/// Device-local admission policy. Hosts install it before accepting connections.
+#[derive(Clone, Copy, Debug)]
+pub enum OptionalFeature {
+    Forum,
+    Moments,
+    Status,
+    Drive,
+    DriveSharing,
+}
+
 impl Node {
+    pub fn set_optional_feature(&self, feature: OptionalFeature, enabled: bool) {
+        let changed = self.optional_features[feature as usize].send_if_modified(|current| {
+            if *current == enabled {
+                return false;
+            }
+            *current = enabled;
+            true
+        });
+        if changed && matches!(feature, OptionalFeature::Forum) {
+            self.forum_saved_changed.notify_one();
+            if !enabled {
+                self.forum_catalog.sharing_restricted();
+            }
+        }
+    }
+    pub fn feature_enabled(&self, feature: OptionalFeature) -> bool {
+        *self.optional_features[feature as usize].borrow()
+    }
+    /// The receiver stays invalid after a disable/enable cycle.
+    pub fn feature_lease(
+        &self,
+        feature: OptionalFeature,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let lease = self.optional_features[feature as usize].subscribe();
+        let enabled = *lease.borrow();
+        enabled.then_some(lease)
+    }
+    pub(super) async fn serve_optional(
+        &self,
+        feature: OptionalFeature,
+        work: impl std::future::Future<Output = ()>,
+    ) {
+        if let Some(mut lease) = self.feature_lease(feature) {
+            tokio::select! {biased; _=lease.changed()=>{}, _=work=>{} }
+        }
+    }
+
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,
     ) -> Result<ProfileCompactionLease, LogError> {
@@ -1477,6 +1525,7 @@ impl Node {
             profiles,
             profile_incoming: profile_tx,
             profile_rx: Mutex::new(profile_rx),
+            optional_features: std::array::from_fn(|_| tokio::sync::watch::channel(true).0),
             relay_calls_enabled: Default::default(),
             relay_calls: Default::default(),
             call_signal_incoming: call_signal_tx,

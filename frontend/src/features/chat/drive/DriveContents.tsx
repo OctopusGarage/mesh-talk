@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { FeatureStage } from "../FeatureStage";
 import { DriveAudience } from "./DriveAudience";
@@ -76,6 +77,19 @@ type Editor =
   | "send"
   | "revoke"
   | "purge";
+function closeDisclosure(e: React.KeyboardEvent<HTMLDetailsElement>) {
+  if (
+    e.key === "Escape" &&
+    !e.defaultPrevented &&
+    !e.nativeEvent.isComposing &&
+    e.nativeEvent.keyCode !== 229 &&
+    e.currentTarget.open
+  ) {
+    e.preventDefault();
+    e.currentTarget.open = false;
+    e.currentTarget.querySelector("summary")?.focus();
+  }
+}
 export default function Contents({
   owner,
   accounts,
@@ -84,6 +98,7 @@ export default function Contents({
   uploading,
 }: Props) {
   const { t, i18n } = useTranslation();
+  const sharing = useSettings((s) => s.local.features.driveSharing);
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
   const favorites = useChat((s) => s.favorites);
@@ -110,6 +125,8 @@ export default function Contents({
   const [actionError, fail] = useState("");
   const [listingError, failListing] = useState("");
   const error = listingError || actionError;
+  const openLinkTrigger = useRef<HTMLButtonElement>(null);
+  const returnToLink = useRef(false);
   const folderTrigger = useRef<HTMLButtonElement>(null);
   const returnToFolder = useRef(false);
   const [pendingNames, updateNames] = useState(() => new Map<string, string>());
@@ -134,32 +151,56 @@ export default function Contents({
   }
   const [placing, setPlacing] = useState<Set<string>>();
   const [busy, working] = useState(false);
+  const [accessReady, setAccessReady] = useState(false);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const restoreRow = useRef(false);
   const [selected, select] = useState<Entry>();
   const [moving, move] = useState<Entry>();
   useLayoutEffect(() => {
-    edit((mode) => (mode === "purge" || mode === "revoke" ? undefined : mode));
+    edit((mode) =>
+      mode === "purge" || mode === "revoke" || mode === "release"
+        ? undefined
+        : mode,
+    );
   }, []);
   const [editor, edit] = useState<Editor>();
   useEffect(() => {
-    if (!editor && restoreRow.current) {
+    if (!linkMode && !editor && restoreRow.current) {
       restoreRow.current = false;
-      (returnToFolder.current
-        ? folderTrigger.current
-        : selectedRow.current
+      (returnToLink.current
+        ? openLinkTrigger.current
+        : returnToFolder.current
+          ? folderTrigger.current
+          : (selectedRow.current ?? namesMenu.current ?? folderTrigger.current)
       )?.focus({ preventScroll: true });
     }
-  }, [editor]);
+    returnToLink.current = false;
+  }, [editor, linkMode]);
   const [value, setValue] = useState("");
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(true);
+  useLayoutEffect(() => {
+    setChecking(true);
+  }, []);
+  useEffect(() => {
+    if (
+      !checking &&
+      !busy &&
+      !editor &&
+      !linkMode &&
+      page &&
+      document.activeElement === document.body
+    )
+      selectedRow.current?.focus({ preventScroll: true });
+  }, [checking, busy, editor, linkMode, page]);
   const [notice, notify] = useState("");
   const protectedIds = new Map(page?.protection);
   const parent = trail[trail.length - 1]?.id ?? "";
   const sending = useRef(false);
+  const savingEditor = useRef(false);
+  const revoking = useRef(false);
   const visitGeneration = useRef(Symbol());
   useEffect(() => {
-    working(sending.current);
+    working(sending.current || savingEditor.current || revoking.current);
     return () => {
       visitGeneration.current = Symbol();
     };
@@ -260,6 +301,8 @@ export default function Contents({
         if (active) {
           setChecking(false);
           setPage(undefined);
+          move(undefined);
+          notify("");
           failListing(errorMessage(e));
         }
       });
@@ -289,7 +332,10 @@ export default function Contents({
       !selected &&
       ((editor && editor !== "folder") || linkMode === "create")
     ) {
-      if (editor !== "rename") edit(undefined);
+      if (editor !== "rename") {
+        restoreRow.current = true;
+        edit(undefined);
+      }
       setLinkMode(undefined);
       fail(t("workspace.changedFile"));
     }
@@ -327,6 +373,10 @@ export default function Contents({
       );
     }
     if (!page) select(undefined);
+    if (editor === "grant" || editor === "access") {
+      setChecking(true);
+      reload((n) => n + 1);
+    }
     returnToFolder.current = editor === "folder";
     restoreRow.current = true;
     edit(undefined);
@@ -357,11 +407,15 @@ export default function Contents({
       (!page && (op === "rename" || op === "folder")) ||
       (op === "rename" && !item) ||
       busy ||
+      (op === "grant" && (!sharing || !accessReady)) ||
       ((op === "grant" || op === "send") && !validRecipient)
     )
       return;
     const started = visitGeneration.current;
-    const current = () => started === visitGeneration.current;
+    // The editor stays locked across Activity visits until this write settles.
+    const editorWrite = op === "rename" || op === "folder" || op === "grant";
+    if (editorWrite) savingEditor.current = true;
+    const current = () => editorWrite || started === visitGeneration.current;
     working(true);
     fail("");
     notify("");
@@ -526,6 +580,7 @@ export default function Contents({
     } catch (e) {
       if (current() || op === "send") fail(errorMessage(e));
     } finally {
+      if (editorWrite) savingEditor.current = false;
       if (op === "send") sending.current = false;
       if (current() || op === "send") working(false);
       else reload((n) => n + 1);
@@ -585,11 +640,35 @@ export default function Contents({
   if (linkMode && (linkMode === "open" || selected))
     return (
       <DriveLinks
+        key={JSON.stringify([
+          owner,
+          linkMode,
+          selected?.id,
+          selected?.revision,
+        ])}
+        listing={
+          linkMode === "create" && (checking || !page)
+            ? {
+                error: checking ? "" : listingError,
+                retry: () => reload((n) => n + 1),
+              }
+            : undefined
+        }
         owner={owner}
         targets={targets}
+        sharing={sharing}
         entry={linkMode === "create" ? selected : undefined}
         close={(outcome) => {
+          if (outcome === "cancel" || outcome === "saved") {
+            returnToLink.current = linkMode === "open";
+            restoreRow.current = true;
+            returnToFolder.current = false;
+          }
           setLinkMode(undefined);
+          if (linkMode === "create" && outcome === "cancel") {
+            setChecking(true);
+            reload((n) => n + 1);
+          }
           if (outcome === "created" && selected) {
             edit("access");
             reload((n) => n + 1);
@@ -649,8 +728,15 @@ export default function Contents({
           )}
           {!editor && <FeatureStage feature="drive" />}
         </DialogTitle>
+        {!sharing && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("earlyAccess.paused")}
+          </p>
+        )}
         <DialogDescription className="break-words">
-          {choosingRecipient || inspecting ? (
+          {checking || (!!listingError && !page) ? (
+            t(checking ? "meshDrive.loading" : "common.loadFailed")
+          ) : choosingRecipient || inspecting ? (
             <span className="inline-flex max-w-full items-center gap-2">
               <File className="size-4 shrink-0" />
               <span className="truncate" title={selected?.name}>
@@ -700,7 +786,7 @@ export default function Contents({
                 event.preventDefault();
                 event.stopPropagation();
                 cancelDiscard();
-              }
+              } else closeDisclosure(event);
             }}
             className="mb-3 text-sm"
             onToggle={(e) => {
@@ -723,10 +809,11 @@ export default function Contents({
                   </span>
                   <input
                     className="min-w-0 flex-1 bg-muted p-1"
-                    readOnly
+                    maxLength={255}
+                    onChange={(e) => changeName(key, e.target.value)}
                     aria-label={t("meshDrive." + kind)}
                     value={proposal}
-                    onFocus={(e) => e.currentTarget.select()}
+                    onDoubleClick={(e) => e.currentTarget.select()}
                   />
                   <Button
                     size="sm"
@@ -779,6 +866,15 @@ export default function Contents({
             {t("workspace.keepName")}
           </Button>
         )}
+        {listingError &&
+          !page &&
+          (editor || selected) &&
+          editor !== "folder" &&
+          editor !== "rename" && (
+            <Button disabled={busy} onClick={() => leaveEditor(false)}>
+              {t(editor === "access" ? "common.done" : "common.cancel")}
+            </Button>
+          )}
         {error && !page && (editor || selected) && (
           <Button
             disabled={checking}
@@ -790,7 +886,7 @@ export default function Contents({
             {t("common.retry")}
           </Button>
         )}
-        {notice && (
+        {notice && !checking && !listingError && (
           <p
             role="status"
             className="mb-3 flex items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm"
@@ -799,12 +895,19 @@ export default function Contents({
             <span className="min-w-0 break-words">{notice}</span>
           </p>
         )}
-        {(busy || placing) && (
+        {(busy || placing || checking) && (
           <p role="status" className="mb-2 text-sm text-muted-foreground">
             {t("meshDrive.loading")}
           </p>
         )}
         <fieldset
+          style={{
+            visibility:
+              checking ||
+              (!!listingError && !page && !!(selected || editor || moving))
+                ? "hidden"
+                : undefined,
+          }}
           disabled={
             busy ||
             (checking && editor !== "rename" && editor !== "folder") ||
@@ -1277,6 +1380,7 @@ export default function Contents({
                       <Button
                         size="sm"
                         variant="outline"
+                        disabled={!sharing}
                         onClick={() => begin("grant")}
                       >
                         <UsersRound />
@@ -1300,7 +1404,11 @@ export default function Contents({
                       </Button>
                     </>
                   )}
-                  <details key={selected.id} className="min-w-0 basis-full">
+                  <details
+                    key={selected.id}
+                    className="min-w-0 basis-full"
+                    onKeyDown={closeDisclosure}
+                  >
                     <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                       <Ellipsis size={16} />
                       {t("meshDrive.moreActions")}
@@ -1320,6 +1428,7 @@ export default function Contents({
                           <Button
                             size="sm"
                             variant="ghost"
+                            disabled={!sharing}
                             onClick={() => setLinkMode("create")}
                           >
                             {t("meshDrive.createLink")}
@@ -1402,21 +1511,34 @@ export default function Contents({
               )}
             </div>
           )}
-          {editor === "access" && selected && (
+          {editor === "access" && selected && page && !checking && (
             <DriveAccess
               key={selected.id + "/" + refresh}
+              blocked={busy || checking || !page}
               owner={owner}
               entry={selected}
               trash={trash}
               targets={targets}
-              working={working}
-              onChange={() => {
+              working={(pending) => {
+                revoking.current = pending;
+                working(pending);
+              }}
+              onInterruptedFailure={(message) => {
+                fail(message);
+                reload((n) => n + 1);
+              }}
+              onChange={(revision) => {
+                if (myShares) {
+                  edit(undefined);
+                  select(undefined);
+                } else select({ ...selected, revision });
                 notify("");
                 reload((n) => n + 1);
               }}
               onClose={() => {
-                select(page?.entries.find((entry) => entry.id === selected.id));
-                edit(undefined);
+                restoreRow.current = true;
+                returnToFolder.current = false;
+                leaveEditor(false);
                 notify("");
               }}
             />
@@ -1456,14 +1578,23 @@ export default function Contents({
             >
               {(editor === "grant" || editor === "send") && (
                 <div className="grid w-full min-w-0 gap-1">
-                  {editor === "grant" && (
-                    <strong>
-                      {t(
-                        selected?.shared
-                          ? "meshDrive.shared"
-                          : "workspace.private",
-                      )}
-                    </strong>
+                  {editor === "grant" && selected && page && !checking && (
+                    <DriveAccess
+                      key={JSON.stringify([
+                        owner,
+                        selected.id,
+                        selected.revision,
+                      ])}
+                      readOnly
+                      onReady={setAccessReady}
+                      owner={owner}
+                      entry={selected}
+                      targets={targets}
+                      trash={false}
+                      working={working}
+                      onChange={() => {}}
+                      onClose={() => {}}
+                    />
                   )}
                   <p className="text-sm text-muted-foreground">
                     {t(
@@ -1561,14 +1692,22 @@ export default function Contents({
               <Button
                 size="sm"
                 type="submit"
+                data-skip-restore={
+                  ["release", "purge", "revoke"].includes(editor)
+                    ? ""
+                    : undefined
+                }
                 disabled={
                   checking ||
                   !page ||
+                  (editor === "grant" && (!sharing || !accessReady)) ||
                   (editor === "rename" && !selected) ||
                   ((editor === "grant" || editor === "send") && !validRecipient)
                 }
                 variant={
-                  editor === "purge" || editor === "revoke"
+                  editor === "purge" ||
+                  editor === "revoke" ||
+                  editor === "release"
                     ? "destructive"
                     : "default"
                 }
@@ -1579,7 +1718,11 @@ export default function Contents({
                 type="button"
                 size="sm"
                 variant="ghost"
-                autoFocus={editor === "purge" || editor === "revoke"}
+                autoFocus={
+                  editor === "purge" ||
+                  editor === "revoke" ||
+                  editor === "release"
+                }
                 onClick={() => {
                   leaveEditor(false);
                 }}
@@ -1594,6 +1737,7 @@ export default function Contents({
                 <Button
                   size="sm"
                   variant="outline"
+                  ref={openLinkTrigger}
                   onClick={() => setLinkMode("open")}
                 >
                   {t("meshDrive.openLink")}
@@ -1613,7 +1757,7 @@ export default function Contents({
                   disabled={!!placing || !!uploading}
                   className="min-w-0"
                 >
-                  <details className="text-sm">
+                  <details className="text-sm" onKeyDown={closeDisclosure}>
                     <summary className="cursor-pointer">
                       {t("meshDrive.stores")}
                     </summary>

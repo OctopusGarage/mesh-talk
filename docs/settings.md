@@ -67,8 +67,19 @@ and agent access. Save/error feedback belongs to the page that contains the edit
 
 **App behavior → Early access** lists features by their translated names and
 explains where to use them. Search by name, alias or stage to focus the matching
-entry without opening the feature or changing permissions. Defaults
-describe a fresh account. They do not report the current account's choices.
+entry without opening the feature or changing permissions. Switches show the
+current account's choices on this installation. The desktop account settings
+writer persists them independently of linked-device preferences and WebView data.
+Nearby posts, Moments, status and Drive start enabled. Remote viewing starts off
+and still requires calls and separate authorization when enabled.
+
+Turning a feature off closes its views and blocks new access on this device.
+Confirm before losing unsaved edits. Saved content, existing copies on other
+devices and already delivered status updates are retained. Drive also pauses
+inbound shares. Turning it back on or restoring defaults keeps the pause until
+the owner explicitly resumes sharing. Ordinary chat attachments remain available.
+Turning off Nearby posts or Moments preserves the previous publishing scope
+for the next activation.
 
 - **Experimental** means the interaction or underlying policy may change
   substantially or be removed. Nearby posts is available locally, with sharing
@@ -92,9 +103,10 @@ Use a small upper-right stage badge on sidebar shortcuts without shifting
 the primary icon or label.
 Keep implementation details and individual actions under their parent.
 For choices such as expiry and recall, explain the actual consequences.
-Include localized guidance, the actual initial availability and the owning guide's acceptance criteria. The catalog is static.
-It must never initialize a service, read a profile or override the native
-feature's default, persisted choice or permission checks. Prefer an available
+Include localized guidance, the actual initial availability and the owning guide's acceptance criteria. Catalog metadata is static.
+Rendering it must never initialize a service or change permissions. Apply
+explicit changes through the native settings writer and recheck feature access
+alongside the owning service's permission checks. Prefer an available
 entry point when exploration is reversible. Require an explicit decision before
 disclosure, remote access or ongoing resource use.
 

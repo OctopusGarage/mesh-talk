@@ -277,7 +277,10 @@ export function Sidebar({
   const [strandedDismissed, setStrandedDismissed] = useState(false);
   const [graceElapsed, setGraceElapsed] = useState(false);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready) {
+      setGraceElapsed(false);
+      return;
+    }
     const id = setTimeout(() => setGraceElapsed(true), 20_000);
     return () => clearTimeout(id);
   }, [ready]);
@@ -354,6 +357,7 @@ export function Sidebar({
   const personal = sourceAccountRows[0]?.personal
     ? sourceAccountRows[0]
     : undefined;
+  const features = useSettings((s) => s.local.features);
   const compact = useSettings((s) => s.owner === owner && s.personalCollapsed);
   const [personalSave, setPersonalSave] = useState<{
     scope: string;
@@ -487,7 +491,7 @@ export function Sidebar({
             className="mt-1 grid grid-flow-col auto-cols-fr gap-0.5"
           >
             <FavoritesDialog key={sessionScope} />
-            {owner && (
+            {owner && features.drive && (
               <DriveDialog
                 key={`drive-${sessionScope}`}
                 owner={owner}
@@ -495,15 +499,19 @@ export function Sidebar({
                 channels={channels}
               />
             )}
-            <MomentsDialog
-              key={`moments:${sessionScope}`}
-              ready={ready && !!owner}
-            />
-            <ForumShortcut
-              onOpen={onForum ?? (() => {})}
-              key={`nearby:${sessionScope}`}
-              ready={ready && !!owner}
-            />
+            {features.moments && (
+              <MomentsDialog
+                key={`moments:${sessionScope}`}
+                ready={ready && !!owner}
+              />
+            )}
+            {features.forum && onForum && (
+              <ForumShortcut
+                onOpen={onForum}
+                key={`nearby:${sessionScope}`}
+                ready={ready && !!owner}
+              />
+            )}
           </div>
         )}
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />

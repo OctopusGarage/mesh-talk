@@ -3,10 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { DriveDialog } from "./DriveDialog";
 
 beforeEach(() => {
+  useSettings.getState().installLocal({});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 afterEach(() => {
@@ -268,6 +270,7 @@ it("requires a second click to forget a trashed file's receipt without sending a
     await act(async () => forget());
     expect(host.textContent).toContain(i18n.t("meshDrive.forgetWarning"));
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    bridge.invoke.mockRejectedValueOnce(new Error("Save failed"));
     await act(async () =>
       Array.from(
         host.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
@@ -275,6 +278,15 @@ it("requires a second click to forget a trashed file's receipt without sending a
         .find((b) => b.textContent === i18n.t("common.remove"))!
         .click(),
     );
+    expect(changed).not.toHaveBeenCalled();
+    const retry = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === i18n.t("common.retry"),
+    )!;
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(3);
     expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
       owner: "me",
       action: {
@@ -447,7 +459,12 @@ it("issues a single-use link for the selected recipient and clears it on close",
   document.body.append(host);
   const root = createRoot(host);
   const secret = "meshdrive://publisher/file#sensitive";
-  bridge.invoke.mockResolvedValue({ link: secret });
+  bridge.invoke
+    .mockResolvedValueOnce({
+      access: [["public:lan", Number.MAX_SAFE_INTEGER]],
+      more: false,
+    })
+    .mockResolvedValue({ link: secret });
   const { DriveLinks } = await import("./DriveLinks");
   const { Dialog } = await import("@/components/ui/dialog");
   try {
@@ -472,6 +489,7 @@ it("issues a single-use link for the selected recipient and clears it on close",
     const search = document.querySelector<HTMLInputElement>(
       'input[type="search"]',
     )!;
+    expect(document.body.textContent).toContain(i18n.t("meshDrive.publicLan"));
     for (const isComposing of [true, false]) {
       expect(
         search.dispatchEvent(

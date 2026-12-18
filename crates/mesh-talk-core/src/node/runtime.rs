@@ -866,6 +866,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            features,
             assistance,
             peer_mailbox,
             discovery_socket,
@@ -878,6 +879,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            features,
             assistance,
             peer_mailbox,
             discovery_socket,
@@ -895,6 +897,7 @@ impl NodeRuntime {
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
         network_cost: super::NetworkCost,
+        features: Option<[(super::OptionalFeature, bool); 5]>,
         assistance: super::NetworkAssistance,
         peer_mailbox: super::PeerMailboxPolicy,
         discovery_socket: Option<tokio::net::UdpSocket>,
@@ -1091,6 +1094,9 @@ impl NodeRuntime {
         node.set_network_assistance(assistance);
         node.set_peer_mailbox(peer_mailbox);
         node.set_network_cost(network_cost);
+        for (feature, enabled) in features.into_iter().flatten() {
+            node.set_optional_feature(feature, enabled);
+        }
         let names = Arc::new(Mutex::new(names));
         // Load policy and verified account proofs before discovery or accept/drain tasks.
         let visibility = Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(

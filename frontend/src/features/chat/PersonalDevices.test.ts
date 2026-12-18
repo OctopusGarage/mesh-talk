@@ -147,6 +147,18 @@ it("shows offline certified devices and uses device presence independently of sy
     await act(async () =>
       useSettings.setState({ owner: "owner", callsEnabled: true }),
     );
+    expect(panel.textContent).not.toContain("Prepare to share");
+    expect(panel.querySelector('[data-device-id="old-device"]')).not.toBeNull();
+    await act(async () =>
+      useSettings.setState({
+        owner: "owner",
+        local: {
+          ...original.local,
+          features: { ...original.local.features, remoteControl: true },
+        },
+        callsEnabled: true,
+      }),
+    );
     const buttons = [...panel.querySelectorAll("button")].filter(
       (b) => b.textContent === "Prepare to share",
     );
@@ -396,7 +408,14 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     .spyOn(calls, "iceServers")
     .mockRejectedValue(new Error("offline"));
   const signal = vi.spyOn(calls, "signal").mockResolvedValue();
-  useSettings.setState({ owner: "owner", callsEnabled: true });
+  useSettings.setState({
+    owner: "owner",
+    local: {
+      ...original.local,
+      features: { ...original.local.features, remoteControl: true },
+    },
+    callsEnabled: true,
+  });
   useChat.setState({
     peers: roster.map(({ device_id }) => ({
       user_id: device_id,
@@ -491,7 +510,14 @@ it.each(["Windows NT 10.0", "X11; Linux x86_64"])(
         },
       ],
     });
-    useSettings.setState({ owner: "owner", callsEnabled: true });
+    useSettings.setState({
+      owner: "owner",
+      local: {
+        ...original.local,
+        features: { ...original.local.features, remoteControl: true },
+      },
+      callsEnabled: true,
+    });
     const verify = vi
       .spyOn(linkedInput, "verifyController")
       .mockRejectedValue(new Error("canceled"));
@@ -679,7 +705,14 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
   vi.mocked(chat.getDeviceSyncStatus).mockResolvedValue([status("home")]);
   const signal = vi.spyOn(calls, "signal");
   const ice = vi.spyOn(calls, "iceServers");
-  useSettings.setState({ owner: "owner", callsEnabled: false });
+  useSettings.setState({
+    owner: "owner",
+    local: {
+      ...original.local,
+      features: { ...original.local.features, remoteControl: true },
+    },
+    callsEnabled: false,
+  });
   try {
     await render();
     const panel = await open();

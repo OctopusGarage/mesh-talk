@@ -6,11 +6,15 @@ import { errorMessage } from "@/lib/error";
 import { useChat } from "@/store/chat";
 
 interface Props {
+  blocked?: boolean;
+  readOnly?: boolean;
   owner: string;
-  entry: { id: string; revision: number };
+  entry: { id: string; revision: number; shared?: boolean };
   trash: boolean;
   targets: { id: string; label: string }[];
-  onChange: () => void;
+  onChange: (revision: number) => void;
+  onInterruptedFailure?: (message: string) => void;
+  onReady?: (ready: boolean) => void;
   onClose: () => void;
   working: (busy: boolean) => void;
 }
@@ -20,11 +24,15 @@ interface AccessPage {
 }
 
 export function DriveAccess({
+  blocked = false,
+  readOnly = false,
   owner,
   entry,
   trash,
   targets,
+  onReady,
   onChange,
+  onInterruptedFailure,
   onClose,
   working,
 }: Props) {
@@ -35,36 +43,138 @@ export function DriveAccess({
   const visit = useRef(Symbol());
   const [attempt, retry] = useState(0);
   const [error, fail] = useState("");
+  const removing = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [removeFailure, setRemoveFailure] = useState("");
+  const review = useRef<HTMLElement>(null);
+  const returnToReview = useRef(false);
+  const done = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  // Public grants sort first. Keep the first page and the visible page only,
+  // so later storage receipts cannot mask access or cancel an expiry deadline.
+  const [first, setFirst] = useState<AccessPage>();
+  const publicGrant = first?.access?.find(([who]) => who.startsWith("public:"));
   const trigger = useRef<HTMLButtonElement>(null);
+  const [audience, setAudience] = useState("");
   const [forget, confirm] = useState("");
   const { id, revision } = entry;
+  const summaryDeadline = useRef(Number.MAX_SAFE_INTEGER);
   useEffect(() => {
     let active = true;
+    onReady?.(false);
+    setFirst(undefined);
     setPage(undefined);
+    setPending(false);
     confirm("");
     fail("");
-    invoke<AccessPage>("owner_drive", {
-      owner,
-      action: { op: "access", id, revision, offset },
-    })
-      .then((result) => {
-        if (active) setPage(result);
+    const load = (start: number) =>
+      invoke<AccessPage>("owner_drive", {
+        owner,
+        action: { op: "access", id, revision, offset: start },
+      });
+    // Grants can change without changing the file revision. Recheck the summary
+    // together with the visible page, including when Activity reconnects.
+    const summary = load(0);
+    Promise.all([summary, offset ? load(offset) : summary])
+      .then(([head, result]) => {
+        if (!active) return;
+        const now = Date.now();
+        const nextDeadline = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          ...(head.access ?? []).map(
+            ([, until]) => until ?? Number.MAX_SAFE_INTEGER,
+          ),
+        );
+        if (offset && Math.min(summaryDeadline.current, nextDeadline) <= now) {
+          summaryDeadline.current = Number.MAX_SAFE_INTEGER;
+          returnToReview.current = true;
+          setOffset(0);
+          return;
+        }
+        summaryDeadline.current = offset
+          ? Math.min(summaryDeadline.current, nextDeadline)
+          : nextDeadline;
+        const current = (data: AccessPage) => ({
+          ...data,
+          access: data.access?.filter(
+            ([, until]) => until === null || until > now,
+          ),
+        });
+        setFirst(current(head));
+        setPage(current(result));
+        onReady?.(true);
       })
       .catch((e) => {
         if (active) fail(errorMessage(e));
       });
     return () => {
       active = false;
+      onReady?.(false);
       visit.current = Symbol();
     };
-  }, [attempt, owner, id, revision, offset]);
+  }, [attempt, owner, id, revision, offset, onReady]);
+  useEffect(() => {
+    if (blocked) return;
+    if (error && !forget && document.activeElement === document.body)
+      retryButton.current?.focus();
+    if (readOnly) {
+      if (page && returnToReview.current) {
+        returnToReview.current = false;
+        if (
+          document.activeElement === document.body ||
+          review.current?.contains(document.activeElement)
+        )
+          review.current?.focus();
+      }
+      return;
+    }
+    if (!pending && error && forget)
+      trigger.current
+        ?.closest("section")
+        ?.querySelector<HTMLButtonElement>('[role="alert"] button')
+        ?.focus();
+    else if (page && document.activeElement === document.body)
+      done.current?.focus();
+  }, [page, pending, error, forget, blocked, readOnly]);
+  useEffect(() => {
+    // A pending revocation owns its busy state until the command settles.
+    if (pending || !page) return;
+    const expires = Math.min(
+      summaryDeadline.current,
+      ...(first?.access ?? []).map(
+        ([, date]) => date ?? Number.MAX_SAFE_INTEGER,
+      ),
+      ...(page?.access ?? []).map(
+        ([, date]) => date ?? Number.MAX_SAFE_INTEGER,
+      ),
+    );
+    if (!expires || expires === Number.MAX_SAFE_INTEGER) return;
+    let timer: number;
+    function check() {
+      const remaining = expires - Date.now();
+      if (remaining <= 0) {
+        returnToReview.current = !!review.current?.contains(
+          document.activeElement,
+        );
+        setFirst(undefined);
+        onReady?.(false);
+        setPage(undefined);
+        setOffset(0);
+        retry((n) => n + 1);
+      } else timer = window.setTimeout(check, Math.min(remaining, 2147483647));
+    }
+    check();
+    return () => window.clearTimeout(timer);
+  }, [first, page, onReady, pending]);
   function go(next: number) {
+    returnToReview.current = true;
     setPage(undefined);
     fail("");
     confirm("");
     setOffset(next);
   }
   async function remove(account: string, expires: number | null) {
+    if (removing.current) return;
     fail("");
     if (forget !== account) {
       confirm(account);
@@ -72,6 +182,9 @@ export function DriveAccess({
     }
     fail("");
     const started = visit.current;
+    setRemoveFailure("");
+    removing.current = true;
+    setPending(true);
     working(true);
     try {
       const action =
@@ -79,18 +192,60 @@ export function DriveAccess({
           ? { op: "forgetReplica", id, revision, office: account }
           : { op: "removeGrant", id, revision, account, expires };
       await invoke("owner_drive", { owner, action });
-      if (started === visit.current) onChange();
+      // The enclosing Drive workspace owns the command across Activity visits.
+      if (started === visit.current) confirm("");
+      onChange(expires === null ? revision : revision + 1);
     } catch (e) {
       if (started === visit.current) {
-        confirm("");
+        setRemoveFailure(errorMessage(e));
         fail(errorMessage(e));
-      }
+      } else onInterruptedFailure?.(errorMessage(e));
     } finally {
-      if (started === visit.current) working(false);
+      removing.current = false;
+      setPending(false);
+      working(false);
     }
   }
   return (
-    <section className="grid gap-2 text-sm">
+    <section
+      ref={review}
+      tabIndex={-1}
+      aria-label={t("meshDrive.access")}
+      className="grid gap-2 text-sm [&_button]:h-auto [&_button]:whitespace-normal [&_button]:break-words"
+    >
+      {removeFailure && !error && (
+        <p role="alert">
+          {removeFailure}{" "}
+          <Button type="button" onClick={() => setRemoveFailure("")}>
+            {t("common.dismiss")}
+          </Button>
+        </p>
+      )}
+      {readOnly && page && (
+        <strong role="status">
+          {t(
+            first?.access?.some(([, until]) => until !== null) ||
+              page.access?.some(([, until]) => until !== null)
+              ? "meshDrive.shared"
+              : "workspace.private",
+          )}
+        </strong>
+      )}
+      {readOnly && page && publicGrant && (
+        <strong role="status">
+          {t(
+            publicGrant[0] === "public:lan"
+              ? "meshDrive.publicLan"
+              : "meshDrive.publicReachable",
+          )}
+          {publicGrant[1] !== null &&
+            publicGrant[1] !== Number.MAX_SAFE_INTEGER &&
+            " · " + new Date(publicGrant[1]).toLocaleString()}
+        </strong>
+      )}
+      {readOnly && (
+        <p className="font-medium">{t("meshDrive.existingAccess")}</p>
+      )}
       <div className="max-h-[45dvh] divide-y overflow-auto rounded-lg border px-3">
         {page?.access?.map(([recipient, expires]) => {
           const office = expires === null;
@@ -127,7 +282,7 @@ export function DriveAccess({
               key={(office ? "office" : "grant") + recipient}
             >
               <span className="min-w-0 flex-1 break-words" title={recipient}>
-                {office ? "📮 " : ""}
+                {office ? t("meshDrive.stores") + " · " : ""}
                 {kind === "public"
                   ? label
                   : label
@@ -139,7 +294,7 @@ export function DriveAccess({
                     : expires !== null && new Date(expires).toLocaleString()}
                 </small>
               </span>
-              {(!office || trash) && (
+              {!readOnly && (!office || trash) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -153,6 +308,7 @@ export function DriveAccess({
                   aria-disabled={!!forget}
                   onClick={(e) => {
                     if (forget) return;
+                    setAudience(label ?? "");
                     trigger.current = e.currentTarget;
                     void remove(recipient, expires);
                   }}
@@ -164,31 +320,54 @@ export function DriveAccess({
           );
         })}
         {forget && (
-          <p role="alert">
+          <p
+            role="alert"
+            className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]"
+          >
             {t(
               page?.access?.some(([r, e]) => r === forget && e === null)
                 ? "meshDrive.forgetWarning"
                 : "meshDrive.remove",
             )}{" "}
-            · {forget}
+            <span className="min-w-0 break-all">
+              · {audience} {forget}
+            </span>
             <Button
               autoFocus
+              disabled={pending}
               variant="ghost"
               onClick={() => {
+                setRemoveFailure("");
                 confirm("");
+                fail("");
                 trigger.current?.focus();
               }}
             >
               {t("common.cancel")}
             </Button>
             <Button
+              disabled={pending}
+              data-skip-restore=""
               variant="destructive"
               onClick={() => {
                 const grant = page?.access?.find(([r]) => r === forget);
-                if (grant) void remove(...grant);
+                if (error && grant && grant[1] !== null) {
+                  setRemoveFailure("");
+                  confirm("");
+                  setOffset(0);
+                  retry((n) => n + 1);
+                } else if (grant) void remove(...grant);
               }}
             >
-              {t("common.remove")}
+              {t(
+                error
+                  ? page?.access?.some(
+                      ([who, until]) => who === forget && until !== null,
+                    )
+                    ? "nearby.refresh"
+                    : "common.retry"
+                  : "common.remove",
+              )}
             </Button>
           </p>
         )}
@@ -200,26 +379,53 @@ export function DriveAccess({
         {error && (
           <p role="alert">
             {error}
-            <Button onClick={() => retry((n) => n + 1)}>
-              {t("common.retry")}
-            </Button>
+            {!forget && (
+              <Button
+                ref={retryButton}
+                type="button"
+                onClick={() => {
+                  returnToReview.current = true;
+                  retry((n) => n + 1);
+                }}
+              >
+                {t("common.retry")}
+              </Button>
+            )}
           </p>
         )}
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {offset > 0 && (
-          <Button size="sm" onClick={() => go(offset - 50)}>
+          <Button
+            type="button"
+            disabled={!!forget || pending}
+            size="sm"
+            onClick={() => go(offset - 50)}
+          >
             {t("meshDrive.back")}
           </Button>
         )}
         {page?.more && (
-          <Button size="sm" onClick={() => go(offset + 50)}>
+          <Button
+            type="button"
+            disabled={!!forget || pending}
+            size="sm"
+            onClick={() => go(offset + 50)}
+          >
             {t("meshDrive.next")}
           </Button>
         )}
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          {t("common.done")}
-        </Button>
+        {!readOnly && (
+          <Button
+            ref={done}
+            disabled={pending}
+            size="sm"
+            variant="ghost"
+            onClick={onClose}
+          >
+            {t("common.done")}
+          </Button>
+        )}
       </div>
     </section>
   );

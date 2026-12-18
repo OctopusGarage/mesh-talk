@@ -128,7 +128,20 @@ pub(super) fn patch(settings: &AppSettings, patch: &Value) -> Result<AppSettings
                 "unknown or protected settings field".into(),
             ));
         }
-        current[key] = value.clone();
+        if key == "optional_features" {
+            // Missing switches retain the acknowledged device policy, including a sharing pause.
+            let changes = value
+                .as_object()
+                .ok_or_else(|| CommandError::InvalidInput("expected feature switches".into()))?;
+            for (name, enabled) in changes {
+                let field = current[key]
+                    .get_mut(name)
+                    .ok_or_else(|| CommandError::InvalidInput("unknown feature switch".into()))?;
+                *field = enabled.clone();
+            }
+        } else {
+            current[key] = value.clone();
+        }
     }
     serde_json::from_value(current).map_err(|error| CommandError::InvalidInput(error.to_string()))
 }

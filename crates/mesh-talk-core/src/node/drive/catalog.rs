@@ -138,9 +138,10 @@ pub(super) fn access(
         return Err(LogError::StaleCursor);
     }
     let mut stmt = c.prepare(
-        "SELECT account,expires FROM drive_grant_v1 WHERE owner=?1 AND id=?2 AND expires>?3
-        UNION ALL SELECT office,NULL FROM drive_replica_v1 WHERE owner=?1 AND id=?2
-        ORDER BY 1,2 LIMIT 51 OFFSET ?4",
+        "SELECT account,expires FROM (
+        SELECT account,expires FROM drive_grant_v1 WHERE owner=?1 AND id=?2 AND expires>?3
+        UNION ALL SELECT office,NULL FROM drive_replica_v1 WHERE owner=?1 AND id=?2)
+        ORDER BY account IN ('public:lan','public:reachable') DESC, account,expires LIMIT 51 OFFSET ?4",
     )?;
     let args = params![owner, id, super::super::node::now_millis() as i64, offset];
     let mut access = stmt

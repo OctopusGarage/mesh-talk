@@ -126,6 +126,7 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     savedCategory: null,
     loadError: null,
     errors: {},
+    autostartError: undefined,
     autostart: { on: false, loaded: false },
     reload: vi.fn(),
     clearError: vi.fn(),

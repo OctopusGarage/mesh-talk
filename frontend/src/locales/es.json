@@ -179,6 +179,7 @@
     "wait": "Esperando un dispositivo accesible"
   },
   "nearby": {
+    "savedDraftRemains": "Publicado. Se conservó el borrador.",
     "search": "Buscar título, resumen o autor en esta página",
     "all": "Explorar",
     "offline": "Sin conexión",
@@ -246,8 +247,11 @@
     "merge": "Guardar versión combinada"
   },
   "meshDrive": {
+    "audienceSearch": "Buscar opciones de acceso",
+    "audienceEmpty": "No hay opciones de acceso coincidentes",
     "untilRevoked": "Hasta que se revoque",
     "publicReachable": "Usuarios de redes accesibles permitidas",
+    "existingAccess": "El nuevo alcance público sustituye al anterior. Los demás permisos y enlaces siguen activos.",
     "publicLan": "Cualquier usuario de esta LAN",
     "myShares": "Mis archivos compartidos",
     "selectFile": "Selecciona un archivo para enviarlo, compartirlo o exportarlo.",
@@ -469,6 +473,13 @@
     "allHidden": "Todos los contactos están ocultos. Muéstralos en Ajustes."
   },
   "earlyAccess": {
+    "paused": "El uso compartido de Drive está en pausa en este dispositivo. Puedes reanudarlo en Ajustes.",
+    "local": "Solo para esta cuenta en este dispositivo. Se conservan los datos guardados. Al reactivar las publicaciones cercanas o Momentos se recupera la audiencia anterior.",
+    "off": "Desactivar todo",
+    "reset": "Restablecer valores",
+    "sharing": "Permitir acceso a los archivos ya compartidos en Drive",
+    "resume": "Se volverán a aplicar los permisos de acceso anteriores.",
+    "warning": "Se cerrarán las vistas afectadas y se podrían perder cambios sin guardar. Desactivar Drive pausa el acceso compartido hasta que lo reanudes manualmente.",
     "forumAlias": "Foro",
     "driveAlias": "Unidad",
     "title": "Acceso anticipado",

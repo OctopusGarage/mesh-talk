@@ -25,6 +25,7 @@ pub(crate) struct RuntimeAdmission {
     node: NodeState,
     lease: SessionLease,
     startup_ticket: Option<u64>,
+    feature: Option<tokio::sync::watch::Receiver<bool>>,
     sensitive: Option<crate::app_lock::SensitiveAction>,
 }
 
@@ -66,6 +67,7 @@ impl RuntimeAdmission {
                     lease: lease.clone(),
                     sensitive: None,
                     startup_ticket: None,
+                    feature: None,
                 })
             })
             .map_err(CommandError::Authorization)?
@@ -81,7 +83,33 @@ impl RuntimeAdmission {
         Ok(admission)
     }
 
+    pub(crate) fn feature_lease(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.feature.clone()
+    }
+
+    pub(crate) async fn for_feature(
+        mut self,
+        feature: mesh_talk_core::node::OptionalFeature,
+    ) -> Result<Self, CommandError> {
+        let lease = self
+            .with_runtime(|runtime| {
+                runtime
+                    .handle()
+                    .feature_lease(feature)
+                    .ok_or_else(|| CommandError::Authorization("feature disabled".into()))
+            })
+            .await?;
+        self.feature = Some(lease);
+        Ok(self)
+    }
     fn check_startup(&self) -> Result<(), CommandError> {
+        if self
+            .feature
+            .as_ref()
+            .is_some_and(|lease| lease.has_changed().unwrap_or(true))
+        {
+            return Err(CommandError::Authorization("feature disabled".into()));
+        }
         if self
             .startup_ticket
             .is_some_and(|ticket| !self.node.ticket_current(ticket))
@@ -116,6 +144,7 @@ impl RuntimeAdmission {
             lease,
             sensitive: None,
             startup_ticket: None,
+            feature: None,
         })
     }
 
@@ -441,6 +470,51 @@ mod integration_lease_tests {
                 .await
                 .is_err()
         );
+        node.0.write().await.take().unwrap().stop().await;
+    }
+
+    #[tokio::test]
+    async fn optional_features_retire_drive_commits_across_reactivation() {
+        let (root, app, node, user) = fixture();
+        app.session().publish("token".into(), user, "pw".into());
+        let runtime = NodeRuntime::start(
+            root.path(),
+            "integration-owner",
+            "Owner",
+            "pw",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        use mesh_talk_core::node::OptionalFeature::Drive;
+        let handle = runtime.handle();
+        *node.0.write().await = Some(runtime);
+        let admission = RuntimeAdmission::capture_current(&app, &node).unwrap();
+        let stale = admission.clone().for_feature(Drive).await.unwrap();
+        handle.set_optional_feature(Drive, false);
+        assert!(admission.clone().for_feature(Drive).await.is_err());
+        handle.set_optional_feature(Drive, true);
+        let committed = std::sync::atomic::AtomicBool::new(false);
+        let commit = |_: &NodeRuntime| {
+            committed.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        };
+        assert!(stale.with_runtime(commit).await.is_err());
+        assert!(!committed.load(std::sync::atomic::Ordering::Relaxed));
+        admission
+            .for_feature(Drive)
+            .await
+            .unwrap()
+            .with_runtime(commit)
+            .await
+            .unwrap();
+        assert!(committed.load(std::sync::atomic::Ordering::Relaxed));
+        drop(handle);
         node.0.write().await.take().unwrap().stop().await;
     }
 

@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { ControlHint } from "@/components/ui/control-hint";
 import {
   Activity,
@@ -79,6 +80,7 @@ function ChatBadge() {
   ) : null;
 }
 export function DesktopWorkspaces({
+  ready = true,
   owner,
   active,
   go,
@@ -88,6 +90,7 @@ export function DesktopWorkspaces({
   forum,
   children,
 }: {
+  ready?: boolean;
   owner?: string;
   active: Destination;
   go: (target: Destination) => void;
@@ -109,6 +112,9 @@ export function DesktopWorkspaces({
     if (target) restorePageFocus(target);
   };
   const rail = useRef<HTMLElement>(null);
+  const features = useSettings((s) => s.local.features);
+  const enabled = (k: Destination) =>
+    k === "favorites" || (k !== "chat" && features[k]);
   const workspaceFocused = useRef(false);
   const lastFocus = useRef(new Map<Destination, HTMLElement>());
   const [width, setWidth] = useState(48);
@@ -140,7 +146,11 @@ export function DesktopWorkspaces({
       back();
   });
   useLayoutEffect(() => {
-    if (active === "chat") return;
+    if (active === "chat") {
+      if (workspaceFocused.current && document.activeElement === document.body)
+        rail.current?.querySelector<HTMLElement>('[data-tool="chat"]')?.focus();
+      return;
+    }
     const region = rail.current?.parentElement?.querySelector<HTMLElement>(
       '[data-active-workspace="true"]',
     );
@@ -153,13 +163,15 @@ export function DesktopWorkspaces({
     )
       previous.focus({ preventScroll: true });
     if (!region?.contains(document.activeElement))
-      region?.focus({ preventScroll: true });
+      (
+        region?.querySelector<HTMLElement>("[data-forum-surface]") ?? region
+      )?.focus({ preventScroll: true });
     document.addEventListener("keydown", escapeAfterRemoval);
     return () => document.removeEventListener("keydown", escapeAfterRemoval);
   }, [active]);
   return (
     <>
-      {owner && (
+      {owner && ready && (
         <nav
           aria-label={t("workspace.sections")}
           ref={rail}
@@ -179,6 +191,7 @@ export function DesktopWorkspaces({
           <Button
             className="sidebar-shortcut"
             variant="ghost"
+            data-tool="chat"
             aria-label={titles.chat}
             title={titles.chat}
             aria-current={active === "chat" ? "page" : undefined}
@@ -188,7 +201,7 @@ export function DesktopWorkspaces({
             <ChatBadge />
             <span className="max-w-full truncate">{t("workspace.chat")}</span>
           </Button>
-          {tools.map((k) =>
+          {tools.filter(enabled).map((k) =>
             k === "favorites" ? (
               <ControlHint key={k} content={titles[k]} side="right">
                 <Button
@@ -308,7 +321,7 @@ export function DesktopWorkspaces({
         />
       )}
       {owner &&
-        visited.map((k) => (
+        visited.filter(enabled).map((k) => (
           <Activity key={k} mode={active === k ? "visible" : "hidden"}>
             <div
               role="region"

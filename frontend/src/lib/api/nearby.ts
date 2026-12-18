@@ -1,6 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 export interface NearbyPost {
+  digest?: string;
   carry?: boolean | null;
   id: string;
   device: string;
@@ -23,6 +24,7 @@ export interface NearbyFavorite {
   body: string | null;
 }
 export interface NearbyBoardQuery {
+  post?: string;
   recent: boolean;
   author: string | null;
 }
@@ -79,6 +81,7 @@ export function nearbyApi(owner: string, view: string) {
       invoke<{
         body: string;
         revision: number;
+        digest?: string | null;
         images?: string[];
         markdown?: boolean;
       }>("nearby_read", {

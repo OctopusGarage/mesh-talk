@@ -25,6 +25,9 @@ export function DriveAudience({
   const counts = new Map<string, number>();
   for (const { label } of choices)
     counts.set(label, (counts.get(label) ?? 0) + 1);
+  const access = choices.some(
+    (c) => c.id.startsWith("public/") || c.id.startsWith("bearer/"),
+  );
   const selected = choices.find((choice) => choice.id === value);
   return (
     <fieldset className="grid w-full min-w-0 gap-2">
@@ -38,8 +41,12 @@ export function DriveAudience({
           type="search"
           autoFocus
           className="pl-9"
-          aria-label={t("messageForwarding.search")}
-          placeholder={t("messageForwarding.search")}
+          aria-label={t(
+            access ? "meshDrive.audienceSearch" : "messageForwarding.search",
+          )}
+          placeholder={t(
+            access ? "meshDrive.audienceSearch" : "messageForwarding.search",
+          )}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -96,13 +103,18 @@ export function DriveAudience({
             role="status"
             className="p-4 text-center text-sm text-muted-foreground"
           >
-            {t("messageForwarding.noRecipients")}
+            {t(
+              access
+                ? "meshDrive.audienceEmpty"
+                : "messageForwarding.noRecipients",
+            )}
           </p>
         )}
       </div>
       {selected && (
-        <p className="break-words text-sm font-medium">
-          {t("messageForwarding.recipients")} · {selected.label}
+        <p role="status" className="break-words text-sm font-medium">
+          {t(access ? "meshDrive.access" : "messageForwarding.recipients")} ·{" "}
+          {selected.label}
           {(counts.get(selected.label) ?? 0) > 1 &&
             " · " + selected.id.slice(-6)}
         </p>

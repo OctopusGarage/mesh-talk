@@ -6,6 +6,7 @@ interface SwitchProps {
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;
+  "aria-description"?: string;
 }
 
 /**

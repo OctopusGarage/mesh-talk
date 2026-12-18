@@ -451,7 +451,33 @@ export interface NetworkAssistance {
   receive_files: boolean;
   receive_calls: boolean;
 }
+export const defaultFeatures = {
+  forum: true,
+  moments: true,
+  status: true,
+  drive: true,
+  driveSharing: true,
+  remoteControl: false,
+};
+export type OptionalFeatures = typeof defaultFeatures;
+export const disabledFeatures: OptionalFeatures = {
+  forum: false,
+  moments: false,
+  drive: false,
+  driveSharing: false,
+  status: false,
+  remoteControl: false,
+};
+export function readFeatures(
+  value?: Partial<OptionalFeatures>,
+): OptionalFeatures {
+  const features = { ...defaultFeatures, ...value };
+  if (!features.drive) features.driveSharing = false;
+  return features;
+}
+
 export interface AppSettings extends Partial<ChatLayout> {
+  optional_features?: OptionalFeatures;
   /** Account-owned device preferences; never synchronized to linked devices. */
   personal_chat_collapsed?: boolean;
   speech_auto_transcribe?: boolean | null;

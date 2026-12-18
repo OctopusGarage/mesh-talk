@@ -1,3 +1,5 @@
+import { stopLinkedView } from "@/store/linkedView";
+import { revokePreparedView } from "@/store/preparedView";
 import { DesktopWorkspaces, type Destination } from "./DesktopWorkspaces";
 import { PreparedViewBanner } from "./settings/PreparedViewSettings";
 import { DirectTransfers } from "./DirectTransfer";
@@ -10,7 +12,13 @@ import {
   startAutomaticDownloads,
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
-import { useCallback, useEffect, useState, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -75,8 +83,21 @@ export function ChatApp() {
     media.addEventListener?.("change", resize);
     return () => media.removeEventListener?.("change", resize);
   }, []);
-  if (place && (!ready || place.scope !== scope)) setPlace(undefined);
-  const active = ready && place?.scope === scope ? place.active : "chat";
+  const features = useSettings((s) => s.local.features);
+  useEffect(() => {
+    if (!features.remoteControl) {
+      stopLinkedView();
+      revokePreparedView();
+    }
+  }, [features.remoteControl]);
+  const available =
+    ready &&
+    place?.scope === scope &&
+    (place.active === "favorites" ||
+      place.active === "chat" ||
+      features[place.active]);
+  if (place && !available) setPlace(undefined);
+  const active = available ? place.active : "chat";
   const split = !!(active !== "chat" && wide && place?.split);
   const go = (active: Destination) =>
     setPlace((previous) => ({
@@ -88,13 +109,24 @@ export function ChatApp() {
     scope: string;
     draft: ForumDraft;
   } | null>(null);
-  if (forumDraft && (!ready || forumDraft.scope !== scope)) setForumDraft(null);
+  if (forumDraft && forumDraft.scope !== scope) setForumDraft(null);
   const parkDraft = useCallback(
     (draft: ForumDraft | null) =>
       setForumDraft(draft ? { scope, draft } : null),
     [scope],
   );
   const chatHidden = active !== "chat" && !split;
+  const previousWorkspace = useRef(active);
+  useLayoutEffect(() => {
+    if (
+      previousWorkspace.current !== "chat" &&
+      active === "chat" &&
+      document.activeElement === document.body
+    ) {
+      recoveryFocus.current?.focus({ preventScroll: true });
+    }
+    previousWorkspace.current = active;
+  }, [active]);
   const restoreForum = useRef(false);
   useEffect(() => {
     if (active === "chat" && restoreForum.current) {
@@ -109,7 +141,7 @@ export function ChatApp() {
   const downloadPersistenceError = useAutomaticDownloads(
     (s) => s.persistenceError,
   );
-  const [mediaWarning, setMediaWarning] = useState(false);
+  const [mediaWarningScope, setMediaWarningScope] = useState<string>();
   // Subscribe to notification meaning, not roster heartbeat object identity.
   const notificationContext = useChat((s) =>
     JSON.stringify([
@@ -194,7 +226,7 @@ export function ChatApp() {
   const fileSendError =
     error?.startsWith("Couldn't send file: ") ||
     error?.startsWith("This attachment ");
-  useEffect(() => {
+  useLayoutEffect(() => {
     useSettings.getState().setOwner(owner ?? null);
     if (owner && ready) void loadSettings();
   }, [loadSettings, owner, generation, ready, presenceRun, presenceIdentity]);
@@ -205,13 +237,13 @@ export function ChatApp() {
     void chatApi
       .mediaMigrationWarning()
       .then((warning) => {
-        if (current) setMediaWarning(warning);
+        if (current) setMediaWarningScope(warning ? scope : undefined);
       })
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [ready]);
+  }, [ready, scope]);
 
   useEffect(() => {
     const [activePeerDevices, activeChannel] = JSON.parse(
@@ -265,7 +297,7 @@ export function ChatApp() {
   return (
     <DeliveryRecoveryProvider fallbackRef={recoveryFocus}>
       <div className="flex h-full flex-col overflow-hidden">
-        {owner && ready && (
+        {owner && ready && features.remoteControl && (
           <PreparedViewBanner
             owner={owner}
             key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
@@ -280,7 +312,8 @@ export function ChatApp() {
         >
           <DesktopWorkspaces
             key={scope}
-            owner={ready ? owner : undefined}
+            owner={owner}
+            ready={ready}
             active={active}
             go={go}
             split={split}
@@ -346,7 +379,7 @@ export function ChatApp() {
                 })}
               </div>
             )}
-            {mediaWarning && (
+            {ready && mediaWarningScope === scope && (
               <div
                 role="alert"
                 className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"

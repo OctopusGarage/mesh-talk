@@ -97,6 +97,7 @@ export default function NearbyContents({
   const [pages, setPages] = useState<Record<string, number | null>>({});
   const [selected, setSelected] = useState<{
     post: NearbyPost;
+    digest?: string | null;
     body: string;
     images?: string[];
     markdown?: boolean;
@@ -105,6 +106,11 @@ export default function NearbyContents({
   const [reviewing, review] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [discard, setDiscard] = useState(false);
+  const discardTrigger = useRef<HTMLButtonElement>(null);
+  function cancelDiscard() {
+    setDiscard(false);
+    discardTrigger.current?.focus({ preventScroll: true });
+  }
   const [draft, setDraft] = useState<ForumDraft | null>(null);
 
   const [merges] = useState(
@@ -124,6 +130,9 @@ export default function NearbyContents({
     deleteTrigger.current?.focus({ preventScroll: true });
   }
   useLayoutEffect(() => {
+    // Activity retains state across visits. Recheck visibility before showing cached text.
+    setBoard(null);
+    setRetained(undefined);
     setDeleting(null);
     setDiscard(false);
     setWithdraw(false);
@@ -148,6 +157,8 @@ export default function NearbyContents({
   const [preparing, setPreparing] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const sharingPanel = useRef<HTMLDetailsElement>(null);
+  const clearTrigger = useRef<HTMLButtonElement>(null);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const clearConfirm = cacheBytes !== null;
   const [withdraw, setWithdraw] = useState(false);
@@ -172,22 +183,26 @@ export default function NearbyContents({
     page: (device: string, before: number) => Promise<void>;
   } | null>(null);
   const running = useRef(false);
+  const writing = useRef(false);
+  const draftRevision = useRef(0);
+  const [retained, setRetained] = useState<NearbyPost>();
   const readingPost = useEffectEvent(() => selected?.post);
   const currentFilter = useEffectEvent(() => ({ author, recent }));
   const editing = useEffectEvent(() => draft !== null);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!lease.owner) return;
-    setBusy(false);
+    setBusy(writing.current);
     setFetching(false);
     setPreparing(false);
-    running.current = false;
+    running.current = writing.current;
     setDeleting(null);
     browsing.current = currentFilter();
     const api = nearbyApi(lease.owner, crypto.randomUUID());
     let active = true;
     let version = 0;
     let watching = false;
+    let opened = false;
     const current = () => active && lease.current();
     let pageOffset = resumeOffset.current;
     const snapshot = async (
@@ -204,19 +219,27 @@ export default function NearbyContents({
           offset,
           query.author || query.recent ? query : undefined,
         );
-      let data = await load(request === 1, nextOffset);
+      const beforeDraft = draftRevision.current;
+      let data = await load(!opened, nextOffset);
+      opened = true;
       if (current() && request === version && data.workspace) {
         const { draft, seen, history } = data.workspace;
         // A reconnected editor still owns its original compare-and-swap value.
-        if (!editing()) {
+        const reconcile =
+          !editing() &&
+          !writing.current &&
+          beforeDraft === draftRevision.current;
+        if (reconcile) {
           if (lastDraft.current !== draft) setDeleting(null);
           lastDraft.current = draft;
         }
         setHistory(history);
         setRead(new Map(seen.map(([a, id, rev]) => [a + ":" + id, rev])));
         try {
-          if (!editing()) setParked(draft ? restoreDraft(draft) : null);
+          if (reconcile) setParked(draft ? restoreDraft(draft) : null);
         } catch (e) {
+          setParked(null);
+          lastDraft.current = null;
           setError(errorMessage(e));
         }
         data = { ...data, workspace: undefined };
@@ -243,6 +266,7 @@ export default function NearbyContents({
 
         data = await load(false, 0);
       }
+      let retainedPost: NearbyPost | undefined;
       // Local index churn can displace an open post. Follow it one page in
       // either direction without fetching bodies or changing explicit navigation.
       const anchor =
@@ -269,9 +293,26 @@ export default function NearbyContents({
               break;
             }
           }
+          if (
+            !data.posts.some(matches) &&
+            current() &&
+            request === version &&
+            readingPost() === anchor &&
+            (!query.author || query.author === anchor.author)
+          ) {
+            // One indexed metadata lookup rechecks visibility beyond adjacent pages.
+            const exact = await api.board(false, 0, {
+              recent: query.recent,
+              author: anchor.author,
+              post: anchor.id,
+            });
+            if (readingPost() === anchor)
+              retainedPost = exact.posts.find(matches);
+          }
         }
       }
       if (current() && request === version) {
+        setRetained(retainedPost);
         if (!watching && data.scope !== undefined) {
           watching = true;
           void api
@@ -302,6 +343,11 @@ export default function NearbyContents({
         );
         setSelected((previous) => {
           if (!previous) return null;
+          if (
+            retainedPost?.id === previous.post.id &&
+            retainedPost.author === previous.post.author
+          )
+            return previous;
           return data.posts.some(
             (post) =>
               post.id === previous.post.id &&
@@ -398,8 +444,23 @@ export default function NearbyContents({
   const storeDraft = (next: ForumDraft | null) =>
     act(async (context) => {
       const raw = next ? JSON.stringify(next) : null;
-      await context.api.replaceDraft(lastDraft.current, raw);
-      if (!context.current()) return;
+      // An acknowledged save still belongs to the same runtime after switching tabs.
+      const owner = captureRuntimeOwner();
+      writing.current = true;
+      try {
+        await context.api.replaceDraft(lastDraft.current, raw);
+      } catch (e) {
+        if (owner.current()) setError(errorMessage(e));
+        return;
+      } finally {
+        writing.current = false;
+        if (owner.current()) {
+          running.current = false;
+          setBusy(false);
+        }
+      }
+      if (!owner.current()) return;
+      draftRevision.current++;
       lastDraft.current = raw;
       setDeleting(null);
       setParked(next);
@@ -431,58 +492,92 @@ export default function NearbyContents({
       const id = body === null ? selected?.post.id : draft?.id;
       const revision = body === null ? selected?.revision : draft?.revision;
       if (!id || revision == null) return;
-      await context.api.write(
-        id,
-        revision,
-        body,
-        body ? packed?.data : undefined,
-        !!body && packed?.markdown,
-      );
-      if (!context.current()) return;
-      if (body && !revision && allowId === id) {
-        try {
-          await context.api.carry(useChat.getState().myId ?? "", id, 1, true);
-        } catch (e) {
-          if (context.current())
-            setError(t("workspace.partial") + " " + errorMessage(e));
+      const owner = captureRuntimeOwner();
+      writing.current = true;
+      try {
+        await context.api.write(
+          id,
+          revision,
+          body,
+          body ? packed?.data : undefined,
+          !!body && packed?.markdown,
+        );
+        if (!owner.current()) return;
+        // The write belongs to the runtime. A hidden reader cannot start new
+        // operations, but its editor must still reflect the accepted write.
+        if (body && !revision && allowId === id) {
+          if (context.current()) {
+            try {
+              await context.api.carry(
+                useChat.getState().myId ?? "",
+                id,
+                1,
+                true,
+              );
+            } catch (e) {
+              if (owner.current())
+                setError(t("workspace.partial") + " " + errorMessage(e));
+            }
+          } else setError(t("workspace.partial"));
+          if (!owner.current()) return;
+          allow("");
         }
-        if (!context.current()) return;
-        allow("");
-      }
-      if (body && resumed && id === parked?.id) {
-        try {
-          await context.api.replaceDraft(lastDraft.current, null);
-          if (!context.current()) return;
-          lastDraft.current = null;
-          setParked(null);
-        } catch (e) {
-          if (!context.current()) return;
-          setError(errorMessage(e));
+        if (body && resumed && id === parked?.id) {
+          if (context.current()) {
+            try {
+              await context.api.replaceDraft(lastDraft.current, null);
+              if (!owner.current()) return;
+              lastDraft.current = null;
+              setParked(null);
+            } catch (e) {
+              if (owner.current()) setError(errorMessage(e));
+            }
+          } else setError(t("nearby.savedDraftRemains"));
+        }
+        if (!owner.current()) return;
+        if (body && !revision) {
+          browsing.current = { recent, author: null };
+          setQuery("");
+          setFilter("all");
+          setAuthor(null);
+        }
+        if (body && !revision && scope === "off")
+          setNotice(t("nearby.localPublish"));
+        setResumed(false);
+        setDraft(null);
+        setDirty(false);
+        setDiscard(false);
+        setSelected(null);
+        setWithdraw(false);
+        const latest = view.current;
+        if (latest?.current())
+          await latest.snapshot(0).catch(() => {
+            if (latest.current()) setError(t("common.loadFailed"));
+          });
+      } catch (e) {
+        if (owner.current()) setError(errorMessage(e));
+      } finally {
+        writing.current = false;
+        if (owner.current()) {
+          running.current = false;
+          setBusy(false);
         }
       }
-      if (body && !revision) {
-        browsing.current = { recent, author: null };
-        setQuery("");
-        setFilter("all");
-        setAuthor(null);
-      }
-      if (body && !revision && scope === "off")
-        setNotice(t("nearby.localPublish"));
-      setResumed(false);
-      setDraft(null);
-      setDirty(false);
-      setDiscard(false);
-      setSelected(null);
-      setWithdraw(false);
-      await context.snapshot(0).catch(() => {
-        if (context.current()) setError(t("common.loadFailed"));
-      });
     });
   const post =
     selected &&
-    board?.posts.find(
+    (board?.posts.find(
       (p) => p.id === selected.post.id && p.author === selected.post.author,
-    );
+    ) ??
+      (retained?.id === selected.post.id &&
+      retained.author === selected.post.author
+        ? retained
+        : undefined));
+  const currentBody =
+    selected &&
+    post &&
+    selected.revision === post.revision &&
+    selected.digest === post.digest;
   const packed =
     draft &&
     packForumBody(
@@ -575,6 +670,19 @@ export default function NearbyContents({
     screen === "reader"
       ? selected?.post.author + ":" + selected?.post.id
       : screen;
+  const position = useRef({ list: 0, panel: 0, key: "" });
+  const restorePosition = useRef(false);
+  useLayoutEffect(() => {
+    if (!board) {
+      restorePosition.current = true;
+      return;
+    }
+    if (!restorePosition.current) return;
+    restorePosition.current = false;
+    if (list.current) list.current.scrollTop = position.current.list;
+    if (panel.current && position.current.key === focusKey)
+      panel.current.scrollTop = position.current.panel;
+  }, [board, focusKey]);
   const previousScreen = useRef<string>("");
   const returnTarget = useRef("");
   useEffect(() => {
@@ -593,6 +701,8 @@ export default function NearbyContents({
   }, [screen, focusKey]);
   return (
     <section
+      data-forum-surface
+      tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={(e) => {
         if (
@@ -605,11 +715,25 @@ export default function NearbyContents({
             e.target !== list.current &&
             e.target !== panel.current) ||
           busy ||
-          draft ||
+          (draft && !discard) ||
           savedOpen
         )
           return;
         e.preventDefault();
+        if (discard) {
+          cancelDiscard();
+          return;
+        }
+        if (clearConfirm) {
+          setCacheBytes(null);
+          clearTrigger.current?.focus();
+          return;
+        }
+        if (sharingPanel.current?.open) {
+          sharingPanel.current.open = false;
+          sharingPanel.current.querySelector("summary")?.focus();
+          return;
+        }
         if (deleting) {
           cancelDelete();
           return;
@@ -702,6 +826,12 @@ export default function NearbyContents({
       <div className="flex min-h-0 flex-1">
         <div
           ref={panel}
+          onScroll={(event) => {
+            if (board) {
+              position.current.panel = event.currentTarget.scrollTop;
+              position.current.key = focusKey;
+            }
+          }}
           tabIndex={-1}
           key={focusKey}
           className={
@@ -711,7 +841,14 @@ export default function NearbyContents({
           }
         >
           {!board && (
-            <Button disabled={refreshing} onClick={onRetry}>
+            <Button
+              disabled={refreshing}
+              onClick={() => {
+                setError("");
+                if (view.current?.current()) void view.current.refresh(true);
+                else onRetry();
+              }}
+            >
               {t("nearby.refresh")}
             </Button>
           )}
@@ -855,6 +992,7 @@ export default function NearbyContents({
                         type="button"
                         variant="ghost"
                         data-skip-restore=""
+                        ref={discardTrigger}
                         disabled={busy || preparing}
                         onClick={() => {
                           if (dirty && !discard) {
@@ -870,11 +1008,7 @@ export default function NearbyContents({
                         {t(discard ? "workspace.discard" : "common.cancel")}
                       </Button>
                       {discard && (
-                        <Button
-                          type="button"
-                          autoFocus
-                          onClick={() => setDiscard(false)}
-                        >
+                        <Button type="button" autoFocus onClick={cancelDiscard}>
                           {t("common.cancel")}
                         </Button>
                       )}
@@ -935,7 +1069,7 @@ export default function NearbyContents({
                         </span>
                       )}
                   </p>
-                  {selected.revision !== post.revision && (
+                  {!currentBody && (
                     <p role="status" className="text-sm text-muted-foreground">
                       {t("nearby.stale")}
                     </p>
@@ -961,48 +1095,47 @@ export default function NearbyContents({
                     >
                       {t("nearby.bookmark")}
                     </Button>
-                    {post.carry != null &&
-                      selected.revision === post.revision && (
-                        <div className="basis-full border-t pt-3">
-                          <label className="flex items-start gap-2 text-sm">
-                            <input
-                              className="mt-1"
-                              type="checkbox"
-                              disabled={busy}
-                              checked={post.carry}
-                              onChange={(e) => {
-                                const enabled = e.target.checked;
-                                void act(async (c) => {
-                                  if (enabled && !post.owned) {
-                                    await c.api.bookmark(post.device, post.id);
-                                    if (!c.current()) return;
-                                  }
-                                  await c.api.carry(
-                                    post.device,
-                                    post.id,
-                                    post.revision,
-                                    enabled,
-                                  );
-                                  if (c.current()) await c.snapshot();
-                                });
-                              }}
-                            />
-                            <span>
-                              {t(
-                                post.owned
-                                  ? "workspace.permission"
-                                  : "workspace.assist",
-                              )}
-                              <small className="block text-muted-foreground">
-                                {t("workspace.warning")}
-                              </small>
-                              {scope === "off" && (
-                                <small className="block">{scopeLabel}</small>
-                              )}
-                            </span>
-                          </label>
-                        </div>
-                      )}
+                    {post.carry != null && currentBody && (
+                      <div className="basis-full border-t pt-3">
+                        <label className="flex items-start gap-2 text-sm">
+                          <input
+                            className="mt-1"
+                            type="checkbox"
+                            disabled={busy}
+                            checked={post.carry}
+                            onChange={(e) => {
+                              const enabled = e.target.checked;
+                              void act(async (c) => {
+                                if (enabled && !post.owned) {
+                                  await c.api.bookmark(post.device, post.id);
+                                  if (!c.current()) return;
+                                }
+                                await c.api.carry(
+                                  post.device,
+                                  post.id,
+                                  post.revision,
+                                  enabled,
+                                );
+                                if (c.current()) await c.snapshot();
+                              });
+                            }}
+                          />
+                          <span>
+                            {t(
+                              post.owned
+                                ? "workspace.permission"
+                                : "workspace.assist",
+                            )}
+                            <small className="block text-muted-foreground">
+                              {t("workspace.warning")}
+                            </small>
+                            {scope === "off" && (
+                              <small className="block">{scopeLabel}</small>
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                    )}
                     {post.owned && view.current && (
                       <NearbyConflictEditor
                         key={post.id}
@@ -1088,6 +1221,9 @@ export default function NearbyContents({
         {board && (
           <div
             ref={list}
+            onScroll={(event) => {
+              position.current.list = event.currentTarget.scrollTop;
+            }}
             tabIndex={-1}
             className={
               screen === "board"
@@ -1223,6 +1359,7 @@ export default function NearbyContents({
                     : t("workspace.wait")}
               </span>
               <details
+                ref={sharingPanel}
                 key={screen}
                 className="group w-full rounded-lg border bg-muted/20"
               >
@@ -1297,6 +1434,7 @@ export default function NearbyContents({
                     <Button
                       variant="ghost"
                       data-skip-restore=""
+                      ref={clearTrigger}
                       disabled={busy || refreshing || fetching}
                       onClick={() => {
                         if (!clearConfirm) {
@@ -1329,7 +1467,10 @@ export default function NearbyContents({
                     {clearConfirm && (
                       <Button
                         variant="ghost"
-                        onClick={() => setCacheBytes(null)}
+                        onClick={() => {
+                          setCacheBytes(null);
+                          clearTrigger.current?.focus();
+                        }}
                       >
                         {t("common.cancel")}
                       </Button>
@@ -1456,7 +1597,23 @@ export default function NearbyContents({
               </div>
             )}
             {Object.values(pages).some((v) => v != null) && (
-              <details className="border-t py-3">
+              <details
+                className="border-t py-3"
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Escape" &&
+                    !e.defaultPrevented &&
+                    !e.nativeEvent.isComposing &&
+                    e.nativeEvent.keyCode !== 229 &&
+                    e.currentTarget.open
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.currentTarget.open = false;
+                    e.currentTarget.querySelector("summary")?.focus();
+                  }
+                }}
+              >
                 <summary className="cursor-pointer text-sm text-muted-foreground">
                   {t("nearby.history")}
                 </summary>

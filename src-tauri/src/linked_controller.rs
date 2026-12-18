@@ -33,10 +33,11 @@ pub(crate) fn linked_keys(
     owner: &str,
     peer: &str,
 ) -> Result<DeviceKeys, CommandError> {
+    let prefs = settings.get_for_owner(owner)?;
     selected_keys(
         runtime.user_id(),
         peer,
-        settings.get_for_owner(owner)?.calls_enabled,
+        prefs.calls_enabled && prefs.optional_features.remote_control,
         runtime.handle().linked_devices().into_iter().map(|d| {
             (
                 d.public.user_id(),

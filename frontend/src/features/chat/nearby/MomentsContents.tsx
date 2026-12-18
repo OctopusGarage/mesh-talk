@@ -110,6 +110,9 @@ export default function MomentsContents({
   const [sync, setSync] = useState(false);
   const [error, setError] = useState("");
   useLayoutEffect(() => {
+    setFeed(undefined);
+    setPhoto("");
+    setAudienceReady(false);
     setRemove("");
   }, []);
   const [remove, setRemove] = useState("");
@@ -136,6 +139,15 @@ export default function MomentsContents({
   const [localRevision, updateLocal] = useState(0);
   const session = useRef<{ owner: string; view: string } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const lastScroll = useRef(0);
+  const awaitingFeed = useRef(true);
+  useLayoutEffect(() => {
+    if (!feed) awaitingFeed.current = true;
+    else if (awaitingFeed.current && panel.current) {
+      panel.current.scrollTop = lastScroll.current;
+      awaitingFeed.current = false;
+    }
+  }, [feed]);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!lease.owner) return;
@@ -224,12 +236,14 @@ export default function MomentsContents({
     setNotice("");
     if (!restoreFeed.current) heading.current?.focus();
     setError("");
+    lastScroll.current = 0;
     panel.current?.scrollTo?.(0, 0);
   }
   async function write(id?: string) {
     const args = session.current;
     if (!args || busy || (!id && !audienceReady)) return;
     setBusy(true);
+    setNotice("");
     setError("");
     try {
       await invoke("moment_write", {
@@ -322,7 +336,13 @@ export default function MomentsContents({
         )}
         <DialogDescription>{t("moments.scope")}</DialogDescription>
       </DialogHeader>
-      <div ref={panel} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
+      <div
+        ref={panel}
+        onScroll={(e) => {
+          if (feed) lastScroll.current = e.currentTarget.scrollTop;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
+      >
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <Button
             variant="ghost"

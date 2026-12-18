@@ -316,6 +316,11 @@ export function SettingsDialog({
                         ? "settings.scopeComputer"
                         : "settings.scopeAccount",
                   )}
+                  {category === "general" && (
+                    <span className="block">
+                      {t("earlyAccess.title")} · {t("settings.scopeAccount")}
+                    </span>
+                  )}
                 </p>
               </div>
               <SettingsError

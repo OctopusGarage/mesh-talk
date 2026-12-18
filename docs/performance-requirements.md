@@ -574,6 +574,24 @@ and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpos
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
 
+### Desktop feature switches
+
+Apply the local account policy before starting accept and replication tasks.
+The node keeps five watch senders for forum, moments, status, Drive and Drive
+sharing. A settings save wakes only changed gates. Reuse the saved-post
+worker's coalesced notification to release subscriptions or reload watched
+authors. No idle timer, background settings read or new network probe is needed.
+Drop disabled workspace views and reject stale command leases after reactivation.
+Exercise the sidebar switch regression, account settings round trip and forum
+loopback rejection. Measure startup, idle and transfer cancellation separately
+on a native host before claiming latency or memory improvements.
+
+While reviewing Drive permissions, read the first access page and the visible
+page together. Reuse one request on page zero. Keep at most two 50-row pages
+and one expiry timer per visible review. Defer expiry refresh during revocation.
+A generated link has one expiry timer. Hiding either view cancels its timer.
+Check public-grant ordering across pages and revalidation before link creation.
+
 ### Device assistance settings
 
 The optional declared-sharer filter uses existing signed group preferences.
@@ -668,7 +686,10 @@ Load each auxiliary page on first use. Retain at most one view per destination
 in the current runtime and up to eight pending text merges and sixteen unfinished Drive names. Disconnect hidden readers, native drops and page
 subscriptions. Switching owners releases all retained views. Reopening a
 page projects local state before network refresh. If the open post leaves the
-current page, check at most two adjacent local summary pages per refresh. Check long-post scroll,
+current page, check at most two adjacent local summary pages per refresh.
+If still displaced, request at most one author and post ID lookup against
+the same visibility rules. Keep the reader independent of the list without
+fetching another body or scanning more pages. Check long-post scroll,
 native drop routing and late attachment completion after a hide and resume.
 
 The [forum exchange](communication-channels.md#optional-redistribution) uses

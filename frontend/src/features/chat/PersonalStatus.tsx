@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SmilePlus, Clock3 } from "lucide-react";
@@ -77,7 +78,11 @@ function useActiveStatus(accountId: string) {
   };
 }
 
-export function PersonalStatus({
+export function PersonalStatus(props: Parameters<typeof ActiveStatus>[0]) {
+  const enabled = useSettings((s) => s.local.features.status);
+  return enabled ? <ActiveStatus {...props} /> : null;
+}
+function ActiveStatus({
   accountId,
   own = false,
   mode,

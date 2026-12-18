@@ -222,7 +222,11 @@ impl Node {
     pub(in crate::node) fn public_profile_revision(&self) -> Result<Option<u64>, LogError> {
         let store = self.profiles.lock().expect("profiles mutex not poisoned");
         let card = store.version(&self.account_id())?;
-        let status = store.status(&self.account_id())?;
+        let status = if self.feature_enabled(super::OptionalFeature::Status) {
+            store.status(&self.account_id())?
+        } else {
+            None
+        };
         let revision = card
             .into_iter()
             .chain(self.account_profiles.current_revision())
@@ -578,6 +582,9 @@ impl Node {
         };
         use super::account_profile_data::indexed::status;
         if plaintext.starts_with(status::PREFIX) {
+            if !self.feature_enabled(super::OptionalFeature::Status) {
+                return Ok(true);
+            }
             let Some(s) = status::SignedStatus::decode(&plaintext) else {
                 return Ok(true);
             };

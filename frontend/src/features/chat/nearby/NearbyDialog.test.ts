@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, Activity, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -368,7 +368,33 @@ it("rechecks changes in peer routes and hides a selected post when its author be
   expect(document.body.textContent).toContain("Last verified copy");
   await click("Back to posts");
   await click("Latest preview");
-  board = { ...board, posts: [], peers: [] };
+  // A displaced selection gets a bounded visibility check, never a second body fetch.
+  const before = vi.mocked(invoke).getMockImplementation()!;
+  const lookup = vi.fn();
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    const query = (args as { query?: { post?: string; author?: string } })
+      ?.query;
+    if (cmd === "nearby_board" && query?.post) {
+      lookup(query);
+      return Promise.resolve({
+        ...board,
+        posts: board.peers.length ? [post] : [],
+      });
+    }
+    return before(cmd, args, opt);
+  });
+  const reads = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_read")
+      .length;
+  const previousReads = reads();
+  board = { ...board, posts: [], more: true };
+  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  expect(lookup).toHaveBeenCalledWith(
+    expect.objectContaining({ post: post.id, author: post.author }),
+  );
+  expect(document.body.textContent).toContain("Last verified copy");
+  expect(reads()).toBe(previousReads);
+  board = { ...board, posts: [], peers: [], more: false };
   await act(async () => useContactPolicy.setState({ contacts: {} }));
   expect(document.body.textContent).not.toContain("Last verified copy");
   expect(document.body.textContent).toContain("Waiting for a reachable device");
@@ -1248,6 +1274,80 @@ it("searches across filtered local pages without acquiring a body", async () => 
   });
   expect(button("Earlier post")).toBeDefined();
   expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+const show = (mode: "visible" | "hidden") =>
+  act(async () => {
+    root.render(
+      createElement(Activity, {
+        mode,
+        children: createElement(NearbyDialog, { ready: true }),
+      }),
+    );
+  });
+it("restores reader scroll after rechecking the selected post", async () => {
+  await show("visible");
+  await click("Forum");
+  await click("Latest preview");
+  const reader = () =>
+    button("Back to posts").closest<HTMLElement>('[tabindex="-1"]')!;
+  reader().scrollTop = 246;
+  reader().dispatchEvent(new Event("scroll"));
+  await show("hidden");
+  await show("visible");
+  expect(reader().scrollTop).toBe(246);
+});
+
+it("hides the retained body when a new visit cannot verify visibility", async () => {
+  await show("visible");
+  await click("Forum");
+  await click("Latest preview");
+  expect(document.body.textContent).toContain("Last verified copy");
+  await show("hidden");
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "nearby_board") throw new Error("Visibility unavailable");
+  });
+  await show("visible");
+  expect(document.body.textContent).not.toContain("Last verified copy");
+  expect(document.body.textContent).toContain("Visibility unavailable");
+});
+
+it("keeps the acknowledged draft version across a chat interruption during save", async () => {
+  await show("visible");
+  await click("Forum");
+  await click("Write a post");
+  await setText(document.querySelector("textarea")!, "Delayed save");
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementationOnce(async () => pending);
+  await click(i18n.t("nearby.keep"));
+  expect(invoke).toHaveBeenLastCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: expect.objectContaining({ kind: "draft" }),
+    }),
+  );
+  await show("hidden");
+  await show("visible");
+  await act(async () => {
+    finish();
+    await pending;
+  });
+  await click(i18n.t("nearby.resume"));
+  expect(document.querySelector("textarea")?.value).toBe("Delayed save");
+  await setText(document.querySelector("textarea")!, "Next edit");
+  await click(i18n.t("nearby.keep"));
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: expect.objectContaining({
+        previous: expect.stringContaining("Delayed save"),
+        draft: expect.stringContaining("Next edit"),
+      }),
+    }),
+  );
 });
 
 it("keeps a draft when returning to chat and resumes without publishing", async () => {

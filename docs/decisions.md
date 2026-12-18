@@ -430,6 +430,9 @@ focus after a dialog closes keeps the hint hidden until a new hover or focus.
 Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
+Store desktop feature switches per account and installation. Enforce them at
+command admission and inbound service boundaries. Restoring defaults must
+preserve a Drive sharing pause so recovery cannot silently republish files.
 
 ## Preserve verified chat state across one missed identity observation
 
