@@ -932,6 +932,7 @@ impl Node {
         if cursor.retry_at.is_some_and(|at| Instant::now() < at) {
             return Ok(());
         }
+        let retrying_admission = cursor.admission_deferred;
         cursor.admission_deferred = false;
         cursor.failed_control_negotiation_started_at = None;
         cursor.error = None;
@@ -1024,7 +1025,14 @@ impl Node {
             cursor.admission_deferred = true;
             cursor.operation_digest = operation_digest;
             cursor.up_to_date = false;
-            cursor.retry_at = Some(Instant::now() + Duration::from_secs(5));
+            // A sibling wake can race a short authentication reservation.
+            // Give Directory one early retry before the normal pressure delay.
+            let delay = if cursor.scope == DocumentSyncScope::Directory && !retrying_admission {
+                Duration::from_millis(250)
+            } else {
+                Duration::from_secs(5)
+            };
+            cursor.retry_at = Some(Instant::now() + delay);
             return result;
         }
         if result.is_err() {
@@ -2049,6 +2057,48 @@ mod group_control_tests {
                 "partial/upgrade/admission/authentication failures retain their exact checkpoint"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn directory_admission_retries_once_early_then_preserves_backoff() {
+        let mut fixture = UpgradeFixture::new().await;
+        let target = &fixture.target;
+        let peer = &fixture.peer;
+        let held = target
+            .sessions
+            .authentication_admission(target.peer_endpoint_key(peer.addr, &peer.public))
+            .await
+            .unwrap();
+        let mut cursor = DocumentSyncCursor::directory();
+        let domain = cursor.domain;
+        cursor.digests[domain] = [7; 32];
+        for millis in [250, 5000, 5000] {
+            let before = Instant::now();
+            let error = target
+                .pull_account_documents_page(peer, &mut cursor)
+                .await
+                .unwrap_err();
+            assert!(super::super::super::account_sync::local_sync_capacity_busy(
+                &error
+            ));
+            let delay = Duration::from_millis(millis);
+            let deadline = cursor.retry_at.unwrap();
+            assert!((before + delay..=Instant::now() + delay).contains(&deadline));
+            assert_eq!(cursor.domain, domain);
+            assert_eq!(cursor.digests[domain], [7; 32]);
+            assert!(!cursor.begin_refresh());
+            assert!(!cursor.pending);
+            // Exercise the next due turn without sleeping through sustained pressure.
+            cursor.retry_at = Some(Instant::now());
+        }
+        drop(held);
+        target
+            .pull_account_documents_page(peer, &mut cursor)
+            .await
+            .unwrap();
+        assert!(!cursor.admission_deferred());
+        assert!(cursor.page_completed);
+        fixture.stop_provider().await;
     }
 
     #[tokio::test]

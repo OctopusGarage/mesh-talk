@@ -449,7 +449,9 @@ peer failures and the later of its provisional deadline or five seconds from
 completion. It neither penalizes the peer nor clears failed-route evidence as
 though authentication succeeded.
 Account document pages deferred by local capacity likewise remain queued under
-their exact retry deadline, even without a remote continuation. Repeated wakes
+their exact retry deadline, even without a remote continuation. Directory pages
+retry once after 250 ms when a local reservation prevents any exchange. Further
+consecutive admission failures use the ordinary five-second delay. Repeated wakes
 cannot bypass that deadline; releasing capacity resumes the saved page without
 requiring another discovery or user action.
 The full identity, effective route set and network/privacy generation qualify

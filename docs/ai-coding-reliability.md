@@ -1528,6 +1528,12 @@ periodic repair. A queued deadline must not spin while its worker is occupied.
 The `account_history_capacity_backoff_retains_demand_without_periodic_repair`
 regression in [account sync tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
 checks real admission contention, retained work and the unchanged backoff.
+When a local reservation can consume an entire delivery window, test transient
+and sustained pressure separately. The
+`directory_admission_retries_once_early_then_preserves_backoff` regression in
+[document sync](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
+holds real authentication capacity, checks the first and repeated deadlines,
+and verifies that the saved page completes after release.
 
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent

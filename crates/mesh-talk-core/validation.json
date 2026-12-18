@@ -962,6 +962,7 @@
     {
       "id": "core-account-group-inventory",
       "paths": [
+        "crates/mesh-talk-core/src/node/account_documents/sync.rs",
         "crates/mesh-talk-core/src/node/account_documents/inventory.rs",
         "crates/mesh-talk-core/src/node/node.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
