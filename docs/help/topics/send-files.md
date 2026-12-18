@@ -275,9 +275,18 @@ video as a file. Protected image messages only offer photo capture.
 
 Select the microphone beside **Send** to start recording in the composer. Your text draft stays in place. Choose **Stop recording**. Listen or record again if needed, then select **Send**. Recording stops at 60 seconds without sending. After recording again, listen to either take and choose which to keep. Escape stops playback without choosing. If a replacement recording fails, the previous take remains available. Use **Discard** to remove a reviewed take. Switching chats stops recording and keeps the take for review without sending it. Completed takes stay in their original chats for up to four conversations while the chat session remains open. They are not saved across restarts or sign-out.
 
-On a Mac, choose **Voice input** at first use to transcribe on this device or
-**Voice only** to record without transcription. Change the language and the
-**Hold to talk** binding in **Settings → Shortcuts**. With the message box focused,
+On a Mac, start recording directly. Choose **Transcribe this take** during
+recording to transcribe the entire take after stopping, or **Transcribe recording**
+afterward. Neither action changes the default. In **Settings → General**, set
+**Automatically transcribe recordings** and **Recognition language** independently.
+Automatic transcription shows interim words during capture. Stopping transcription
+keeps the recording. Changing languages mid-recording uses the whole take after
+stopping. For a completed take, select a language and choose **Transcribe again**.
+An unchanged transcript is replaced in place. After editing, choose whether to
+insert the new words at the cursor or cancel. The recording's language choice
+does not change the default.
+
+Change **Hold to talk** in **Settings → Shortcuts**. With the message box focused,
 hold Command-Shift-M and release to review. Recognition requires microphone
 and speech recognition access and on-device support for the selected language.
 If recognition is unavailable, you can still send the recording. Retry uses

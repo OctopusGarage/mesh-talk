@@ -32,7 +32,11 @@ function matches(query: string, label: (key: string) => string) {
     if (includes(name)) results.push({ category, title: name });
     for (const [control, key] of Object.entries(SETTINGS_CONTROLS[category])) {
       if (control === "setting-chat-translation" && !hasDesktopHost()) continue;
-      if (control === "setting-startup-verification" && !isMacOverlay())
+      if (
+        (control === "setting-startup-verification" ||
+          control.startsWith("setting-speech-")) &&
+        !isMacOverlay()
+      )
         continue;
       if (
         control === "setting-app-icon" &&

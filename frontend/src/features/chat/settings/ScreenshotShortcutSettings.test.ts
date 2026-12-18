@@ -206,22 +206,11 @@ it("records and clears a composer-only shortcut, rejecting capture conflicts", a
   );
 });
 
-it("keeps Mac speech language and hold shortcuts independent from translation", async () => {
+it("keeps Mac hold shortcuts independent from translation", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
   await render();
-  const select = host.querySelector<HTMLSelectElement>(
-    "#setting-speech-language",
-  )!;
-  await act(async () => {
-    select.value = "zh-CN";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(update).toHaveBeenCalledWith(
-    { speech_language: "zh-CN" },
-    "shortcuts",
-  );
-  update.mockClear();
+  expect(host.querySelector("#setting-speech-language")).toBeNull();
   await click("#setting-speech-shortcut");
   await record("KeyL", { metaKey: true, shiftKey: true });
   expect(update).not.toHaveBeenCalled();

@@ -454,6 +454,7 @@ export interface NetworkAssistance {
 export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   personal_chat_collapsed?: boolean;
+  speech_auto_transcribe?: boolean | null;
   speech_language?: string | null;
   speech_shortcut?: string | null;
   draft_translation_shortcut?: string | null;

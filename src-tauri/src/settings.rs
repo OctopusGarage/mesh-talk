@@ -178,6 +178,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub speech_language: Option<String>,
     #[serde(default)]
+    pub speech_auto_transcribe: bool,
+    #[serde(default)]
     pub speech_shortcut: Option<String>,
 }
 
@@ -235,6 +237,7 @@ impl Default for AppSettings {
             screenshot_shortcuts: ScreenshotShortcuts::default(),
             draft_translation_shortcut: None,
             speech_language: None,
+            speech_auto_transcribe: false,
             speech_shortcut: None,
         }
     }
@@ -323,6 +326,8 @@ struct AccountSettings {
     #[serde(default)]
     speech_language: Option<String>,
     #[serde(default)]
+    speech_auto_transcribe: Option<bool>,
+    #[serde(default)]
     speech_shortcut: Option<String>,
 }
 
@@ -371,6 +376,7 @@ impl From<&AppSettings> for AccountSettings {
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
             draft_translation_shortcut: value.draft_translation_shortcut.clone(),
             speech_language: value.speech_language.clone(),
+            speech_auto_transcribe: Some(value.speech_auto_transcribe),
             speech_shortcut: value.speech_shortcut.clone(),
         }
     }
@@ -419,6 +425,10 @@ impl AccountSettings {
             personal_chat_collapsed: self.personal_chat_collapsed,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
             speech_language: self.speech_language.clone(),
+            // Only a legacy profile lacks the independent transcription preference.
+            speech_auto_transcribe: self
+                .speech_auto_transcribe
+                .unwrap_or_else(|| self.speech_language.as_ref().is_some_and(|v| !v.is_empty())),
             speech_shortcut: self.speech_shortcut.clone(),
             // Older versions accepted Redo. Disable that assignment on load
             // instead of rejecting the account or an unrelated settings edit.
@@ -1357,6 +1367,7 @@ fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> A
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.speech_language.clone_from(&previous.speech_language);
+    next.speech_auto_transcribe = previous.speech_auto_transcribe;
     next.speech_shortcut.clone_from(&previous.speech_shortcut);
     next.alternate_turn_office
         .clone_from(&previous.alternate_turn_office);
@@ -1461,6 +1472,7 @@ async fn save_chat_reading(
                 inner.current.conversation_expiry = next.conversation_expiry;
                 inner.current.draft_translation_shortcut = next.draft_translation_shortcut;
                 inner.current.speech_language = next.speech_language;
+                inner.current.speech_auto_transcribe = next.speech_auto_transcribe;
                 inner.current.speech_shortcut = next.speech_shortcut;
                 inner.current.message_sound = next.message_sound;
                 inner.current.message_tone = next.message_tone;
@@ -1969,6 +1981,26 @@ mod tests {
             serde_json::to_value(resized).unwrap()["chat_text_size"],
             "large"
         );
+    }
+
+    #[test]
+    fn speech_defaults_migrate_without_syncing_or_losing_the_language() {
+        for (language, expected) in [
+            (None, false),
+            (Some(""), false),
+            (Some("zh-CN"), true),
+            (Some("system"), true),
+        ] {
+            let old: AccountSettings =
+                serde_json::from_value(serde_json::json!({"speech_language":language})).unwrap();
+            let mut app = old.with_global(&GlobalSettings::default());
+            assert_eq!(app.speech_auto_transcribe, expected);
+            app.speech_auto_transcribe = !expected;
+            assert!(!shared::values(&app).contains_key("settings.speech_auto_transcribe"));
+            let restored = AccountSettings::from(&app).with_global(&GlobalSettings::default());
+            assert_eq!(restored.speech_auto_transcribe, !expected);
+            assert_eq!(restored.speech_language, app.speech_language);
+        }
     }
 
     #[test]

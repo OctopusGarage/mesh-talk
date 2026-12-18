@@ -330,7 +330,10 @@ it("keeps the previous clip when a cancelled retake reports permission late", as
 });
 
 const speechStart = vi.hoisted(() => vi.fn());
-vi.mock("./attachments/voiceInput", () => ({ prepareSpeech: speechStart }));
+vi.mock("./attachments/voiceInput", () => ({
+  prepareSpeech: speechStart,
+  speechLanguages: ["zh-CN", "en-US"],
+}));
 it.each(["manual", "deadline"])(
   "keeps review on delayed key release after %s stop",
   async (kind) => {
@@ -440,36 +443,51 @@ it("clears interrupted partial words before replay and ignores the retired final
   expect(speech.onText).toHaveBeenCalledExactlyOnceWith(file, "new words");
 });
 
-it("consumes a first hold before setup and offers audio if saving fails", async () => {
-  const { settings } = await import("@/lib/api");
-  const update = vi
-    .spyOn(settings, "update")
-    .mockRejectedValueOnce(new Error("save"));
-  const release = new AbortController();
-  const speech = {
-    scope: { owner: "a", account: "b" },
-    release: release.signal,
-    onText: vi.fn(),
-  };
-  await act(async () =>
-    root.render(
-      createElement(VoiceCaptureDialog, {
-        speech,
-        onCancel: vi.fn(),
-        onSend: vi.fn(),
-      }),
-    ),
-  );
-  expect(button("voiceCapture.input").disabled).toBe(true);
-  await act(async () => release.abort());
-  expect(recording).not.toHaveBeenCalled();
-  await act(async () => button("voiceCapture.input").click());
-  expect(host.textContent).toContain("voiceCapture.saveFailed");
-  recording.mockImplementation(() => new Promise(() => {}));
-  await act(async () => button("voiceCapture.only").click());
-  expect(update).toHaveBeenCalledOnce();
-  expect(recording).toHaveBeenCalledOnce();
-});
+it.each([true, false])(
+  "uses the complete take without a second microphone when toggle is %s",
+  async (during) => {
+    const file = new File(["audio"], "voice-note-1s.m4a");
+    const speech = {
+      scope: { owner: "a", account: "b" },
+      language: "",
+      auto: false,
+      onText: vi.fn(() => true),
+    };
+    const replay = vi.fn();
+    speechStart.mockClear().mockResolvedValueOnce({
+      replay,
+      cancel: vi.fn(),
+      finish: async () => "all words",
+    });
+    recording.mockImplementation(
+      (_signal, ready, stopping) =>
+        new Promise((resolve) =>
+          ready(() => {
+            stopping();
+            resolve(file);
+          }),
+        ),
+    );
+    await act(async () =>
+      root.render(
+        createElement(VoiceCaptureDialog, {
+          speech,
+          onCancel: vi.fn(),
+          onSend: vi.fn(),
+        }),
+      ),
+    );
+    expect(recording).toHaveBeenCalledOnce();
+    expect(speechStart).not.toHaveBeenCalled();
+    if (during) await act(async () => button("voiceCapture.once").click());
+    await act(async () => button("voiceCapture.stop").click());
+    if (!during)
+      await act(async () => button("voiceCapture.transcribe").click());
+    expect(replay).toHaveBeenCalledWith(file);
+    expect(speech.onText).toHaveBeenCalledWith(file, "all words");
+    expect(recording).toHaveBeenCalledOnce();
+  },
+);
 
 it("does not promise a recording while the microphone is still pending", async () => {
   speechStart.mockRejectedValueOnce(new Error("startup"));
@@ -528,4 +546,51 @@ it("does not reacquire the microphone when the same opening remounts", async () 
   await act(async () => root.render(createElement(VoiceCaptureDialog, props)));
   expect(claimOpening).toHaveBeenCalledTimes(2);
   expect(recording).toHaveBeenCalledOnce();
+});
+
+it("stops live transcription without stopping the recorder or inserting stale words", async () => {
+  const file = new File(["audio"], "voice-note-1s.m4a");
+  const cancel = vi.fn(),
+    finish = vi.fn(),
+    onText = vi.fn();
+  const speech = {
+    scope: { owner: "a", account: "b" },
+    language: "en-US",
+    auto: true,
+    onText,
+  };
+  speechStart.mockImplementationOnce(
+    async (_scope, _language, _signal, partial) => ({
+      listen: () => partial("unfinished"),
+      disconnect: vi.fn(),
+      cancel,
+      finish,
+    }),
+  );
+  recording.mockImplementation(
+    (_signal, ready, stopping) =>
+      new Promise((resolve) =>
+        ready(() => {
+          stopping();
+          resolve(file);
+        }),
+      ),
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech,
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.stopSpeech").click());
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(host.textContent).not.toContain("unfinished");
+  await act(async () => button("voiceCapture.stop").click());
+  expect(finish).not.toHaveBeenCalled();
+  expect(onText).not.toHaveBeenCalled();
+  expect(button("voiceCapture.send").disabled).toBe(false);
+  expect(button("voiceCapture.transcribe").disabled).toBe(false);
 });

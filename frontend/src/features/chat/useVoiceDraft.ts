@@ -28,6 +28,8 @@ export type VoicePanel = Pick<
 // restored recording show beside its existing draft without inserting text twice.
 const transcribed = new WeakMap<File, Snapshot | null>();
 type Snapshot = {
+  start: number;
+  end: number;
   before: string;
   after: string;
   revision: number;
@@ -103,6 +105,7 @@ export function useVoiceDraft(
   const hold = useRef<AbortController | undefined>(undefined);
   const caret = useRef<number | undefined>(undefined);
   const language = useSettings((s) => s.local.speechLanguage);
+  const auto = useSettings((s) => s.local.speechAuto);
   const voiceKey = useSettings((s) =>
     speechShortcut(
       s.local.speechShortcut,
@@ -172,12 +175,13 @@ export function useVoiceDraft(
     open();
     return true;
   }
-  function snapshotSelection() {
+  function snapshotSelection(insertOnly = false) {
     const el = editor.current;
     origin.current = {
       revision: revision.current,
       unchanged: panel?.captureRevision?.(text),
-      start: el?.selectionStart ?? text.length,
+      start:
+        (insertOnly ? el?.selectionEnd : el?.selectionStart) ?? text.length,
       end: el?.selectionEnd ?? text.length,
     };
   }
@@ -199,7 +203,7 @@ export function useVoiceDraft(
     start,
     confirming,
     shortcut: mac ? voiceKey : null,
-    audioOnly: language === "",
+    audioOnly: !auto,
     review: submitting
       ? undefined
       : review === undefined && restored && transcribed.has(restored)
@@ -230,6 +234,9 @@ export function useVoiceDraft(
               setConfirming,
               scope: panel.scope,
               language,
+              auto,
+              edited: () =>
+                !snapshot.current || snapshot.current.unchanged?.() === false,
               blocked,
               restored: !!restored && transcribed.has(restored),
               release: hold.current?.signal,
@@ -258,16 +265,21 @@ export function useVoiceDraft(
                   blocked
                 )
                   return false;
-                const next = insertSpeech(
-                  text,
-                  source.start,
-                  source.end,
-                  words,
-                );
+                const prior = snapshot.current;
+                const reuse =
+                  prior?.file === file &&
+                  prior.after === text &&
+                  prior.unchanged?.() !== false;
+                const before = reuse ? prior.before : text;
+                const start = reuse ? prior.start : source.start;
+                const end = reuse ? prior.end : source.end;
+                const next = insertSpeech(before, start, end, words);
                 caret.current = next.caret;
                 change(next.text);
                 snapshot.current = {
-                  before: text,
+                  before,
+                  start,
+                  end,
                   after: next.text,
                   unchanged: panel.captureRevision?.(next.text),
                   revision: revision.current,

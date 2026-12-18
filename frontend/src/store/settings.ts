@@ -45,7 +45,8 @@ let expiryUpdate: Promise<void> = Promise.resolve();
 
 function localPreferences(settings: Partial<AppSettings>) {
   return {
-    speechLanguage: settings.speech_language,
+    speechLanguage: settings.speech_language || "system",
+    speechAuto: settings.speech_auto_transcribe ?? !!settings.speech_language,
     speechShortcut: settings.speech_shortcut,
     draftShortcut: settings.draft_translation_shortcut,
     windowMs:

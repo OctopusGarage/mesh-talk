@@ -1,3 +1,4 @@
+import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { enterChat, openBobDm } from "./helpers/session";
@@ -265,10 +266,50 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
     };
   });
   const input = page.getByTestId("composer-input");
+  await page.getByTestId("composer-voice").click();
+  const first = page.getByTestId("voice-capture-dialog");
+  await expect(
+    first.getByRole("button", { name: "Transcribe this take" }),
+  ).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-voice-bytes", "1");
+  await first.getByRole("button", { name: "Stop recording" }).click();
+  await first.getByRole("button", { name: "Transcribe recording" }).click();
+  await expect(input).toHaveValue("final speech");
+  await first.getByRole("combobox").selectOption("zh-CN");
+  await first.getByRole("button", { name: "Transcribe again" }).click();
+  await expect(
+    first.getByRole("button", { name: "Send original audio" }),
+  ).toBeEnabled();
+  await expect(input).toHaveValue("final speech");
+  await input.fill("keep edits");
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 4));
+  await first.getByRole("button", { name: "Transcribe again" }).click();
+  await first.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(input).toHaveValue("keep edits");
+  await first.getByRole("button", { name: "Transcribe again" }).click();
+  await first.getByRole("button", { name: "Insert at cursor" }).click();
+  await expect(input).toHaveValue("keep final speech edits");
+  await first.getByRole("button", { name: "Send original audio" }).click();
+  await expect(input).toHaveValue("keep edits");
+  await expect(first).toHaveCount(0);
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.locator("#setting-speech-auto")).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+  await page.locator("#setting-speech-language").selectOption("en-US");
+  await expect(page.locator("#setting-speech-language")).toHaveValue("en-US");
+  await page.locator("#setting-speech-auto").click();
+  await expect(page.locator("#setting-speech-auto")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
   await input.fill("hello");
   await page.getByTestId("composer-voice").click();
   const voice = page.getByTestId("voice-capture-dialog");
-  await voice.getByRole("button", { name: "Voice input", exact: true }).click();
+
   await expect(voice).toContainText("partial speech");
   await expect(input).toHaveValue("hello");
   await voice.getByRole("button", { name: "Stop recording" }).click();
@@ -282,7 +323,7 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
     cancelable: true,
   });
   await expect(input).toHaveValue("hello final speech");
-  await expect(page.locator("html")).toHaveAttribute("data-mic-requests", "1");
+  await expect(page.locator("html")).toHaveAttribute("data-mic-requests", "2");
   await expect(page.locator("html")).toHaveAttribute(
     "data-voice-track",
     "ended",

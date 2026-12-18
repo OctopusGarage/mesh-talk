@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { isMacOverlay } from "@/lib/platform";
-import { speechLanguages } from "../attachments/voiceInput";
+
 import { Camera, Mic, Languages, Globe, RotateCcw, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,7 @@ export function ScreenshotShortcutSettings({
 }: {
   controller: SettingsController;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const [recording, setRecording] = useState<CaptureAction | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [recordingReady, setRecordingReady] = useState(false);
@@ -145,35 +145,6 @@ export function ScreenshotShortcutSettings({
 
   return (
     <>
-      {isMacOverlay() && (
-        <SettingsRow
-          id="setting-speech-language"
-          icon={<Mic className="size-4" />}
-          title={t("voiceCapture.input")}
-          desc={t("voiceCapture.notice")}
-          control={
-            <select
-              id="setting-speech-language"
-              className="max-w-40 rounded-md border bg-background px-2 py-1 text-sm"
-              disabled={c.saving || !c.settings}
-              value={c.settings?.speech_language ?? ""}
-              onChange={(e) =>
-                void c.update({ speech_language: e.target.value }, "shortcuts")
-              }
-            >
-              <option value="">{t("translation.off")}</option>
-              <option value="system">{t("voiceCapture.system")}</option>
-              {speechLanguages.map((code) => (
-                <option key={code} value={code}>
-                  {new Intl.DisplayNames([i18n.language], {
-                    type: "language",
-                  }).of(code)}
-                </option>
-              ))}
-            </select>
-          }
-        />
-      )}
       {(["capture", "capture_hidden", "translate", "speech"] as const).map(
         (action) => {
           const speech = action === "speech";

@@ -2,7 +2,9 @@ import { ControlHint } from "@/components/ui/control-hint";
 import { FeatureStage, useStageHint } from "../FeatureStage";
 import { earlyAccessTargets } from "./model";
 import { useAppDisplayName } from "@/lib/appIconTheme";
-import { MinusSquare, Rocket } from "lucide-react";
+import { isMacOverlay } from "@/lib/platform";
+import { speechLanguages } from "../attachments/voiceInput";
+import { Mic, Languages, MinusSquare, Rocket } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./primitives";
@@ -12,7 +14,7 @@ export function GeneralSettings({
 }: {
   controller: SettingsController;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const appName = useAppDisplayName();
   const s = c.settings;
   return (
@@ -49,6 +51,59 @@ export function GeneralSettings({
               />
             }
           />
+          {isMacOverlay() && (
+            <>
+              <SettingsRow
+                id="setting-speech-auto"
+                icon={<Mic className="size-4" />}
+                title={t("voiceCapture.auto")}
+                desc={t("voiceCapture.notice")}
+                control={
+                  <Switch
+                    id="setting-speech-auto"
+                    disabled={c.saving}
+                    checked={s.speech_auto_transcribe ?? !!s.speech_language}
+                    onCheckedChange={(on) =>
+                      void c.update({ speech_auto_transcribe: on }, "general")
+                    }
+                  />
+                }
+              />
+              <SettingsRow
+                id="setting-speech-language"
+                icon={<Languages className="size-4" />}
+                title={t("voiceCapture.language")}
+                desc={t("voiceCapture.languageHint")}
+                control={
+                  <select
+                    id="setting-speech-language"
+                    className="max-w-40 rounded-md border bg-background px-2 py-1 text-sm"
+                    disabled={c.saving}
+                    value={s.speech_language || "system"}
+                    onChange={(e) =>
+                      void c.update(
+                        {
+                          speech_language: e.target.value,
+                          speech_auto_transcribe:
+                            s.speech_auto_transcribe ?? !!s.speech_language,
+                        },
+                        "general",
+                      )
+                    }
+                  >
+                    <option value="system">{t("voiceCapture.system")}</option>
+                    {speechLanguages.map((code) => (
+                      <option key={code} value={code}>
+                        {new Intl.DisplayNames([i18n.language], {
+                          type: "language",
+                        }).of(code)}
+                      </option>
+                    ))}
+                  </select>
+                }
+              />
+            </>
+          )}
           <section
             className="mt-5 border-t pt-4"
             aria-labelledby="setting-early-access"

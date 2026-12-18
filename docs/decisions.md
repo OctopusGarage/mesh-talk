@@ -1990,7 +1990,12 @@ stream. Keep interim words out of draft storage and translation. Commit only a
 final result to the unchanged originating selection. The composer sends text
 and the audio preview sends only the original take. Keep the recording available
 on recognition failure. The recognition language and hold shortcut belong to
-the account on this device. See [voice input](help/topics/send-files.md#send-a-voice-message).
+the account on this device. Store automatic transcription separately from the
+language. A legacy nonempty language enables automatic transcription until an
+explicit choice is stored. Manual transcription and language overrides apply
+only to the current recording. Late activation replays the bounded encoded take
+after stopping, without another microphone request or a second live audio buffer.
+See [voice input](help/topics/send-files.md#send-a-voice-message).
 
 Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-video)
 for recordings sent by explicit action after capture stops. Keep both takes until the user chooses one. Attachment intake holds up to four session-only drafts of two 2 MiB takes each. Switching chats stops the microphone, finishes encoding and restores takes only under their original conversation key. Session or identity changes clear them. Playback indicators are local hints for up to 512 recently played messages per renderer, never delivery or read receipts. A recipient can listen in place without accepting

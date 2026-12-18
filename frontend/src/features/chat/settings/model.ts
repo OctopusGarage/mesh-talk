@@ -30,6 +30,8 @@ export const SETTINGS_CONTROLS: Record<
 > = {
   general: {
     "setting-launch-at-login": "settings.launchAtLogin",
+    "setting-speech-auto": "voiceCapture.auto",
+    "setting-speech-language": "voiceCapture.language",
     "setting-close-to-tray": "settings.closeToTray",
     "setting-early-access": "earlyAccess.title",
     ...Object.fromEntries(
@@ -111,6 +113,7 @@ export const SETTINGS_CONTROLS: Record<
 };
 /** Additional labels lead to their owning editor, including nested choices. */
 export const SETTINGS_SUBITEMS: Record<string, string[]> = {
+  "setting-speech-auto": ["voiceCapture.input"],
   ...Object.fromEntries(
     earlyAccessTargets.map(({ id, entry }) => [
       id,

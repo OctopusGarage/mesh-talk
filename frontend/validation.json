@@ -3596,7 +3596,7 @@
         "guide": "docs/help/topics/send-files.md#send-a-voice-message",
         "invariants": [
           {
-            "name": "Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions.",
+            "name": "Manual transcription remains available when automatic transcription is off. A per-take language override never changes account preferences. Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions.",
             "reference": "docs/help/topics/send-files.md#send-a-voice-message"
           },
           {
