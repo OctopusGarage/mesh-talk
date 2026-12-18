@@ -2273,7 +2273,12 @@
     "visitExpired": "工作階段已結束。請重新連線。",
     "playbackStopped": "畫面已停止更新。請重新連線以查看最新畫面。",
     "playerUnsupported": "目前的播放器無法確認畫面是否即時更新，無法啟用控制。請關閉視窗並選擇「查看螢幕」。",
-    "failed": "連線失敗。請檢查網路和被控端的共享授權後重試。"
+    "failed": "連線失敗。請檢查網路和被控端的共享授權後重試。",
+    "workdayScheduleTitle": "Allow remote access only during workdays",
+    "workdayScheduleDescription": "Automatically allow control only during this local time window.",
+    "scheduleStart": "Start time",
+    "scheduleEnd": "End time",
+    "scheduleWorkdays": "Applies Monday to Friday in this computer's local time zone."
   },
   "personal": {
     "ownSafetyNumber": "查看我的安全碼",

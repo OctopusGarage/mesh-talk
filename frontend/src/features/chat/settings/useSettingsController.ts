@@ -154,9 +154,21 @@ export function useSettingsController(open: boolean) {
   }, [ownerKey]);
 
   const install = useCallback((settings: AppSettings) => {
+    const remoteAccessSchedule = settings.remote_access_schedule ?? {
+      enabled: false,
+      workday_start_minutes: 9 * 60,
+      workday_end_minutes: 18 * 60,
+    };
     const next = {
       ...settings,
       keep_awake_remote_access: settings.keep_awake_remote_access ?? true,
+      remote_access_schedule: {
+        enabled: remoteAccessSchedule.enabled ?? false,
+        workday_start_minutes:
+          remoteAccessSchedule.workday_start_minutes ?? 9 * 60,
+        workday_end_minutes:
+          remoteAccessSchedule.workday_end_minutes ?? 18 * 60,
+      },
       post_office_send_enabled: settings.post_office_send_enabled ?? true,
       post_office_receive_enabled: settings.post_office_receive_enabled ?? true,
       physical_lan_only: settings.physical_lan_only ?? false,

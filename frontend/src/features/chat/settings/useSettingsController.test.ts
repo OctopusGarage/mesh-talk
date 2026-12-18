@@ -57,6 +57,11 @@ const initial: AppSettings = {
   retention_days: 0,
   calls_enabled: false,
   keep_awake_remote_access: true,
+  remote_access_schedule: {
+    enabled: false,
+    workday_start_minutes: 540,
+    workday_end_minutes: 1080,
+  },
   post_office_enabled: false,
   post_office_send_enabled: true,
   post_office_receive_enabled: true,

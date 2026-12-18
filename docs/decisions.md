@@ -267,6 +267,10 @@ This keeps
 pre-authorized remote visits reachable during the existing grant window
 without introducing a separate polling owner or persistent wake setting.
 
+Allow one local workday schedule (Monday-Friday, one start and end time) to
+gate remote-access grants. Outside that schedule, reject new grants and retire
+existing grants so wake retention and input authorization stop together.
+
 ## Keep range completion distinct from direct attachment negotiation
 
 Preserve both deployed `MRF1` encodings. Use the minimum attachment opening

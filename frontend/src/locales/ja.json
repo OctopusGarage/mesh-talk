@@ -2273,7 +2273,12 @@
     "visitExpired": "セッションが終了しました。再接続してください。",
     "playbackStopped": "画面の更新が止まりました。再接続して最新の画面を確認してください。",
     "playerUnsupported": "このプレーヤーでは画面の更新を確認できないため、操作できません。ウィンドウを閉じて「画面を見る」を選んでください。",
-    "failed": "接続できません。ネットワークとホストの共有許可を確認して再試行してください。"
+    "failed": "接続できません。ネットワークとホストの共有許可を確認して再試行してください。",
+    "workdayScheduleTitle": "Allow remote access only during workdays",
+    "workdayScheduleDescription": "Automatically allow control only during this local time window.",
+    "scheduleStart": "Start time",
+    "scheduleEnd": "End time",
+    "scheduleWorkdays": "Applies Monday to Friday in this computer's local time zone."
   },
   "personal": {
     "ownSafetyNumber": "自分の安全番号を表示",

@@ -2,8 +2,11 @@
 //! its random capability. The remote channel never supplies native key codes.
 pub(crate) mod desktop;
 use crate::{
-    chat_commands::NodeState, commands::CommandError, runtime_admission::RuntimeAdmission,
-    settings::SettingsState, state::AppState,
+    chat_commands::NodeState,
+    commands::CommandError,
+    runtime_admission::RuntimeAdmission,
+    settings::{RemoteAccessSchedule, SettingsState},
+    state::AppState,
 };
 use std::{
     sync::Mutex,
@@ -44,6 +47,7 @@ unsafe fn mesh_input_key(_: u16, _: bool, _: *const u16, _: usize) -> bool {
 const WINDOW: Duration = Duration::from_secs(8 * 3600);
 const SESSION: Duration = Duration::from_secs(600);
 const SILENCE: Duration = Duration::from_secs(4);
+const SCHEDULE_POLL: Duration = Duration::from_secs(30);
 static GRANT: Mutex<Option<Grant>> = Mutex::new(None);
 
 // A suspended machine may advance only the wall clock. Neither clock
@@ -177,10 +181,12 @@ pub(crate) async fn watch_linked_display(
     RuntimeAdmission::capture(&app, &state, &owner)?;
     let generation = rand::random::<u32>().max(1);
     let started = TimeSample::now();
-    let keep_awake = settings
-        .get_for_owner(&owner)
-        .map_err(|_| denied())?
-        .keep_awake_remote_access;
+    let account_settings = settings.get_for_owner(&owner).map_err(|_| denied())?;
+    let keep_awake = account_settings.keep_awake_remote_access;
+    let schedule = account_settings.remote_access_schedule;
+    if !schedule_valid(schedule) || !schedule_allows_now(schedule) {
+        return Err(denied());
+    }
     let wake = if keep_awake {
         match crate::power::acquire() {
             Ok(lease) => Some(lease),
@@ -225,6 +231,17 @@ pub(crate) async fn watch_linked_display(
                     std::future::pending::<()>().await;
                 } else {
                     tokio::time::sleep(started.remaining(TimeSample::now(), limits.window)).await;
+                }
+            }=>{},
+            _=async {
+                if !schedule.enabled {
+                    std::future::pending::<()>().await;
+                }
+                loop {
+                    tokio::time::sleep(SCHEDULE_POLL).await;
+                    if !schedule_allows_now(schedule) {
+                        break;
+                    }
                 }
             }=>{},
             _=cancelled=>return,
@@ -368,6 +385,67 @@ impl Drop for Visit {
 
 fn denied() -> CommandError {
     CommandError::Authorization("Remote input unavailable".into())
+}
+
+fn schedule_valid(schedule: RemoteAccessSchedule) -> bool {
+    schedule.workday_start_minutes < 24 * 60
+        && schedule.workday_end_minutes <= 24 * 60
+        && schedule.workday_start_minutes < schedule.workday_end_minutes
+}
+
+fn schedule_allows_workday(
+    schedule: RemoteAccessSchedule,
+    weekday: u8,
+    minute_of_day: u16,
+) -> bool {
+    if !schedule.enabled {
+        return true;
+    }
+    if !(1..=5).contains(&weekday) {
+        return false;
+    }
+    minute_of_day >= schedule.workday_start_minutes && minute_of_day < schedule.workday_end_minutes
+}
+
+#[cfg(unix)]
+fn local_weekday_and_minute() -> Option<(u8, u16)> {
+    let mut now: libc::time_t = 0;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    unsafe {
+        if libc::time(&mut now) == -1 {
+            return None;
+        }
+        if libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
+            return None;
+        }
+    }
+    let local = unsafe { local.assume_init() };
+    let minute = local.tm_hour.checked_mul(60)?.checked_add(local.tm_min)?;
+    Some((
+        u8::try_from(local.tm_wday).ok()?,
+        u16::try_from(minute).ok()?,
+    ))
+}
+
+#[cfg(windows)]
+fn local_weekday_and_minute() -> Option<(u8, u16)> {
+    use windows::Win32::System::Time::{GetLocalTime, SYSTEMTIME};
+    let mut local = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut local) };
+    let minute = u16::from(local.wHour)
+        .checked_mul(60)?
+        .checked_add(u16::from(local.wMinute))?;
+    Some((u8::try_from(local.wDayOfWeek).ok()?, minute))
+}
+
+fn schedule_allows_now(schedule: RemoteAccessSchedule) -> bool {
+    if !schedule.enabled {
+        return true;
+    }
+    let Some((weekday, minute_of_day)) = local_weekday_and_minute() else {
+        return false;
+    };
+    schedule_allows_workday(schedule, weekday, minute_of_day)
 }
 
 #[derive(serde::Deserialize)]
@@ -1012,5 +1090,54 @@ mod tests {
         }
         assert!(keyboard("q", true).is_none());
         assert!(keyboard("c", true).is_some());
+    }
+
+    #[test]
+    fn workday_schedule_allows_only_weekday_window() {
+        let schedule = RemoteAccessSchedule {
+            enabled: true,
+            workday_start_minutes: 9 * 60,
+            workday_end_minutes: 18 * 60,
+        };
+        assert!(schedule_valid(schedule));
+        for (weekday, minute, allowed) in [
+            (1, 9 * 60, true),
+            (3, 12 * 60 + 15, true),
+            (5, 17 * 60 + 59, true),
+            (5, 18 * 60, false),
+            (2, 8 * 60 + 59, false),
+            (0, 11 * 60, false),
+            (6, 11 * 60, false),
+        ] {
+            assert_eq!(schedule_allows_workday(schedule, weekday, minute), allowed);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_workday_schedule_bounds() {
+        for schedule in [
+            RemoteAccessSchedule {
+                enabled: true,
+                workday_start_minutes: 600,
+                workday_end_minutes: 600,
+            },
+            RemoteAccessSchedule {
+                enabled: true,
+                workday_start_minutes: 1200,
+                workday_end_minutes: 600,
+            },
+            RemoteAccessSchedule {
+                enabled: true,
+                workday_start_minutes: 1500,
+                workday_end_minutes: 1600,
+            },
+            RemoteAccessSchedule {
+                enabled: true,
+                workday_start_minutes: 540,
+                workday_end_minutes: 1500,
+            },
+        ] {
+            assert!(!schedule_valid(schedule));
+        }
     }
 }

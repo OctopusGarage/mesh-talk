@@ -105,6 +105,24 @@ pub enum WorkspaceNavigation {
     Hidden,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteAccessSchedule {
+    pub enabled: bool,
+    pub workday_start_minutes: u16,
+    pub workday_end_minutes: u16,
+}
+
+impl Default for RemoteAccessSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workday_start_minutes: 9 * 60,
+            workday_end_minutes: 18 * 60,
+        }
+    }
+}
+
 /// Account preferences on this device only. Excluded from shared settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -198,6 +216,9 @@ pub struct AppSettings {
     /// Hold a system keep-awake lease while a remote-access grant is active.
     #[serde(default = "default_true")]
     pub keep_awake_remote_access: bool,
+    /// Restrict remote access to local workday hours on this host.
+    #[serde(default)]
+    pub remote_access_schedule: RemoteAccessSchedule,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
     #[serde(default)]
@@ -305,6 +326,7 @@ impl Default for AppSettings {
             calls_enabled: true,
             optional_features: Default::default(),
             keep_awake_remote_access: true,
+            remote_access_schedule: Default::default(),
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -398,6 +420,8 @@ struct AccountSettings {
     optional_features: OptionalFeatures,
     #[serde(default = "default_true")]
     keep_awake_remote_access: bool,
+    #[serde(default)]
+    remote_access_schedule: RemoteAccessSchedule,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
@@ -458,6 +482,7 @@ impl From<&AppSettings> for AccountSettings {
             calls_enabled: value.calls_enabled,
             optional_features: value.optional_features,
             keep_awake_remote_access: value.keep_awake_remote_access,
+            remote_access_schedule: value.remote_access_schedule,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
@@ -513,6 +538,7 @@ impl AccountSettings {
             calls_enabled: self.calls_enabled,
             optional_features: self.optional_features,
             keep_awake_remote_access: self.keep_awake_remote_access,
+            remote_access_schedule: self.remote_access_schedule,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
@@ -1491,6 +1517,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
     next.optional_features = previous.optional_features;
     next.keep_awake_remote_access = previous.keep_awake_remote_access;
+    next.remote_access_schedule = previous.remote_access_schedule;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.speech_language.clone_from(&previous.speech_language);

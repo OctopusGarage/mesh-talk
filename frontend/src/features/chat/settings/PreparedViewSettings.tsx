@@ -202,6 +202,30 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
 const runtimeKey = (s: ReturnType<typeof useChat.getState>) =>
   `${s.runEpoch}:${s.identityEpoch}`;
 
+const DEFAULT_REMOTE_SCHEDULE = {
+  enabled: false,
+  workday_start_minutes: 9 * 60,
+  workday_end_minutes: 18 * 60,
+};
+
+function formatTime(minutes: number) {
+  const hour = Math.floor(minutes / 60)
+    .toString()
+    .padStart(2, "0");
+  const minute = (minutes % 60).toString().padStart(2, "0");
+  return `${hour}:${minute}`;
+}
+
+function parseTime(value: string) {
+  const match = /^(\d{2}):(\d{2})$/.exec(value);
+  if (!match) return undefined;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return undefined;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return undefined;
+  return hour * 60 + minute;
+}
+
 export function PreparedViewSettings({
   owner,
   controller,
@@ -254,6 +278,8 @@ function AccessSetup({
       saving: false,
       update: async () => false,
     };
+  const schedule =
+    controls.settings?.remote_access_schedule ?? DEFAULT_REMOTE_SCHEDULE;
   // A rendered button may still receive a click before React commits an
   // invalidation. Check the exact snapshot again in the picker gesture.
   const snapshot = useRef<Record<string, string> | null>(null);
@@ -535,6 +561,91 @@ function AccessSetup({
               }
             />
           </label>
+          <div className="space-y-2 rounded border px-3 py-2">
+            <label className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium">
+                  {t("linkedView.workdayScheduleTitle")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t("linkedView.workdayScheduleDescription")}
+                </p>
+              </div>
+              <Switch
+                id="setting-remote-workday-schedule"
+                checked={schedule.enabled}
+                disabled={controls.saving}
+                onCheckedChange={(enabled) =>
+                  void controls.update(
+                    {
+                      remote_access_schedule: {
+                        ...schedule,
+                        enabled,
+                      },
+                    },
+                    "notifications",
+                  )
+                }
+              />
+            </label>
+            {schedule.enabled && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
+                  {t("linkedView.scheduleStart")}
+                  <input
+                    id="setting-remote-schedule-start"
+                    type="time"
+                    className={SELECT_CLASS + " w-full"}
+                    value={formatTime(schedule.workday_start_minutes)}
+                    disabled={controls.saving}
+                    onChange={(event) => {
+                      const minutes = parseTime(event.target.value);
+                      if (minutes === undefined) return;
+                      const end = schedule.workday_end_minutes;
+                      if (minutes >= end) return;
+                      void controls.update(
+                        {
+                          remote_access_schedule: {
+                            ...schedule,
+                            workday_start_minutes: minutes,
+                          },
+                        },
+                        "notifications",
+                      );
+                    }}
+                  />
+                </label>
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
+                  {t("linkedView.scheduleEnd")}
+                  <input
+                    id="setting-remote-schedule-end"
+                    type="time"
+                    className={SELECT_CLASS + " w-full"}
+                    value={formatTime(schedule.workday_end_minutes)}
+                    disabled={controls.saving}
+                    onChange={(event) => {
+                      const minutes = parseTime(event.target.value);
+                      if (minutes === undefined) return;
+                      const start = schedule.workday_start_minutes;
+                      if (minutes <= start) return;
+                      void controls.update(
+                        {
+                          remote_access_schedule: {
+                            ...schedule,
+                            workday_end_minutes: minutes,
+                          },
+                        },
+                        "notifications",
+                      );
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {t("linkedView.scheduleWorkdays")}
+            </p>
+          </div>
           {failure && (
             <p role="alert">
               {t(`linkedView.${failure}`)}{" "}

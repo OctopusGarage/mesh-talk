@@ -208,7 +208,7 @@ it("preserves call and ringtone controls in the notification page", async () => 
   expect(mocks.preview).toHaveBeenLastCalledWith("digital");
 });
 
-it("updates the keep-awake preference from remote access settings", async () => {
+it("updates keep-awake and workday schedule preferences from remote access settings", async () => {
   const { PreparedViewSettings } = await import("./PreparedViewSettings");
   const { useSettings } = await import("@/store/settings");
   const { useChat } = await import("@/store/chat");
@@ -233,6 +233,11 @@ it("updates the keep-awake preference from remote access settings", async () => 
             settings: {
               ...controller.settings!,
               keep_awake_remote_access: true,
+              remote_access_schedule: {
+                enabled: false,
+                workday_start_minutes: 540,
+                workday_end_minutes: 1080,
+              },
             },
             saving: false,
             update,
@@ -247,6 +252,21 @@ it("updates the keep-awake preference from remote access settings", async () => 
     await act(async () => toggle!.click());
     expect(update).toHaveBeenCalledWith(
       { keep_awake_remote_access: false },
+      "notifications",
+    );
+    const scheduleToggle = host.querySelector<HTMLButtonElement>(
+      "#setting-remote-workday-schedule",
+    );
+    expect(scheduleToggle).not.toBeNull();
+    await act(async () => scheduleToggle!.click());
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        remote_access_schedule: {
+          enabled: true,
+          workday_start_minutes: 540,
+          workday_end_minutes: 1080,
+        },
+      },
       "notifications",
     );
   } finally {
