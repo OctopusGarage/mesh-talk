@@ -101,6 +101,12 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(300);
 const ATTACHMENT_AVAILABILITY_TTL: Duration = Duration::from_secs(60);
 const MAX_UNAVAILABLE_ATTACHMENTS: usize = 256;
 
+fn attachment_retry_delay(failures: &mut u8) -> Duration {
+    let delay = (RETRY_INTERVAL * (1 << (*failures).min(5))).min(RECONCILE_INTERVAL);
+    *failures = failures.saturating_add(1);
+    delay
+}
+
 /// Deferred synchronization peers retain their place until their retry deadline;
 /// another ready peer can proceed without consuming the deferred demand.
 pub(in crate::node) fn take_ready_mandatory_peer<K>(
@@ -3771,9 +3777,9 @@ impl Node {
                 .chain(refill_retry)
                 .chain(unavailable_retry)
                 .min();
-            let publication_deadline = local_maintenance
+            let maintenance_deadline = local_maintenance
                 .as_ref()
-                .and_then(local_maintenance::LocalMaintenance::publication_deadline);
+                .and_then(local_maintenance::LocalMaintenance::maintenance_deadline);
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 format!(
@@ -3786,7 +3792,7 @@ impl Node {
                     match result {
                         Some(Ok(Some(turn))) => {
                             maintenance_requested |= turn.more_inventory;
-                            local_maintenance = Some(turn.state);
+                            let maintenance = local_maintenance.insert(turn.state);
                             #[cfg(test)]
                             self.trace_account_client(&self.identity.public(), ||
                                 "operation_owner phase=local_turn_completed".into());
@@ -3798,7 +3804,7 @@ impl Node {
                                 // Selection is read-only. Reserve against current
                                 // capacity; skipped work remains in the journal
                                 // behind its rotating cursor for an ordinary turn.
-                                let jobs = local_maintenance::reserve_data(
+                                let jobs = maintenance.reserve_data(
                                     turn.work, ATTACHMENT_WORKERS - attachments.len(),
                                     &mut active_attachments, &retry_attachment,
                                     std::time::Instant::now(), |job| job.worker_key(),
@@ -3856,7 +3862,7 @@ impl Node {
                     }
                 }
                 _ = async {
-                    if let Some(at) = publication_deadline {
+                    if let Some(at) = maintenance_deadline {
                         tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
                     } else {
                         std::future::pending::<()>().await;
@@ -4254,10 +4260,16 @@ impl Node {
                                 }
                             }
                         } else if file_operation.is_some() {
-                            if result.is_ok() {
-                                retry_attachment.remove(&id);
+                            if let Err(error) = result {
+                                let delay = if local_sync_capacity_busy(&error) {
+                                    RETRY_INTERVAL
+                                } else {
+                                    attachment_retry_delay(attachment_failures.entry(id.clone()).or_default())
+                                };
+                                retry_attachment.insert(id, std::time::Instant::now() + delay);
                             } else {
-                                retry_attachment.insert(id.clone(), std::time::Instant::now() + RETRY_INTERVAL);
+                                retry_attachment.remove(&id);
+                                attachment_failures.remove(&id);
                             }
                             self.account_sync_notify.notify_one();
                             enqueue_all = true;
@@ -4267,10 +4279,7 @@ impl Node {
                         }
                         if let Err(error) = result {
                             let delay = if local_sync_capacity_busy(&error) { RETRY_INTERVAL } else {
-                                let failures = attachment_failures.entry(id.clone()).or_default();
-                                let delay = Duration::from_secs((10u64 << (*failures).min(5)).min(300));
-                                *failures = failures.saturating_add(1);
-                                delay
+                                attachment_retry_delay(attachment_failures.entry(id.clone()).or_default())
                             };
                             retry_attachment.insert(id.clone(), std::time::Instant::now() + delay);
                             let previous_status = self.account_sync_status.lock().expect("account sync status mutex not poisoned").get(&id).cloned();

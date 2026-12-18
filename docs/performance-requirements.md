@@ -639,6 +639,12 @@ including costs introduced in another process or on another device:
 
 For retained outgoing messages, query the recipient account for account DMs and the addressed device for existing envelopes, using the ten-day send-time window on its online transition. Reject expired references before reading message bodies. Receipt processing has its own trigger.
 
+For explicit group data, keep one earliest cooldown wake across journal
+pages. Consume it before rechecking the durable work. A retired candidate
+can cause one final scan but cannot keep a timer alive. Share the existing
+two attachment slots. Check the [retry owner](scheduled-work.md#choose-an-existing-owner)
+with optional history disabled and no unrelated activity.
+
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
 and retain a bounded retry deadline. Successful reads, metadata comparisons and

@@ -811,6 +811,12 @@ boundary with no further writes from that producer, including reopen and an
 idle check after recovery. The indexed relay regression
 `full_attachment_budget_recovers_before_another_append` covers this case.
 
+When independent queues share worker slots and retry timestamps, check each
+queue can wake without entries in the others. A failed explicit group file
+copy can remain eligible with optional attachment history disabled.
+`explicit_data_retry_wakes_without_a_sibling_attachment_page` checks the
+earliest deadline across pages, admission at expiry and return to idle.
+
 A recovery deadline must survive unrelated demand changes on a shared timer.
 [Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
 this with continuous group updates in `repairs failed boot despite group churn`

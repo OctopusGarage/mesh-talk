@@ -815,6 +815,10 @@
         "guide": "docs/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
+            "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
+            "reference": "docs/scheduled-work.md#choose-an-existing-owner"
+          },
+          {
             "name": "Account-maintenance peer waits cannot block bounded local channel preparation or mandatory Directory publication; one parent owns local recovery, account maintenance and custody futures, independent wake subscriptions preserve local demand, and cancellation joins the complete lifetime. The existing serial three-second custody turn progresses during unrelated history/fallback waits; that custody turn adds no task or transport allowance. Selected public peer exchanges retain separately owned bounded children under the participant retirement barrier.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },

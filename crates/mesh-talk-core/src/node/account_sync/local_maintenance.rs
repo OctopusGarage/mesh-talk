@@ -19,6 +19,7 @@ pub(super) struct LocalMaintenance {
     personal: Option<DocumentConversation>,
     personal_retry_at: Option<std::time::Instant>,
     access: Option<ConversationId>,
+    data_retry: Option<std::time::Instant>,
     operation_data: Option<super::super::AccountGroupOperationId>,
     publication_input: Option<PublicationInput>,
     publication_selected: Option<PublicationInput>,
@@ -70,7 +71,7 @@ pub(super) struct LocalMaintenanceTurn {
 }
 
 impl LocalMaintenance {
-    pub(super) fn publication_deadline(&self) -> Option<std::time::Instant> {
+    pub(super) fn maintenance_deadline(&self) -> Option<std::time::Instant> {
         self.publication_retry
             .map(|(_, at)| at)
             .or(self.publication_repair_at)
@@ -80,6 +81,7 @@ impl LocalMaintenance {
                     .map(|(_, at)| at)
                     .or(self.custody_repair_at),
             )
+            .chain(self.data_retry)
             .min()
     }
 
@@ -234,6 +236,9 @@ impl LocalMaintenance {
                 log::debug!("contact profile projection deferred: {error}");
             }
         }
+        // A due operation wakes one journal scan even with optional history off.
+        // If no slot remains, actual worker retirement requests the next turn.
+        self.consume_data_retry(std::time::Instant::now());
         let data = select_data.then(|| {
             let turn = node.account_group_data_work(self.operation_data);
             self.operation_data = turn.after;
@@ -261,28 +266,45 @@ impl LocalMaintenance {
     }
 }
 
-/// A completed read-only selection reserves only currently available slots.
-/// Skipped jobs remain durable and must not pin the rotating scan's next page.
-pub(super) fn reserve_data<T>(
-    work: impl IntoIterator<Item = T>,
-    available: usize,
-    active: &mut HashSet<String>,
-    retry: &HashMap<String, std::time::Instant>,
-    now: std::time::Instant,
-    worker_key: impl Fn(&T) -> String,
-) -> Vec<T> {
-    let mut reserved = Vec::new();
-    for job in work {
-        if reserved.len() == available {
-            break;
+impl LocalMaintenance {
+    fn consume_data_retry(&mut self, now: std::time::Instant) {
+        if self.data_retry.is_some_and(|at| at <= now) {
+            self.data_retry = None;
+            self.operation_data = None;
         }
-        let key = worker_key(&job);
-        if !active.contains(&key) && retry.get(&key).is_none_or(|at| *at <= now) {
+    }
+
+    /// A completed read-only selection reserves only currently available slots.
+    /// Skipped jobs remain durable and must not pin the rotating scan's next page.
+    pub(super) fn reserve_data<T>(
+        &mut self,
+        work: impl IntoIterator<Item = T>,
+        available: usize,
+        active: &mut HashSet<String>,
+        retry: &HashMap<String, std::time::Instant>,
+        now: std::time::Instant,
+        worker_key: impl Fn(&T) -> String,
+    ) -> Vec<T> {
+        let mut reserved = Vec::new();
+        for job in work {
+            if reserved.len() == available {
+                break;
+            }
+            let key = worker_key(&job);
+            if active.contains(&key) {
+                continue;
+            }
+            if let Some(&at) = retry.get(&key).filter(|&&at| at > now) {
+                // This job need not have a sibling attachment page. Retain one
+                // earliest wake across bounded pages, never the selected payload.
+                self.data_retry = Some(self.data_retry.map_or(at, |old| old.min(at)));
+                continue;
+            }
             active.insert(key);
             reserved.push(job);
         }
+        reserved
     }
-    reserved
 }
 
 /// The parent may have returned overflow ownership to an earlier durable row
@@ -1056,7 +1078,7 @@ mod tests {
         let before = source.account_documents.lock().unwrap().body_read_count();
         let turn = state.run(source.clone(), 0, false);
         assert!(source.account_documents.lock().unwrap().body_read_count() > before);
-        assert!(turn.state.publication_deadline().unwrap() > std::time::Instant::now());
+        assert!(turn.state.maintenance_deadline().unwrap() > std::time::Instant::now());
     }
 
     #[tokio::test]
@@ -1660,29 +1682,82 @@ mod tests {
         *node.account_client_test_hook.lock().unwrap() = None;
     }
 
+    #[test]
+    fn attachment_failure_backoff_stops_at_the_repair_interval() {
+        let mut failures = 0;
+        for seconds in [10, 20, 40, 80, 160, 300, 300] {
+            assert_eq!(
+                attachment_retry_delay(&mut failures),
+                Duration::from_secs(seconds)
+            );
+        }
+        failures = u8::MAX;
+        assert_eq!(attachment_retry_delay(&mut failures), RECONCILE_INTERVAL);
+    }
+
+    #[test]
+    fn explicit_data_retry_wakes_without_a_sibling_attachment_page() {
+        let now = std::time::Instant::now();
+        let first = now + RETRY_INTERVAL;
+        let later = first + RETRY_INTERVAL;
+        let retry = HashMap::from([
+            ("peer".to_owned(), first),
+            ("invitation:1".to_owned(), later),
+        ]);
+        let mut state = LocalMaintenance::default();
+        let mut active = HashSet::new();
+        for key in ["invitation:1", "peer", "invitation:1"] {
+            assert!(
+                state
+                    .reserve_data([key.to_owned()], 1, &mut active, &retry, now, Clone::clone)
+                    .is_empty()
+            );
+        }
+        state.consume_data_retry(now);
+        assert_eq!(state.maintenance_deadline(), Some(first));
+        state.consume_data_retry(first);
+        assert_eq!(state.maintenance_deadline(), None);
+        assert_eq!(
+            state.reserve_data(
+                ["peer".to_owned(), "invitation:1".to_owned()],
+                2,
+                &mut active,
+                &retry,
+                first,
+                Clone::clone
+            ),
+            ["peer"]
+        );
+        assert_eq!(state.maintenance_deadline(), Some(later));
+        state.consume_data_retry(later);
+        assert_eq!(state.maintenance_deadline(), None);
+    }
+
     #[tokio::test]
     async fn capacity_change_at_selection_handoff_revisits_durable_work_on_ordinary_turn() {
         let (selected, received) = tokio::sync::oneshot::channel();
         let durable = vec!["peer-a".to_owned()];
         selected.send(durable.clone()).unwrap();
+        let mut state = LocalMaintenance::default();
         let mut active = HashSet::new();
         let now = std::time::Instant::now();
         let retry = HashMap::new();
         assert!(
-            reserve_data(
-                received.await.unwrap(),
-                0,
-                &mut active,
-                &retry,
-                now,
-                Clone::clone
-            )
-            .is_empty()
+            state
+                .reserve_data(
+                    received.await.unwrap(),
+                    0,
+                    &mut active,
+                    &retry,
+                    now,
+                    Clone::clone
+                )
+                .is_empty()
         );
         // The result's skipped selection is not a queue or destructive read.
         // A real capacity-release wake admits the next ordinary durable scan.
         assert_eq!(
-            reserve_data(durable, 1, &mut active, &retry, now, Clone::clone),
+            state.reserve_data(durable, 1, &mut active, &retry, now, Clone::clone),
             ["peer-a"]
         );
     }
@@ -1691,14 +1766,19 @@ mod tests {
     fn one_peer_batch_cannot_pin_later_peer_or_bypass_current_retry() {
         let now = std::time::Instant::now();
         let retry_at = now + RETRY_INTERVAL;
+        let mut state = LocalMaintenance::default();
         let mut active = HashSet::new();
         let retry = HashMap::from([("peer-a".to_owned(), retry_at)]);
         let first = vec!["peer-a".to_owned(); 128];
-        assert!(reserve_data(first, 2, &mut active, &retry, now, Clone::clone).is_empty());
+        assert!(
+            state
+                .reserve_data(first, 2, &mut active, &retry, now, Clone::clone)
+                .is_empty()
+        );
         // Keep the source's advanced cursor: the next bounded page can use the
         // free slot rather than waiting for all of A's prior files to finish.
         assert_eq!(
-            reserve_data(
+            state.reserve_data(
                 ["peer-b".to_owned()],
                 2,
                 &mut active,
@@ -1709,18 +1789,19 @@ mod tests {
             ["peer-b"]
         );
         assert!(
-            reserve_data(
-                ["peer-b".to_owned()],
-                1,
-                &mut active,
-                &retry,
-                now,
-                Clone::clone
-            )
-            .is_empty()
+            state
+                .reserve_data(
+                    ["peer-b".to_owned()],
+                    1,
+                    &mut active,
+                    &retry,
+                    now,
+                    Clone::clone
+                )
+                .is_empty()
         );
         assert_eq!(
-            reserve_data(
+            state.reserve_data(
                 ["peer-a".to_owned()],
                 1,
                 &mut active,

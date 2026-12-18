@@ -4468,86 +4468,126 @@ async fn account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint() {
 
 #[tokio::test]
 async fn linked_account_profile_keeps_one_nickname_bio_and_avatar_over_loopback() {
-    let (_directory, source, joining) = sibling_nodes();
+    use crate::node::test_support::IndependentPeerRuntime;
+    use futures_util::FutureExt;
+
+    let (directory, source, joining) = sibling_nodes();
     let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let joining_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let to_source = sibling_peer(&joining, &source, source_listener.local_addr().unwrap());
     let to_joining = sibling_peer(&source, &joining, joining_listener.local_addr().unwrap());
-    let source_task = tokio::spawn(Arc::clone(&source).run_accept_loop(source_listener));
-    let joining_task = tokio::spawn(Arc::clone(&joining).run_accept_loop(joining_listener));
-    source
-        .save_account_profile_if(
-            "Kept nickname".into(),
-            "Personal signature".into(),
-            |commit| commit(),
+    for (node, path, port) in [
+        (&source, "source", to_source.addr.port()),
+        (&joining, "receiver", to_joining.addr.port()),
+    ] {
+        node.configure_privacy(
+            &directory.path().join(path),
+            "pw",
+            &node.signed_announce("source", port),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
         )
-        .await
         .unwrap();
-    source
-        .set_avatar(Some(b"account-avatar".to_vec()))
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if joining.account_profile(&source.account_id()).unwrap()
-                == source.account_profile(&source.account_id()).unwrap()
+    }
+    let mut source_host =
+        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    let mut joining_host =
+        IndependentPeerRuntime::start_multithreaded(joining.clone(), joining_listener).await;
+    source_host.launch();
+    joining_host.launch();
+    let result = std::panic::AssertUnwindSafe(async {
+        // Establish the two live account hosts before measuring profile edits.
+        // Leave all production traffic and the five-second delivery bounds intact.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while ![(&source, &joining), (&joining, &source)]
+                .iter()
+                .all(|(node, peer)| {
+                    node.device_sync_status().iter().any(|status| {
+                        status.device_id == peer.user_id()
+                            && status.document_phase == SyncPhase::UpToDate
+                    })
+                })
             {
-                break;
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("joining device receives the complete signed account profile");
-    joining
-        .set_account_display_name("Edited from joined device")
-        .unwrap();
-    let conversation = joining
-        .prepare_current_profile_delivery(&to_source)
-        .unwrap()
-        .unwrap();
-    joining
-        .deliver_direct(&to_source, conversation)
+        })
         .await
-        .unwrap();
-    let card = joining
-        .account_profile(&joining.account_id())
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while source
-            .account_profile(&source.account_id())
+        .expect("both linked hosts must finish authenticated document setup");
+        source
+            .save_account_profile_if(
+                "Kept nickname".into(),
+                "Personal signature".into(),
+                |commit| commit(),
+            )
+            .await
+            .unwrap();
+        source
+            .set_avatar(Some(b"account-avatar".to_vec()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if joining.account_profile(&source.account_id()).unwrap()
+                    == source.account_profile(&source.account_id()).unwrap()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("joining device receives the complete signed account profile");
+        joining
+            .set_account_display_name("Edited from joined device")
+            .unwrap();
+        let conversation = joining
+            .prepare_current_profile_delivery(&to_source)
             .unwrap()
-            .as_ref()
-            != Some(&card)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("nickname edit converges back to the kept account device");
-    assert_eq!(card.display_name, "Edited from joined device");
-    assert_eq!(card.bio, "Personal signature");
-    assert_eq!(card.avatar, Some(b"account-avatar".to_vec()));
-    assert_eq!(card.created_at_ms, source.account.created_at_ms());
-    assert!(card.verify());
-    // The original device also publishes exactly the accepted account claim.
-    let conversation = source
-        .prepare_current_profile_delivery(&to_joining)
-        .unwrap()
-        .unwrap();
-    source
-        .deliver_direct(&to_joining, conversation)
+            .unwrap();
+        joining
+            .deliver_direct(&to_source, conversation)
+            .await
+            .unwrap();
+        let card = joining
+            .account_profile(&joining.account_id())
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while source
+                .account_profile(&source.account_id())
+                .unwrap()
+                .as_ref()
+                != Some(&card)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
         .await
-        .unwrap();
-    assert_eq!(
-        source.account_profile(&source.account_id()).unwrap(),
-        joining.account_profile(&joining.account_id()).unwrap()
-    );
-    source_task.abort();
-    joining_task.abort();
-    let _ = source_task.await;
-    let _ = joining_task.await;
+        .expect("nickname edit converges back to the kept account device");
+        assert_eq!(card.display_name, "Edited from joined device");
+        assert_eq!(card.bio, "Personal signature");
+        assert_eq!(card.avatar, Some(b"account-avatar".to_vec()));
+        assert_eq!(card.created_at_ms, source.account.created_at_ms());
+        assert!(card.verify());
+        // The original device also publishes exactly the accepted account claim.
+        let conversation = source
+            .prepare_current_profile_delivery(&to_joining)
+            .unwrap()
+            .unwrap();
+        source
+            .deliver_direct(&to_joining, conversation)
+            .await
+            .unwrap();
+        assert_eq!(
+            source.account_profile(&source.account_id()).unwrap(),
+            joining.account_profile(&joining.account_id()).unwrap()
+        );
+    })
+    .catch_unwind()
+    .await;
+    tokio::join!(source_host.stop(), joining_host.stop());
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
 }
 
 #[tokio::test]
