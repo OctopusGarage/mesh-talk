@@ -6,6 +6,10 @@ Keep these source copies in sync when their dependencies change.
 
 | File | Source |
 | --- | --- |
+| MPL-2.0.txt | [webauthn-rs license](https://github.com/kanidm/webauthn-rs/blob/39b46e4a632bccd29b45b12e3aaa28cecbd85c01/LICENSE.md), also the license declared by [crypto-glue](https://github.com/kanidm/crypto-glue/blob/d2fdb84f5cc13812eb4265d0582e25b21fd8375c/Cargo.toml) |
+| web-push-native-MIT.txt | [web-push-native MIT license](https://github.com/leotaku/web-push-native/blob/d9ad03b76144c824a97a0201562e09e5ed645dd7/LICENSE-MIT) |
+| Apache-2.0.txt | [web-push-native Apache license](https://github.com/leotaku/web-push-native/blob/d9ad03b76144c824a97a0201562e09e5ed645dd7/LICENSE-APACHE). [kbkdf](https://github.com/RustCrypto/KDFs/blob/a163784aa7d04b9496e3fb7afb56ef8fdeb35512/kbkdf/README.md) references both these terms and MIT-terms.txt. |
+| blake2_simd-MIT.txt | [blake2_simd license](https://github.com/oconnor663/blake2_simd/blob/47714dc3c424e82213d7f2eb4a833e3843017be5/LICENSE) |
 | objc2-MIT.txt | [objc2 project licensing and Apple SDK notice](https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md) |
 | rust-alloc-BSD.txt | [rust-alloc-no-stdlib license](https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE) |
 | mac-notification-MIT.txt | [mac-notification-sys license](https://github.com/h4llow3En/mac-notification-sys/blob/deb559683962d314a7693478476bf8d052efa84e/LICENSE-MIT) |

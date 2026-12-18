@@ -129,6 +129,14 @@ function nativePackages(target) {
 }
 
 const upstreamLicenses = {
+  "https://github.com/kanidm/crypto-glue/": ["MPL-2.0.txt"],
+  "https://github.com/kanidm/webauthn-rs": ["MPL-2.0.txt"],
+  "https://github.com/leotaku/web-push-native": [
+    "web-push-native-MIT.txt",
+    "Apache-2.0.txt",
+  ],
+  "https://github.com/RustCrypto/KDFs/": ["MIT-terms.txt", "Apache-2.0.txt"],
+  "https://github.com/oconnor663/blake2_simd": ["blake2_simd-MIT.txt"],
   "libappindicator-sys": ["libappindicator-MIT.txt"],
   "https://github.com/wravery/webview2-rs": ["webview2-MIT.txt"],
   "https://github.com/madsmtm/objc2": ["objc2-MIT.txt", "MIT-terms.txt"],
