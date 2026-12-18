@@ -1774,6 +1774,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+When a signed projection accompanies an independently valid identity, enforce
+the projection proof at the endpoint that requires it. Exercise removal of
+all projected fields together with their signature. The [phone enrollment
+fixture](../scripts/e2e-pwa-enrollment.mjs) strips the desktop profile and
+checks rejection before restoring the authentic contact list.
+
 Browser permission prompts can outlive their originating session. Before
 attaching a returned media stream, recheck the foreground owner and its
 transport generation. Stop all tracks on a stale result even if the UI

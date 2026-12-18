@@ -402,8 +402,9 @@ test("the PWA development label follows the build and changes its offline revisi
     assert.deepEqual(await readFile(join(out, "pwa", file)), bytes);
     assert.equal(precache[file], createHash("sha256").update(bytes).digest("hex"));
   }
-  for (const file of ["envelope.js", "web-envelope.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
-    const owner = { "envelope.js": "wasm-envelope.js", "web-envelope.js": "envelope.js" }[file] ?? file;
+  assert.ok(!Object.hasOwn(precache, "web-envelope.js"));
+  for (const file of ["envelope.js", "event.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
+    const owner = file === "envelope.js" ? "wasm-envelope.js" : file;
     const source = await readFile(new URL("../../packages/web-protocol/" + owner, import.meta.url), "utf8");
     assert.equal(await asset(file), source);
     assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));

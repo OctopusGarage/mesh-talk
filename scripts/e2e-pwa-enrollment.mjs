@@ -1198,6 +1198,22 @@ try {
     await page.locator("#recipient-status").textContent(),
     /signature verification failed/,
   );
+  // Removing the entire profile must not downgrade a signed directory row.
+  alteredReplies.set("/v1/contacts", (records) => {
+    const row = records[0];
+    delete row.profileProof;
+    delete row.online;
+    delete row.avatarRevision;
+    delete row.avatar;
+    return records;
+  });
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  assert.match(
+    await page.locator("#recipient-status").textContent(),
+    /signature verification failed/,
+  );
   alteredReplies.delete("/v1/contacts");
   await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";
@@ -1712,18 +1728,6 @@ try {
   assert.equal(conditional.same, true);
   assert.equal(conditional.repeated, 0);
   assert.equal(conditional.restored, conditional.full);
-  alteredReplies.set(
-    "/v1/challenge",
-    ({ conditionalHistory, ...legacy }) => legacy,
-  );
-  try {
-    const fallback = await conditionalRead();
-    assert.equal(fallback.same, false);
-    assert.equal(fallback.repeated, fallback.full);
-  } finally {
-    alteredReplies.delete("/v1/challenge");
-  }
-
   await page.reload();
   await page.locator("#compose:visible").waitFor();
   await page.getByText("Native reply for phone", { exact: true }).waitFor();

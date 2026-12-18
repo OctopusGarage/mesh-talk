@@ -171,7 +171,6 @@ interface Challenge {
   nonce: unknown;
   signature: string;
   events?: unknown;
-  conditionalHistory?: unknown;
 }
 function post(
   gateway: string,
@@ -242,7 +241,6 @@ export async function gatewayChallenge(binding: Gateway, timeout?: number) {
     nonce,
     gatewayKey,
     events: challenge.events === 1,
-    conditionalHistory: challenge.conditionalHistory === true,
   };
 }
 
@@ -282,44 +280,30 @@ export async function listContacts(
   const { records, nonce, gateway } = await lookup(
     undefined,
     Object.keys(avatars).length ? avatars : undefined,
-  ).catch((error) => {
-    // An older paired desktop can reject the optional revision map.
-    if (
-      error instanceof GatewayError &&
-      error.status === 422 &&
-      Object.keys(avatars).length
-    )
-      return lookup();
-    throw error;
-  });
+  );
   if (!Array.isArray(records) || records.length > 64)
     throw Error("Recipient identity mismatch");
   const peers = [];
   for (const record of records) {
     const peer = await verifyRecipient(record, record.user_id);
+    const projection = utf8(
+      JSON.stringify([
+        "mesh-talk-phone-profile-v1",
+        hex(nonce),
+        peer.device,
+        record.online,
+        record.avatarRevision,
+        record.avatar,
+      ]),
+    );
     if (
-      record.profileProof !== undefined ||
-      record.online !== undefined ||
-      record.avatarRevision !== undefined
-    ) {
-      const projection = utf8(
-        JSON.stringify([
-          "mesh-talk-phone-profile-v1",
-          hex(nonce),
-          peer.device,
-          record.online,
-          record.avatarRevision,
-          record.avatar,
-        ]),
-      );
-      if (
-        typeof record.profileProof !== "string" ||
-        !/^[0-9a-f]{128}$/.test(record.profileProof) ||
-        !(await verify(gateway, unhex(record.profileProof, 64), projection))
-      )
-        throw Error("Recipient signature verification failed");
-      if (record.online === true) online.add(peer.account);
-    }
+      typeof record.online !== "boolean" ||
+      typeof record.profileProof !== "string" ||
+      !/^[0-9a-f]{128}$/.test(record.profileProof) ||
+      !(await verify(gateway, unhex(record.profileProof, 64), projection))
+    )
+      throw Error("Recipient signature verification failed");
+    if (record.online === true) online.add(peer.account);
     const saved = known.get(peer.account);
     if (saved?.avatarRevision)
       Object.assign(peer, {
@@ -433,12 +417,9 @@ export async function accountChat(
     throw Error("Paired account changed");
   const device = await loadDevice();
   beforeRequest();
-  const { nonce, gatewayKey, conditionalHistory } =
-    await gatewayChallenge(binding);
-  // Old gateways deny unknown command fields. Only a sealed response can
-  // confirm a match. The capability hint alone never authorizes cache reuse.
-  const knownHistory =
-    conditionalHistory && !send && !copies ? version : undefined;
+  const { nonce, gatewayKey } = await gatewayChallenge(binding);
+  // Only a sealed response for this version can authorize reuse.
+  const knownHistory = !send && !copies ? version : undefined;
   const sealed = await sealCommand(
     device,
     binding.source,

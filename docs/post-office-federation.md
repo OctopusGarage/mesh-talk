@@ -842,7 +842,10 @@ SQLite copies until replacement, device revocation or account shutdown.
 The paired phone owns the encryption key. Bind ciphertext to the account,
 certificate and revision. Restoring a copy requires the original phone store.
 The paired computer supplies verified contact identities and its local
-projection of signed account avatars. Skip known revisions, cap the avatar
+projection of signed account avatars. Each desktop contact list row requires
+a gateway signature over the challenge nonce, device, online state and
+avatar fields, including when no image is available. Reject a missing proof
+or a modified projection. Skip known revisions, cap the avatar
 response at 256 KiB and omit images outside the encrypted replica budget.
 No office learns the contact list. No background contact polling is required.
 
@@ -956,7 +959,8 @@ Ping after 30 seconds and close after ten more seconds without a pong.
 Reconnect with jittered exponential backoff capped near one minute.
 Keep one cancellable LAN long poll when `watch: 1` is available and upgrades
 fail. A healthy subscription retains a one-minute reconciliation check.
-Old gateways use conditional HTTPS reads. Public offices limit phone sockets
+Desktop HTTPS reads can include a known history version. Reuse rows only
+after verifying the sealed response against that version. Public offices limit phone sockets
 to four per device and 32 per account. Native offices share four phone slots
 with long polling. Background alerts require separate opt-in.
 
@@ -1309,8 +1313,9 @@ custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
 supports custody, scoped access, sealed phone contact lists, account
-bridges and their route deadlines. Public cutover still requires credential
-and notification parity.
+bridges and their route deadlines. For credentials and pending alerts,
+verify the original origin, authenticator and VAPID configuration during
+[restore](#restore-a-public-account-into-a-stopped-native-relay).
 
 A native public phone socket can register one receive permit for up to
 20 seconds. Bind it to both devices, the account, mailbox and visit.

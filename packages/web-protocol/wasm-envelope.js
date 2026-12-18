@@ -1,6 +1,6 @@
-// Opt-in build adapter. Keep envelope verification single-owner for each build.
-export * from "./web-envelope.js";
-import { bytes } from "./web-envelope.js";
+// The PWA signs locally and uses the shared Rust verifier.
+export * from "./event.js";
+import { bytes } from "./event.js";
 import init, {
   verify_envelope,
   verify_certificate,

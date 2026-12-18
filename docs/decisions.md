@@ -1611,9 +1611,13 @@ device and account via the existing recipient lookup before opening a chat.
 Drive and the browser gateway recheck the peer account on the authenticated
 channel after dialing. Each feature retains its own authorization. In
 particular, a browser messaging grant cannot serve as a Nearby Posts session
-or a Drive read grant. The browser, public office and forwarding CLI use
-the same [event and envelope checks](../packages/web-protocol/envelope.js). Only endpoints
-derive payload keys and check the expected mailbox signer.
+or a Drive read grant. The browser and public offices use the Rust mailbox verifier. Keep
+[Web Crypto event operations](../packages/web-protocol/event.js) in the
+installed shell and exercise the forwarding CLI verifier separately against
+the same vectors. Only endpoints derive payload keys and check the expected
+mailbox signer. Require a signed profile on every paired desktop contact
+list row. The phone can send its current history version on reads and reuse
+rows only after the desktop confirms the version in a sealed response.
 
 Keep the phone on the existing signed DM format. Display ordinary text and
 the fallback text carried by a version-one MTB2 sticker. A protected, expiring,

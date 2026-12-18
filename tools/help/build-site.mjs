@@ -93,10 +93,9 @@ export async function buildPublicSite({
   const files = await readdir(join(source, "pwa"));
   // Copy protocol modules directly into the installed scope before hashing.
   // Static files and TypeScript outputs may not shadow the package owner.
-  for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "web-envelope.js", "envelope.js"]) {
+  for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "event.js", "envelope.js"]) {
     if (files.includes(file)) throw Error("Unexpected PWA protocol entry " + file);
-    const sourceName = file === "web-envelope.js" ? "envelope.js"
-      : file === "envelope.js" ? "wasm-envelope.js" : file;
+    const sourceName = file === "envelope.js" ? "wasm-envelope.js" : file;
     await cp(join(root, "packages/web-protocol", sourceName), join(pwa, file));
     files.push(file);
   }

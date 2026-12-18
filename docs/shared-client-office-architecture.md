@@ -164,7 +164,9 @@ The site builder compiles the [browser entries](../pwa/src/) and
 [service worker](../pwa/worker/sw.ts) as separate strict TypeScript projects.
 Keep asset integrity and repair checks for the current shell. The Web Crypto
 signing key stays with the browser. Rust bindings receive the verification and
-request inputs. Use the current-build conformance fixtures to check valid and
+request inputs. The shell includes event signing helpers and the WASM
+adapter. The conformance fixture serves the independent JavaScript verifier
+only to the test page. Use the current-build conformance fixtures to check valid and
 invalid envelopes, one-time proofs, custody, and offline repair.
 
 Pages and development publishing require the current Rust binding. The site

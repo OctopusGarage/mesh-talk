@@ -18,6 +18,12 @@ try {
         contentType: "text/html",
         body: "<!doctype html>",
       });
+    // Serve the independent Node implementation only to this conformance test.
+    if (url.href === "https://fixture.invalid/reference.js")
+      return route.fulfill({
+        contentType: "text/javascript",
+        body: await readFile(new URL("../../packages/web-protocol/envelope.js", import.meta.url)),
+      });
     const name = url.pathname.slice(1);
     if (
       url.host !== "fixture.invalid" ||
@@ -36,7 +42,7 @@ try {
   });
   await page.goto("https://fixture.invalid/");
   await page.evaluate(async () => {
-    const js = await import("./web-envelope.js");
+    const js = await import("./reference.js");
     const wasm = await import("./envelope.js");
     const keys = await crypto.subtle.generateKey("Ed25519", false, [
       "sign",

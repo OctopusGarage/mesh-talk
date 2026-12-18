@@ -53,6 +53,10 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
+            "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent.",
+            "reference": "docs/post-office-federation.md#phone-directory-replicas"
+          },
+          {
             "name": "A one-time browser invitation certifies the proven identity without exporting account signing or login secrets.",
             "reference": "docs/help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview"
           }
