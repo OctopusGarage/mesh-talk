@@ -156,7 +156,10 @@ interface PacksState {
     id: string,
     current?: () => boolean,
   ): Promise<CustomizationPack | undefined>;
-  prepareTheme(id: string): Promise<boolean>;
+  prepareTheme(
+    id: string,
+    intent?: "select" | "restore" | (() => boolean),
+  ): Promise<boolean>;
   linkedVersion(id: string): DocumentVersion | null;
   contentToken(id: string): string;
   marketplaceOrigin(id: string): PackMarketplaceOrigin | undefined;
@@ -563,7 +566,7 @@ export function createPacksStore(
         : io.publicPacks().then((packs) => packs.map(packMetadata));
       publicLoading = publicRead;
       const selectedRead = selectedThemeId
-        ? get().prepareTheme(selectedThemeId)
+        ? get().prepareTheme(selectedThemeId, "restore")
         : Promise.resolve();
       const [bundled, rows] = await Promise.all([
         publicRead,
@@ -608,7 +611,8 @@ export function createPacksStore(
         loaded: true,
       });
       const themeId = selectedThemeId ?? desiredThemeId;
-      if (!selectedThemeId && themeId) await get().prepareTheme(themeId);
+      if (!selectedThemeId && themeId)
+        await get().prepareTheme(themeId, "restore");
       await selectedRead;
     };
     return {
@@ -648,7 +652,7 @@ export function createPacksStore(
         if (loading) return loading;
         if (get().loaded) {
           if (selectedThemeId && get().preparedThemeId !== selectedThemeId)
-            await get().prepareTheme(selectedThemeId);
+            await get().prepareTheme(selectedThemeId, "restore");
           return;
         }
         const task = reload(selectedThemeId);
@@ -739,7 +743,7 @@ export function createPacksStore(
           if (reads.get(key) === flight) reads.delete(key);
         }
       },
-      async prepareTheme(id) {
+      async prepareTheme(id, intent = "select") {
         const lease = capture();
         desiredThemeId = id;
         const revision = revisions.get(id);
@@ -749,10 +753,12 @@ export function createPacksStore(
           revision,
           get().contentToken(id),
         ]);
-        if (themeLoading?.key === key) return themeLoading.task;
+        if (typeof intent !== "function" && themeLoading?.key === key)
+          return themeLoading.task;
         const request = ++themeRequest;
         const task = (async () => {
-          const pack = ["dark", "light", "oled"].includes(id)
+          const builtin = ["dark", "light", "oled"].includes(id);
+          const pack = builtin
             ? undefined
             : await get().readPack(
                 id,
@@ -764,17 +770,32 @@ export function createPacksStore(
             revisions.get(id) !== revision
           )
             return false;
+          // Startup must settle missing/tombstoned preferences. A user selection
+          // needs an actual payload before it may replace the current theme.
+          const available =
+            builtin || (pack?.kind === "theme" && pack.id === id);
+          if (typeof intent === "function" && !intent()) return false;
+          if (!available && intent !== "restore") return false;
           set({
-            selectedTheme: pack?.kind === "theme" ? pack : undefined,
+            selectedTheme:
+              available && pack?.kind === "theme" ? pack : undefined,
             preparedThemeId: id,
           });
-          return true;
+          return available;
         })();
         themeLoading = { key, task };
         try {
           return await task;
         } finally {
-          if (themeLoading?.task === task) themeLoading = undefined;
+          if (themeLoading?.task === task) {
+            themeLoading = undefined;
+            if (
+              intent !== "restore" &&
+              lease.current() &&
+              request === themeRequest
+            )
+              desiredThemeId = get().preparedThemeId ?? undefined;
+          }
         }
       },
       async install(bytes, requirePack, marketplace) {

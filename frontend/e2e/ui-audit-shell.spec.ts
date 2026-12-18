@@ -13,7 +13,9 @@ test.use({ viewport: { width: 1100, height: 760 } });
 
 async function expectStageBadges(page: Page) {
   const shortcuts = page.getByTestId("sidebar-shortcuts");
-  await expect(shortcuts.locator("svg:not([data-stage])")).toHaveCount(5);
+  await expect(
+    shortcuts.locator("[data-tool] svg:not([data-stage])"),
+  ).toHaveCount(5);
   const badges = shortcuts.locator("svg[data-stage]");
   await expect(badges).toHaveCount(3);
   for (const badge of await badges.all()) {
@@ -255,7 +257,9 @@ for (const language of [
     }, language);
     await enterChat(page);
     const shortcuts = page.getByTestId("sidebar-shortcuts");
-    const buttons = shortcuts.getByRole("button");
+    await page.setViewportSize({ width: 1320, height: 760 });
+    await expect(shortcuts).toHaveAttribute("data-navigation", "labels");
+    const buttons = shortcuts.locator("[data-tool]");
     await expect(buttons).toHaveCount(5);
     await expectStageBadges(page);
     for (const button of await buttons.all()) {
@@ -312,6 +316,9 @@ test("Favorites keeps its name and hint as the sidebar resizes", async ({
   );
   await enterChat(page);
   const sidebar = page.getByTestId("sidebar");
+  await page
+    .getByRole("button", { name: "Expand navigation", exact: true })
+    .click();
   const favorites = page.getByTestId("sidebar-shortcuts").getByRole("button", {
     name: "Favorites",
     exact: true,
@@ -458,4 +465,65 @@ test("settings and contact verification use the same keyboard hint behavior", as
   await expect(tip).toHaveCount(0);
   await expect(row).toBeVisible();
   await expect(row).toBeFocused();
+});
+
+test("workspace navigation collapses independently, can be hidden and restored from the keyboard", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const rail = page.getByTestId("sidebar-shortcuts");
+  const sidebar = page.getByTestId("sidebar");
+  await expect(rail).toHaveAttribute("data-navigation", "icons");
+  await expect(rail).toHaveCSS("width", "48px");
+  await expectStageBadges(page);
+  const before = await sidebar.boundingBox();
+  await page.getByRole("button", { name: "Hide conversation list" }).click();
+  await expect(sidebar).toBeHidden();
+  await expect(rail).toHaveCSS("width", "48px");
+  const enterFocus = page.getByRole("button", { name: "Enter focus mode" });
+  await expect(enterFocus).not.toHaveAttribute("aria-keyshortcuts", /Shift/);
+  await enterFocus.press("Enter");
+  await expect(rail).toHaveAttribute("data-navigation", "hidden");
+  await expect(
+    page.getByRole("button", { name: "Exit focus mode" }),
+  ).toHaveAttribute("aria-keyshortcuts", "Control+Shift+B Meta+Shift+B");
+  await page.keyboard.press("Control+Shift+B");
+  await expect(rail).toHaveAttribute("data-navigation", "icons");
+  await expect(sidebar).toBeHidden();
+  await page.getByRole("button", { name: "Show conversation list" }).click();
+  await expect(sidebar).toBeVisible();
+  await rail
+    .getByRole("button", { name: "Expand navigation", exact: true })
+    .click();
+  await expect(rail).toHaveCSS("width", "72px");
+  await expect(
+    rail.locator('[data-tool="forum"] > span:last-child'),
+  ).toBeVisible();
+  await rail
+    .getByRole("button", { name: "Navigation bar", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Hide navigation", exact: true })
+    .click();
+  const trigger = rail.getByRole("button", { name: "Show navigation" });
+  await expect(trigger).toBeVisible();
+  await expect(rail).toHaveCSS("width", "0px");
+  await trigger.press("Enter");
+  const menu = page.locator("[data-navigation-menu]");
+  await expect(
+    menu.getByRole("button", { name: "Forum", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await menu.getByRole("button", { name: "Forum", exact: true }).click();
+  await expect(page.getByRole("main", { name: "Forum" })).toBeVisible();
+  await expect(menu).toHaveCount(0);
+  await trigger.click();
+  await menu.getByRole("button", { name: "Chat", exact: true }).click();
+  await expect(sidebar).toBeVisible();
+  expect((await sidebar.boundingBox())?.width).toBe(before?.width);
+  await page.keyboard.press("Control+Shift+B");
+  await expect(rail).toHaveAttribute("data-navigation", "labels");
 });

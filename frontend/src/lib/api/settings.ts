@@ -1,3 +1,4 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { invoke } from "@tauri-apps/api/core";
 import {
   disable as autostartDisable,
@@ -56,7 +57,10 @@ export function createSettingsApi(
       }),
     set: (value: AppSettings) =>
       writeFor(currentOwner(), currentAccount(), value),
-    update: (patch: Partial<AppSettings>): Promise<void> => {
+    update: (
+      patch: Partial<AppSettings>,
+      stillCurrent?: () => boolean,
+    ): Promise<void> => {
       const owner = currentOwner();
       const expectedAccount = currentAccount();
       const generation = currentGeneration();
@@ -64,13 +68,16 @@ export function createSettingsApi(
         if (
           currentOwner() !== owner ||
           currentAccount() !== expectedAccount ||
-          currentGeneration() !== generation
+          currentGeneration() !== generation ||
+          (stillCurrent && !stillCurrent())
         )
           throw new Error("Settings session changed");
       };
       const task = pendingUpdate.then(async () => {
         requireCurrent();
-        const current = await readFor(owner, expectedAccount);
+        const current = await readWithDeadline(() =>
+          readFor(owner, expectedAccount),
+        );
         requireCurrent();
         await invokeSensitive<void>("set_app_settings", {
           owner,

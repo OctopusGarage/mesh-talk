@@ -40,6 +40,7 @@ export const SETTINGS_CONTROLS: Record<
   },
   appearance: {
     "setting-language": "settings.language",
+    "setting-navigation": "workspace.navigation",
     "setting-chat-translation": "translation.title",
     "setting-theme": "settings.theme",
     "setting-wallpaper": "redesign.wallpaper",

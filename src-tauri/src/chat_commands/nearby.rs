@@ -17,9 +17,19 @@ pub use dropped_image::*;
 pub(crate) struct NearbyView(
     watch::Sender<Option<(SessionLease, String)>>,
     dropped_image::DroppedImages,
+    // One pending activation shared by Forum and Moments. Never held across await.
+    std::sync::Arc<std::sync::Mutex<Option<(SessionLease, String)>>>,
 );
 
 impl NearbyView {
+    fn reserve(&self, lease: &SessionLease, view: &str) -> Result<(), CommandError> {
+        if view.is_empty() || view.len() > 128 {
+            return Err(CommandError::InvalidInput("invalid forum view".into()));
+        }
+        *self.2.lock().unwrap_or_else(|e| e.into_inner()) = Some((lease.clone(), view.to_owned()));
+        Ok(())
+    }
+
     fn subscribe(
         &self,
         lease: &SessionLease,
@@ -31,6 +41,11 @@ impl NearbyView {
         }
         let key = Some((lease.clone(), view.to_owned()));
         if open {
+            let mut pending = self.2.lock().unwrap_or_else(|e| e.into_inner());
+            if *pending != key {
+                return Err(closed());
+            }
+            *pending = None;
             self.0.send_if_modified(|current| {
                 if current == &key {
                     return false;
@@ -47,6 +62,13 @@ impl NearbyView {
         Ok(receiver)
     }
     fn close(&self, lease: &SessionLease, view: &str) {
+        let mut pending = self.2.lock().unwrap_or_else(|e| e.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|(s, id)| s == lease && id == view)
+        {
+            *pending = None;
+        }
         self.0.send_if_modified(|current| {
             if current
                 .as_ref()
@@ -161,7 +183,15 @@ pub async fn nearby_board(
     offset: Option<usize>,
     query: Option<BoardQuery>,
 ) -> Result<Board, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    if open.unwrap_or(false) {
+        app.session()
+            .matching(admission.lease(), |_| {
+                app.nearby_view.reserve(admission.lease(), &view)
+            })
+            .map_err(CommandError::Authorization)??;
+    }
+    let admission = admission
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?;
     let lifetime = app
@@ -663,6 +693,7 @@ mod tests {
         lock_signal.send_replace(());
         assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
+        views.reserve(&lease, "first").unwrap();
         let lock = crate::app_lock::AppLock::default();
         let (_feature, feature) = watch::channel(true);
         let mut lifetime = ViewLifetime {
@@ -671,7 +702,14 @@ mod tests {
             lock: lock.subscribe_authorization().unwrap(),
             session: session.subscribe_changes(),
         };
+        views.reserve(&lease, "delayed").unwrap();
+        views.reserve(&lease, "second").unwrap();
         let replacement = views.subscribe(&lease, "second", true).unwrap();
+        assert!(views.subscribe(&lease, "delayed", true).is_err());
+        views.reserve(&lease, "cancelled").unwrap();
+        views.close(&lease, "cancelled");
+        assert!(views.subscribe(&lease, "cancelled", true).is_err());
+        assert!(!replacement.has_changed().unwrap());
         views.close(&lease, "first");
         assert!(matches!(
             lifetime
@@ -735,7 +773,15 @@ pub async fn moment_feed(
     offset: usize,
     author: Option<String>,
 ) -> Result<MomentFeed, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    if open {
+        app.session()
+            .matching(admission.lease(), |_| {
+                app.nearby_view.reserve(admission.lease(), &view)
+            })
+            .map_err(CommandError::Authorization)??;
+    }
+    let admission = admission
         .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
         .await?;
     let lifetime = app

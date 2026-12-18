@@ -1171,8 +1171,15 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Chat, Forum, Moments, Drive and Favorites in a persistent navigation
-rail with accessible names. Load auxiliary pages on demand. Preserve their
+Keep Chat, Forum, Moments, Drive and Favorites reachable from a dedicated
+[navigation bar](settings.md#workspace-navigation) with accessible names.
+Automatic layout adapts to pointer type, width and split view. Manual choices
+belong to the local account on this device. Hiding the bar keeps a menu button
+with the unread count. Changing the bar must not recreate either content pane.
+Keep Chat pinned and retain unpinned tools in the menu. Only feature switches
+disable features. Store list collapse and shortcut order per local account.
+Focus mode and narrow-window adjustments are temporary. Compute split weights
+after subtracting the bar and separator. Load auxiliary pages on demand. Preserve their
 state within one unlocked runtime and suspend hidden effects. Wide windows
 can show chat alongside one page. Follow rail order for Tab navigation and
 restore shortcut focus on Escape. In the

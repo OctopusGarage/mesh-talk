@@ -1,4 +1,11 @@
+import {
+  visibleInPane,
+  workspaceTools as tools,
+  type WorkspaceTool,
+} from "@/lib/chatLayout";
+import { useConversationPane } from "./useConversationPane";
 import { useSettings } from "@/store/settings";
+import { WorkspaceNavigation } from "./WorkspaceNavigation";
 import { ControlHint } from "@/components/ui/control-hint";
 import {
   Activity,
@@ -10,6 +17,10 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Maximize2,
+  Minimize2,
+  PanelLeftOpen,
+  PanelLeftClose,
   HardDrive,
   Images,
   MessagesSquare,
@@ -60,19 +71,8 @@ function Files({ owner, back }: { owner: string; back: () => void }) {
     />
   );
 }
-function Feed({ back }: { back: () => void }) {
-  const [text, setText] = useState("");
-  const [images, setImages] = useState<string[]>([]);
-  return (
-    <Moments {...{ text, images, setText, setImages }} cancelLoad={back} />
-  );
-}
-const tools = ["forum", "moments", "drive", "favorites"] as const;
 export type Destination = "chat" | (typeof tools)[number];
-function ChatBadge() {
-  const count = useChat((s) =>
-    Object.values(s.unread).reduce((a, b) => a + b, 0),
-  );
+function ChatBadge({ count }: { count: number }) {
   return count > 0 ? (
     <span className="absolute right-0 top-0 rounded-full bg-primary px-1 text-[10px] text-primary-foreground">
       {count > 99 ? "99+" : count}
@@ -85,6 +85,8 @@ export function DesktopWorkspaces({
   active,
   go,
   split,
+  focused = false,
+  toggleFocus,
   wide,
   toggle,
   forum,
@@ -95,12 +97,24 @@ export function DesktopWorkspaces({
   active: Destination;
   go: (target: Destination) => void;
   split: boolean;
+  focused?: boolean;
+  toggleFocus?: () => void;
   wide: boolean;
   toggle: () => void;
   forum: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const [momentDraft, setMomentDraft] = useState({
+    text: "",
+    images: [] as string[],
+  });
+  const unread = useChat((s) =>
+    Object.values(s.unread).reduce((a, b) => a + b, 0),
+  );
+  const unreadSummary = unread
+    ? t("conversation.unreadSummary", { count: unread })
+    : undefined;
   const [visited, visit] = useState<Destination[]>([]);
   if (active !== "chat" && !visited.includes(active))
     visit([...visited, active]);
@@ -109,7 +123,10 @@ export function DesktopWorkspaces({
     const target = rail.current?.querySelector<HTMLElement>(
       `[data-tool="${active}"]`,
     );
-    if (target) restorePageFocus(target);
+    const destination =
+      target ??
+      rail.current?.querySelector<HTMLElement>("[data-navigation-trigger]");
+    if (destination) restorePageFocus(destination);
   };
   const rail = useRef<HTMLElement>(null);
   const features = useSettings((s) => s.local.features);
@@ -117,7 +134,20 @@ export function DesktopWorkspaces({
     k === "favorites" || (k !== "chat" && features[k]);
   const workspaceFocused = useRef(false);
   const lastFocus = useRef(new Map<Destination, HTMLElement>());
-  const [width, setWidth] = useState(48);
+  const order = useSettings((s) => s.workspaceOrder);
+  const chatVisible = active === "chat" || split;
+  const list = useConversationPane(
+    !!owner && ready && chatVisible,
+    split,
+    focused,
+  );
+  const { min, max } = list.bounds;
+  const [preferredWidth, setWidth] = useState(48);
+  const width = Math.max(min, Math.min(max, preferredWidth));
+  const closed = list.layout === "closed";
+  const listLabel = t(closed ? "workspace.showList" : "workspace.hideList");
+  const focusLabel = t(focused ? "workspace.exitFocus" : "workspace.focus");
+
   const drag = useRef<number | null>(null);
   const titles = {
     chat: t("workspace.chat"),
@@ -127,14 +157,15 @@ export function DesktopWorkspaces({
     favorites: t("messageFavorites.title"),
   };
   useLayoutEffect(() => {
-    if (!wide && active !== "chat" && document.activeElement === document.body)
+    if (!split && active !== "chat" && document.activeElement === document.body)
       rail.current?.parentElement
         ?.querySelector<HTMLElement>('[data-active-workspace="true"]')
         ?.focus({ preventScroll: true });
-  }, [wide, active]);
+  }, [split, active]);
   const escapeAfterRemoval = useEffectEvent((event: KeyboardEvent) => {
     // Removing a focused row (for example the last favorite) leaves focus on body.
     if (
+      list.layout !== "overlay" &&
       event.target === document.body &&
       event.key === "Escape" &&
       !event.isComposing &&
@@ -159,7 +190,10 @@ export function DesktopWorkspaces({
       previous &&
       region?.contains(previous) &&
       !previous.matches(":disabled,[data-skip-restore]") &&
-      previous.getClientRects().length
+      !previous.closest("[inert],[hidden]") &&
+      getComputedStyle(previous).visibility === "visible" &&
+      previous.getClientRects().length &&
+      visibleInPane(previous, region)
     )
       previous.focus({ preventScroll: true });
     if (!region?.contains(document.activeElement))
@@ -169,99 +203,128 @@ export function DesktopWorkspaces({
     document.addEventListener("keydown", escapeAfterRemoval);
     return () => document.removeEventListener("keydown", escapeAfterRemoval);
   }, [active]);
+  const shortcut = (k: WorkspaceTool) =>
+    k === "favorites" ? (
+      <ControlHint key={k} content={titles[k]} side="right">
+        <Button
+          data-tool={k}
+          data-testid="open-message-favorites"
+          aria-label={titles[k]}
+
+          variant="ghost"
+          aria-current={active === k ? "page" : undefined}
+          className="sidebar-shortcut"
+          onClick={() => go(k)}
+          {...Favorites.intent}
+        >
+          <Star />
+          <span className="max-w-full truncate">{titles[k]}</span>
+        </Button>
+      </ControlHint>
+    ) : (
+      <FeatureTrigger
+        key={k}
+        feature={k}
+        icon={k === "forum" ? Radar : k === "drive" ? HardDrive : Images}
+        data-tool={k}
+        data-forum-shortcut={k === "forum" ? "" : undefined}
+        aria-current={active === k ? "page" : undefined}
+        onClick={() => go(k)}
+        {...(k === "drive"
+          ? Drive.intent
+          : k === "moments"
+            ? Moments.intent
+            : {})}
+      />
+    );
+  const extra = tools.filter((k) => enabled(k) && !order.includes(k));
   return (
     <>
       {owner && ready && (
-        <nav
-          aria-label={t("workspace.sections")}
-          ref={rail}
-          onKeyDown={(e) => {
-            if (
-              e.key === "Escape" &&
-              !e.nativeEvent.isComposing &&
-              e.nativeEvent.keyCode !== 229 &&
-              !e.defaultPrevented &&
-              active !== "chat"
-            )
-              back();
-          }}
-          data-testid="sidebar-shortcuts"
-          className="flex w-18 shrink-0 flex-col items-stretch gap-1 border-e bg-[hsl(var(--shell-rail))] px-1 pt-9 pb-3 overflow-y-auto [&_button]:w-full [&_button[aria-current=page]]:bg-accent [&_button[aria-current=page]]:text-primary"
+        <WorkspaceNavigation
+          focused={focused}
+          toggleFocus={toggleFocus}
+          extra={extra.length ? extra.map(shortcut) : null}
+          rail={rail}
+          split={split}
+          active={active}
+          back={back}
+          unreadSummary={unreadSummary}
+          badge={<ChatBadge count={unread} />}
         >
-          <Button
-            className="sidebar-shortcut"
-            variant="ghost"
-            data-tool="chat"
-            aria-label={titles.chat}
-            title={titles.chat}
-            aria-current={active === "chat" ? "page" : undefined}
-            onClick={() => go("chat")}
-          >
-            <MessagesSquare />
-            <ChatBadge />
-            <span className="max-w-full truncate">{t("workspace.chat")}</span>
-          </Button>
-          {tools.filter(enabled).map((k) =>
-            k === "favorites" ? (
-              <ControlHint key={k} content={titles[k]} side="right">
-                <Button
-                  data-tool={k}
-                  data-testid="open-message-favorites"
-                  aria-label={titles[k]}
-
-                  variant="ghost"
-                  aria-current={active === k ? "page" : undefined}
-                  className="sidebar-shortcut"
-                  onClick={() => go(k)}
-                  {...Favorites.intent}
-                >
-                  <Star />
-                  <span className="max-w-full truncate">{titles[k]}</span>
-                </Button>
-              </ControlHint>
-            ) : (
-              <FeatureTrigger
-                key={k}
-                feature={k}
-                icon={
-                  k === "forum" ? Radar : k === "drive" ? HardDrive : Images
-                }
-                data-tool={k}
-                data-forum-shortcut={k === "forum" ? "" : undefined}
-                aria-current={active === k ? "page" : undefined}
-                onClick={() => go(k)}
-                {...(k === "drive"
-                  ? Drive.intent
-                  : k === "moments"
-                    ? Moments.intent
-                    : {})}
-              />
-            ),
-          )}
-          {wide && active !== "chat" && (
+          <ControlHint content={titles.chat} side="right">
             <Button
-              className="mt-auto"
+              className="sidebar-shortcut"
+              variant="ghost"
+              data-tool="chat"
+              aria-description={unreadSummary}
+              aria-label={titles.chat}
+              aria-current={active === "chat" ? "page" : undefined}
+              onClick={() => go("chat")}
+            >
+              <MessagesSquare />
+              <ChatBadge count={unread} />
+              <span className="max-w-full truncate">{t("workspace.chat")}</span>
+            </Button>
+          </ControlHint>
+          {order.filter(enabled).map(shortcut)}
+          {wide && !focused && active !== "chat" && (
+            <Button
+              className="workspace-split-toggle mt-auto"
               variant="ghost"
               title={t(split ? "workspace.single" : "workspace.split")}
-              aria-label={t("workspace.split")}
+              aria-label={t(split ? "workspace.single" : "workspace.split")}
               aria-pressed={split}
               onClick={toggle}
             >
               {split ? <PanelRightClose /> : <PanelRightOpen />}
+              <span>{t(split ? "workspace.single" : "workspace.split")}</span>
             </Button>
           )}
-        </nav>
+        </WorkspaceNavigation>
       )}
-      <Activity mode={active === "chat" || split ? "visible" : "hidden"}>
+      {owner && ready && (
+        <div className="workspace-layout-controls">
+          {chatVisible && !focused && (
+            <Button
+              ref={list.trigger}
+              variant="ghost"
+              aria-label={listLabel}
+              title={listLabel + " (⌘/Ctrl+B)"}
+              aria-expanded={!closed}
+              aria-keyshortcuts="Control+B Meta+B"
+              aria-disabled={list.saving}
+              onClick={list.toggle}
+            >
+              {closed ? <PanelLeftOpen /> : <PanelLeftClose />}
+            </Button>
+          )}
+          {toggleFocus && (
+            <Button
+              variant="ghost"
+              aria-label={focusLabel}
+              aria-keyshortcuts={
+                focused ? "Control+Shift+B Meta+Shift+B" : undefined
+              }
+              title={focused ? focusLabel + " (Ctrl/⌘+Shift+B)" : focusLabel}
+              aria-pressed={focused}
+              onClick={toggleFocus}
+            >
+              {focused ? <Minimize2 /> : <Maximize2 />}
+            </Button>
+          )}
+        </div>
+      )}
+      <Activity mode={chatVisible ? "visible" : "hidden"}>
         <div
+          ref={list.pane}
+          data-list={list.layout}
           data-chat-pane=""
+          style={split ? { flex: `${100 - width} 1 0%` } : undefined}
           onFocusCapture={() => {
             workspaceFocused.current = false;
           }}
-          className={
-            "flex min-w-0 flex-1 overflow-hidden " +
-            (split ? "max-[1250px]:[&_.sidebar-container]:hidden" : "")
-          }
+          className="relative flex min-w-0 flex-1 overflow-hidden"
         >
           {children}
         </div>
@@ -271,9 +334,10 @@ export function DesktopWorkspaces({
           role="separator"
           aria-label={t("workspace.resize")}
           aria-orientation="vertical"
-          aria-valuemin={38}
-          aria-valuemax={62}
+          aria-valuemin={min}
+          aria-valuemax={max}
           aria-valuenow={width}
+          aria-valuetext={titles[active] + " " + width + "%"}
           tabIndex={0}
           className="w-1.5 shrink-0 cursor-col-resize touch-none bg-border hover:bg-primary focus-visible:bg-primary"
           onPointerDown={(e) => {
@@ -283,16 +347,22 @@ export function DesktopWorkspaces({
           onLostPointerCapture={() => (drag.current = null)}
           onPointerMove={(e) => {
             if (drag.current !== e.pointerId) return;
-            const r = e.currentTarget.parentElement!.getBoundingClientRect();
+            const shell = e.currentTarget.parentElement!;
+            const r = shell.getBoundingClientRect();
+            const available =
+              r.width -
+              (rail.current?.offsetWidth ?? 0) -
+              e.currentTarget.offsetWidth;
+            if (available <= 0) return;
             setWidth(
               Math.max(
-                38,
+                min,
                 Math.min(
-                  62,
+                  max,
                   Math.round(
                     (100 *
                       (r.right - e.clientX - e.currentTarget.offsetWidth / 2)) /
-                      r.width,
+                      available,
                   ),
                 ),
               ),
@@ -301,6 +371,8 @@ export function DesktopWorkspaces({
           onKeyDown={(e) => {
             if (
               e.key === "Escape" &&
+              list.layout !== "overlay" &&
+              !e.defaultPrevented &&
               !e.nativeEvent.isComposing &&
               e.nativeEvent.keyCode !== 229
             ) {
@@ -310,10 +382,10 @@ export function DesktopWorkspaces({
             }
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
               e.preventDefault();
-              setWidth((w) =>
+              setWidth(
                 Math.max(
-                  38,
-                  Math.min(62, w + (e.key === "ArrowLeft" ? 2 : -2)),
+                  min,
+                  Math.min(max, width + (e.key === "ArrowLeft" ? 2 : -2)),
                 ),
               );
             }
@@ -343,9 +415,10 @@ export function DesktopWorkspaces({
                 "@container flex min-h-0 min-w-0 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring " +
                 (split ? "shrink-0" : "flex-1")
               }
-              style={split ? { width: width + "%" } : undefined}
+              style={split ? { flex: `${width} 1 0%` } : undefined}
               onKeyDown={(e) => {
                 if (
+                  list.layout !== "overlay" &&
                   (k !== "forum" || e.target === e.currentTarget) &&
                   e.key === "Escape" &&
                   !e.nativeEvent.isComposing &&
@@ -370,7 +443,23 @@ export function DesktopWorkspaces({
                     {k === "drive" ? (
                       <Files owner={owner!} back={back} />
                     ) : k === "moments" ? (
-                      <Feed back={back} />
+                      <Moments
+                        {...momentDraft}
+                        setText={(text) =>
+                          setMomentDraft((current) => ({ ...current, text }))
+                        }
+                        setImages={(images) =>
+                          setMomentDraft((current) => ({ ...current, images }))
+                        }
+                        onPublished={() =>
+                          setMomentDraft((current) =>
+                            current === momentDraft
+                              ? { text: "", images: [] }
+                              : current,
+                          )
+                        }
+                        cancelLoad={back}
+                      />
                     ) : (
                       <Favorites onClose={back} cancelLoad={back} />
                     )}

@@ -74,15 +74,25 @@ export function ChatApp() {
     active: Destination;
     split: boolean;
   }>();
+  const [focusScope, setFocusScope] = useState<string>();
+  const focused = focusScope === scope && ready;
+  if (focusScope && !focused) setFocusScope(undefined);
+  const mode = useSettings((s) => s.navigationMode);
   const [wide, setWide] = useState(false);
   useEffect(() => {
     if (!window.matchMedia) return;
-    const media = window.matchMedia("(min-width: 960px)");
+    // Reserve 400px for chat, 420px for the other page and room for rounding.
+    const railWidth = mode === "hidden" ? 0 : mode === "icons" ? 48 : 72;
+    const media = window.matchMedia(
+      mode === "auto"
+        ? "(min-width: 912px), (min-width: 888px) and (hover: hover) and (pointer: fine)"
+        : `(min-width: ${840 + railWidth}px)`,
+    );
     const resize = () => setWide(media.matches);
     resize();
     media.addEventListener?.("change", resize);
     return () => media.removeEventListener?.("change", resize);
-  }, []);
+  }, [mode]);
   const features = useSettings((s) => s.local.features);
   useEffect(() => {
     if (!features.remoteControl) {
@@ -98,7 +108,7 @@ export function ChatApp() {
       features[place.active]);
   if (place && !available) setPlace(undefined);
   const active = available ? place.active : "chat";
-  const split = !!(active !== "chat" && wide && place?.split);
+  const split = !!(active !== "chat" && wide && !focused && place?.split);
   const go = (active: Destination) =>
     setPlace((previous) => ({
       scope,
@@ -134,7 +144,12 @@ export function ChatApp() {
       const target = recoveryFocus.current?.querySelector<HTMLElement>(
         "[data-forum-shortcut]",
       );
-      if (target) restorePageFocus(target);
+      const destination =
+        target ??
+        recoveryFocus.current?.querySelector<HTMLElement>(
+          "[data-navigation-trigger]",
+        );
+      if (destination) restorePageFocus(destination);
     }
   }, [active]);
 
@@ -318,6 +333,8 @@ export function ChatApp() {
             go={go}
             split={split}
             wide={wide}
+            focused={focused}
+            toggleFocus={() => setFocusScope(focused ? undefined : scope)}
             toggle={() => setPlace({ scope, active, split: !split })}
             forum={
               <ForumPage

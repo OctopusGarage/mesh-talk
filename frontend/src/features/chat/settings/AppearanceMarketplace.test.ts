@@ -3,10 +3,13 @@ import { act, createElement, useContext, useState } from "react";
 import { MarketplaceSourceFilter } from "@/components/usePackMarketplaces";
 import { createRoot } from "react-dom/client";
 import { AppearanceSettings } from "./AppearanceSettings";
-import type { SettingsController } from "./useSettingsController";
+import {
+  useLanguageChoice,
+  type SettingsController,
+} from "./useSettingsController";
 import { usePacks } from "@/store/packs";
 import { useTheme } from "@/lib/theme";
-import { setLanguage } from "@/lib/i18n";
+import { setLanguage, prepareAccountLanguage } from "@/lib/i18n";
 import { expect, it, vi } from "vitest";
 import {
   AppearanceMarketplace,
@@ -20,6 +23,7 @@ vi.mock("react-i18next", async (original) => ({
 vi.mock("@/lib/i18n", async (original) => ({
   ...(await original<typeof import("@/lib/i18n")>()),
   setLanguage: vi.fn(),
+  prepareAccountLanguage: vi.fn().mockResolvedValue(true),
 }));
 vi.mock("@/lib/usePack", () => ({ useThemePreview: () => ({}) }));
 vi.mock("@tauri-apps/api/core", async (original) => ({
@@ -118,11 +122,15 @@ it("mounts only the requested pack browser and supports both avatar audiences", 
 it("opens the requested appearance category, focuses its toggle, and keeps installed themes and wallpaper accessible", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
-  const controller: SettingsController = {
+  const controller: Omit<SettingsController, "languageChoice"> = {
     owner: null,
     identity: null,
+    layoutEdits: [[], vi.fn()],
+    latestLayout: { current: undefined },
+    confirmedLayout: [undefined, vi.fn()],
     settings: null,
     saving: false,
+    savingCategory: undefined,
     savedCategory: null,
     loadError: null,
     errors: {},
@@ -138,9 +146,15 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
   const originalPacks = usePacks.getState();
   const originalTheme = useTheme.getState();
   const setTheme = vi.fn();
+  let finish!: (prepared: boolean) => void;
   const prepareTheme = vi
     .fn()
-    .mockResolvedValueOnce(false)
+    .mockImplementationOnce(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        }),
+    )
     .mockResolvedValueOnce(true);
   usePacks.setState({ packs: [], prepareTheme });
   useTheme.setState({ set: setTheme, wallpaperEnabled: false });
@@ -154,16 +168,23 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
         .click(),
     );
   try {
-    await act(async () =>
-      root.render(createElement(AppearanceSettings, { controller })),
-    );
+    function Appearance() {
+      const languageChoice = useLanguageChoice(null, true);
+      return createElement(AppearanceSettings, {
+        controller: { ...controller, languageChoice },
+      });
+    }
+    await act(async () => root.render(createElement(Appearance)));
     expect(host.textContent).not.toContain("redesign.personalThemes");
+    vi.mocked(prepareAccountLanguage).mockResolvedValueOnce(false);
     const language =
       host.querySelector<HTMLSelectElement>("#setting-language")!;
     await act(async () => {
       language.value = "ja";
       language.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    expect(setLanguage).not.toHaveBeenCalled();
+    await click("common.retry");
     expect(setLanguage).toHaveBeenCalledWith("ja");
     const wallpaper =
       host.querySelector<HTMLButtonElement>("#setting-wallpaper")!;
@@ -186,8 +207,11 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     );
     expect(host.textContent).toContain("redesign.personalThemes");
     await click("Forest");
+    expect(host.textContent).toContain("settings.themePreparing");
+    await act(async () => finish(false));
+    expect(host.textContent).not.toContain("settings.themePreparing");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      "common.loadFailed",
+      "settings.themeApplyFailed",
     );
     expect(setTheme).not.toHaveBeenCalled();
     await click("common.retry");

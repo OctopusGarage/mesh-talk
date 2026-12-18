@@ -30,21 +30,36 @@ const previewMessages = [
 ] as const;
 
 type Props = Pick<SettingsController, "update"> & {
+  layoutEdits?: SettingsController["layoutEdits"];
+  confirmedLayout?: SettingsController["confirmedLayout"];
+  latestLayout?: SettingsController["latestLayout"];
   settings: NonNullable<SettingsController["settings"]>;
 };
 
-type LayoutEdit = {
+export type LayoutEdit = {
   field: keyof ChatLayout;
   patch: Partial<ChatLayout>;
 };
 
-export function ChatLayoutSettings({ settings, update }: Props) {
+export function ChatLayoutSettings({
+  settings,
+  update,
+  layoutEdits,
+  confirmedLayout,
+  latestLayout,
+}: Props) {
   const { t } = useTranslation();
   const preview = useRef<HTMLElement>(null);
-  const [pending, setPending] = useState<LayoutEdit[]>([]);
+  const localSaved = useState<LayoutEdit>();
+  const localLatest = useRef<LayoutEdit>(undefined);
+  const [saved, setSaved] = confirmedLayout ?? localSaved;
+  const latest = latestLayout ?? localLatest;
+  const localEdits = useState<LayoutEdit[]>([]);
+  const [pending, setPending] = layoutEdits ?? localEdits;
+  const confirmed = readChatLayout(settings);
   const layout = pending.reduce(
     (result, edit) => ({ ...result, ...edit.patch }),
-    readChatLayout(settings),
+    confirmed,
   );
   const mineOnRight = layout.chat_message_side === "right";
   const choose = async <K extends keyof ChatLayout>(
@@ -52,12 +67,15 @@ export function ChatLayoutSettings({ settings, update }: Props) {
     value: ChatLayout[K],
   ) => {
     const edit = { field, patch: { [field]: value } };
+    latest.current = edit;
+    setSaved(undefined);
     setPending((previous) => [
       ...previous.filter((item) => item.field !== field),
       edit,
     ]);
     try {
-      await update(edit.patch, "appearance");
+      const accepted = await update(edit.patch, "appearance");
+      if (accepted && latest.current === edit) setSaved(edit);
     } finally {
       setPending((previous) => previous.filter((item) => item !== edit));
     }
@@ -68,7 +86,7 @@ export function ChatLayoutSettings({ settings, update }: Props) {
       id="setting-chat-layout"
       tabIndex={-1}
       aria-labelledby="chat-layout-heading"
-      className="@container space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
+      className="@container min-w-0 [overflow-wrap:anywhere] space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
     >
       <div>
         <div className="flex items-center justify-between gap-2">
@@ -99,29 +117,47 @@ export function ChatLayoutSettings({ settings, update }: Props) {
         <div className="min-w-0 space-y-4">
           {groups.map(({ field, label, choices }) => (
             <fieldset key={field} className="min-w-0">
-              <legend className="mb-1.5 text-sm font-medium">
+              <legend className="mb-1.5 max-w-full text-sm font-medium">
                 {t(`settings.chatLayout.${label}`)}
               </legend>
               <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1">
                 {choices.map((value) => (
                   <label
                     key={value}
-                    className="relative max-w-full cursor-pointer"
+                    className="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 has-checked:bg-background"
                   >
                     <input
                       type="radio"
-                      className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      className="peer size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       name={field}
                       value={value}
                       checked={layout[field] === value}
                       onChange={() => void choose(field, value)}
                     />
-                    <span className="block break-words rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground peer-checked:bg-background peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
+                    <span className="min-w-0 break-words text-xs font-medium text-muted-foreground peer-checked:text-foreground">
                       {t(`settings.chatLayout.${value}`)}
                     </span>
                   </label>
                 ))}
               </div>
+              {saved?.field === field &&
+                saved.patch[field] === confirmed[field] && (
+                  <p
+                    role="status"
+                    className="mt-1 text-xs text-muted-foreground"
+                  >
+                    {t("settings.saved")} ·{" "}
+                    {t(`settings.chatLayout.${confirmed[field]}`)}
+                  </p>
+                )}
+              {pending.some((edit) => edit.field === field) && (
+                <p role="status" className="mt-1 text-xs text-muted-foreground">
+                  {t("settings.layoutPending", {
+                    pending: t(`settings.chatLayout.${layout[field]}`),
+                    current: t(`settings.chatLayout.${confirmed[field]}`),
+                  })}
+                </p>
+              )}
             </fieldset>
           ))}
         </div>

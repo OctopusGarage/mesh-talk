@@ -1964,6 +1964,10 @@ the control itself. Preserve forced colors and native keyboard behavior.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
+When an opening menu focuses a control with a tooltip, suppress automatic
+tooltip activation during focus restoration. Check that one Escape dismisses
+the menu and returns focus without closing the underlying workspace. See the
+[workspace navigation check](../frontend/e2e/ui-audit-shell.spec.ts).
 After an asynchronous retry or reset, verify both keyboard focus and visibility
 inside the scrollable panel. A focused control can remain clipped when focus
 restoration suppresses scrolling. The [minimum window test](../frontend/e2e/minimum-window.spec.ts)

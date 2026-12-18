@@ -152,6 +152,8 @@ function OfflineContactsToggle({
 }
 
 function PersonalShortcut({ row }: { row: ConversationListRow }) {
+  const { t } = useTranslation();
+  const count = useChat((s) => s.unread[convKey(row.conv)] ?? 0);
   const open = useChat((s) => s.open);
   const active = useChat(
     (s) => !!s.active && convKey(s.active) === convKey(row.conv),
@@ -161,6 +163,9 @@ function PersonalShortcut({ row }: { row: ConversationListRow }) {
       <button
         type="button"
         data-testid="personal-shortcut"
+        aria-description={
+          count ? t("conversation.unreadSummary", { count }) : undefined
+        }
         aria-label={row.conv.name}
         aria-current={active || undefined}
         onClick={() => open(row.conv)}
@@ -244,6 +249,7 @@ export function Sidebar({
 
   // Inline rename dialog state (a contact id + a draft alias). Kept local/primitive.
   const [renameId, setRenameId] = useState<string | null>(null);
+  const [renamingOwnedChannel, setRenamingOwnedChannel] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
   const [aliasSaving, setAliasSaving] = useState(false);
   const [aliasFailed, setAliasFailed] = useState(false);
@@ -297,16 +303,43 @@ export function Sidebar({
   const ownedChannel = (id: string) =>
     channels.find((c) => c.channel_id === id && canManageChannel(c, myId));
 
+  const returnId = useRef("");
+  const restoreConversation = (event: Event) => {
+    const sidebar = document.querySelector('[data-testid="sidebar"]');
+    const row = Array.from(
+      sidebar?.querySelectorAll<HTMLElement>("[data-conv-option]") ?? [],
+    ).find(
+      (el) => el.dataset.testid === "conversation-row-" + returnId.current,
+    );
+    const target =
+      row ??
+      sidebar?.querySelector<HTMLElement>(
+        '[data-conv-option][aria-current="true"]',
+      ) ??
+      sidebar?.querySelector<HTMLElement>("[data-conv-option]") ??
+      sidebar?.querySelector<HTMLElement>(
+        '[data-testid="direct-messages-toggle"]',
+      );
+    if (target?.getClientRects().length) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+  };
   const startRename = (id: string, current: string) => {
+    returnId.current = id;
     setAliasFailed(false);
     renameVisit.current = Symbol();
+    setRenamingOwnedChannel(!!ownedChannel(id));
     setRenameId(id);
     // For a channel I own we edit the real (synced) name; otherwise the personal alias.
     setRenameDraft(
       ownedChannel(id) ? current : (favorites[id]?.custom_alias ?? current),
     );
   };
+  const scopeChanged =
+    !!renameId && renamingOwnedChannel !== !!ownedChannel(renameId);
   const commitRename = () => {
+    if (scopeChanged) return;
     if (renameId) {
       const owned = ownedChannel(renameId);
       if (owned) {
@@ -338,10 +371,6 @@ export function Sidebar({
     }
     setRenameId(null);
   };
-  // The dialog's title + placeholder switch to channel wording when renaming a channel I own.
-  const renamingOwnedChannel =
-    renameId !== null && ownedChannel(renameId) !== undefined;
-
   const {
     pinnedRows,
     accountRows: sourceAccountRows,
@@ -438,6 +467,8 @@ export function Sidebar({
               previous === request ? null : previous,
             );
           } catch {
+            if (restoreToggleFocus.current === sessionScope)
+              restoreToggleFocus.current = null;
             setPersonalSave((previous) =>
               previous === request ? { ...request, failed: true } : previous,
             );
@@ -459,7 +490,10 @@ export function Sidebar({
     onTogglePin: togglePinned,
     onRename: startRename,
     onHide: setChannelHidden,
-    onDelete: (id: string, name: string) => setDeletingChat({ id, name }),
+    onDelete: (id: string, name: string) => {
+      returnId.current = id;
+      setDeletingChat({ id, name });
+    },
   };
 
   return (
@@ -522,6 +556,7 @@ export function Sidebar({
         ref={attachNav}
         aria-label={t("conversation.list")}
         onKeyDown={onNavKeyDown}
+        onFocusCapture={cancelPendingFocus}
         onPointerDownCapture={cancelPendingFocus}
         className={`min-h-[min(7rem,18dvh)] flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
@@ -573,7 +608,7 @@ export function Sidebar({
             </div>
           )}
         </div>
-        {directOpen && save?.failed && (
+        {save?.failed && (
           <p role="alert" className="px-2.5 py-1 text-xs text-destructive">
             {t("sidebar.personalSaveFailed")}
           </p>
@@ -921,7 +956,10 @@ export function Sidebar({
           !o && !aliasSaving && !submittingRename && setRenameId(null)
         }
       >
-        <DialogContent className="max-w-sm">
+        <DialogContent
+          onCloseAutoFocus={restoreConversation}
+          className="max-w-sm"
+        >
           <DialogHeader>
             <DialogTitle>
               {renamingOwnedChannel
@@ -956,6 +994,9 @@ export function Sidebar({
                 : t("sidebar.aliasPlaceholder")
             }
           />
+          {scopeChanged && (
+            <p role="alert">{t("workspace.renameScopeChanged")}</p>
+          )}
           {aliasFailed && <p role="alert">{t("workspace.renameFailed")}</p>}
           <GroupControlStatus
             outcome={renameOperation.outcome}
@@ -971,6 +1012,7 @@ export function Sidebar({
             </Button>
             <Button
               disabled={
+                scopeChanged ||
                 aliasSaving ||
                 renameOperation.busy ||
                 (!!renameId && !!ownedChannel(renameId) && !renameDraft.trim())
@@ -985,6 +1027,7 @@ export function Sidebar({
       {deletingChat && (
         <DeleteChatDialog
           key={`${owner}:${generation}:${deletingChat.id}`}
+          onCloseAutoFocus={restoreConversation}
           channelId={deletingChat.id}
           name={deletingChat.name}
           onClose={() => setDeletingChat(null)}

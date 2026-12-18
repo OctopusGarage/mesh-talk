@@ -35,6 +35,15 @@ import type { SettingsCategory } from "../settings/model";
 export function SidebarUtilities() {
   const { t } = useTranslation();
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const fromMenu = useRef(false);
+  const returnToMenu = (event: Event) => {
+    if (!fromMenu.current) return;
+    fromMenu.current = false;
+    const trigger = menuTrigger.current;
+    if (!trigger?.isConnected || !trigger.getClientRects().length) return;
+    event.preventDefault();
+    trigger.focus({ preventScroll: true });
+  };
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -53,6 +62,7 @@ export function SidebarUtilities() {
         !["diagnostics", "settings", "about", "help"].includes(payload)
       )
         return;
+      fromMenu.current = false;
       setOpen(false);
       setConnectionOpen(payload === "diagnostics");
       setSettingsOpen(payload === "settings");
@@ -106,6 +116,7 @@ export function SidebarUtilities() {
               {...DiagnosticsDialog.intent}
               data-testid="sidebar-nav-connection"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setConnectionOpen(true);
               }}
@@ -120,6 +131,7 @@ export function SidebarUtilities() {
               {...settingsIntent("general")}
               data-testid="sidebar-nav-settings"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setSettingsTarget(undefined);
                 setSettingsOpen(true);
@@ -134,6 +146,7 @@ export function SidebarUtilities() {
               className="w-full justify-start gap-2.5 px-2"
               data-testid="sidebar-nav-help"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setHelpOpen(true);
               }}
@@ -148,6 +161,7 @@ export function SidebarUtilities() {
               data-testid="sidebar-action-about"
               title={t("about.title")}
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setAboutOpen(true);
               }}
@@ -214,6 +228,7 @@ export function SidebarUtilities() {
         <DiagnosticsDialog
           open
           cancelLoad={() => setConnectionOpen(false)}
+          onCloseAutoFocus={returnToMenu}
           onOpenChange={setConnectionOpen}
         />
       )}
@@ -221,14 +236,11 @@ export function SidebarUtilities() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         initialTarget={settingsTarget}
-        onCloseAutoFocus={(event) => {
-          if (!menuTrigger.current?.isConnected) return;
-          event.preventDefault();
-          menuTrigger.current.focus({ preventScroll: true });
-        }}
+        onCloseAutoFocus={returnToMenu}
       />
       <HelpDialog
         key={helpOwner}
+        onCloseAutoFocus={returnToMenu}
         open={helpOpen}
         onOpenChange={setHelpOpen}
         onNavigate={(id) => {
@@ -241,7 +253,12 @@ export function SidebarUtilities() {
           } else setConnectionOpen(true);
         }}
       />
-      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} hideTrigger />
+      <AboutDialog
+        onCloseAutoFocus={returnToMenu}
+        open={aboutOpen}
+        onOpenChange={setAboutOpen}
+        hideTrigger
+      />
     </>
   );
 }

@@ -616,3 +616,54 @@ it("keeps storage node addresses distinct from group hosting in every language",
     expect(meshDrive.pin).not.toBe(meshDrive.storeAddress);
   }
 });
+
+it("retains a pending move through a failed listing and only moves the selected revision on confirmation", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const source = {
+    id: "original",
+    revision: 7,
+    name: "note.txt",
+    size: 9,
+    folder: false,
+  };
+  const page = { entries: [source], more: false, bytes: 9 };
+  bridge.invoke.mockReset().mockResolvedValue(page);
+  const button = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveDialog, {
+          owner: "profile",
+          accounts: [],
+          channels: [],
+        }),
+      ),
+    );
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    bridge.invoke.mockRejectedValueOnce(new Error("listing interrupted"));
+    await act(async () => button(i18n.t("meshDrive.move")).click());
+    expect(document.body.textContent).toContain("listing interrupted");
+    await act(async () => button(i18n.t("common.retry")).click());
+    const moves = () =>
+      bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "move");
+    expect(moves()).toHaveLength(0);
+    await act(async () => button(i18n.t("meshDrive.here")).click());
+    expect(moves()).toHaveLength(1);
+    expect(moves()[0][1].action).toMatchObject({ id: "original", revision: 7 });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

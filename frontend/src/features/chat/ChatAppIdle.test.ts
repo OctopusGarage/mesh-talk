@@ -300,6 +300,12 @@ it("recovers a failed privacy read on focus and stops retrying after success", a
 });
 
 it("restores chat focus and notification context while isolating forum drafts by runtime", async () => {
+  // Both profiles have enabled Forum; a missing settings snapshot disables it.
+  mocks.invoke.mockImplementation(async (cmd) =>
+    cmd === "get_app_settings"
+      ? { optional_features: { forum: true } }
+      : undefined,
+  );
   useAuth.setState({
     user: { id: "alice", username: "alice", display_name: "Alice" },
   });

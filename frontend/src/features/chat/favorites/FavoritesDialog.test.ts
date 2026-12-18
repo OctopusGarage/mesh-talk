@@ -45,6 +45,7 @@ vi.mock("./FavoriteEditor", () => ({
 import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { FavoritesDialog } from "./FavoritesDialog";
 import { useAuth } from "@/store/auth";
+import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { useMessageFavorites } from "@/store/messageFavorites";
 import {
@@ -130,6 +131,7 @@ beforeEach(async () => {
       return { items: [favorite], has_more: false };
     return null;
   });
+  useSettings.getState().installLocal({});
   useAuth.setState({
     user: { id: "alice", username: "alice", display_name: "Alice" },
     generation: 3,
@@ -184,7 +186,7 @@ async function startOriginal() {
   ).toBe(before + 1);
   return { pending: bridge.tasks[before] };
 }
-it.each(["close", "edit", "owner"])(
+it.each(["close", "edit", "owner", "conversation"])(
   "awaits the actual original-navigation consumer after %s retires it",
   async (mode) => {
     const { pending } = await startOriginal();
@@ -194,6 +196,12 @@ it.each(["close", "edit", "owner"])(
     });
     if (mode === "close") {
       await textClick("Close");
+      await act(async () =>
+        useChat.setState({
+          active: { kind: "channel", id: "replacement", name: "Replacement" },
+        }),
+      );
+    } else if (mode === "conversation") {
       await act(async () =>
         useChat.setState({
           active: { kind: "channel", id: "replacement", name: "Replacement" },
@@ -221,7 +229,7 @@ it.each(["close", "edit", "owner"])(
         document.querySelector('[data-testid="message-favorites"]'),
       ).toBeNull();
       expect(useChat.getState().active?.id).toBe("replacement");
-    } else if (mode === "edit") {
+    } else if (mode === "edit" || mode === "conversation") {
       expect(
         document.querySelector('[data-testid="message-favorites"]'),
       ).not.toBeNull();

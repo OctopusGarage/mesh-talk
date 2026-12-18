@@ -124,6 +124,33 @@ export function SettingsDialog({
     if (category !== "privacy") setPresetDraft(false);
     if (panel.current) panel.current.scrollTop = 0;
   }, [category]);
+  const recoverLayout = useRef(false);
+  useLayoutEffect(() => {
+    if (!open || category !== "appearance") {
+      recoverLayout.current = false;
+      return;
+    }
+    if (
+      controller.loadError?.kind === "refresh" ||
+      (recoverLayout.current && controller.loadError)
+    ) {
+      const retry = panel.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="settings-error"] button',
+      );
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === panel.current
+      )
+        retry?.focus();
+    } else if (recoverLayout.current && controller.settings) {
+      recoverLayout.current = false;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === panel.current
+      )
+        focusTarget.current = "#setting-chat-layout";
+    }
+  }, [category, open, controller.loadError, controller.settings]);
   const focusRequestedControl = useCallback(() => {
     if (!focusTarget.current) return;
     const editor = panel.current?.querySelector<HTMLElement>(
@@ -325,7 +352,13 @@ export function SettingsDialog({
               </div>
               <SettingsError
                 error={controller.loadError}
-                onRetry={controller.reload}
+                onRetry={() => {
+                  recoverLayout.current =
+                    category === "appearance" &&
+                    (recoverLayout.current ||
+                      controller.loadError?.kind === "refresh");
+                  controller.reload();
+                }}
               />
               {!controller.settings && !controller.loadError && (
                 <p role="status" className="text-xs text-muted-foreground">
@@ -358,15 +391,35 @@ export function SettingsDialog({
         <div
           role="status"
           aria-live="polite"
-          className="min-h-5 text-xs text-muted-foreground"
+          className="min-h-5 max-h-14 overflow-y-auto [overflow-wrap:anywhere] text-xs text-muted-foreground"
         >
-          {controller.saving
-            ? t("settings.saving")
-            : category === "privacy" && presetDraft
-              ? t("settings.presetNotApplied")
-              : controller.savedCategory === category
-                ? t("settings.saved")
-                : t("settings.saveImmediately")}
+          {category === "appearance" &&
+            !!controller.layoutEdits?.[0].length && (
+              <span className="block">
+                {t("settings.chatLayout.title")} · {t("settings.saving")}
+              </span>
+            )}
+          {category === "appearance" && controller.errors.appearance
+            ? t(
+                controller.errors.appearance.kind === "refresh"
+                  ? "settings.refreshFailed"
+                  : controller.errors.appearance.kind === "load"
+                    ? "settings.loadFailed"
+                    : "settings.saveFailed",
+                {
+                  error: controller.errors.appearance.detail,
+                },
+              )
+            : category === "appearance" && controller.layoutEdits?.[0].length
+              ? null
+              : controller.savingCategory === category && controller.saving
+                ? t("settings.saving")
+                : category === "privacy" && presetDraft
+                  ? t("settings.presetNotApplied")
+                  : category !== "appearance" &&
+                      controller.savedCategory === category
+                    ? t("settings.saved")
+                    : t("settings.saveImmediately")}
         </div>
       </DialogContent>
     </Dialog>

@@ -114,7 +114,25 @@ it("reads native dropped paths only inside the editor and releases its listener 
     });
   await act(async () => send(50));
   expect(invoke).not.toHaveBeenCalled();
-  await act(async () => send(0));
+  const previous = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint",
+  );
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: vi
+      .fn()
+      .mockReturnValueOnce(host)
+      .mockReturnValue(host.querySelector("textarea")),
+  });
+  try {
+    await act(async () => send(0));
+    expect(invoke).not.toHaveBeenCalled();
+    await act(async () => send(0));
+  } finally {
+    if (previous) Object.defineProperty(document, "elementFromPoint", previous);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
   expect(invoke).toHaveBeenCalledWith("nearby_dropped_image", {
     owner: "owner",
     view: "view",

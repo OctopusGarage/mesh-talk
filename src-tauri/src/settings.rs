@@ -60,6 +60,51 @@ pub enum ChatTextSize {
     Larger,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceTool {
+    Forum,
+    Moments,
+    Drive,
+    Favorites,
+}
+
+/// Ordered shortcuts. Omitted tools remain available from the navigation menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct WorkspaceOrder(Vec<WorkspaceTool>);
+
+impl Default for WorkspaceOrder {
+    fn default() -> Self {
+        use WorkspaceTool::*;
+        Self(vec![Forum, Moments, Drive, Favorites])
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkspaceOrder {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tools = Vec::<WorkspaceTool>::deserialize(deserializer)?;
+        if tools
+            .iter()
+            .enumerate()
+            .any(|(index, tool)| tools[..index].contains(tool))
+        {
+            return Err(serde::de::Error::custom("duplicate workspace shortcut"));
+        }
+        Ok(Self(tools))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceNavigation {
+    #[default]
+    Auto,
+    Labels,
+    Icons,
+    Hidden,
+}
+
 /// Account preferences on this device only. Excluded from shared settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -207,6 +252,14 @@ pub struct AppSettings {
     pub chat_text_size: ChatTextSize,
     #[serde(default)]
     pub personal_chat_collapsed: bool,
+    #[serde(default)]
+    pub workspace_navigation: WorkspaceNavigation,
+    #[serde(default = "default_true")]
+    pub compact_split_navigation: bool,
+    #[serde(default)]
+    pub conversation_list_collapsed: bool,
+    #[serde(default)]
+    pub workspace_order: WorkspaceOrder,
     /// Capture bindings remain local to this account on this device.
     #[serde(default)]
     pub screenshot_shortcuts: ScreenshotShortcuts,
@@ -273,6 +326,10 @@ impl Default for AppSettings {
             chat_message_spacing: ChatMessageSpacing::default(),
             chat_text_size: ChatTextSize::default(),
             personal_chat_collapsed: false,
+            workspace_navigation: WorkspaceNavigation::default(),
+            compact_split_navigation: true,
+            conversation_list_collapsed: false,
+            workspace_order: WorkspaceOrder::default(),
             screenshot_shortcuts: ScreenshotShortcuts::default(),
             draft_translation_shortcut: None,
             speech_language: None,
@@ -360,6 +417,10 @@ struct AccountSettings {
     chat_message_spacing: ChatMessageSpacing,
     chat_text_size: ChatTextSize,
     personal_chat_collapsed: bool,
+    workspace_navigation: WorkspaceNavigation,
+    compact_split_navigation: bool,
+    conversation_list_collapsed: bool,
+    workspace_order: WorkspaceOrder,
     screenshot_shortcuts: ScreenshotShortcuts,
     #[serde(default)]
     draft_translation_shortcut: Option<String>,
@@ -414,6 +475,10 @@ impl From<&AppSettings> for AccountSettings {
             chat_message_spacing: value.chat_message_spacing,
             chat_text_size: value.chat_text_size,
             personal_chat_collapsed: value.personal_chat_collapsed,
+            workspace_navigation: value.workspace_navigation,
+            compact_split_navigation: value.compact_split_navigation,
+            conversation_list_collapsed: value.conversation_list_collapsed,
+            workspace_order: value.workspace_order.clone(),
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
             draft_translation_shortcut: value.draft_translation_shortcut.clone(),
             speech_language: value.speech_language.clone(),
@@ -465,6 +530,10 @@ impl AccountSettings {
             chat_message_spacing: self.chat_message_spacing,
             chat_text_size: self.chat_text_size,
             personal_chat_collapsed: self.personal_chat_collapsed,
+            workspace_navigation: self.workspace_navigation,
+            compact_split_navigation: self.compact_split_navigation,
+            conversation_list_collapsed: self.conversation_list_collapsed,
+            workspace_order: self.workspace_order.clone(),
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
             speech_language: self.speech_language.clone(),
             // Only a legacy profile lacks the independent transcription preference.
@@ -1518,6 +1587,10 @@ async fn save_chat_reading(
                 inner.current.chat_message_spacing = next.chat_message_spacing;
                 inner.current.chat_text_size = next.chat_text_size;
                 inner.current.personal_chat_collapsed = next.personal_chat_collapsed;
+                inner.current.workspace_navigation = next.workspace_navigation;
+                inner.current.compact_split_navigation = next.compact_split_navigation;
+                inner.current.conversation_list_collapsed = next.conversation_list_collapsed;
+                inner.current.workspace_order = next.workspace_order;
                 inner.current.conversation_expiry = next.conversation_expiry;
                 inner.current.draft_translation_shortcut = next.draft_translation_shortcut;
                 inner.current.speech_language = next.speech_language;
@@ -1993,12 +2066,20 @@ mod tests {
             "chat_message_spacing": "comfortable",
             "chat_text_size": "standard",
             "personal_chat_collapsed": false,
+            "workspace_navigation": "auto",
+            "compact_split_navigation": true,
+            "conversation_list_collapsed": false,
+            "workspace_order": ["forum","moments","drive","favorites"],
         });
         let edits = serde_json::json!({
             "chat_message_side": "left",
             "chat_message_spacing": "compact",
             "chat_text_size": "larger",
             "personal_chat_collapsed": true,
+            "workspace_navigation": "hidden",
+            "compact_split_navigation": false,
+            "conversation_list_collapsed": true,
+            "workspace_order": ["drive","forum"],
         });
         let assert_preferences = |settings: &AppSettings, expected: &serde_json::Value| {
             let settings = serde_json::to_value(settings).unwrap();
@@ -2007,6 +2088,14 @@ mod tests {
             }
         };
         assert_preferences(&legacy, &defaults);
+        for invalid in [
+            serde_json::json!(["drive", "drive"]),
+            serde_json::json!(["other"]),
+        ] {
+            assert!(
+                shared::patch(&legacy, &serde_json::json!({"workspace_order":invalid})).is_err()
+            );
+        }
         assert!(shared::chat_reading_patch(&edits));
         let changed = shared::patch(&legacy, &edits).unwrap();
         assert!(!shared::installation_patch(&edits));

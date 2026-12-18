@@ -15,10 +15,12 @@ import { captureRuntimeOwner } from "@/store/ownership";
 export function DeleteChatDialog({
   channelId,
   name,
+  onCloseAutoFocus,
   onClose,
 }: {
   channelId: string;
   name: string;
+  onCloseAutoFocus?: (event: Event) => void;
   onClose(): void;
 }) {
   const { t } = useTranslation();
@@ -39,7 +41,10 @@ export function DeleteChatDialog({
     if (!lease.current()) return;
     setBusy(true);
     setFailed(false);
-    const ok = await useChat.getState().deleteLeftChannel(channelId);
+    const ok = await useChat
+      .getState()
+      .deleteLeftChannel(channelId)
+      .catch(() => false);
     if (!live.current || !lease.current()) return;
     setBusy(false);
     if (ok) onClose();
@@ -49,10 +54,11 @@ export function DeleteChatDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
         data-testid="delete-chat-dialog"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
@@ -72,8 +78,13 @@ export function DeleteChatDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button id="delete-chat-cancel" variant="outline" onClick={onClose}>
-            {t(busy ? "common.close" : "common.cancel")}
+          <Button
+            disabled={busy}
+            id="delete-chat-cancel"
+            variant="outline"
+            onClick={onClose}
+          >
+            {t("common.cancel")}
           </Button>
           <Button
             variant="destructive"

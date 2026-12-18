@@ -24,7 +24,11 @@ const native = vi.hoisted(() => ({
   drop: null as
     | null
     | ((event: {
-        payload: { type: "over" | "leave" | "drop"; paths: string[] };
+        payload: {
+          type: "over" | "leave" | "drop";
+          position?: { x: number; y: number };
+          paths: string[];
+        };
       }) => void),
 }));
 let editor: ComponentProps<typeof ScreenshotEditor> | null;
@@ -2334,4 +2338,41 @@ it("stages a caption and audio as one encrypted media intent", async () => {
     "/tmp/voice-note-3s.m4a",
     true,
   );
+});
+
+it("accepts only unobstructed native drops when the conversation list overlays chat", async () => {
+  const pane = document.body.appendChild(document.createElement("div"));
+  pane.dataset.chatPane = "";
+  pane.dataset.list = "overlay";
+  const canvas = pane.appendChild(document.createElement("div"));
+  canvas.className = "conversation-canvas";
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 500, 700);
+  const covered = pane.appendChild(document.createElement("aside"));
+  const original = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint",
+  );
+  const hit = vi.fn().mockReturnValueOnce(covered).mockReturnValueOnce(canvas);
+  Object.defineProperty(document, "elementFromPoint", {
+    value: hit,
+    configurable: true,
+  });
+  const drop = () =>
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 80, y: 150 },
+        paths: ["/native/file"],
+      },
+    });
+  try {
+    await act(async () => drop());
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+    await act(async () => drop());
+    expect(useChat.getState().sendFile).toHaveBeenCalledTimes(1);
+  } finally {
+    pane.remove();
+    if (original) Object.defineProperty(document, "elementFromPoint", original);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
 });

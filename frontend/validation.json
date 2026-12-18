@@ -239,6 +239,8 @@
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
         "frontend/src/features/chat/WorkspacePanel.tsx",
         "frontend/e2e/nearby-posts.spec.ts",
         "frontend/e2e/moments.spec.ts",
@@ -262,6 +264,10 @@
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
             "reference": "docs/communication-channels.md#nearby-posts"
+          },
+          {
+            "name": "Navigation changes preserve mounted panes and keep disabled destinations absent. Unpinned tools remain in the menu. Focus and adaptive split sizing preserve the saved list preference and restore the requested divider position.",
+            "reference": "docs/settings.md#workspace-navigation"
           },
           {
             "name": "Desktop pages retain progress within one runtime, retire hidden requests and permit chat alongside one page. Forum edits survive list refreshes and saved drafts remain local to the account and device.",

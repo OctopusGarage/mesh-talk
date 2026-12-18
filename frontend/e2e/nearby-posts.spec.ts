@@ -134,6 +134,13 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   });
   await expect(permission).not.toBeChecked();
   await permission.check();
+  await text.focus();
+  await text.evaluate((field) =>
+    (field as HTMLTextAreaElement).setSelectionRange(2, 7, "forward"),
+  );
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(text).toHaveJSProperty("selectionStart", 2);
+  await expect(text).toHaveJSProperty("selectionEnd", 6);
   await page
     .getByTestId("sidebar-shortcuts")
     .getByRole("button", { name: "Chat", exact: true })
@@ -141,6 +148,13 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await expect(chatDraft).toHaveValue("Still writing in chat");
   await page.getByRole("button", { name: "Forum", exact: true }).click();
   await expect(text).toHaveValue(/Hello/);
+  await expect(text).toBeFocused();
+  await expect(text).toHaveJSProperty("selectionStart", 2);
+  await expect(text).toHaveJSProperty("selectionEnd", 6);
+  await text.evaluate((field) => {
+    const body = field as HTMLTextAreaElement;
+    body.setSelectionRange(body.value.length, body.value.length);
+  });
   await expect(permission).toBeChecked();
   const png = await page.evaluate(() => {
     const canvas = document.createElement("canvas");
@@ -237,6 +251,17 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
   await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
+  const note = dialog.locator("textarea");
+  await note.fill("Keep this local note");
+  await page
+    .getByTestId("sidebar-shortcuts")
+    .getByRole("button", { name: "Chat", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Forum", exact: true }).click();
+  await expect(note).toHaveValue("Keep this local note");
+  await expect(
+    dialog.getByRole("heading", { name: "Image journal" }),
+  ).toBeVisible();
   expect(automatic).toEqual([]);
 });
 
@@ -338,12 +363,31 @@ test("Forum preserves its two-pane reader and collapses cleanly on narrow screen
   const divider = page.getByRole("separator", { name: "Resize chat and page" });
   await divider.press("ArrowLeft");
   await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  const initialSize = page.viewportSize()!;
+  await page.setViewportSize({ width: 1040, height: 720 });
+  await expect(page.locator("[data-chat-pane]")).toHaveAttribute(
+    "data-list",
+    "closed",
+  );
+  await page.getByRole("button", { name: "Show conversation list" }).click();
+  await expect(page.getByTestId("sidebar")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("sidebar")).toBeHidden();
+  await page.getByRole("button", { name: "Enter focus mode" }).click();
+  await expect(divider).toBeHidden();
+  await expect(article).toBeVisible();
+  await page.getByRole("button", { name: "Exit focus mode" }).click();
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
+  await page.setViewportSize({ width: 800, height: 720 });
+  await expect(divider).toBeHidden();
+  await page.setViewportSize(initialSize);
+  await expect(divider).toHaveAttribute("aria-valuenow", "50");
   await divider.press("Escape");
   await expect(article).toBeHidden();
   await expect(rail.getByRole("button", { name: "Forum" })).toBeFocused();
   await rail.getByRole("button", { name: "Forum" }).click();
   await expect(divider).toHaveAttribute("aria-valuenow", "50");
-  await split.click();
+  await rail.getByRole("button", { name: "Hide chat pane" }).click();
   await expect(entry).toBeVisible();
   const row = await entry.boundingBox(),
     body = await article.boundingBox();

@@ -192,12 +192,20 @@ test("Drive isolates library listings and resumes a local object from its receip
   await expect(dialog.getByText("Until revoked")).toBeVisible();
   await dialog.getByRole("button", { name: /^Revoke ·/ }).click();
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  // Removing the last grant exits My shares details. Verify the persisted
+  // access list by reopening the original file from Files.
+  await expect(
+    dialog.getByRole("button", { name: "Done", exact: true }),
+  ).toBeHidden();
+  await dialog.getByRole("button", { name: "Files", exact: true }).click();
+  await dialog.getByRole("button", { name: /private.pdf/ }).click();
+  await dialog
+    .getByRole("button", { name: "Sharing details", exact: true })
+    .click();
   await expect(
     dialog.getByText("No shares or storage replicas on this page."),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
-  await dialog.getByRole("button", { name: "Files", exact: true }).click();
-  await dialog.getByRole("button", { name: /private.pdf/ }).click();
   await more.focus();
   await page.keyboard.press("Enter");
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();
@@ -367,6 +375,14 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await expect(dialog.getByRole("status")).toContainText("/fixture/export.pdf");
   await file.click();
   await more();
+  await button("Move to trash").click();
+  await expect(
+    dialog.getByText(/will not restore sharing permissions/),
+  ).toBeVisible();
+  await button("Cancel").click();
+  await expect(file).toBeVisible();
+  if (!(await button("Move to trash").isVisible())) await more();
+  await button("Move to trash").click();
   await button("Move to trash").click();
   await expect(file).toHaveCount(0);
   await button("Trash").click();

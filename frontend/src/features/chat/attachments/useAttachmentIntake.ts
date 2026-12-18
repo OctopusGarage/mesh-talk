@@ -603,18 +603,25 @@ export function useAttachmentIntake(
         )
       )
         return;
-      if (side && (payload.type === "over" || payload.type === "drop")) {
+      if (
+        (payload.type === "over" || payload.type === "drop") &&
+        (payload.position ||
+          side ||
+          document.querySelector('[data-chat-pane][data-list="overlay"]'))
+      ) {
         if (!payload.position) {
           setDragOver(false);
           return;
         }
-        const rect = document
-          .querySelector("[data-chat-pane] .conversation-canvas")
-          ?.getBoundingClientRect();
+        const canvas = document.querySelector(
+          "[data-chat-pane] .conversation-canvas",
+        );
+        const rect = canvas?.getBoundingClientRect();
         const x = payload.position.x / window.devicePixelRatio;
         const y = payload.position.y / window.devicePixelRatio;
         if (
           !rect ||
+          !canvas?.contains(document.elementFromPoint(x, y)) ||
           x < rect.left ||
           x >= rect.right ||
           y < rect.top ||

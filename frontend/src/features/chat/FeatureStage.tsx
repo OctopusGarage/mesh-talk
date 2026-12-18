@@ -70,7 +70,7 @@ export function FeatureTrigger({
           {content}
         </>
       }
-      side="top"
+      side={"data-tool" in props ? "right" : "top"}
     >
       <Trigger
         {...(Trigger === Slot ? {} : { asChild: true })}

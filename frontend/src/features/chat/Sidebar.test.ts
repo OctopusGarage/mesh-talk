@@ -41,7 +41,7 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     >,
     togglePinned: () => {},
     setChannelHidden: () => {},
-    setAlias: () => {},
+    setAlias: vi.fn(async () => true),
     renameChannel: vi.fn(async (): Promise<unknown> => ({ kind: "committed" })),
     runEpoch: 1,
     identityEpoch: 1,
@@ -793,6 +793,9 @@ it("keeps the personal row on failure and restores keyboard focus after saving a
     await act(async () => root.render(createElement(Sidebar)));
     await act(async () => toggle().click());
     expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    await act(async () => button("direct-messages-toggle").click());
+    expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    await act(async () => button("direct-messages-toggle").click());
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     await act(async () => {
       toggle().focus();
@@ -907,3 +910,280 @@ it("retires disabled workspaces without replacing chat or hiding message favorit
     host.remove();
   }
 });
+
+it("adapts the rail without overriding explicit choices or hiding labels on touch", async () => {
+  const { navigationDisplay, splitBounds } = await import("@/lib/chatLayout");
+  expect(splitBounds(834)).toEqual({ min: 51, max: 52 });
+  expect(splitBounds(1300)).toEqual({ min: 38, max: 62 });
+  expect(navigationDisplay("auto", "small", false, true)).toBe("icons");
+  expect(navigationDisplay("auto", "large", false, true)).toBe("labels");
+  expect(navigationDisplay("auto", "large", true, true)).toBe("icons");
+  expect(navigationDisplay("auto", "large", true, false)).toBe("labels");
+  expect(navigationDisplay("auto", "touch", true, true)).toBe("labels");
+  for (const mode of ["hidden", "labels", "icons"] as const)
+    expect(navigationDisplay(mode, "small", true, true)).toBe(mode);
+});
+
+it("retains both panes and their drafts when folding, hiding and restoring the rail", async () => {
+  const { DesktopWorkspaces } = await import("./DesktopWorkspaces");
+  const original = useSettings.getState();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const go = vi.fn();
+  const saveNavigation = vi.fn(
+    async (patch: {
+      workspace_navigation?: "labels" | "auto" | "icons" | "hidden";
+    }) => {
+      useSettings.setState({ navigationMode: patch.workspace_navigation });
+      return true;
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    original.installLocal({});
+    useSettings.setState({
+      preferenceState: "loaded",
+      navigationMode: "labels",
+      saveNavigation,
+    });
+    await act(async () =>
+      root.render(
+        createElement(DesktopWorkspaces, {
+          owner: "alice",
+          active: "forum",
+          go,
+          toggle: vi.fn(),
+          split: true,
+          wide: true,
+          forum: createElement("textarea"),
+          children: createElement("input"),
+        }),
+      ),
+    );
+    const editor = host.querySelector("textarea")!;
+    editor.value = "Reading notes";
+    const chat = host.querySelector("input")!;
+    chat.value = "Unsent";
+    const rail = host.querySelector("nav")!;
+    await act(async () =>
+      rail
+        .querySelector<HTMLButtonElement>('[aria-label="Collapse navigation"]')!
+        .click(),
+    );
+    expect(rail.dataset.navigation).toBe("icons");
+    const shortcut = (isComposing = false) =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          code: "KeyB",
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await act(async () => {
+      shortcut(true);
+    });
+    expect(rail.dataset.navigation).toBe("icons");
+    await act(async () => {
+      shortcut();
+    });
+    expect(rail.dataset.navigation).toBe("hidden");
+    const trigger = rail.querySelector<HTMLButtonElement>(
+      "[data-navigation-trigger]",
+    )!;
+    await act(async () => trigger.click());
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[data-navigation-menu] [data-tool="forum"]',
+        )!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    });
+    expect(document.querySelector("[data-navigation-menu]")).toBeNull();
+    expect(go).not.toHaveBeenCalled();
+    await act(async () => trigger.click());
+    const flyout = document.querySelector("[data-navigation-menu]")!;
+    expect(flyout.querySelector('[data-tool="drive"]')).not.toBeNull();
+    await act(async () =>
+      flyout.querySelector<HTMLButtonElement>('[data-tool="chat"]')!.click(),
+    );
+    expect(go).toHaveBeenCalledWith("chat");
+    expect(document.querySelector("[data-navigation-menu]")).toBeNull();
+    await act(async () => {
+      shortcut();
+    });
+    expect(rail.dataset.navigation).toBe("icons");
+    expect(host.querySelector("textarea")).toBe(editor);
+    expect(host.querySelector("input")).toBe(chat);
+    const listKey = () =>
+      new KeyboardEvent("keydown", {
+        code: "KeyB",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+    const before = saveNavigation.mock.calls.length;
+    await act(async () => {
+      chat.dispatchEvent(listKey());
+      editor.dispatchEvent(listKey());
+    });
+    expect(saveNavigation).toHaveBeenCalledTimes(before);
+    await act(async () => {
+      document.dispatchEvent(listKey());
+    });
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      conversation_list_collapsed: true,
+    });
+    await act(async () =>
+      useSettings.setState({
+        navigationMode: "icons",
+        workspaceOrder: ["favorites", "drive"],
+      }),
+    );
+    expect(
+      Array.from(rail.querySelectorAll("[data-tool]"), (el) =>
+        el.getAttribute("data-tool"),
+      ),
+    ).toEqual(["chat", "favorites", "drive"]);
+    await act(async () => trigger.click());
+    expect(
+      document.querySelector('[data-navigation-menu] [data-tool="forum"]'),
+    ).not.toBeNull();
+    expect(host.querySelector("textarea")).toBe(editor);
+    expect(editor.value).toBe("Reading notes");
+    expect(chat.value).toBe("Unsent");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useSettings.setState(original);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reorders pinned shortcuts without changing disabled features and resets both panes", async () => {
+  const { NavigationPreferences } = await import("./WorkspaceNavigation");
+  const original = useSettings.getState();
+  const saveNavigation = vi.fn(async () => true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    useSettings.setState({
+      saveNavigation,
+      preferenceState: "loaded",
+      conversationListCollapsed: true,
+      workspaceOrder: ["forum", "moments", "drive"],
+      local: {
+        ...original.local,
+        features: {
+          ...original.local.features,
+          forum: true,
+          moments: false,
+          drive: true,
+        },
+      },
+    });
+    await act(async () => root.render(createElement(NavigationPreferences)));
+    const rows = host.querySelectorAll("fieldset > div");
+    expect(rows).toHaveLength(3);
+    await act(async () => rows[1].querySelector("button")!.click());
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["drive", "moments", "forum"],
+    });
+    await act(async () =>
+      rows[0].querySelector<HTMLButtonElement>('[role="switch"]')!.click(),
+    );
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["moments", "drive"],
+    });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("fieldset + button")!.click(),
+    );
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["forum", "moments", "drive", "favorites"],
+      conversation_list_collapsed: false,
+      workspace_navigation: "auto",
+      compact_split_navigation: true,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useSettings.setState(original);
+  }
+});
+
+it.each([true, false])(
+  "does not change rename scope while editing with initial management permission %s",
+  async (can_manage) => {
+    const channel = {
+      channel_id: "group",
+      name: "Study",
+      owner: "source",
+      member_count: 3,
+      can_manage,
+    };
+    chatState.channels = [channel];
+    chatState.setAlias.mockClear();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(Sidebar)));
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="conversation-actions-group"]',
+          )!
+          .click(),
+      );
+      await act(async () =>
+        document
+          .querySelector<HTMLElement>(
+            '[data-testid="conversation-rename-group"]',
+          )!
+          .click(),
+      );
+      const input = document.querySelector<HTMLInputElement>(
+        '[role="dialog"] input',
+      )!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "private draft");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      chatState.channels = [{ ...channel, can_manage: !can_manage }];
+      await act(async () => root.render(createElement(Sidebar)));
+      expect(document.body.textContent).toContain(
+        i18n.t("workspace.renameScopeChanged"),
+      );
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+      expect(chatState.setAlias).not.toHaveBeenCalled();
+      expect(chatState.renameChannel).not.toHaveBeenCalled();
+      expect(input.value).toBe("private draft");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);

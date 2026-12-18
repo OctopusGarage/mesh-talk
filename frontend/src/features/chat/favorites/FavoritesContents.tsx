@@ -126,7 +126,8 @@ export default function FavoritesContents({
       lastItem.current = itemId;
       detailBack.current?.focus({ preventScroll: true });
     } else if (!itemId && lastItem.current && !reading) {
-      originRow.current?.focus();
+      if (!document.activeElement?.closest("[data-chat-pane]"))
+        originRow.current?.focus();
       lastItem.current = null;
     }
   }, [itemId, reading]);
@@ -230,7 +231,7 @@ export default function FavoritesContents({
       stopRecovery();
     };
   }, [query, lease]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!selected || !matching || reading || removing || editing) return;
     const fresh = storedItems.find((item) => item.id === selected.id);
     if (readError) {
@@ -254,6 +255,7 @@ export default function FavoritesContents({
         fresh.device_id !== selected.device_id
       )
         setConfirmRemove(false);
+      setOffset((start) => (start >= fresh.messages.length ? 0 : start));
       setSelected(fresh);
     }
   }, [matching, storedItems, selected, reading, removing, editing, readError]);
@@ -290,6 +292,7 @@ export default function FavoritesContents({
       return;
     const request = retireDetailActions();
     const current = () => lease.current() && request === actions.current;
+    const conversation = useChat.getState().active;
     setOpening(true);
     setActionError(null);
     try {
@@ -299,7 +302,7 @@ export default function FavoritesContents({
         message_id: message.id,
       };
       const result = await chat.searchContext(lease.owner!, reference);
-      if (!current()) return;
+      if (!current() || useChat.getState().active !== conversation) return;
       if (
         result.status !== "found" ||
         !sameSearchReference(result.reference, reference) ||
@@ -323,7 +326,8 @@ export default function FavoritesContents({
       );
       if (current()) onClose();
     } catch {
-      if (current()) setActionError(t("search.contextUnavailable"));
+      if (current() && useChat.getState().active === conversation)
+        setActionError(t("search.contextUnavailable"));
     } finally {
       if (current()) setOpening(false);
     }
@@ -393,7 +397,13 @@ export default function FavoritesContents({
             {loading && <p role="status">{t("common.loading")}</p>}
             <div
               inert={removing || !!readError || loading}
-              className="contents"
+              className={
+                loading ||
+                readError ||
+                (!editing && !removing && !storedItems.includes(selected))
+                  ? "hidden"
+                  : "contents"
+              }
             >
               <div className="flex flex-wrap items-center gap-2 border-b pb-3">
                 <Button
@@ -594,7 +604,8 @@ export default function FavoritesContents({
                 <Input
                   ref={(input) => {
                     if (input && searchAfterRemove.current) {
-                      input.focus();
+                      if (!document.activeElement?.closest("[data-chat-pane]"))
+                        input.focus();
                       searchAfterRemove.current = false;
                     }
                   }}

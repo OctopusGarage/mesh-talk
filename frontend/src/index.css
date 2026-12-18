@@ -615,6 +615,210 @@ html[data-os="macos"] [data-titlebar-inset] {
   letter-spacing: -0.035em;
 }
 
+/* Workspace navigation owns its width independently of the resizable conversation list. */
+.workspace-navigation {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 72px;
+  padding: 40px 4px 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: hsl(var(--shell-rail));
+  box-shadow: inset -1px 0 hsl(var(--border));
+  scrollbar-width: thin;
+}
+.workspace-navigation > button {
+  width: 100%;
+  min-height: 40px;
+  flex-shrink: 0;
+}
+.workspace-navigation > [data-navigation-trigger] {
+  margin-top: auto;
+}
+.workspace-navigation > .workspace-split-toggle + [data-navigation-trigger] {
+  margin-top: 0;
+}
+.workspace-navigation > .workspace-split-toggle > span {
+  display: none;
+}
+.workspace-navigation[data-navigation="icons"] {
+  width: 48px;
+}
+.workspace-navigation .sidebar-shortcut {
+  height: 48px;
+}
+.workspace-navigation .sidebar-shortcut > span:last-child {
+  position: absolute;
+  bottom: 4px;
+  max-width: calc(100% - 4px);
+  pointer-events: none;
+}
+.workspace-navigation[data-navigation="labels"]
+  .sidebar-shortcut
+  > :is(svg, .sidebar-shortcut-icon) {
+  transform: translateY(-10px);
+}
+.workspace-navigation[data-navigation="icons"]
+  .sidebar-shortcut
+  > span:last-child {
+  opacity: 0;
+  visibility: hidden;
+}
+.workspace-navigation .sidebar-shortcut > svg,
+.workspace-navigation .sidebar-shortcut-icon > svg:first-child,
+.workspace-flyout .sidebar-shortcut > svg,
+.workspace-flyout .sidebar-shortcut-icon > svg:first-child {
+  width: 20px;
+  height: 20px;
+}
+:is(.workspace-navigation, .workspace-flyout) [aria-current="page"] {
+  background: hsl(var(--accent));
+  color: hsl(var(--primary));
+}
+.workspace-navigation[data-navigation="hidden"] {
+  position: absolute;
+  z-index: 41;
+  inset-inline-start: 4px;
+  top: 0;
+  width: 0;
+  padding: 0;
+  overflow: visible;
+  background: transparent;
+  box-shadow: none;
+}
+.workspace-navigation[data-navigation="hidden"] > button {
+  width: 44px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0;
+}
+html[data-os="macos"] .workspace-navigation[data-navigation="hidden"] {
+  inset-inline-start: 80px;
+}
+html[data-os="macos"] .workspace-navigation[data-navigation="hidden"] > button {
+  height: 28px;
+  min-height: 28px;
+}
+html:not([data-os="macos"], [data-os="frameless"])
+  [data-testid="chat-shell"]:has(> .workspace-layout-controls) {
+  padding-top: 36px;
+}
+.workspace-flyout .sidebar-shortcut > span:last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}
+.workspace-flyout > button {
+  position: relative;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 40px;
+  height: auto;
+  padding: 8px 12px;
+  font-size: 0.875rem;
+  white-space: normal;
+  text-align: start;
+}
+
+.workspace-layout-controls {
+  position: absolute;
+  display: flex;
+  top: 0;
+  left: 52px;
+  z-index: 41;
+}
+[data-navigation="labels"] ~ .workspace-layout-controls {
+  left: 76px;
+}
+.workspace-layout-controls > button {
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  color: hsl(var(--muted-foreground));
+}
+.workspace-layout-controls > button:hover {
+  color: hsl(var(--foreground));
+}
+html[data-os="macos"] .workspace-layout-controls {
+  left: 82px;
+}
+html[data-os="macos"] [data-navigation="hidden"] ~ .workspace-layout-controls {
+  left: 128px;
+}
+html[data-os="macos"] .workspace-layout-controls > button {
+  height: 28px;
+}
+[data-list="closed"] .sidebar-container {
+  display: none;
+}
+[data-list="inline"] .sidebar-container {
+  max-width: calc(100% - 360px);
+}
+[data-list="overlay"] .sidebar-container {
+  position: absolute;
+  inset: 0 auto 0 0;
+  max-width: 92%;
+  z-index: 35;
+  background-color: hsl(var(--shell-rail)) !important;
+  box-shadow: 6px 0 24px hsl(var(--foreground) / 0.12);
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-list="overlay"] .sidebar-container {
+    animation: conversation-open 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@keyframes conversation-open {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-navigation:not([data-navigation="hidden"]) {
+    transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .workspace-navigation .sidebar-shortcut > :is(svg, .sidebar-shortcut-icon) {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .workspace-navigation .sidebar-shortcut > span:last-child {
+    transition:
+      opacity 120ms ease-out 60ms,
+      visibility 0s 60ms;
+  }
+  .workspace-navigation[data-navigation="icons"]
+    .sidebar-shortcut
+    > span:last-child {
+    transition:
+      opacity 80ms ease-out,
+      visibility 0s 80ms;
+  }
+  .popover-surface[data-navigation-menu][data-state="open"] {
+    animation: navigation-open 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .popover-surface[data-navigation-menu][data-state="closed"] {
+    animation: navigation-close 120ms ease-out both;
+  }
+}
+@keyframes navigation-close {
+  to {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+@keyframes navigation-open {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+}
+
 .sidebar-shortcut {
   position: relative;
   flex-direction: column;

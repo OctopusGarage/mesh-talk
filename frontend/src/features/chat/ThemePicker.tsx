@@ -1,4 +1,4 @@
-import { Image } from "lucide-react";
+import { Check, Image } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { SettingsRow } from "./settings/primitives";
 import { useEffect, useRef, useState } from "react";
@@ -26,12 +26,17 @@ export function ThemePicker() {
     },
     [],
   );
+  const [preparing, setPreparing] = useState<{
+    id: string;
+    scope: typeof currentScope;
+  }>();
   const [failedSelection, setFailedSelection] = useState<{
     id: string;
     scope: ReturnType<typeof usePacks.getState>["scope"];
   }>();
   const selectTheme = async (id: string) => {
     setFailedSelection(undefined);
+    setPreparing(undefined);
     const request = ++selection.current;
     const scope = usePacks.getState().scope;
     if (ALL_THEMES.includes(id)) {
@@ -39,13 +44,23 @@ export function ThemePicker() {
       return;
     }
     try {
-      const prepared = await usePacks.getState().prepareTheme(id);
+      setPreparing({ id, scope });
+      const prepared = await usePacks
+        .getState()
+        .prepareTheme(
+          id,
+          () =>
+            selection.current === request &&
+            usePacks.getState().scope === scope,
+        );
       if (!prepared) throw new Error("Theme preparation superseded");
       if (selection.current === request && usePacks.getState().scope === scope)
         setTheme(id);
     } catch {
       if (selection.current === request && usePacks.getState().scope === scope)
         setFailedSelection({ id, scope });
+    } finally {
+      if (selection.current === request) setPreparing(undefined);
     }
   };
   const theme = useTheme((s) => s.theme);
@@ -56,7 +71,8 @@ export function ThemePicker() {
     (pack) => pack.kind === "theme",
   );
   const hydrated = usePacks((s) => s.selectedTheme);
-  const current = hydrated?.kind === "theme" ? hydrated : undefined;
+  const current =
+    hydrated?.kind === "theme" && hydrated.id === theme ? hydrated : undefined;
   const selectedWallpaperId = current
     ? selectedPackWallpaper(current, wallpaperIds)?.id
     : undefined;
@@ -65,29 +81,44 @@ export function ThemePicker() {
     items: { id: string; name: string; swatch: [string, string, string] }[],
   ) =>
     items.map((item) => (
-      <ThemePreviewCard
-        key={item.id}
-        {...item}
-        wallpaperId={wallpaperIds[item.id]}
-        selected={theme === item.id}
-        select={() => void selectTheme(item.id)}
-      />
+      <div key={item.id} className="grid min-w-0 content-start gap-1">
+        <ThemePreviewCard
+          {...item}
+          wallpaperId={wallpaperIds[item.id]}
+          preparing={
+            preparing?.id === item.id && preparing.scope === currentScope
+          }
+          selected={theme === item.id}
+          select={() => void selectTheme(item.id)}
+        />
+        {failedSelection?.id === item.id &&
+          failedSelection.scope === currentScope && (
+            <p role="alert" className="[overflow-wrap:anywhere] text-sm">
+              {t("settings.themeApplyFailed", {
+                name:
+                  packs.find((p) => p.id === failedSelection.id)?.name ??
+                  failedSelection.id,
+              })}{" "}
+              <button
+                type="button"
+                className="underline"
+                aria-label={t("common.retry") + " · " + item.name}
+                onClick={() => {
+                  document
+                    .getElementById("theme-card-" + failedSelection.id)
+                    ?.focus();
+                  void selectTheme(failedSelection.id);
+                }}
+              >
+                {t("common.retry")}
+              </button>
+            </p>
+          )}
+      </div>
     ));
 
   return (
     <div data-testid="theme-picker" className="space-y-4">
-      {failedSelection && failedSelection.scope === currentScope && (
-        <p role="alert" className="text-sm">
-          {t("common.loadFailed")}{" "}
-          <button
-            type="button"
-            className="underline"
-            onClick={() => void selectTheme(failedSelection.id)}
-          >
-            {t("common.retry")}
-          </button>
-        </p>
-      )}
       <div className="grid grid-cols-3 gap-2">
         {cards(
           ALL_THEMES.map((id) => ({
@@ -175,7 +206,7 @@ export function ThemePicker() {
                     loading="lazy"
                     className="aspect-[3/2] w-full object-cover"
                   />
-                  <span className="block truncate px-1.5 py-1 text-[11px]">
+                  <span className="block [overflow-wrap:anywhere] px-1.5 py-1 text-[11px]">
                     {wallpaper.title}
                   </span>
                 </button>
@@ -194,6 +225,7 @@ function ThemePreviewCard({
   name,
   swatch,
   wallpaperId,
+  preparing,
   selected,
   select,
 }: {
@@ -201,6 +233,7 @@ function ThemePreviewCard({
   name: string;
   swatch: [string, string, string];
   wallpaperId?: string;
+  preparing: boolean;
   selected: boolean;
   select: () => void;
 }) {
@@ -225,6 +258,7 @@ function ThemePreviewCard({
       <button
         ref={target}
         type="button"
+        id={"theme-card-" + id}
         data-testid={`theme-${id}`}
         aria-pressed={selected}
         onClick={select}
@@ -261,14 +295,30 @@ function ThemePreviewCard({
             </span>
           )}
         </span>
-        <span className="truncate px-1 pb-0.5 text-center text-xs font-medium">
+        <span className="max-w-full [overflow-wrap:anywhere] px-1 pb-0.5 text-center text-xs font-medium">
+          {selected && (
+            <Check aria-hidden="true" className="inline size-3 me-1" />
+          )}
           {name}
         </span>
       </button>
+      {preparing && (
+        <p role="status" className="text-xs [overflow-wrap:anywhere]">
+          {t("settings.themePreparing", { name })}
+        </p>
+      )}
       {preview.error && (
-        <p role="alert" className="text-xs">
-          {t("common.loadFailed")}{" "}
-          <button type="button" onClick={preview.retry} className="underline">
+        <p role="alert" className="[overflow-wrap:anywhere] text-xs">
+          {t("settings.themePreviewFailed", { name })}{" "}
+          <button
+            type="button"
+            aria-label={t("common.retry") + " · " + name}
+            onClick={() => {
+              target.current?.focus();
+              preview.retry();
+            }}
+            className="underline"
+          >
             {t("common.retry")}
           </button>
         </p>

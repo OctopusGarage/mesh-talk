@@ -56,7 +56,14 @@ export function SettingsRow({
   const compact = isValidElement(control) && control.type === Switch;
   const editor = isValidElement(control)
     ? cloneElement(control as ReactElement<{ "aria-describedby"?: string }>, {
-        "aria-describedby": helpId,
+        "aria-describedby": [
+          (control.props as { "aria-describedby"?: string })[
+            "aria-describedby"
+          ],
+          helpId,
+        ]
+          .filter(Boolean)
+          .join(" "),
       })
     : control;
   return (

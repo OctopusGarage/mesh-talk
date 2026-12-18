@@ -434,3 +434,288 @@ it("rejects a personal sidebar write for a different settings owner", async () =
     useSettings.setState({ owner: previous });
   }
 });
+
+it("keeps navigation choices local, rejects stale loads and rolls back failed changes", async () => {
+  const store = useSettings.getState();
+  invoke.mockResolvedValueOnce({
+    workspace_navigation: "labels",
+    compact_split_navigation: false,
+    workspace_order: ["favorites", "forum"],
+    conversation_list_collapsed: true,
+  });
+  await store.load();
+  expect(useSettings.getState()).toMatchObject({
+    navigationMode: "labels",
+    compactSplitNavigation: false,
+    workspaceOrder: ["favorites", "forum"],
+    conversationListCollapsed: true,
+  });
+  let resolve!: (value: unknown) => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  const reading = store.load();
+  invoke.mockResolvedValueOnce({}).mockResolvedValueOnce(undefined);
+  const save = store.saveNavigation({ workspace_navigation: "icons" });
+  expect(useSettings.getState().navigationMode).toBe("icons");
+  expect(
+    await store.saveNavigation({
+      workspace_navigation: "hidden",
+      workspace_order: [],
+      conversation_list_collapsed: false,
+    }),
+  ).toBe(false);
+  expect(await save).toBe(true);
+  expect(invoke).toHaveBeenCalledWith(
+    "set_app_settings",
+    expect.objectContaining({
+      owner: "alice",
+      patch: { workspace_navigation: "icons" },
+    }),
+  );
+  resolve({ workspace_navigation: "auto" });
+  await reading;
+  expect(useSettings.getState().navigationMode).toBe("icons");
+  invoke
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error("disk full"));
+  expect(
+    await store.saveNavigation({
+      workspace_navigation: "hidden",
+      workspace_order: [],
+      conversation_list_collapsed: false,
+    }),
+  ).toBe(false);
+  expect(useSettings.getState()).toMatchObject({
+    navigationMode: "icons",
+    navigationSaving: false,
+    navigationError: "disk full",
+    workspaceOrder: ["favorites", "forum"],
+    conversationListCollapsed: true,
+  });
+  useAuth.setState({ generation: 1 });
+  store.setOwner("alice");
+  expect(useSettings.getState().navigationError).toBe("");
+  store.setOwner("bob");
+  expect(useSettings.getState()).toMatchObject({
+    navigationMode: "auto",
+    compactSplitNavigation: true,
+    conversationListCollapsed: false,
+    workspaceOrder: ["forum", "moments", "drive", "favorites"],
+    navigationError: "",
+  });
+});
+
+it("drops late navigation writes when another profile takes over", async () => {
+  useSettings.setState({ preferenceState: "loaded" });
+  let finish!: () => void;
+  invoke.mockResolvedValueOnce({}).mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const saving = useSettings
+    .getState()
+    .saveNavigation({ workspace_navigation: "hidden" });
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  useSettings.getState().setOwner("bob");
+  finish();
+  expect(await saving).toBe(false);
+  expect(useSettings.getState()).toMatchObject({
+    owner: "bob",
+    navigationMode: "auto",
+    navigationSaving: false,
+    navigationError: "",
+  });
+});
+
+it.each(["login", "identity"])(
+  "retires optimistic navigation when the same owner's %s changes",
+  async (kind) => {
+    useSettings.setState({ preferenceState: "loaded" });
+    const runtime = { runEpoch: 0, identityEpoch: 0 };
+    registerRuntimeSnapshot(() => ({ ...runtime }));
+    let finish!: () => void;
+    invoke.mockResolvedValueOnce({}).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = () =>
+            kind === "login" ? resolve() : reject(new Error("retired write"));
+        }),
+    );
+    const saving = useSettings
+      .getState()
+      .saveNavigation({ workspace_navigation: "hidden" });
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    if (kind === "login") useAuth.setState({ generation: 1 });
+    else runtime.identityEpoch++;
+    useSettings.getState().setOwner("alice");
+    expect(useSettings.getState()).toMatchObject({
+      navigationSaving: false,
+      navigationMode: "auto",
+    });
+    invoke.mockResolvedValueOnce({ workspace_navigation: "labels" });
+    await useSettings.getState().load();
+    finish();
+    expect(await saving).toBe(false);
+    expect(useSettings.getState()).toMatchObject({
+      navigationMode: "labels",
+      navigationError: "",
+      navigationSaving: false,
+    });
+  },
+);
+
+it("blocks navigation writes during initial load and retires an edit before native dispatch", async () => {
+  const store = useSettings.getState();
+  expect(await store.saveNavigation({ workspace_navigation: "icons" })).toBe(
+    false,
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  const runtime = { runEpoch: 1, identityEpoch: 1 };
+  registerRuntimeSnapshot(() => ({ ...runtime }));
+  invoke.mockResolvedValueOnce({
+    workspace_order: ["drive"],
+    conversation_list_collapsed: true,
+  });
+  await store.load();
+  let finish!: (s: unknown) => void;
+  invoke.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const pending = store.saveNavigation({ workspace_navigation: "icons" });
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  runtime.runEpoch++;
+  store.setOwner("alice");
+  finish({});
+  expect(await pending).toBe(false);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "set_app_settings",
+    expect.anything(),
+  );
+  expect(useSettings.getState()).toMatchObject({
+    preferenceState: "loading",
+    workspaceOrder: ["forum", "moments", "drive", "favorites"],
+    conversationListCollapsed: false,
+    local: { features: { drive: false, forum: false } },
+    navigationSaving: false,
+  });
+});
+
+it("releases navigation after a stalled preparatory read without a late write", async () => {
+  vi.useFakeTimers();
+  try {
+    useSettings.setState({ preferenceState: "loaded" });
+    let finish!: (value: unknown) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const save = () =>
+      useSettings.getState().saveNavigation({ workspace_navigation: "icons" });
+    const pending = save();
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await pending).toBe(false);
+    expect(useSettings.getState()).toMatchObject({
+      navigationMode: "auto",
+      navigationSaving: false,
+      navigationError: "Native read timed out",
+    });
+    finish({});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    invoke.mockResolvedValueOnce({}).mockResolvedValueOnce(undefined);
+    expect(await save()).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("requires a fresh read after replacing a loaded runtime for the same user", async () => {
+  const store = useSettings.getState();
+  invoke.mockResolvedValueOnce({ workspace_navigation: "icons" });
+  await store.load();
+  useAuth.setState({ generation: 1 });
+  store.setOwner("alice");
+  invoke.mockRejectedValueOnce(new Error("offline"));
+  await store.load();
+  expect(useSettings.getState()).toMatchObject({
+    preferenceState: "failed",
+    navigationMode: "auto",
+    local: { features: { forum: false, drive: false } },
+  });
+  expect(await store.saveNavigation({ workspace_navigation: "hidden" })).toBe(
+    false,
+  );
+  expect(invoke).toHaveBeenCalledTimes(2);
+  invoke.mockResolvedValueOnce({ workspace_navigation: "labels" });
+  await store.load();
+  expect(useSettings.getState()).toMatchObject({
+    preferenceState: "loaded",
+    navigationMode: "labels",
+  });
+});
+it.each([true, false])(
+  "keeps a delayed writer exclusive through readback and settlement (%s)",
+  async (success) => {
+    vi.useFakeTimers();
+    try {
+      useSettings.setState({ preferenceState: "loaded" });
+      let finish!: () => void;
+      invoke.mockResolvedValueOnce({}).mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              success ? resolve(undefined) : reject(new Error("disk full"));
+          }),
+      );
+      const store = useSettings.getState();
+      const pending = store.saveNavigation({ workspace_navigation: "icons" });
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(useSettings.getState().navigationDelayed).toBe(true);
+      invoke.mockResolvedValueOnce({ workspace_navigation: "auto" });
+      await store.checkNavigation();
+      expect(useSettings.getState()).toMatchObject({
+        navigationMode: "auto",
+        navigationSaving: true,
+      });
+      expect(
+        await store.saveNavigation({ workspace_navigation: "hidden" }),
+      ).toBe(false);
+      expect(invoke).toHaveBeenCalledTimes(3);
+      finish();
+      expect(await pending).toBe(success);
+      expect(useSettings.getState()).toMatchObject({
+        navigationSaving: false,
+        navigationDelayed: false,
+        navigationMode: success ? "icons" : "auto",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+it("retires optional features installed from a dialog before startup completes", async () => {
+  const store = useSettings.getState();
+  store.installLocal({
+    optional_features: { ...store.local.features, forum: true, drive: true },
+  });
+  expect(useSettings.getState().local.features.forum).toBe(true);
+  useAuth.setState({ generation: 1 });
+  store.setOwner("alice");
+  invoke.mockRejectedValueOnce(new Error("offline"));
+  await store.load();
+  expect(useSettings.getState()).toMatchObject({
+    preferenceState: "failed",
+    local: { features: { forum: false, drive: false } },
+  });
+});

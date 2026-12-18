@@ -682,6 +682,20 @@ reproduction; never describe a passing correctness test as performance acceptanc
 
 ### Desktop workspaces and forum refresh
 
+Read navigation preferences in the existing settings snapshot. Use media
+queries for pointer and split eligibility. One ResizeObserver on visible
+chat tracks the 620 px list breakpoint and clamps the divider to keep 400 px
+for chat and 420 px for the other page. Release the outside-pointer handler
+and chat selection subscription when the temporary list closes. Resizing, opening a temporary menu and switching panes must not
+write settings or start a polling loop. Admit at most one layout patch at a
+time. Cancel the single 15-second feedback deadline on settlement or runtime
+replacement. A manual readback is single-flight and never releases a pending
+writer. Detach the shortcut and media listeners on unmount. Retain the same
+chat and workspace elements when the bar changes. At 1040 CSS pixels the
+72 px bar and 6 px divider leave 962 px to split, and hiding the bar leaves
+1034 px. Check long-history frame times and native title-bar hit testing on
+the target platform separately from headless component geometry.
+
 Load each auxiliary page on first use. Retain at most one view per destination
 in the current runtime and up to eight pending text merges and sixteen unfinished Drive names. Disconnect hidden readers, native drops and page
 subscriptions. Switching owners releases all retained views. Reopening a

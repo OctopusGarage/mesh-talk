@@ -413,3 +413,16 @@ it("applies saved forwarding permissions immediately even when refresh fails", a
   );
   expect(controller.loadError?.kind).toBe("refresh");
 });
+it("retires settings reads on identity replacement even if the next read fails", async () => {
+  const pending = deferred<AppSettings>();
+  mocks.get.mockReturnValueOnce(pending.promise);
+  await render();
+  Object.assign(mocks.runtime, { identityEpoch: 2 });
+  mocks.get.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await act(async () =>
+    pending.resolve({ ...initial, download_dir: "/previous" }),
+  );
+  expect(controller.settings).toBeNull();
+  expect(mocks.installLocal).not.toHaveBeenCalled();
+});

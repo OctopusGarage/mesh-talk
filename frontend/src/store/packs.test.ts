@@ -925,3 +925,17 @@ it("preserves source metadata only when linked bytes match the installed marketp
   ).resolves.toBe(true);
   expect(store.marketplaceOrigin(id)).toBeUndefined();
 });
+
+it("keeps the selected theme when another requested payload is missing", async () => {
+  const { io } = memory();
+  const use = createPacksStore(io);
+  const store = use.getState();
+  store.setScope("owner", "account");
+  await store.install(archive("first.theme"));
+  expect(await store.prepareTheme("first.theme")).toBe(true);
+  await store.install(archive("abandoned.theme"));
+  expect(await store.prepareTheme("abandoned.theme", () => false)).toBe(false);
+  expect(await store.prepareTheme("missing.theme")).toBe(false);
+  expect(use.getState().selectedTheme?.id).toBe("first.theme");
+  expect(use.getState().preparedThemeId).toBe("first.theme");
+});

@@ -6,7 +6,10 @@ import type { AppSettings } from "@/lib/types";
 import { ChatLayoutSettings } from "./ChatLayoutSettings";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, args?: { pending: string; current: string }) =>
+      args?.pending ? [key, args.pending, args.current].join(" ") : key,
+  }),
 }));
 
 it("previews a pending layout choice and restores the saved layout if the write fails", async () => {
@@ -46,9 +49,13 @@ it("previews a pending layout choice and restores the saved layout if the write 
     );
     expect(radio("left").checked).toBe(true);
     expect(sample.innerHTML).not.toBe(saved);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "settings.chatLayout.right",
+    );
     await act(async () => finish(false));
     expect(radio("right").checked).toBe(true);
     expect(sample.innerHTML).toBe(saved);
+    expect(host.querySelector('[role="status"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

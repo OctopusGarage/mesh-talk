@@ -1340,7 +1340,7 @@
             "reference": "docs/settings.md#retention-and-backup"
           },
           {
-            "name": "Chat reading preferences and the personal chat disclosure retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
+            "name": "Chat reading preferences, ordered workspace shortcuts, list visibility, workspace navigation and the personal chat disclosure retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
             "reference": "docs/settings.md"
           }
         ]

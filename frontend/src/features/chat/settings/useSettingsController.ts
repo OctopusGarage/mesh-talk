@@ -5,7 +5,12 @@ import {
   useRef,
   useState,
 } from "react";
-import i18n from "@/lib/i18n";
+import type { LayoutEdit } from "./ChatLayoutSettings";
+import i18n, {
+  prepareAccountLanguage,
+  setLanguage,
+  type Language,
+} from "@/lib/i18n";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { settings as settingsApi } from "@/lib/api";
 import { errorMessage, isVerificationCanceled } from "@/lib/error";
@@ -18,13 +23,53 @@ import { useSettings } from "@/store/settings";
 import { createSettingsDialogSession } from "../settingsDialogSession";
 import type { SettingsCategory } from "./model";
 import { DEFAULT_SCREENSHOT_SHORTCUTS } from "@/lib/screenshotShortcuts";
-import { captureOwner } from "@/store/ownership";
+import { captureRuntimeOwner } from "@/store/ownership";
 import { readChatLayout } from "@/lib/chatLayout";
 import { readWithDeadline } from "@/lib/readDeadline";
 
+export function useLanguageChoice(identity: string | null, open: boolean) {
+  const languageRequest = useRef(0);
+  const [loadingLanguage, loadLanguage] = useState<Language>();
+  const [failedLanguage, failLanguage] = useState<Language>();
+  useLayoutEffect(
+    () => () => {
+      languageRequest.current++;
+    },
+    [identity, open],
+  );
+  useLayoutEffect(() => {
+    loadLanguage(undefined);
+    failLanguage(undefined);
+  }, [identity, open]);
+  async function chooseLanguage(next: Language) {
+    const request = ++languageRequest.current;
+    loadLanguage(next);
+    failLanguage(undefined);
+    try {
+      const ready = await prepareAccountLanguage(next);
+      if (request !== languageRequest.current) return;
+      if (ready) setLanguage(next);
+      else failLanguage(next);
+    } catch {
+      if (request === languageRequest.current) failLanguage(next);
+    } finally {
+      if (request === languageRequest.current) loadLanguage(undefined);
+    }
+  }
+  return { loadingLanguage, failedLanguage, chooseLanguage };
+}
 interface SettingError {
   kind: "load" | "save" | "refresh";
   detail: string;
+}
+class LayoutSaveError extends Error {
+  constructor(
+    readonly field: string,
+    readonly choice: string,
+    detail: string,
+  ) {
+    super(detail);
+  }
 }
 class SavedRefreshError extends Error {}
 class AutostartRefreshError extends Error {}
@@ -38,9 +83,24 @@ export function useSettingsController(open: boolean) {
     return s.bootFailed ? "failed" : "starting";
   });
   const generation = useAuth((s) => s.generation);
-  const ownerKey = owner === null ? null : `${owner}:${generation}`;
+  const run = useChat((s) => s.runEpoch);
+  const identity = useChat((s) => s.identityEpoch);
+  const ownerKey =
+    owner === null ? null : JSON.stringify([owner, generation, run, identity]);
+  const languageChoice = useLanguageChoice(ownerKey, open);
   const [values, setValues] = useState<AppSettings | null>(null);
   const [loadedOwner, setLoadedOwner] = useState<string | null>(null);
+  const confirmedLayout = useState<LayoutEdit>();
+  const latestLayout = useRef<LayoutEdit>(undefined);
+  const clearLayout = confirmedLayout[1];
+  const layoutEdits = useState<LayoutEdit[]>([]);
+  const resetLayoutEdits = layoutEdits[1];
+  useLayoutEffect(() => {
+    latestLayout.current = undefined;
+    clearLayout(undefined);
+    resetLayoutEdits([]);
+  }, [ownerKey, open, resetLayoutEdits, clearLayout]);
+  const [savingCategory, setSavingCategory] = useState<SettingsCategory>();
   const [saving, setSaving] = useState(false);
   const [savedCategory, setSavedCategory] = useState<SettingsCategory | null>(
     null,
@@ -91,6 +151,7 @@ export function useSettingsController(open: boolean) {
   }, []);
 
   const reload = useCallback(() => {
+    const lease = captureRuntimeOwner();
     const request = session.current!.beginLoad();
     setValues(null);
     setLoadedOwner(null);
@@ -103,6 +164,7 @@ export function useSettingsController(open: boolean) {
       request,
       () => settingsApi.get(),
       (settings) => {
+        if (!lease.current()) return;
         install(settings);
         setLoadedOwner(ownerKey);
       },
@@ -138,6 +200,7 @@ export function useSettingsController(open: boolean) {
   ) => {
     if (!settings) return false;
     clearError(category);
+    setSavingCategory(category);
     setSavedCategory(null);
     let accepted = false;
     await session.current!.save(
@@ -156,7 +219,15 @@ export function useSettingsController(open: boolean) {
         }
         const failed: SettingError = {
           kind: error instanceof SavedRefreshError ? "refresh" : "save",
-          detail: errorMessage(error),
+          get detail() {
+            return error instanceof LayoutSaveError
+              ? [
+                  i18n.t(`settings.chatLayout.${error.field}`),
+                  i18n.t(`settings.chatLayout.${error.choice}`),
+                  error.message,
+                ].join(" · ")
+              : errorMessage(error);
+          },
         };
         setErrors((previous) => ({ ...previous, [category]: failed }));
         if (failed.kind === "refresh") {
@@ -169,7 +240,7 @@ export function useSettingsController(open: boolean) {
   };
 
   const update = (patch: Partial<AppSettings>, category: SettingsCategory) => {
-    const lease = captureOwner();
+    const lease = captureRuntimeOwner();
     return save(
       category,
       async () => {
@@ -185,6 +256,18 @@ export function useSettingsController(open: boolean) {
             store.owner === lease.owner
           )
             void store.syncScreenshotShortcuts();
+          const value =
+            patch.chat_message_side ??
+            patch.chat_message_spacing ??
+            patch.chat_text_size;
+          if (value) {
+            const field = patch.chat_message_side
+              ? "side"
+              : patch.chat_message_spacing
+                ? "spacing"
+                : "size";
+            throw new LayoutSaveError(field, value, errorMessage(error));
+          }
           throw error;
         }
         // A successful host write already replaced the OS bindings. Publish that exact
@@ -296,9 +379,14 @@ export function useSettingsController(open: boolean) {
 
   return {
     owner,
+    languageChoice,
+    layoutEdits,
+    confirmedLayout,
+    latestLayout,
     identity: ownerKey,
     settings,
     saving,
+    savingCategory,
     savedCategory,
     loadError,
     errors,

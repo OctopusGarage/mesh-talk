@@ -28,7 +28,15 @@ export interface ForumDraft {
   revision: number;
 }
 
+export type ForumSelection = {
+  field: "title" | "body";
+  start: number;
+  end: number;
+  direction: "forward" | "backward" | "none";
+};
 export function ForumEditor({
+  previewState,
+  selection,
   draft,
   api,
   disabled,
@@ -36,6 +44,8 @@ export function ForumEditor({
   onBusy,
   onError,
 }: {
+  previewState?: { current: boolean };
+  selection?: { current: ForumSelection | null };
   draft: ForumDraft;
   api: ReturnType<typeof nearbyApi>;
   disabled: boolean;
@@ -44,7 +54,9 @@ export function ForumEditor({
   onError: (error: string) => void;
 }) {
   const { t } = useTranslation();
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState(previewState?.current ?? false);
+  const [dropFailed, setDropFailed] = useState(false);
+  const restored = useRef(false);
   const packed =
     preview &&
     packForumBody(
@@ -53,6 +65,34 @@ export function ForumEditor({
       draft.images,
     );
   const input = useRef<HTMLTextAreaElement>(null);
+  const title = useRef<HTMLInputElement>(null);
+  function remember(
+    field: "title" | "body",
+    node: HTMLInputElement | HTMLTextAreaElement,
+  ) {
+    if (selection)
+      selection.current = {
+        field,
+        start: node.selectionStart ?? 0,
+        end: node.selectionEnd ?? 0,
+        direction: node.selectionDirection ?? "none",
+      };
+  }
+  useLayoutEffect(() => {
+    if (disabled || restored.current || preview) return;
+    restored.current = true;
+    const saved = selection?.current;
+    const node = saved?.field === "body" ? input.current : title.current;
+    if (!node) return;
+    if (saved) node.setSelectionRange(saved.start, saved.end, saved.direction);
+    const active = document.activeElement;
+    if (
+      active === document.body ||
+      active === node.closest("[data-active-workspace]") ||
+      active === node.closest("[data-forum-surface]")
+    )
+      node.focus({ preventScroll: true });
+  }, [selection, disabled, preview]);
   const picker = useRef<HTMLInputElement>(null);
   const working = useRef<null | (() => void)>(null);
   useLayoutEffect(
@@ -133,11 +173,18 @@ export function ForumEditor({
           x >= rect.left &&
           x <= rect.right &&
           y >= rect.top &&
-          y <= rect.bottom
+          y <= rect.bottom &&
+          document.elementFromPoint(x, y) === input.current
         )
           void native.current(payload.paths);
       })
-      .catch(() => undefined);
+      .then((stop) => {
+        if (active) setDropFailed(false);
+        return stop;
+      })
+      .catch(() => {
+        if (active) setDropFailed(true);
+      });
     return () => {
       active = false;
       void listener.then((stop) => stop?.());
@@ -147,12 +194,18 @@ export function ForumEditor({
     onChange({ ...draft, text: e.currentTarget.value });
   return (
     <>
+      {dropFailed && (
+        <p role="alert" className="text-sm">
+          {t("common.loadFailed")} · {t("nearby.addImage")}
+        </p>
+      )}
       {!preview && (
         <label className="grid gap-1 text-sm font-medium">
           {t("nearby.postTitle")}
           <input
             className="w-full rounded-md border bg-background px-3 py-2 font-display text-base"
-            autoFocus
+            ref={title}
+            onSelect={(e) => remember("title", e.currentTarget)}
             maxLength={80}
             value={draft.title}
             disabled={disabled}
@@ -169,7 +222,10 @@ export function ForumEditor({
             variant="ghost"
             disabled={disabled || !draft.text}
             aria-pressed={preview}
-            onClick={() => setPreview(!preview)}
+            onClick={() => {
+              if (previewState) previewState.current = !preview;
+              setPreview(!preview);
+            }}
           >
             <Eye size={15} />
             {t("messageFavorites.preview")}
@@ -188,6 +244,7 @@ export function ForumEditor({
           <span className="sr-only">{t("nearby.text")}</span>
           <textarea
             ref={input}
+            onSelect={(e) => remember("body", e.currentTarget)}
             disabled={disabled}
             value={draft.text}
             onChange={change}

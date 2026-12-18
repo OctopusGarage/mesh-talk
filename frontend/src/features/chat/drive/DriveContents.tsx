@@ -1,3 +1,4 @@
+import { visibleInPane } from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { FeatureStage } from "../FeatureStage";
@@ -76,6 +77,7 @@ type Editor =
   | "rename"
   | "send"
   | "revoke"
+  | "trash"
   | "purge";
 function closeDisclosure(e: React.KeyboardEvent<HTMLDetailsElement>) {
   if (
@@ -152,13 +154,19 @@ export default function Contents({
   const [placing, setPlacing] = useState<Set<string>>();
   const [busy, working] = useState(false);
   const [accessReady, setAccessReady] = useState(false);
+  const rows = useRef<HTMLDivElement>(null);
+  const retryScroll = useRef<number | null>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const restoreRow = useRef(false);
   const [selected, select] = useState<Entry>();
+  const nameInput = useRef<HTMLInputElement>(null);
   const [moving, move] = useState<Entry>();
   useLayoutEffect(() => {
     edit((mode) =>
-      mode === "purge" || mode === "revoke" || mode === "release"
+      mode === "trash" ||
+      mode === "purge" ||
+      mode === "revoke" ||
+      mode === "release"
         ? undefined
         : mode,
     );
@@ -172,7 +180,7 @@ export default function Contents({
         : returnToFolder.current
           ? folderTrigger.current
           : (selectedRow.current ?? namesMenu.current ?? folderTrigger.current)
-      )?.focus({ preventScroll: true });
+      )?.focus();
     }
     returnToLink.current = false;
   }, [editor, linkMode]);
@@ -185,12 +193,17 @@ export default function Contents({
     if (
       !checking &&
       !busy &&
-      !editor &&
+      (!editor || editor === "rename" || editor === "folder") &&
       !linkMode &&
       page &&
-      document.activeElement === document.body
-    )
-      selectedRow.current?.focus({ preventScroll: true });
+      (document.activeElement === document.body ||
+        document.activeElement?.matches('[data-workspace="drive"]'))
+    ) {
+      const target = editor ? nameInput.current : selectedRow.current;
+      const pane = target?.closest<HTMLElement>('[data-workspace="drive"]');
+      if (target && (!pane || visibleInPane(target, pane)))
+        target.focus({ preventScroll: true });
+    }
   }, [checking, busy, editor, linkMode, page]);
   const [notice, notify] = useState("");
   const protectedIds = new Map(page?.protection);
@@ -300,8 +313,10 @@ export default function Contents({
       .catch((e) => {
         if (active) {
           setChecking(false);
+          if (retryScroll.current === null)
+            retryScroll.current = rows.current?.scrollTop ?? 0;
           setPage(undefined);
-          move(undefined);
+          // Keep the source and its expected revision for an explicit retry.
           notify("");
           failListing(errorMessage(e));
         }
@@ -340,7 +355,14 @@ export default function Contents({
       fail(t("workspace.changedFile"));
     }
   }, [checking, page, selected, editor, linkMode, t]);
+  useLayoutEffect(() => {
+    if (!page || checking || retryScroll.current === null || !rows.current)
+      return;
+    rows.current.scrollTop = retryScroll.current;
+    retryScroll.current = null;
+  }, [page, checking]);
   const reset = () => {
+    retryScroll.current = null;
     select(undefined);
     edit(undefined);
     setPage(undefined);
@@ -413,7 +435,8 @@ export default function Contents({
       return;
     const started = visitGeneration.current;
     // The editor stays locked across Activity visits until this write settles.
-    const editorWrite = op === "rename" || op === "folder" || op === "grant";
+    const editorWrite =
+      op === "move" || op === "rename" || op === "folder" || op === "grant";
     if (editorWrite) savingEditor.current = true;
     const current = () => editorWrite || started === visitGeneration.current;
     working(true);
@@ -809,6 +832,7 @@ export default function Contents({
                   </span>
                   <input
                     className="min-w-0 flex-1 bg-muted p-1"
+                    disabled={busy}
                     maxLength={255}
                     onChange={(e) => changeName(key, e.target.value)}
                     aria-label={t("meshDrive." + kind)}
@@ -819,6 +843,7 @@ export default function Contents({
                     size="sm"
                     variant="ghost"
                     data-skip-restore=""
+                    disabled={busy}
                     aria-expanded={discardName === key}
                     onClick={(event) => {
                       discardTrigger.current = event.currentTarget;
@@ -859,6 +884,7 @@ export default function Contents({
         {((editor === "rename" && !selected) ||
           (!page && (editor === "folder" || editor === "rename"))) && (
           <Button
+            disabled={busy}
             onClick={() => {
               leaveEditor(true);
             }}
@@ -875,7 +901,12 @@ export default function Contents({
               {t(editor === "access" ? "common.done" : "common.cancel")}
             </Button>
           )}
-        {error && !page && (editor || selected) && (
+        {listingError && !page && moving && (
+          <Button onClick={() => move(undefined)}>
+            {t("meshDrive.cancel")}
+          </Button>
+        )}
+        {error && !page && (editor || selected || moving) && (
           <Button
             disabled={checking}
             onClick={() => {
@@ -921,8 +952,10 @@ export default function Contents({
             choosingRecipient ||
             editor === "folder" ||
             editor === "rename" ||
+            editor === "trash" ||
             editor === "purge" ||
             editor === "revoke" ||
+            editor === "release" ||
             undefined
           }
           className="grid min-w-0 gap-3 data-[recipient-step]:[&>:not(form)]:hidden data-[inspecting]:[&>:not(section)]:hidden"
@@ -1165,7 +1198,10 @@ export default function Contents({
               </Button>
             </div>
           )}
-          <div className="max-h-[42dvh] min-h-32 overflow-auto rounded-lg border bg-background/40">
+          <div
+            ref={rows}
+            className="max-h-[42dvh] min-h-32 overflow-auto rounded-lg border bg-background/40"
+          >
             {page?.entries.map((entry) => (
               <button
                 type="button"
@@ -1237,7 +1273,11 @@ export default function Contents({
                 {page && !error && <Folder size={24} aria-hidden="true" />}
                 {error
                   ? !page && (
-                      <Button size="sm" variant="outline" onClick={reset}>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => reload((n) => n + 1)}
+                      >
                         {t("common.retry")}
                       </Button>
                     )
@@ -1501,7 +1541,8 @@ export default function Contents({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => void run("trash")}
+                        data-skip-restore=""
+                        onClick={() => begin("trash")}
                       >
                         {t("meshDrive.trash")}
                       </Button>
@@ -1605,12 +1646,16 @@ export default function Contents({
                   </p>
                 </div>
               )}
-              {editor === "purge" || editor === "revoke" ? (
+              {editor === "trash" ||
+              editor === "purge" ||
+              editor === "revoke" ? (
                 <span className="max-w-full break-all">
                   {t(
-                    editor === "purge"
-                      ? "meshDrive.confirm"
-                      : "meshDrive.revoke",
+                    editor === "trash"
+                      ? "meshDrive.trashWarning"
+                      : editor === "purge"
+                        ? "meshDrive.confirm"
+                        : "meshDrive.revoke",
                   )}{" "}
                   ·{" "}
                   {[
@@ -1627,31 +1672,38 @@ export default function Contents({
                   · {selected?.id.slice(-8)}
                 </span>
               ) : ["retain", "repair", "release"].includes(editor) ? (
-                <select
-                  required
-                  className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
-                  aria-label={t("meshDrive." + editor)}
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                >
-                  <option value="">{t("meshDrive.office")}</option>
-                  {stores.map(([id, pin]) => (
-                    <option key={id} value={id}>
-                      {pin.split("@")[1]} · {id.slice(-6)}
-                    </option>
-                  ))}
-                  {peers
-                    .filter(
-                      (p) =>
-                        p.post_office &&
-                        !stores.some(([id]) => id === p.user_id),
-                    )
-                    .map((p) => (
-                      <option key={p.user_id} value={p.user_id}>
-                        {p.name} · {p.user_id.slice(-6)}
+                <>
+                  {editor === "release" && (
+                    <span className="break-all">
+                      {selected?.name} · {selected?.id.slice(-8)}
+                    </span>
+                  )}
+                  <select
+                    required
+                    className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
+                    aria-label={t("meshDrive." + editor)}
+                    value={value}
+                    onChange={(e) => setValue(e.target.value)}
+                  >
+                    <option value="">{t("meshDrive.office")}</option>
+                    {stores.map(([id, pin]) => (
+                      <option key={id} value={id}>
+                        {pin.split("@")[1]} · {id.slice(-6)}
                       </option>
                     ))}
-                </select>
+                    {peers
+                      .filter(
+                        (p) =>
+                          p.post_office &&
+                          !stores.some(([id]) => id === p.user_id),
+                      )
+                      .map((p) => (
+                        <option key={p.user_id} value={p.user_id}>
+                          {p.name} · {p.user_id.slice(-6)}
+                        </option>
+                      ))}
+                  </select>
+                </>
               ) : editor === "send" || editor === "grant" ? (
                 <DriveAudience
                   value={value}
@@ -1662,6 +1714,10 @@ export default function Contents({
                 <Input
                   className="min-w-0 flex-1"
                   required
+                  maxLength={
+                    editor === "rename" || editor === "folder" ? 255 : undefined
+                  }
+                  ref={nameInput}
                   aria-label={t("meshDrive." + editor)}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
@@ -1693,7 +1749,7 @@ export default function Contents({
                 size="sm"
                 type="submit"
                 data-skip-restore={
-                  ["release", "purge", "revoke"].includes(editor)
+                  ["trash", "release", "purge", "revoke"].includes(editor)
                     ? ""
                     : undefined
                 }
@@ -1705,6 +1761,7 @@ export default function Contents({
                   ((editor === "grant" || editor === "send") && !validRecipient)
                 }
                 variant={
+                  editor === "trash" ||
                   editor === "purge" ||
                   editor === "revoke" ||
                   editor === "release"
@@ -1719,12 +1776,13 @@ export default function Contents({
                 size="sm"
                 variant="ghost"
                 autoFocus={
+                  editor === "trash" ||
                   editor === "purge" ||
                   editor === "revoke" ||
                   editor === "release"
                 }
                 onClick={() => {
-                  leaveEditor(false);
+                  leaveEditor(pendingNames.has(editingKey.current));
                 }}
               >
                 {t("meshDrive.cancel")}

@@ -207,7 +207,12 @@ export function NearbySavedPanel({
     <section
       className="grid gap-3"
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+        if (
+          e.key === "Escape" &&
+          !e.defaultPrevented &&
+          !e.nativeEvent.isComposing &&
+          e.nativeEvent.keyCode !== 229
+        ) {
           e.preventDefault();
           e.stopPropagation();
           leave();

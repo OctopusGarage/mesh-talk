@@ -2,6 +2,7 @@ import type { ForumPageProps } from "./NearbyDialog";
 import { prefetchCandidate, restoreDraft } from "./forumWorkspace";
 import { FeatureStage } from "../FeatureStage";
 import {
+  Activity,
   useLayoutEffect,
   useEffectEvent,
   useEffect,
@@ -46,7 +47,11 @@ import {
   unavailableAuthor,
 } from "./postPresentation";
 import { ForumBody } from "./ForumBody";
-import { ForumEditor, type ForumDraft } from "./ForumEditor";
+import {
+  ForumEditor,
+  type ForumDraft,
+  type ForumSelection,
+} from "./ForumEditor";
 import { packForumBody, unpackForumBody } from "./forumContent";
 
 function authorName(post: NearbyPost) {
@@ -161,6 +166,17 @@ export default function NearbyContents({
   const clearTrigger = useRef<HTMLButtonElement>(null);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const clearConfirm = cacheBytes !== null;
+  const returningFromClear = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      returningFromClear.current &&
+      !clearConfirm &&
+      !clearTrigger.current?.disabled
+    ) {
+      returningFromClear.current = false;
+      clearTrigger.current?.focus();
+    }
+  });
   const [withdraw, setWithdraw] = useState(false);
   const withdrawTrigger = useRef<HTMLButtonElement>(null);
   const restoreWithdraw = useRef(false);
@@ -683,12 +699,24 @@ export default function NearbyContents({
     if (panel.current && position.current.key === focusKey)
       panel.current.scrollTop = position.current.panel;
   }, [board, focusKey]);
+  const editorPreview = useRef(false);
+  const editorSelection = useRef<ForumSelection | null>(null);
+  useLayoutEffect(() => {
+    if (!draft) {
+      editorPreview.current = false;
+      editorSelection.current = null;
+    }
+  }, [draft]);
   const previousScreen = useRef<string>("");
   const returnTarget = useRef("");
   useEffect(() => {
     if (previousScreen.current === focusKey) return;
     previousScreen.current = focusKey;
-    if (screen === "editor") return;
+    if (
+      screen === "editor" ||
+      document.activeElement?.closest("[data-chat-pane]")
+    )
+      return;
     const target =
       screen === "board" && returnTarget.current
         ? list.current?.querySelector<HTMLElement>(
@@ -716,6 +744,14 @@ export default function NearbyContents({
             e.target !== panel.current) ||
           busy ||
           (draft && !discard) ||
+          (!discard &&
+            !clearConfirm &&
+            !sharingPanel.current?.open &&
+            !deleting &&
+            !withdraw &&
+            e.currentTarget
+              .closest('[data-testid="chat-shell"]')
+              ?.querySelector('[data-list="overlay"]')) ||
           savedOpen
         )
           return;
@@ -725,8 +761,8 @@ export default function NearbyContents({
           return;
         }
         if (clearConfirm) {
+          returningFromClear.current = true;
           setCacheBytes(null);
-          clearTrigger.current?.focus();
           return;
         }
         if (sharingPanel.current?.open) {
@@ -852,14 +888,17 @@ export default function NearbyContents({
               {t("nearby.refresh")}
             </Button>
           )}
-          {board && (
+          {savedOpen && view.current && (
+            <Activity mode={board ? "visible" : "hidden"}>
+              <NearbySavedPanel
+                api={view.current.api}
+                onClose={() => setSavedOpen(false)}
+              />
+            </Activity>
+          )}
+          {board && !savedOpen && (
             <>
-              {savedOpen && view.current ? (
-                <NearbySavedPanel
-                  api={view.current.api}
-                  onClose={() => setSavedOpen(false)}
-                />
-              ) : draft !== null ? (
+              {draft !== null ? (
                 <form
                   className="grid gap-3"
                   onSubmit={(e) => {
@@ -929,6 +968,8 @@ export default function NearbyContents({
                     className="min-w-0 grid gap-3"
                   >
                     <ForumEditor
+                      previewState={editorPreview}
+                      selection={editorSelection}
                       api={view.current!.api}
                       draft={draft}
                       disabled={reviewing || busy || preparing}
@@ -1434,6 +1475,7 @@ export default function NearbyContents({
                     <Button
                       variant="ghost"
                       data-skip-restore=""
+                      key={clearConfirm ? "confirm" : "check"}
                       ref={clearTrigger}
                       disabled={busy || refreshing || fetching}
                       onClick={() => {
@@ -1466,10 +1508,11 @@ export default function NearbyContents({
                     )}
                     {clearConfirm && (
                       <Button
+                        autoFocus
                         variant="ghost"
                         onClick={() => {
+                          returningFromClear.current = true;
                           setCacheBytes(null);
-                          clearTrigger.current?.focus();
                         }}
                       >
                         {t("common.cancel")}

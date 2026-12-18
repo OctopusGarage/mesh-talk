@@ -437,7 +437,7 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 // --- Background-presence settings (src-tauri/src/settings.rs) ---
 
-import type { ChatLayout } from "./chatLayout";
+import type { ChatLayout, NavigationMode, WorkspaceTool } from "./chatLayout";
 
 export type VoiceRelay = "off" | "auto" | "always";
 
@@ -480,6 +480,10 @@ export interface AppSettings extends Partial<ChatLayout> {
   optional_features?: OptionalFeatures;
   /** Account-owned device preferences; never synchronized to linked devices. */
   personal_chat_collapsed?: boolean;
+  workspace_navigation?: NavigationMode;
+  compact_split_navigation?: boolean;
+  workspace_order?: WorkspaceTool[];
+  conversation_list_collapsed?: boolean;
   speech_auto_transcribe?: boolean | null;
   speech_language?: string | null;
   speech_shortcut?: string | null;

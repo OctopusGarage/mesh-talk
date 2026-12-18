@@ -60,6 +60,7 @@ function nameOf(post: Post) {
 interface DraftProps {
   text: string;
   images: string[];
+  onPublished?: () => void;
   setText: (text: string) => void;
   setImages: (images: string[]) => void;
 }
@@ -68,6 +69,7 @@ export default function MomentsContents({
   images,
   setText,
   setImages,
+  onPublished,
 }: DraftProps) {
   const { t } = useTranslation();
   const [feed, setFeed] = useState<Feed>();
@@ -96,6 +98,7 @@ export default function MomentsContents({
     wasEditing.current = draft;
   }, [draft, notice]);
   const dirty = !!(text || images.length);
+  const converting = useRef(false);
   const [busy, setBusy] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -108,6 +111,7 @@ export default function MomentsContents({
       editor.current.focus({ preventScroll: true });
   }, [draft, busy]);
   const [sync, setSync] = useState(false);
+  const [failedDelete, setFailedDelete] = useState("");
   const [error, setError] = useState("");
   useLayoutEffect(() => {
     setFeed(undefined);
@@ -153,6 +157,10 @@ export default function MomentsContents({
     if (!lease.owner) return;
     const args = { owner: lease.owner, view: crypto.randomUUID() };
     session.current = args;
+    if (converting.current) {
+      converting.current = false;
+      setBusy(false);
+    }
     return () => {
       session.current = null;
       void invoke("nearby_close", args).catch(() => {});
@@ -175,6 +183,8 @@ export default function MomentsContents({
     async function load() {
       setAudienceReady(false);
       setLoadFailed(false);
+      // Refresh covers every peer for this visit. Author and page changes only filter local results.
+      if (refreshed.current !== key) setStatus("");
       const checkPeers = refreshed.current !== key && offset === 0;
       setSync(checkPeers);
       const local = await read(open);
@@ -227,14 +237,14 @@ export default function MomentsContents({
       alive = false;
     };
   }, [filter, offset, revision, localRevision]);
-  function navigate(next: Filter, page = 0) {
+  function navigate(next: Filter, page = 0, focus = true) {
     if (next !== filter || page !== offset) setFeed(undefined);
     setFilter(next);
     setOffset(page);
     setRemove("");
     setExpanded("");
     setNotice("");
-    if (!restoreFeed.current) heading.current?.focus();
+    if (focus && !restoreFeed.current) heading.current?.focus();
     setError("");
     lastScroll.current = 0;
     panel.current?.scrollTo?.(0, 0);
@@ -251,38 +261,50 @@ export default function MomentsContents({
         body: id ? null : { text: text.trim(), images },
         remove: id ?? null,
       });
-      // A submitted write belongs to this runtime, even if the page was parked.
+      // Activity disconnects effects when parked. The parent compares the submitted draft by identity.
       restoreFeed.current = !!id && session.current === args;
       if (!id) {
         setDraft(false);
-        setText("");
-        setImages([]);
-        if (session.current === args) heading.current?.focus();
+        if (onPublished) onPublished();
+        else {
+          setText("");
+          setImages([]);
+        }
       }
       if (session.current === args) {
-        navigate(id ? filter : null);
+        const ownsFocus =
+          document.activeElement === document.body ||
+          !!panel.current?.contains(document.activeElement);
+        navigate(id ? filter : null, 0, ownsFocus);
         setFeed(undefined);
       }
+      if (id) setFailedDelete("");
       setNotice(id ? "moments.deleted" : "moments.published");
       updateLocal((v) => v + 1);
     } catch {
-      setError(id ? "moments.deleteFailed" : "moments.publishFailed");
+      if (id) setFailedDelete(id);
+      else setError("moments.publishFailed");
     } finally {
       setBusy(false);
     }
   }
   async function add(file: File) {
     const args = session.current;
-    if (!args) return;
+    if (!args || busy || converting.current) return;
+    converting.current = true;
     setBusy(true);
     setError("");
     try {
       const image = await prepareForumImage(file);
+      if (session.current !== args) return;
       setImages([...images, image.data].slice(0, 2));
     } catch {
-      setError("nearby.imageError");
+      if (session.current === args) setError("nearby.imageError");
     } finally {
-      setBusy(false);
+      if (session.current === args) {
+        converting.current = false;
+        setBusy(false);
+      }
     }
   }
   const mine = { author: "me", name: t("moments.mine") };
@@ -355,8 +377,10 @@ export default function MomentsContents({
             variant="ghost"
             className="ml-auto"
             disabled={sync || busy}
-            aria-label={t("nearby.refresh")}
-            title={t("nearby.refresh")}
+            aria-label={t(
+              offset ? "workspace.latestMoments" : "nearby.refresh",
+            )}
+            title={t(offset ? "workspace.latestMoments" : "nearby.refresh")}
             onClick={refresh}
           >
             <RefreshCw className={sync ? "motion-safe:animate-spin" : ""} />
@@ -615,9 +639,9 @@ export default function MomentsContents({
                           src={"data:image/jpeg;base64," + post.images[0]}
                         />
                       )}
-                      {error && (
+                      {failedDelete === post.id && (
                         <p role="alert" className="text-sm text-destructive">
-                          {t(error)}
+                          {t("moments.deleteFailed")}
                         </p>
                       )}
                       <div className="flex flex-wrap justify-end gap-2">
@@ -644,6 +668,18 @@ export default function MomentsContents({
                   </Dialog>
                 )}
               </div>
+              {post.owned && failedDelete === post.id && remove !== key && (
+                <p role="alert" className="ml-12 text-sm text-destructive">
+                  {t("moments.deleteFailed")}{" "}
+                  <button
+                    className="underline"
+                    disabled={busy || draft}
+                    onClick={() => setRemove(key)}
+                  >
+                    {t("common.retry")}
+                  </button>
+                </p>
+              )}
               <div className="ml-12 mt-2 space-y-2">
                 {post.text && (
                   <p dir="auto" className="whitespace-pre-wrap break-words">

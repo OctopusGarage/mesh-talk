@@ -11,6 +11,37 @@ settings to confirm the value before editing it again.
 
 Installation startup and account sign-in load their respective native settings files. A missing file uses defaults. Unreadable or invalid settings stop that activation and preserve the original file for recovery. Older documents retain their values and receive defaults for omitted fields.
 
+## Workspace navigation
+
+Use **Settings → Appearance & language → Navigation bar** or the bar's
+ellipsis menu. Right-clicking the bar also opens the menu. The bottom
+chevrons switch between icons and labels and icons only. Hiding the bar
+leaves a menu button with the unread count at the upper left. Choose a page
+there or pin the bar again. Escape dismisses the menu first.
+Command+Shift+B on macOS and Ctrl+Shift+B on Windows and Linux toggle visibility.
+
+Automatic mode uses labels on touch-first devices. With a fine pointer it
+uses icons below 1280 CSS pixels and, by default, in split view. Turning
+off the split-view preference leaves the normal width rule in effect.
+An explicit mode wins over these rules. Reset restores automatic mode and
+compact split navigation. Each local account stores its explicit choices on
+this device. Resizing and opening a page never write a preference.
+If saving takes longer than 15 seconds, **Reload** reads the currently saved
+layout. The pending write can still complete. Layout editing resumes when
+the device confirms or rejects that write.
+Use the list button or Command+B / Ctrl+B outside editors to toggle the
+conversation list independently. A chat pane narrower than 620 CSS pixels
+offers a temporary list. Escape, choosing a different conversation or
+clicking elsewhere in the shell dismisses it. Widening restores the saved
+choice. Focus mode temporarily hides the rail, conversation list and split
+view. Use the same button to restore the layout.
+
+Chat stays first. In Appearance, use the arrows to reorder enabled shortcuts
+and the switches to move items to the navigation menu. Disabling a feature
+removes it from both places without changing its position. Reset restores
+all shortcuts in their default order and expands the list. The conversation
+list width remains independent.
+
 ## Personal chat in the sidebar
 
 Message Yourself starts expanded. Use the double chevron on its row to
