@@ -459,6 +459,9 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
                 );
             }
         }
+        // Finish the signed roster write before the first Control exchange.
+        // A concurrent first delivery turn can otherwise change its proof revision.
+        left.cached_peer_snapshot_async().await.unwrap();
     }
     // Give all three hosts their own reactors before any scheduler starts.
     // The test runtime owns only the cold hold and the operation assertions.

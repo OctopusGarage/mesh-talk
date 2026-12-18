@@ -263,17 +263,27 @@ pub(super) struct ColdReferenceTrace<'a> {
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
+    control: Arc<Mutex<std::collections::VecDeque<String>>>,
 }
 impl<'a> ColdReferenceTrace<'a> {
     pub(super) fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
         let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
             let exact = source.identity.public();
             let previous = previous.clone();
             let events = events.clone();
+            let control = control.clone();
             move |peer, event| {
+                if peer == exact && event.starts_with("page_") && event.contains("scope=Control") {
+                    let mut pages = control.lock().unwrap();
+                    if pages.len() == 16 {
+                        pages.pop_front();
+                    }
+                    pages.push_back(event.chars().take(256).collect());
+                }
                 if peer == exact
                     && (event.starts_with("negotiation_")
                         || event.starts_with("dial_")
@@ -300,6 +310,7 @@ impl<'a> ColdReferenceTrace<'a> {
             previous,
             installed,
             events,
+            control,
         }
     }
 }
@@ -314,6 +325,10 @@ impl Drop for ColdReferenceTrace<'_> {
         }
         drop(owner);
         let events = self.events.lock().unwrap().clone();
+        if std::thread::panicking() {
+            let pages = self.control.lock().unwrap().clone();
+            eprintln!("cold Control pages: {pages:?}");
+        }
         eprintln!("cold reference Control phases: {events:?}");
     }
 }
