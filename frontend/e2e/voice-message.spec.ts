@@ -371,7 +371,7 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
   ).toBeVisible();
 
   await input.fill("before after");
-  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(7, 7));
+  await input.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 7));
   await page.getByTestId("composer-voice").click();
   await expect(voice).toContainText("partial speech");
   await voice.getByRole("button", { name: "Stop recording" }).click();
@@ -485,6 +485,25 @@ test("Mac voice input keeps partial text local, inserts once and sends only the 
         el.clientWidth >= 100,
     ),
   ).toBe(true);
+  const include = voice.getByRole("checkbox", { name: "Include text" });
+  await input.fill("unrelated to transcript");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(preview).toBeVisible();
+  await include.check();
+  const caption = voice.getByRole("textbox", { name: "Include text" });
+  const original = await caption.inputValue();
+  await input.fill("separate draft");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await expect(include).toBeChecked();
+  await expect(caption).toHaveValue(original);
+  await caption.fill("corrected caption");
+  await input.fill("unrelated message");
+  await page.getByTestId("composer-send").click();
+  await expect(input).toHaveValue("");
+  await expect(caption).toHaveValue("corrected caption");
+  await include.uncheck();
   await input.fill("edited after transcription");
   await voice.getByRole("button", { name: "Send original audio" }).click();
   await expect(input).toHaveValue("edited after transcription");

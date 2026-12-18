@@ -51,6 +51,8 @@ vi.mock("react-i18next", async (importOriginal) => ({
 }));
 import { useFileObjectUrl } from "./mediaFile";
 import { MediaSticker } from "./MediaSticker";
+import { VoiceMessage } from "./VoiceMessage";
+import { withVoiceCaption } from "@/lib/voiceCaption";
 let root: Root;
 let host: HTMLDivElement;
 const createUrl = vi.fn(() => "blob:recovered");
@@ -323,4 +325,76 @@ it("retires queued file events and late read results with their mounted owner", 
   expect(error).not.toHaveBeenCalled();
   expect(createUrl).not.toHaveBeenCalled();
   expect(host.textContent).toBe("");
+});
+
+it("reads an available caption once without playing or inspecting ordinary voice notes", async () => {
+  let intersect!: (entries: { isIntersecting: boolean }[]) => void;
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof intersect) {
+        intersect = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const audio = new Uint8Array(40);
+  const file = new File([audio], "voice-note-2s.m4a");
+  const bytes = withVoiceCaption(file, audio, "下午三点见");
+  fixture.readMedia.mockResolvedValue(bytes.buffer);
+  const render = (size: number, waiting = false) =>
+    act(async () =>
+      root.render(
+        createElement(VoiceMessage, {
+          fileConv: "voice",
+          size,
+          seconds: 2,
+          mime: "audio/mp4",
+          onRight: false,
+          waiting,
+          unavailable: false,
+        }),
+      ),
+    );
+  await render(audio.length);
+  await render(bytes.length, true);
+  expect(fixture.readMedia).not.toHaveBeenCalled();
+  await render(bytes.length);
+  expect(fixture.readMedia).not.toHaveBeenCalled();
+  await act(async () => intersect([{ isIntersecting: true }]));
+  await render(bytes.length);
+  expect(host.textContent).toContain("下午三点见");
+  expect(host.querySelector("audio")).toBeNull();
+  expect(fixture.readMedia).toHaveBeenCalledOnce();
+  expect(revokeUrl).toHaveBeenCalledWith("blob:recovered");
+});
+
+it("retries failed caption inspection without requesting playback", async () => {
+  const audio = new Uint8Array(40);
+  const bytes = withVoiceCaption(
+    new File([audio], "voice-note-2s.m4a"),
+    audio,
+    "hello",
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceMessage, {
+        fileConv: "failed",
+        size: bytes.length,
+        seconds: 2,
+        mime: "audio/mp4",
+        onRight: false,
+        waiting: false,
+        unavailable: false,
+      }),
+    ),
+  );
+  fixture.readMedia.mockResolvedValue(bytes.buffer);
+  const retry = Array.from(host.querySelectorAll("button")).find(
+    (b) => b.textContent === "voiceCapture.retryCaption",
+  )!;
+  await act(async () => retry.click());
+  expect(host.textContent).toContain("hello");
+  expect(host.querySelector("audio")).toBeNull();
 });

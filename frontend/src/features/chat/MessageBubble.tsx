@@ -549,6 +549,7 @@ function FileBubble({
       <VoiceMessage
         key={file.fileConv + (available ? ":ready" : ":pending")}
         {...voice}
+        size={file.size}
         incoming={!mine && !readOnly}
         fileConv={file.fileConv}
         onRight={onRight}

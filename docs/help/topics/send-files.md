@@ -293,7 +293,9 @@ If recognition is unavailable, you can still send the recording. Retry uses
 the same take without opening the microphone again.
 
 If a language shows **Needs setup**, stop recording and open **System Settings →
-Keyboard → Dictation**. Check that the language is selected. For denied access,
+Keyboard → Dictation**. Check that the language is selected. If macOS says
+support will download later, the language is already selected but local
+recognition may still be unavailable. For denied access,
 use **Privacy & Security → Microphone** or **Speech Recognition**. Return to
 Mesh Talk to check again, or choose **Check again** after downloads finish.
 If you requested transcription and the same recording is still open, Mesh Talk
@@ -301,7 +303,14 @@ can retry it when recognition becomes available. This never sends a message.
 After changing microphone access, start recording yourself.
 
 Review the final words in the normal message box. **Enter** sends text only.
-**Send original audio** sends the recording alone. Removing the audio keeps the
+To send just the recording, leave **Include text** unchecked. For M4A and WebM,
+check **Include text** to review the transcript or type your own words even
+while language support is downloading. Edit the attached text separately from
+the message box. Send once for one message. Recipients can read the text below
+the player once the recording arrives, without playing it. Older clients may
+show only audio. The text travels with the original file when saved or forwarded.
+
+Removing the audio keeps the
 text. Clear the audio preview before recording another passage. Final text follows
 the usual draft and translation settings. Online automatic preview sends that
 text to the selected provider. Interim words never trigger translation.

@@ -902,6 +902,7 @@ it("does not defer a mid-take request into a different system language", async (
   await act(async () => button("voiceCapture.once").click());
   vi.stubGlobal("navigator", { language: "zh-CN" });
   await act(async () => button("voiceCapture.stop").click());
+  expect(host.textContent).toContain("voiceCapture.languageChanged");
   expect(speechStart).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   expect(button("voiceCapture.transcribe").disabled).toBe(false);
@@ -1068,4 +1069,113 @@ it("retains an es-419 take while showing other available languages and setup", a
   expect(host.querySelector("[data-voice-message]")).not.toBeNull();
   expect(speechStart).not.toHaveBeenCalled();
   expect(onSend).not.toHaveBeenCalled();
+});
+
+it("attaches only the selected final transcript and preserves the user's correction on retry", async () => {
+  const clip = new File(["recorded audio"], "voice-note-3s.m4a");
+  const send = vi.fn().mockResolvedValue(false);
+  const speech = {
+    scope: { owner: "a", account: "b" },
+    onText: vi.fn(() => true),
+  };
+  speechStart.mockResolvedValueOnce({
+    replay: vi.fn(),
+    cancel: vi.fn(),
+    finish: async () => "final words",
+  });
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech,
+        initial: { clip, previous: null },
+        onSend: send,
+        onCancel: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.transcribe").click());
+  const opt = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  expect(opt.checked).toBe(false);
+  await act(async () => opt.click());
+  const input = host.querySelector("textarea")!;
+  expect(input.value).toBe("final words");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(input, "corrected");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("voiceCapture.sendBoth").click());
+  expect(send).toHaveBeenCalledExactlyOnceWith(clip, "corrected");
+  expect(host.querySelector("textarea")?.value).toBe("corrected");
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await act(async () => button("voiceCapture.original").click());
+  expect(send).toHaveBeenLastCalledWith(clip);
+  await act(async () => button("voiceCapture.discardBoth").click());
+  expect(host.textContent).toContain("corrected");
+  await act(async () => button("common.cancel").click());
+  await act(async () => optAfterCancel());
+  function optAfterCancel() {
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  }
+  expect(host.querySelector("textarea")?.value).toBe("corrected");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(speech.onText).toHaveBeenCalledOnce();
+});
+it("offers manual text without speech support and blocks an empty caption", async () => {
+  const clip = new File(["recorded audio"], "voice-note-3s.webm");
+  const send = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip, previous: null },
+        onSend: send,
+        onCancel: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  expect(host.querySelector("textarea")?.value).toBe("");
+  expect(button("voiceCapture.sendBoth").disabled).toBe(true);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("requires renewed selection when recognition replaces attached words", async () => {
+  const clip = new File(["recorded audio"], "voice-note-3s.m4a");
+  const send = vi.fn();
+  for (const words of ["first", "replacement"])
+    speechStart.mockResolvedValueOnce({
+      replay: vi.fn(),
+      cancel: vi.fn(),
+      finish: async () => words,
+    });
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: {
+          scope: { owner: "a", account: "b" },
+          onText: () => true,
+          edited: () => false,
+        },
+        initial: { clip, previous: null },
+        onSend: send,
+        onCancel: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.transcribe").click());
+  const checkbox = () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => checkbox().click());
+  expect(host.querySelector("textarea")?.value).toBe("first");
+  await act(async () => button("voiceCapture.redo").click());
+  expect(checkbox().checked).toBe(false);
+  await act(async () => checkbox().click());
+  expect(host.querySelector("textarea")?.value).toBe("replacement");
+  expect(send).not.toHaveBeenCalled();
 });

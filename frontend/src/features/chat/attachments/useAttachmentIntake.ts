@@ -1,3 +1,4 @@
+import { withVoiceCaption } from "@/lib/voiceCaption";
 import { canPreviewStaticImage, imageDimensions } from "@/lib/imageDimensions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -664,7 +665,7 @@ export function useAttachmentIntake(
         setVoice(null);
       }
     },
-    sendVoice: async (file: File) => {
+    sendVoice: async (file: File, caption?: string) => {
       if (!voice?.current()) return false;
       const take = drafts.current.get(voice.key);
       if (typeof take === "symbol") return false;
@@ -678,7 +679,11 @@ export function useAttachmentIntake(
       if (policy.protection) return false;
       if (take) submitting.current.add(take);
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const audio = new Uint8Array(await file.arrayBuffer());
+        const bytes =
+          caption === undefined
+            ? audio
+            : withVoiceCaption(file, audio, caption);
         const extension = file.name.split(".").pop()!;
         const accepted = await stage(
           bytes,

@@ -27,6 +27,9 @@ export type VoicePanel = Pick<
 // The intake owner retains files only for this session. A weak marker lets a
 // restored recording show beside its existing draft without inserting text twice.
 const transcribed = new WeakMap<File, Snapshot | null>();
+// Pasting a file invalidates undo authority without changing the visible text.
+// Equality only settles a text-only send. It must never authorize draft writes.
+const transcriptText = new WeakMap<File, string>();
 type Snapshot = {
   start: number;
   end: number;
@@ -175,14 +178,14 @@ export function useVoiceDraft(
     open();
     return true;
   }
-  function snapshotSelection(insertOnly = false) {
-    const el = editor.current;
+  function snapshotSelection() {
+    // Inserting speech must never consume a selected draft fragment.
+    const at = editor.current?.selectionEnd ?? text.length;
     origin.current = {
       revision: revision.current,
       unchanged: panel?.captureRevision?.(text),
-      start:
-        (insertOnly ? el?.selectionEnd : el?.selectionStart) ?? text.length,
-      end: el?.selectionEnd ?? text.length,
+      start: at,
+      end: at,
     };
   }
   function restore(file: File) {
@@ -202,6 +205,9 @@ export function useVoiceDraft(
   return {
     start,
     confirming,
+    isTranscript(file: File) {
+      return transcriptText.get(file) === text;
+    },
     shortcut: mac ? voiceKey : null,
     audioOnly: !auto,
     review: submitting
@@ -295,18 +301,19 @@ export function useVoiceDraft(
                   revision: revision.current,
                   file,
                 };
+                transcriptText.set(file, next.text);
                 transcribed.set(file, snapshot.current);
                 setReview(file);
                 return true;
               },
             }
           : undefined,
-      async onSend(file: File) {
+      async onSend(file: File, caption?: string) {
         if (blocked || submitting) return false;
         setSubmitting(true);
         try {
           const saved = snapshot.current;
-          const accepted = await panel.onSend(file);
+          const accepted = await panel.onSend(file, caption);
           if (accepted && mounted.current) restore(file);
           else if (accepted && saved?.file === file && saved.unchanged?.()) {
             panel.restoreDetached?.(saved.before);

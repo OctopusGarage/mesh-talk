@@ -3577,6 +3577,11 @@
     {
       "id": "frontend-voice-message",
       "paths": [
+        "frontend/src/lib/voiceCaption.ts",
+        "frontend/src/lib/voiceCaption.test.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/features/chat/mediaFile.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/VoiceMessage.tsx",
         "frontend/src/features/chat/voicePlayback.ts",
         "frontend/src/features/chat/VoiceMessage.test.ts",
@@ -3599,6 +3604,8 @@
         "src/features/chat/attachments/voiceInput.test.ts",
         "src/features/chat/attachments/voiceRecording.test.ts",
         "src/features/chat/VoiceMessage.test.ts",
+        "src/lib/voiceCaption.test.ts",
+        "src/features/chat/mediaFileRead.test.ts",
         "src/lib/messagePresentation.test.ts",
         "src/features/chat/VoiceCaptureDialog.test.ts",
         "src/features/chat/attachments/conversationIntake.test.ts",
@@ -3609,7 +3616,7 @@
         "guide": "docs/help/topics/send-files.md#send-a-voice-message",
         "invariants": [
           {
-            "name": "Returning from setup retries only a requested transcript for the same take and language, without capturing or sending. Manual transcription remains available when automatic transcription is off. A per-take language override never changes account preferences. Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions.",
+            "name": "Returning from setup retries only a requested transcript for the same take and language, without capturing or sending. Manual transcription remains available when automatic transcription is off. A per-take language override never changes account preferences. Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions. Only explicit per-take text travels with the audio in one encrypted file. Reading it never starts playback.",
             "reference": "docs/help/topics/send-files.md#send-a-voice-message"
           },
           {

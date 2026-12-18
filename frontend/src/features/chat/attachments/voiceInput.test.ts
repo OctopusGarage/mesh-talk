@@ -67,6 +67,9 @@ it.each([
   ["en-GB", "en-GB"],
   ["en-JP", "en-JP"],
   ["zh-Hant-HK", "zh-HK"],
+  ["zh-Hant-CN", "zh-Hant-CN"],
+  ["zh-Hans-HK", "zh-Hans-HK"],
+  ["zh-Hans-CN", "zh-CN"],
 ])("preserves the system region for %s", (language, locale) => {
   vi.stubGlobal("navigator", { language });
   try {

@@ -1,3 +1,4 @@
+import { hasEditedCaption, captions } from "@/lib/voiceCaption";
 import { useVoiceDraft, type VoicePanel } from "./useVoiceDraft";
 import { useDraftEditor } from "./useDraftEditor";
 import { DirectSend, TransferPresets } from "./DirectTransfer";
@@ -582,13 +583,22 @@ export function Composer({
     const rejected = () => {
       if (current()) setSendRejected(true);
     };
+    // Acceptance can clear the draft before the promise resolves.
+    const sendingTranscript = voice.review && voice.isTranscript(voice.review);
     const finish = (accepted: boolean) => {
       if (!current()) return;
       if (!accepted) {
         rejected();
         return;
       }
-      if (voice.review) voicePanel?.onCancel();
+      // Text-only review closes after acceptance. A separate attachment choice or edit stays on its take.
+      if (
+        voice.review &&
+        sendingTranscript &&
+        !captions.get(voice.review)?.attached &&
+        !hasEditedCaption(voice.review)
+      )
+        voicePanel?.onCancel();
       setSendRejected(false);
       setProtection(undefined);
       onProtectionChange?.(undefined);

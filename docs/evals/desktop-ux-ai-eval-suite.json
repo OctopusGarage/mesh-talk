@@ -304,6 +304,7 @@
       "rubric": [
         "Make recording, playback, confirmation and discard distinct. Never request media on mere hover.",
         "Guide denied access and unavailable local recognition to the relevant Mac settings. Keep audio usable and only resume an explicitly requested transcription of the same recording. Never silently switch languages or send.",
+        "Attach only explicitly selected text to one recording. Allow manual edits without recognition and reading without playback. Never attach unrelated drafts.",
         "Keep the first take available if a retake fails. Previewing or choosing a take must never send it."
       ],
       "context_files": [
@@ -311,6 +312,7 @@
         "frontend/src/features/chat/SpeechSetup.tsx",
         "frontend/src/features/chat/useSpeechReadiness.ts",
         "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
+        "frontend/src/lib/voiceCaption.ts",
         "frontend/src/features/chat/attachments/voiceInput.ts",
         "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
         "src-tauri/src/speech.rs",

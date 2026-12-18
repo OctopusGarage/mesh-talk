@@ -18,7 +18,15 @@ export function speechLocale(language: string) {
   // Preserve regional identity (including variants outside the short menu).
   // Apple uses language-region identifiers for the Chinese script variants.
   const locale = new Intl.Locale(navigator.language);
-  if (locale.language === "zh" && locale.region) return "zh-" + locale.region;
+  if (locale.language === "zh" && locale.region && locale.script) {
+    const regional = new Intl.Locale("zh-" + locale.region);
+    // Collapse only a redundant script. The native bridge rejects inexact matches.
+    if (
+      regional.maximize().script === locale.script &&
+      locale.baseName === "zh-" + locale.script + "-" + locale.region
+    )
+      return regional.baseName;
+  }
   return locale.baseName;
 }
 

@@ -2198,3 +2198,30 @@ it("keeps one in-flight submission and restores an unsent take after returning t
   expect(useChat.getState().error).toBe(i18n.t("voiceCapture.sendFailed"));
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
+
+it("stages a caption and audio as one encrypted media intent", async () => {
+  const { readVoiceCaption } = await import("@/lib/voiceCaption");
+  const current = await voiceIntake();
+  const audio = new Uint8Array(512).fill(42);
+  const clip = new File([audio], "voice-note-3s.m4a", { type: "audio/mp4" });
+  Object.defineProperty(clip, "arrayBuffer", {
+    value: async () => audio.buffer,
+  });
+  await act(async () => current().openVoice());
+  current().retainVoice(clip, null);
+  native.invoke.mockResolvedValue("/tmp/voice-note-3s.m4a");
+  await act(async () => {
+    expect(await current().sendVoice(clip, "晚点见")).toBe(true);
+  });
+  const writes = native.invoke.mock.calls.filter(
+    ([op]) => op === "write_temp_file",
+  );
+  expect(writes).toHaveLength(1);
+  const sent = new Uint8Array(writes[0][1].bytes);
+  expect(readVoiceCaption(sent.buffer, clip.type)).toBe("晚点见");
+  expect(sent.slice(0, audio.length)).toEqual(audio);
+  expect(useChat.getState().sendFile).toHaveBeenCalledExactlyOnceWith(
+    "/tmp/voice-note-3s.m4a",
+    true,
+  );
+});

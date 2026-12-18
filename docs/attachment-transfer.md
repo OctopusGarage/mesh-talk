@@ -148,6 +148,16 @@ audio/ogg respectively. Apply automatic media receipt and the first-chunk
 container check. Duration is a display hint, not proof of decoded length.
 Older ordinary files keep their original consent class.
 
+Optional sender text stays inside that encrypted file. Append an M4A uuid box
+or WebM Void element (two-byte size) with identifier
+`5470d113-ea03-4a14-a87c-7081df474401`, trimmed UTF-8 (up to 1024 UTF-16
+code units, no NUL), 0–255 zero bytes and two big-endian uint16 lengths
+(text bytes, entire element bytes). Pad the complete file to a multiple of
+256 bytes within 2 MiB. Alignment only selects visible, available candidates
+for a bounded read. Validate the envelope before displaying plain text.
+Missing or malformed text leaves ordinary playback intact. Do not autoplay
+or mark the message heard on inspection. Ogg remains audio only.
+
 The first signed chunk of eligible inline media must pass a decrypted format
 signature check before later ordered windows can batch. Check the filename,
 MIME, encrypted mode and explicit kind before admitting video. Neither

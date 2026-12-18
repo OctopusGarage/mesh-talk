@@ -1,3 +1,4 @@
+import { mayHaveCaption, readVoiceCaption } from "@/lib/voiceCaption";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CircleAlert,
@@ -16,6 +17,7 @@ import { useAuth } from "@/store/auth";
 const heard = new Set<string>();
 
 export function VoiceMessage({
+  size = 0,
   previewLabel,
   focusPreview = false,
   incoming = false,
@@ -27,6 +29,7 @@ export function VoiceMessage({
   waiting,
   unavailable,
 }: {
+  size?: number;
   previewLabel?: string;
   focusPreview?: boolean;
   incoming?: boolean;
@@ -59,11 +62,43 @@ export function VoiceMessage({
   const [speed, setSpeed] = useState(1);
   const selected = state !== "idle" && state !== "error";
   const blocked = waiting || unavailable;
+  const candidate = !previewUrl && !blocked && mayHaveCaption(size, mime);
+  const [visible, setVisible] = useState(false);
+  const [caption, setCaption] = useState<{
+    key: string;
+    text: string;
+    failed?: boolean;
+  }>();
+  useEffect(() => {
+    const node = primary.current;
+    if (!candidate || !node) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) =>
+      setVisible(entry.isIntersecting),
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [candidate, heardKey]);
+  const cachedText = caption?.key === heardKey ? caption.text : undefined;
   const source = useFileObjectUrl(
     fileConv,
-    !previewUrl && selected && !blocked,
+    !previewUrl &&
+      (selected || (candidate && visible && cachedText === undefined)) &&
+      !blocked,
     mime,
-    { onReadError: fail },
+    {
+      onReadError: () => {
+        if (selected) fail();
+        else setCaption({ key: heardKey, text: "", failed: true });
+      },
+      onBytes: candidate
+        ? (bytes) =>
+            setCaption({ key: heardKey, text: readVoiceCaption(bytes, mime) })
+        : undefined,
+    },
   );
   const url = selected && !blocked ? previewUrl || source : null;
   const release = useRef<() => void>(undefined);
@@ -152,7 +187,7 @@ export function VoiceMessage({
     setSpeed(1);
     setState("loading");
   }
-  return (
+  const controls = (
     <div
       data-voice-message=""
       className="relative flex max-w-full items-center rounded-[inherit]"
@@ -233,7 +268,9 @@ export function VoiceMessage({
           <span className="absolute inset-x-2 bottom-1 h-0.5 overflow-hidden rounded bg-current/20">
             <span
               className="block h-full bg-current"
-              style={{ width: `${Math.min(100, (elapsed / seconds) * 100)}%` }}
+              style={{
+                width: `${Math.min(100, (elapsed / seconds) * 100)}%`,
+              }}
             />
           </span>
         )}
@@ -305,6 +342,63 @@ export function VoiceMessage({
           }}
         >
           {speed}×
+        </button>
+      )}
+    </div>
+  );
+  if (!candidate) return controls;
+  return (
+    <div className="min-w-0 max-w-full rounded-[inherit]">
+      {controls}
+      {caption?.key === heardKey && caption.failed && !selected && (
+        <button
+          type="button"
+          className="mx-2 mb-1 min-h-9 text-sm underline"
+          onClick={() => setCaption(undefined)}
+        >
+          {t("voiceCapture.retryCaption")}
+        </button>
+      )}
+      {cachedText && <Caption key={heardKey} text={cachedText} />}
+    </div>
+  );
+}
+
+function Caption({ text }: { text: string }) {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  const ref = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || expanded) return;
+    const measure = () => setLong(node.scrollHeight > node.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  return (
+    <div className="mx-2 mb-1 max-w-sm border-t border-current/15 pt-2 text-sm">
+      <p
+        dir="auto"
+        ref={ref}
+        className={
+          "select-text whitespace-pre-wrap [overflow-wrap:anywhere] " +
+          (expanded ? "" : "line-clamp-3")
+        }
+      >
+        {text}
+      </p>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={expanded}
+          className="mt-1 font-medium underline-offset-2 hover:underline"
+          onClick={() => setExpanded(!expanded)}
+        >
+          {t(expanded ? "voiceCapture.lessText" : "voiceCapture.moreText")}
         </button>
       )}
     </div>

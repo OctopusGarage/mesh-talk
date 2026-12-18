@@ -1996,7 +1996,9 @@ delivery as advisory. See
 On macOS, offer device-local transcription from the recorder's existing microphone
 stream. Keep interim words out of draft storage and translation. Commit only a
 final result to the unchanged originating selection. The composer sends text
-and the audio preview sends only the original take. Keep the recording available
+and the audio preview sends one take, optionally with explicit, editable text
+inside the same encrypted attachment. Keep this choice on the take. Never copy
+the conversation draft into the attachment. Keep the recording available
 on recognition failure. The recognition language and hold shortcut belong to
 the account on this device. Store automatic transcription separately from the
 language. A legacy nonempty language enables automatic transcription until an

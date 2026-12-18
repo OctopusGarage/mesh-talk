@@ -21,7 +21,14 @@ import { Button } from "@/components/ui/button";
 import { recordVoiceClip } from "./attachments/voiceRecording";
 import { VoiceMessage } from "./VoiceMessage";
 import { selectVoice } from "./voicePlayback";
-import { VOICE_SECONDS } from "@/lib/voiceMessage";
+import {
+  captions,
+  hasEditedCaption,
+  CAPTION_LIMIT,
+  captionSize,
+  captionFormat,
+} from "@/lib/voiceCaption";
+import { VOICE_BYTES, VOICE_SECONDS } from "@/lib/voiceMessage";
 
 // The recorder owns the tracks. This optional meter only observes a live stream.
 function RecordingTime({ stream }: { stream: MediaStream }) {
@@ -165,7 +172,7 @@ export function VoiceCaptureDialog({
     setConfirming?: (confirming: boolean) => void;
     restored?: boolean;
     reviewTake?: (file: File | null) => boolean;
-    snapshot?: (insertOnly?: boolean) => void;
+    snapshot?: () => void;
     captureOrigin?: () => () => boolean;
     onText: (file: File, words: string) => boolean;
   };
@@ -174,7 +181,7 @@ export function VoiceCaptureDialog({
   retain?: (clip: File, previous: File | null) => void;
   claimOpening?: () => boolean;
   onCancel: () => void;
-  onSend: (file: File) => Promise<boolean>;
+  onSend: (file: File, caption?: string) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
   const active = useRef<Session | null>(null);
@@ -230,6 +237,21 @@ export function VoiceCaptureDialog({
     "starting" | "recording" | "finishing" | "review" | "sending"
   >(initial ? "review" : "starting");
   const [clip, setClip] = useState<File | null>(initial?.clip ?? null);
+  const [, renderCaption] = useState(0);
+  const caption = clip ? captions.get(clip) : undefined;
+  const attached = !!caption?.attached;
+  const tooLarge = !!(
+    clip &&
+    attached &&
+    caption &&
+    (caption.text.length > CAPTION_LIMIT ||
+      captionSize(clip, caption.text) > VOICE_BYTES)
+  );
+  function editCaption(text: string, enabled: boolean, edited: boolean) {
+    if (!clip) return;
+    captions.set(clip, { text, attached: enabled, edited });
+    renderCaption((n) => n + 1);
+  }
   const [speechIssue, setSpeechIssue] = useState("");
   const [error, setError] = useState("");
   const [previousTake, setPreviousTake] = useState<File | null>(
@@ -292,6 +314,7 @@ export function VoiceCaptureDialog({
     cancelledAtStop.current = false;
     wasRecognizing.current = recognizing;
   }, [recognizing, inline]);
+  const previewArea = useRef<HTMLDivElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (review && !clip && !confirm) retry.current?.focus();
@@ -318,7 +341,12 @@ export function VoiceCaptureDialog({
     setError("");
     selectVoice();
     try {
-      if (await onSend(file)) return;
+      if (
+        attached && caption
+          ? await onSend(file, caption.text.trim())
+          : await onSend(file)
+      )
+        return;
     } catch {
       /* Keep the same recording for retry. */
     }
@@ -353,6 +381,13 @@ export function VoiceCaptureDialog({
       }
       const words = await session.recognizer?.finish();
       if (active.current !== session) return;
+      const previousCaption = captions.get(file);
+      if (words && !previousCaption?.edited)
+        captions.set(file, {
+          text: words,
+          attached: previousCaption?.text === words && previousCaption.attached,
+          edited: false,
+        });
       if (words && latestSpeech.current?.onText(file, words)) setInline(true);
       else setSpeechIssue("voiceCapture.unavailable");
     } catch (error) {
@@ -381,7 +416,7 @@ export function VoiceCaptureDialog({
     setSpeechIssue("");
     setPartial("");
     // Recovery must preserve the selection and revision of the failed request.
-    if (!resume) speech?.snapshot?.(inline);
+    if (!resume) speech?.snapshot?.();
     void completeSpeech(session, file, language);
   }
   function requestTranscript() {
@@ -466,13 +501,12 @@ export function VoiceCaptureDialog({
         selection: string;
         locale: string;
       } | null;
-      if (
-        deferred &&
-        !clip &&
-        !session.discard &&
-        deferred.locale === speechLocale(deferred.selection)
-      ) {
-        await completeSpeech(session, file, deferred.locale);
+      if (deferred && !clip && !session.discard) {
+        if (deferred.locale !== speechLocale(deferred.selection)) {
+          session.recognizer?.cancel();
+          active.current = null;
+          setSpeechIssue("voiceCapture.languageChanged");
+        } else await completeSpeech(session, file, deferred.locale);
       } else if (session.recognizer && !session.discard) {
         await completeSpeech(session, file);
       } else {
@@ -607,13 +641,16 @@ export function VoiceCaptureDialog({
         : phase === "finishing"
           ? t("voiceCapture.finishing")
           : t("voiceCapture.starting");
+  const discardEdits = review && !!clip && hasEditedCaption(clip);
   const discard = recognizing
     ? t("voiceCapture.stopSpeech")
-    : inline
-      ? t("voiceCapture.remove")
-      : clip && review
-        ? t("voiceCapture.discard")
-        : t("common.cancel");
+    : discardEdits
+      ? t("voiceCapture.discardBoth")
+      : inline
+        ? t("voiceCapture.remove")
+        : clip && review
+          ? t("voiceCapture.discard")
+          : t("common.cancel");
   return (
     <section
       data-testid="voice-capture-dialog"
@@ -621,6 +658,10 @@ export function VoiceCaptureDialog({
       className="composer-dock [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-10 max-h-[50vh] shrink-0 overflow-y-auto border-t bg-[hsl(var(--composer-surface))] px-4 py-3"
       onKeyDown={(e) => {
         if (e.key !== "Escape") return;
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+          e.stopPropagation();
+          return;
+        }
         e.stopPropagation();
         e.preventDefault();
         if (sending) return;
@@ -668,7 +709,10 @@ export function VoiceCaptureDialog({
                     focused === document.body ||
                     focused?.closest("[data-speech-setup]")
                   )
-                    retry.current?.focus({ preventScroll: true });
+                    (clip
+                      ? previewArea.current?.querySelector("button")
+                      : retry.current
+                    )?.focus();
                   return;
                 }
                 const setupFocused =
@@ -750,6 +794,60 @@ export function VoiceCaptureDialog({
               )}
             </div>
           )}
+        {review &&
+          clip &&
+          captionFormat(clip.name) &&
+          !recognizing &&
+          !confirm &&
+          !askInsert && (
+            <div className="mb-2 space-y-2 text-sm">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={attached}
+                  onChange={(e) =>
+                    editCaption(
+                      caption?.text ?? "",
+                      e.target.checked,
+                      caption?.edited ?? false,
+                    )
+                  }
+                />
+                {t("voiceCapture.attachText")}
+              </label>
+              {!attached && discardEdits && (
+                <p role="status">{t("voiceCapture.omitEdit")}</p>
+              )}
+              {attached && (
+                <>
+                  <textarea
+                    aria-label={t("voiceCapture.attachText")}
+                    placeholder={t("voiceCapture.captionHint")}
+                    rows={2}
+                    className="block max-h-36 min-h-16 w-full rounded-lg border bg-background px-3 py-2"
+                    value={caption?.text ?? ""}
+                    maxLength={CAPTION_LIMIT}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.stopPropagation();
+                    }}
+                    onChange={(e) =>
+                      editCaption(
+                        e.target.value.split("\0").join(""),
+                        true,
+                        true,
+                      )
+                    }
+                  />
+                  {tooLarge && (
+                    <p role="alert" className="text-destructive">
+                      {t("voiceCapture.captionLimit")}
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         {(live || recognizing) && partial && (
           <p
             ref={wordsEnd}
@@ -801,6 +899,7 @@ export function VoiceCaptureDialog({
                 role="status"
                 className="w-full text-sm"
               >
+                {/* Always warns that the other recording will be removed, including audio-only review. */}
                 {t("voiceCapture.choose")}{" "}
                 {speech && t("voiceCapture.replaceText")}{" "}
                 {speech && t("voiceCapture.retakeHint")}
@@ -816,6 +915,10 @@ export function VoiceCaptureDialog({
                 <Button variant="outline" onClick={cancel}>
                   {t("voiceCapture.previous")}
                 </Button>
+                <TakeText
+                  label={t("voiceCapture.previousAudio")}
+                  file={previousTake}
+                />
               </div>
               <div className="flex flex-wrap items-center gap-1">
                 <span className="text-sm">{t("voiceCapture.newAudio")}</span>
@@ -823,6 +926,7 @@ export function VoiceCaptureDialog({
                 <Button variant="outline" onClick={keepTake}>
                   {t("voiceCapture.newTake")}
                 </Button>
+                <TakeText label={t("voiceCapture.newAudio")} file={clip} />
               </div>
             </div>
           ) : confirm ? (
@@ -832,13 +936,18 @@ export function VoiceCaptureDialog({
               className="flex flex-1 flex-wrap items-center justify-end gap-2"
             >
               <span className="mr-auto text-sm">
-                {t("voiceCapture.confirm")}
+                {discardEdits
+                  ? t("voiceCapture.discardBoth")
+                  : t("voiceCapture.confirm")}
               </span>
+              {discardEdits && clip && (
+                <TakeText label={t("voiceCapture.newAudio")} file={clip} />
+              )}
               <Button autoFocus variant="outline" onClick={keepTake}>
                 {t("common.cancel")}
               </Button>
               <Button variant="destructive" onClick={cancel}>
-                {t(inline ? "voiceCapture.remove" : "voiceCapture.discard")}
+                {discard}
               </Button>
             </div>
           ) : (
@@ -873,7 +982,10 @@ export function VoiceCaptureDialog({
               </span>
               {live && <RecordingTime stream={stream!} />}
               {review && (
-                <div className="flex min-w-28 flex-1 justify-center">
+                <div
+                  ref={previewArea}
+                  className="flex min-w-28 flex-1 justify-center"
+                >
                   {clip && (
                     <Take
                       focus={!inline && !recognizing}
@@ -918,25 +1030,63 @@ export function VoiceCaptureDialog({
               <Button
                 size="sm"
                 ref={sendAudio}
-                variant={inline ? "outline" : "default"}
+                variant={inline && !attached ? "outline" : "default"}
                 title={t(
-                  inline ? "voiceCapture.original" : "voiceCapture.send",
+                  attached
+                    ? "voiceCapture.sendBoth"
+                    : inline
+                      ? "voiceCapture.original"
+                      : "voiceCapture.send",
                 )}
                 aria-label={t(
-                  inline ? "voiceCapture.original" : "voiceCapture.send",
+                  attached
+                    ? "voiceCapture.sendBoth"
+                    : inline
+                      ? "voiceCapture.original"
+                      : "voiceCapture.send",
                 )}
-                disabled={!review || !clip || recognizing || speech?.blocked}
+                disabled={
+                  !review ||
+                  !clip ||
+                  recognizing ||
+                  speech?.blocked ||
+                  tooLarge ||
+                  (attached && !caption?.text.trim())
+                }
                 onClick={() => {
                   if (review && clip) void submit(clip);
                 }}
               >
                 <Send />
-                {t(inline ? "voiceCapture.original" : "composer.send")}
+                {t(
+                  attached
+                    ? "voiceCapture.sendBoth"
+                    : inline
+                      ? "voiceCapture.original"
+                      : "composer.send",
+                )}
               </Button>
             </>
           )}
         </div>
       </div>
     </section>
+  );
+}
+
+function TakeText({ file, label }: { file: File; label: string }) {
+  const caption = captions.get(file);
+  if (!caption?.text.trim() || (!caption.attached && !caption.edited))
+    return null;
+  return (
+    <p
+      dir="auto"
+      tabIndex={0}
+      role="group"
+      aria-label={label}
+      className="basis-full max-h-24 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] text-sm"
+    >
+      {caption.text}
+    </p>
   );
 }
