@@ -186,7 +186,9 @@ export function VoiceCaptureDialog({
   const [askInsert, setAskInsert] = useState(false);
   // The encoder completion belongs to the original record() call. Read the
   // latest per-take choice without restarting the microphone or caching PCM.
-  const replayLanguage = useRef<string | null>(null);
+  const replayLanguage = useRef<{ selection: string; locale: string } | null>(
+    null,
+  );
   const recovery = useRef<{
     file: File;
     locale: string;
@@ -212,7 +214,9 @@ export function VoiceCaptureDialog({
     session.recognizer?.cancel();
     session.recognizer = undefined;
     setPartial("");
-    replayLanguage.current = enabled ? locale : null;
+    replayLanguage.current = enabled
+      ? { selection: locale, locale: speechLocale(locale) }
+      : null;
   }
   const [partial, setPartial] = useState("");
   const [inline, setInline] = useState(!!speech?.restored);
@@ -458,8 +462,17 @@ export function VoiceCaptureDialog({
         setConfirm(true);
       }
       setPhase("review");
-      if (replayLanguage.current && !clip && !session.discard) {
-        await completeSpeech(session, file, replayLanguage.current);
+      const deferred = replayLanguage.current as {
+        selection: string;
+        locale: string;
+      } | null;
+      if (
+        deferred &&
+        !clip &&
+        !session.discard &&
+        deferred.locale === speechLocale(deferred.selection)
+      ) {
+        await completeSpeech(session, file, deferred.locale);
       } else if (session.recognizer && !session.discard) {
         await completeSpeech(session, file);
       } else {
@@ -658,15 +671,26 @@ export function VoiceCaptureDialog({
                     retry.current?.focus({ preventScroll: true });
                   return;
                 }
+                const setupFocused =
+                  document.activeElement === document.body ||
+                  !!document.activeElement?.closest("[data-speech-setup]");
                 const pending = recovery.current;
                 recovery.current = null;
                 if (
                   !pending ||
                   pending.file !== clip ||
                   pending.locale !== speechLocale(language) ||
-                  pending.current?.() === false
-                )
+                  pending.current?.() === false ||
+                  speech.blocked
+                ) {
+                  if (setupFocused)
+                    (transcribe.current && !transcribe.current.disabled
+                      ? transcribe.current
+                      : retry.current
+                    )?.focus({ preventScroll: true });
                   return;
+                }
+                focusStop.current = setupFocused;
                 setSpeechIssue("");
                 if (review && clip && !speech.blocked) {
                   if (inline && speech.edited?.()) setAskInsert(true);
@@ -761,6 +785,7 @@ export function VoiceCaptureDialog({
               <Button
                 disabled={speech?.blocked}
                 onClick={() => {
+                  focusStop.current = true;
                   setAskInsert(false);
                   retrySpeech(clip);
                 }}

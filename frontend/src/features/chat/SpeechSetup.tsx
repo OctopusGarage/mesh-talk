@@ -70,14 +70,13 @@ export function SpeechSetup({
     ? "voiceCapture.micPath"
     : denied
       ? "voiceCapture.speechPermission"
-      : (!checked && issue) ||
-        (state === "!setup"
-          ? "voiceCapture.setup"
-          : state === "!unsupported"
-            ? "voiceCapture.unsupported"
-            : state === "!busy"
-              ? "voiceCapture.busy"
-              : "");
+      : state === "!setup"
+        ? "voiceCapture.setup"
+        : state === "!unsupported"
+          ? "voiceCapture.unsupported"
+          : state === "!busy"
+            ? "voiceCapture.busy"
+            : (!checked && issue) || "";
   const target = mic
     ? "microphone"
     : denied

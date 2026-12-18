@@ -871,3 +871,84 @@ it("does not infer consent to replay after settings from automatic transcription
   expect(button("voiceCapture.transcribe").disabled).toBe(false);
   expect(button("voiceCapture.send").disabled).toBe(false);
 });
+
+it("does not defer a mid-take request into a different system language", async () => {
+  const clip = new File(["audio"], "voice-note-1s.m4a");
+  const send = vi.fn();
+  speechStart.mockClear();
+  recording.mockImplementation(
+    (_signal, start, stopping) =>
+      new Promise((resolve) =>
+        start(() => {
+          stopping();
+          resolve(clip);
+        }),
+      ),
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: {
+          scope: { owner: "a", account: "b" },
+          auto: false,
+          language: "system",
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend: send,
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.once").click());
+  vi.stubGlobal("navigator", { language: "zh-CN" });
+  await act(async () => button("voiceCapture.stop").click());
+  expect(speechStart).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(button("voiceCapture.transcribe").disabled).toBe(false);
+});
+
+it("keeps setup actionable after a generic failure and restores focus on readiness", async () => {
+  document.body.append(host);
+  try {
+    const clip = new File(["audio"], "voice-note-1s.m4a");
+    ipc
+      .mockResolvedValueOnce({
+        permission: "",
+        languages: { "zh-CN": "!setup" },
+      })
+      .mockResolvedValueOnce({
+        permission: "",
+        languages: { "zh-CN": "ready" },
+      });
+    const send = vi.fn();
+    const speech = {
+      scope: { owner: "a", account: "b" },
+      language: "zh-CN",
+      onText: vi.fn(),
+      captureOrigin: () => () => false,
+    };
+    await act(async () =>
+      root.render(
+        createElement(VoiceCaptureDialog, {
+          initial: { clip, previous: null },
+          speech,
+          onCancel: vi.fn(),
+          onSend: send,
+        }),
+      ),
+    );
+    speechStart.mockClear().mockRejectedValueOnce(Error("temporary failure"));
+    await act(async () => button("voiceCapture.transcribe").click());
+    expect(button("voiceCapture.openKeyboard")).toBeTruthy();
+    expect(host.querySelector("[data-voice-message]")).not.toBeNull();
+    expect(button("voiceCapture.send").disabled).toBe(false);
+    const check = button("voiceCapture.recheck");
+    check.focus();
+    await act(async () => check.click());
+    expect(document.activeElement).toBe(button("voiceCapture.transcribe"));
+    expect(speechStart).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    host.remove();
+  }
+});
