@@ -2972,7 +2972,10 @@ impl Node {
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
+                    // A routed peer can still be presented as online after
+                    // its shorter public sync lease has expired.
                     let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
+                    let fresh = peer.presence_deadline(now).is_some();
                     let routes = peer.scheduling_endpoints();
                     (
                         peer.public,
@@ -2981,6 +2984,7 @@ impl Node {
                         peer.post_office,
                         routes,
                         online,
+                        fresh,
                     )
                 })
                 .collect();
@@ -2994,7 +2998,7 @@ impl Node {
             wake::WakeIdentity,
             (
                 Vec<std::net::SocketAddr>,
-                std::time::Instant,
+                availability::AvailabilityWindow,
                 availability::Scope,
             ),
         > = HashMap::new();
@@ -3896,21 +3900,25 @@ impl Node {
                         || projection.is_none()
                         || projection != roster_projection;
                     if !semantic_change {
-                        // A steady heartbeat renews freshness, not retry credit.
-                        // Otherwise the previous cached lease would manufacture
-                        // a reconnect despite continuously observed presence.
+                        // Consume a genuine lapse before advancing the cached
+                        // lease. A continuous heartbeat only updates freshness.
                         let scope = self.sibling_availability_scope();
-                        for (identity, (_, deadline, known_scope)) in &mut online_routes {
+                        let now = std::time::Instant::now();
+                        let previous_count = online_routes.len();
+                        online_routes.retain(|identity, (_, window, known_scope)| {
                             let public = PublicIdentity { ed25519_pub: identity.0, x25519_pub: identity.1 };
-                            if *known_scope == scope
-                                && let Some(current) = self.sibling_availability_deadline(&public) {
-                                *deadline = current;
+                            let Some(current) = self.sibling_availability_window(&public) else {
+                                return false;
+                            };
+                            if *known_scope != scope || !current.continues(*window, now) {
+                                return false;
                             }
-                        }
+                            *window = current;
+                            true
+                        });
+                        enqueue_all |= online_routes.len() != previous_count;
                     }
-                    enqueue_all |= semantic_change
-                        || online_routes.values().any(|(_, deadline, _)|
-                            *deadline <= std::time::Instant::now());
+                    enqueue_all |= semantic_change;
                     roster_projection = projection;
                 }
                 // This coalesced watch carries no peer identity; it grants one
@@ -4392,8 +4400,8 @@ impl Node {
                     if id == self.user_id() {
                         continue;
                     }
-                    let Some(availability_deadline) =
-                        self.sibling_availability_deadline(&device.public)
+                    let Some(availability_window) =
+                        self.sibling_availability_window(&device.public)
                     else {
                         let mut status = self
                             .account_sync_status
@@ -4422,8 +4430,8 @@ impl Node {
                         })
                         .unwrap_or_default();
                     let changed = online_routes.get(&identity).is_none_or(
-                        |(known_routes, deadline, scope)| {
-                            *deadline <= std::time::Instant::now()
+                        |(known_routes, previous, scope)| {
+                            !availability_window.continues(*previous, std::time::Instant::now())
                                 || known_routes != &routes
                                 || *scope != self.sibling_availability_scope()
                         },
@@ -4440,7 +4448,7 @@ impl Node {
                         identity,
                         (
                             routes,
-                            availability_deadline,
+                            availability_window,
                             self.sibling_availability_scope(),
                         ),
                     );

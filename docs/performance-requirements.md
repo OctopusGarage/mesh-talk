@@ -813,6 +813,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    eligible evidence. Send bounded change hints to available siblings and let
    each receiver own its incremental pull. Local maintenance notifications and
    unchanged presence heartbeats must not restart every sibling's history scan.
+   Track the previous public lease separately from private reachability.
+   Recheck current private evidence before granting a reconnect pull on
+   the same endpoint. Presentation tolerance must not mask a real lapse.
    Separate expensive provider inventory reads from lightweight protocol lease
    probes; cached endpoint hints grant neither presence nor admission. Events
    refresh the inventory promptly; providers without topology events need an

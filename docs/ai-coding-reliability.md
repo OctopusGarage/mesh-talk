@@ -959,6 +959,11 @@ lease gaps with and without an intervening observation, a fresh directory
 masking direct loss, and a first lease that expires before work is consumed.
 Use `online_retry_edges_` to verify that coalescing preserves pending work
 without letting stale evidence authorize it.
+Compare the prior public deadline with current private evidence before
+installing a refreshed public lease. The sibling availability tests pair
+`refreshed_same_endpoint_after_public_expiry_pulls_without_tick` with
+`continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease`
+to cover recovery and steady-state work on the same address.
 
 When discovery precedes a usable route, exercise the delivery worker after
 consuming the directory edge. Require an authenticated receipt on the later

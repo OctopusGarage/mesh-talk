@@ -1006,7 +1006,7 @@
             "reference": "docs/module-boundaries.md#account-and-device-ownership"
           },
           {
-            "name": "Receiver-owned sibling pulls follow targeted fresh availability and authenticated change hints; cached routes, local maintenance notifications and unchanged heartbeats create no bulk demand. Offline work retains progress and missing-byte counts; five-minute eligible-source repair preserves legacy and lost-hint recovery without delaying productive pages.",
+            "name": "Receiver-owned sibling pulls follow targeted fresh availability, including a return at the same endpoint after expiry, and authenticated change hints; cached routes, local maintenance notifications and unchanged heartbeats create no bulk demand. Offline work retains progress and missing-byte counts; five-minute eligible-source repair preserves legacy and lost-hint recovery without delaying productive pages.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
