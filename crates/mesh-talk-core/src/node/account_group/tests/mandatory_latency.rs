@@ -168,16 +168,30 @@ async fn reference_owner_rename_overtakes_blocked_optional_document_page_over_no
         servers.spawn(target.run_accept_loop(listener));
     }
     owner.publish_account_group_access(&mut None);
-    super::cold_account_setup(acknowledged_page)
+    // A Draft acknowledgement says nothing about the independent role page
+    // or either direction of the control session. Observe all three without
+    // driving extra traffic or extending the cold setup budget.
+    let ready = async {
+        acknowledged_page
+            .await
+            .expect("the owner must acknowledge the held Draft page");
+        super::observe_account_fixture_condition(|| {
+            let rename = Some(AccountGroupOperationKind::Rename);
+            super::has_account_group_operation_support(&reference, &owner, rename)
+                && super::has_account_group_operation_support(&owner, &reference, rename)
+                && reference.account_group_access(group).unwrap().role == AccountGroupRole::Owner
+        })
+        .await;
+    };
+    super::cold_account_setup(ready)
         .await
         .unwrap_or_else(|_| {
             let imported = drafts.iter().filter(|(key, _, _)| reference.account_document_meta(key).is_some()).count();
             panic!(
-                "the real requester must reach the acknowledged second Draft page: requests={:?}, imported_drafts={imported}, requester_sync={:?}, source_sync={:?}",
+                "expected owner role, bidirectional rename support and acknowledged second Draft page: requests={:?}, imported_drafts={imported}, requester_sync={:?}, source_sync={:?}",
                 observed.lock().unwrap(), reference.device_sync_status(), owner.device_sync_status(),
             )
-        })
-        .unwrap();
+        });
     for (key, payload, meta) in &drafts[..64] {
         let imported = reference.account_document(key).unwrap().unwrap();
         assert_eq!(imported.payload(), payload);
