@@ -19,7 +19,7 @@ import {
   text,
 } from "../../packages/web-protocol/envelope.js";
 import { fingerprint } from "../../packages/web-protocol/wire.js";
-import { officeModules, prepareOffice } from "./pwa-office-fixture.mjs";
+import { officeModules, prepareOffice, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
 
 const require = createRequire(
   new URL("../../services/public-post-office/package.json", import.meta.url),
@@ -222,28 +222,7 @@ fixture: try {
     publicRelay = await relayProfile("public");
     await stop(await start(["--office-http-public"], publicRelay));
     endpoint.key = publicRelay.key;
-    const { WebSocket } = require("ws");
-    // Keep the same private TLS, disruption and receipt probes for both hosts.
-    endpoint.worker = {
-      async dispatchFetch(url, init) {
-        const path = new URL(url).pathname;
-        if (init.method === "POST")
-          return fetch(publicRelay.url + path, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: init.body,
-            signal: AbortSignal.timeout(5000),
-          });
-        const socket = new WebSocket(
-          publicRelay.url.replace("http:", "ws:") + path,
-          init.headers["sec-websocket-protocol"].split(/,\s*/),
-        );
-        socket.once("open", () => socket.pause());
-        socket.accept = () => socket.resume();
-        await once(socket, "open");
-        return { webSocket: socket };
-      },
-    };
+    endpoint.worker = nativeOfficeAdapter(publicRelay.url);
   } else {
     worker = endpoint.worker = new Miniflare({
       ...(await officeModules()),

@@ -1,6 +1,7 @@
 import { capturePhone } from "./pwa-capture.mjs";
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
+import { once } from "node:events";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
@@ -71,6 +72,32 @@ export async function officeModules() {
       { type: "ESModule", path, contents: outputFiles[0].text },
       { type: "CompiledWasm", path: binding },
     ],
+  };
+}
+
+export function nativeOfficeAdapter(urlBase) {
+  const { WebSocket } = require("ws");
+  // Keep the same private TLS, disruption and receipt probes for both hosts.
+  return {
+    async dispatchFetch(url, init) {
+      const path = new URL(url).pathname;
+      if (init.method === "POST")
+        return fetch(urlBase + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(init.headers.origin ? { Origin: init.headers.origin } : {}) },
+          body: init.body,
+          signal: AbortSignal.timeout(5000),
+        });
+      const socket = new WebSocket(
+        urlBase.replace("http:", "ws:") + path,
+        init.headers["sec-websocket-protocol"].split(/,\s*/),
+        { origin: init.headers.origin },
+      );
+      socket.once("open", () => socket.pause());
+      socket.accept = () => socket.resume();
+      await once(socket, "open");
+      return { webSocket: socket };
+    },
   };
 }
 

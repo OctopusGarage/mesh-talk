@@ -1279,8 +1279,17 @@ custody or the nearest expiry and deletes up to 64 expired rows per turn.
 Read authorization, duplicate custody and wake scope use the account key.
 [Offline native restore](#restore-a-public-account-into-a-stopped-native-relay)
 supports custody, scoped access, sealed phone contact lists, account
-bridges and their route deadlines. Public cutover still requires credential,
-notification and live signaling parity.
+bridges and their route deadlines. Public cutover still requires credential
+and notification parity.
+
+A native public phone socket can register one receive permit for up to
+20 seconds. Bind it to both devices, the account, mailbox and visit.
+The public office consumes the permit before attempting to forward one
+sealed frame of up to 48 KiB. A busy or retired socket cannot turn that
+frame into stored mail. The socket owner clears the permit on disconnect.
+Test with `PWA_TEST_NATIVE_PUBLIC=1 node scripts/validation/pwa-live-call.mjs tmp/site`
+after building the site and native relay. The fixture uses a private TLS
+proxy, two simulated devices and generated audio.
 
 Up to four account bridges can discover the account's active routes and
 signed device denials. Only a certified phone using account access may

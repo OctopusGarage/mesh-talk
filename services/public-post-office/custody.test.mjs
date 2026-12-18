@@ -1315,6 +1315,23 @@ test("custody survives process replacement, retries and account revocation", asy
                   assert.equal(answer.id, id);
                   return answer;
                 };
+                if (publicProfile) {
+                  const receive = (overrides) => prove("live", JSON.stringify({
+                    peer: "aa".repeat(32), visit: "bb".repeat(32),
+                    expires: Date.now() + 15000, listen: true, ...overrides,
+                  }));
+                  const permit = await receive();
+                  assert.equal((await post("live", permit)).status, 404);
+                  assert.equal((await rpc(10, "live", permit)).status, 200);
+                  assert.equal((await rpc(11, "live", permit)).status, 403);
+                  for (const invalid of [{ expires: Date.now() - 1 }, { peer: pub }, { extra: 1 }]) {
+                    assert.equal((await rpc(12, "live", await receive(invalid))).status, 400);
+                  }
+                  const unanswered = await receive({ listen: "answer" });
+                  assert.equal((await rpc(13, "live", unanswered)).status, 409);
+                  const uninvited = await receive({ listen: undefined, sealed: "aa" });
+                  assert.equal((await rpc(14, "live", uninvited)).status, 409);
+                }
                 const read = await prove("read", 0);
                 const result = await rpc(1, "read", read);
                 assert.equal(result.status, 200);

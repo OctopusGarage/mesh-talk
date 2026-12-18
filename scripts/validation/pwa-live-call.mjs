@@ -1,7 +1,7 @@
 // Real browser WebRTC over the local HTTPS/WSS Worker facade. No microphone
 // permission, desktop account, public endpoint or production credentials.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   createHash,
   generateKeyPairSync,
@@ -10,20 +10,23 @@ import {
   X509Certificate,
 } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { createServer } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
 import {
   chromium,
   devices,
 } from "../../frontend/node_modules/playwright/index.mjs";
-import { prepareOffice, officeModules } from "./pwa-office-fixture.mjs";
+import { prepareOffice, officeModules, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
 const { Miniflare } = createRequire(
   new URL("../../services/public-post-office/package.json", import.meta.url),
 )("miniflare");
 const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
 const root = await mkdtemp(resolve("tmp/live-call-"));
-let server, browser, worker;
+let server, browser, worker, native, exited;
+const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
 const sockets = new Set();
 try {
   execFileSync(
@@ -69,17 +72,19 @@ try {
     keys.publicKey.export({ format: "jwk" }).x,
     "base64url",
   ).toString("hex");
-  worker = endpoint.worker = new Miniflare({
-    ...(await officeModules()),
-    compatibilityDate: "2026-07-01",
-    durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-    bindings: {
-      ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
-      ACCOUNT_KEYS: account,
-      NODE_SIGNING_PKCS8: endpoint.secret,
-      PWA_ORIGIN: origin,
-    },
-  });
+  if (!nativePublic) {
+    worker = endpoint.worker = new Miniflare({
+      ...(await officeModules()),
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      bindings: {
+        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+        ACCOUNT_KEYS: account,
+        NODE_SIGNING_PKCS8: endpoint.secret,
+        PWA_ORIGIN: origin,
+      },
+    });
+  }
   const pin = createHash("sha256")
     .update(
       new X509Certificate(tls.cert).publicKey.export({
@@ -138,6 +143,55 @@ try {
     );
   }
   assert.notDeepEqual(ids[0], ids[1]);
+  const grants = ids.map((_, i) => {
+    const pub = Buffer.from(ids[i].ed25519_pub);
+    const certificate = sign(
+      null,
+      Buffer.concat([
+        Buffer.from("mesh-talk-device-cert-v1"),
+        Buffer.from(account, "hex"),
+        pub,
+      ]),
+      keys.privateKey,
+    ).toString("hex");
+    return { account, device: pub.toString("hex"), role: "device", certificate };
+  });
+  if (nativePublic) {
+    for (const [i, page] of pages.entries()) {
+      grants[i].mailbox = await page.evaluate(async (peer) => {
+        const { federatedMailbox } = await import("./mailbox.js");
+        const { hex } = await import("./wire.js");
+        return hex((await federatedMailbox(window.device, { public: peer })).id);
+      }, ids[1 - i]);
+    }
+    const rules = join(root, "grants.json");
+    await writeFile(rules, JSON.stringify(grants));
+    const probe = createServer().listen(0, "127.0.0.1");
+    await once(probe, "listening");
+    const port = probe.address().port;
+    await new Promise((done) => probe.close(done));
+    native = spawn(resolve(process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node"), [
+      "--name", "Live fixture", "--keystore", join(root, "relay/device"),
+      "--password", "temporary", "--post-office", "--port", "0", "--discovery-port", "0",
+      "--office-http-port", String(port), "--office-http-public",
+      "--office-http-grants", rules, "--pwa-origin", origin,
+    ], { stdio: ["ignore", "ignore", "inherit"] });
+    exited = once(native, "exit");
+    endpoint.worker = nativeOfficeAdapter("http://127.0.0.1:" + port);
+    let identity;
+    for (let i = 0; i < 100 && !identity && native.exitCode === null; i++) {
+      try {
+        const response = await endpoint.worker.dispatchFetch(origin + "/v1/identity", {
+          method: "POST", headers: {}, body: JSON.stringify({ client: "00".repeat(32) }),
+        });
+        identity = await response.json();
+      } catch {
+        await delay(100);
+      }
+    }
+    assert.ok(identity?.publicKey, "Native public relay must be ready");
+    office.key = endpoint.key = identity.publicKey;
+  }
   const replies = [],
     contacts = [];
   endpoint.trackSocketReply = (r) => replies.push(r);
@@ -168,28 +222,16 @@ try {
       },
       { account, office, peer: ids[1 - i] },
     );
-    const pub = Buffer.from(ids[i].ed25519_pub);
-    const certificate = sign(
-      null,
-      Buffer.concat([
-        Buffer.from("mesh-talk-device-cert-v1"),
-        Buffer.from(account, "hex"),
-        pub,
-      ]),
-      keys.privateKey,
-    ).toString("hex");
-    const grant = await worker.dispatchFetch("https://office.test/v1/grant", {
-      method: "POST",
-      headers: { Authorization: admin, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        account,
-        mailbox,
-        device: pub.toString("hex"),
-        role: "device",
-        certificate,
-      }),
-    });
-    assert.equal(grant.status, 200);
+    const { certificate, device } = grants[i];
+    const pub = Buffer.from(device, "hex");
+    if (!nativePublic) {
+      const grant = await worker.dispatchFetch("https://office.test/v1/grant", {
+        method: "POST",
+        headers: { Authorization: admin, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...grants[i], mailbox }),
+      });
+      assert.equal(grant.status, 200);
+    } else assert.equal(mailbox, grants[i].mailbox);
     contacts.push(
       await page.evaluate(
         async ({ root, signature, device }) => {
@@ -540,6 +582,10 @@ try {
   await browser?.close();
   for (const socket of sockets) socket.destroy();
   server?.close();
+  if (native && native.exitCode === null) {
+    native.kill();
+    await exited;
+  }
   await worker?.dispose();
   await rm(root, { recursive: true, force: true });
 }

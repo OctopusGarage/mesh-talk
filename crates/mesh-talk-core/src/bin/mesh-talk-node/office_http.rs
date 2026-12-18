@@ -1,4 +1,6 @@
 //! Opt-in HTTP adapter over the existing indexed post-office storage owner.
+#[path = "office_http/live.rs"]
+mod live;
 #[path = "office_http/public_presence.rs"]
 mod public_presence;
 #[path = "office_http/public_wake.rs"]
@@ -140,6 +142,7 @@ pub(super) struct Office {
     watch_capacity: tokio::sync::Semaphore,
     phone_capacity: Arc<tokio::sync::Semaphore>,
     watchers: HashMap<Scope, tokio::sync::Semaphore>,
+    live: live::Rendezvous,
     sessions: public_wake::Sessions,
     leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
@@ -348,6 +351,7 @@ pub(super) fn router(
         paired,
         revoked,
         directory,
+        live: Default::default(),
         sessions: Default::default(),
         leases: Mutex::default(),
         snapshots: Mutex::default(),
@@ -441,6 +445,7 @@ async fn events(
         .on_upgrade(move |socket| async move {
             let _permit = permit;
             let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let live = tx.clone();
             let publish = async move {
                 while changes.changed().await.is_ok() {
                     tokio::time::sleep(Duration::from_millis(150)).await;
@@ -449,7 +454,7 @@ async fn events(
                     for (i, (before, after)) in last.iter().zip(&now).enumerate() {
                         if before != after
                             && tx
-                                .send(["changed", "changed/1", "changed/2"][i])
+                                .send(["changed", "changed/1", "changed/2"][i].to_owned())
                                 .await
                                 .is_err()
                         {
@@ -459,8 +464,11 @@ async fn events(
                     last = now;
                 }
             };
-            let exchange = |message| mail_frame(&session, &primary, &permitted, message);
+            let exchange = |message| {
+                mail_frame(&session, &primary, &permitted, Some(live.clone()), message)
+            };
             tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_session(socket,lifetime,rx,exchange)=>{}}
+            session.live.retire(&live);
         }))
 }
 
@@ -470,6 +478,7 @@ async fn mail_frame(
     office: &Arc<Office>,
     primary: &Scope,
     permitted: &[ConversationId],
+    live: Option<tokio::sync::mpsc::Sender<String>>,
     message: String,
 ) -> Option<String> {
     #[derive(Deserialize)]
@@ -484,7 +493,7 @@ async fn mail_frame(
     let allowed = if inventory && public_wake::control(&scope) {
         action == "presence-bridge" && body["packet"] == r#"{"discover":true}"#
     } else {
-        matches!(action.as_str(), "read" | "deposit")
+        (matches!(action.as_str(), "read" | "deposit") || (action == "live" && live.is_some()))
             && (inventory || permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?)))
     };
     if !(1..=9_007_199_254_740_991).contains(&id)
@@ -494,7 +503,7 @@ async fn mail_frame(
     {
         return None;
     }
-    let (status, value) = match handler(State(office.clone()), Path(action), Json(body)).await {
+    let (status, value) = match handle(office.clone(), action, body, live).await {
         Ok(Json(value)) => (200, value),
         Err(status) => (status.as_u16(), json!({})),
     };
@@ -505,6 +514,15 @@ async fn handler(
     State(office): State<Arc<Office>>,
     Path(action): Path<String>,
     Json(body): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    handle(office, action, body, None).await
+}
+
+async fn handle(
+    office: Arc<Office>,
+    action: String,
+    body: Value,
+    live: Option<tokio::sync::mpsc::Sender<String>>,
 ) -> Result<Json<Value>, Error> {
     if action == "identity" {
         let client = field(&body, "client")?;
@@ -566,6 +584,12 @@ async fn handler(
             && !bridge
             && !applying
             && (!explicit || office.devices.contains(&scope));
+        let live = u8::from(
+            office.public_custody.is_some()
+                && !bridge
+                && !applying
+                && (!explicit || office.devices.contains(&scope)),
+        );
         let mut nonces = office.challenges.lock().expect("mailbox challenge");
         let now = Instant::now();
         nonces.retain(|_, (_, expires)| *expires > now);
@@ -577,13 +601,14 @@ async fn handler(
         let nonce = hex::encode(random);
         nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
         "deposit" => {
             Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
         }
+        "live" if live.is_some() => None,
         "read" | "watch" | "events" | "directory" | "presence" | "presence-bridge" | "apply" => {
             None
         }
@@ -599,7 +624,7 @@ async fn handler(
     };
     let payload = if matches!(
         action.as_str(),
-        "presence" | "presence-bridge" | "directory" | "events"
+        "presence" | "presence-bridge" | "directory" | "events" | "live"
     ) {
         hex::encode(Sha256::digest(field(&body, "packet")?.as_bytes()))
     } else if action == "read" {
@@ -632,6 +657,12 @@ async fn handler(
         .is_some_and(|(s, t)| s == scope && t > Instant::now())
     {
         return Err(StatusCode::FORBIDDEN);
+    }
+    if action == "live" {
+        let sender = live.ok_or(StatusCode::FORBIDDEN)?;
+        return tokio::task::spawn_blocking(move || office.forward_live(scope, body, sender))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     }
     if applying {
         let request = json!([{"role":"device","account":scope.account,"device":scope.device,"mailbox":scope.mailbox,"certificate":certificate}]);

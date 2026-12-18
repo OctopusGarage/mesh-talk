@@ -1544,8 +1544,8 @@ legacy fallback when changing either side.
 ### Device calls across post-office sites
 
 Keep one-to-one signaling transient and addressed to authenticated devices.
-Use the bounded native route through at most one transit office. On a public
-Worker, allow only a single sealed frame per foreground receive permit.
+Use the bounded native route through at most one transit office. On both public
+hosts, allow only a single sealed frame per foreground receive permit.
 Bind both devices to the same account and mailbox and require a fresh shared
 visit ID. For PWA WebRTC use a separate visit for each complete, encrypted
 SDP description. Match reciprocal device permissions on the selected

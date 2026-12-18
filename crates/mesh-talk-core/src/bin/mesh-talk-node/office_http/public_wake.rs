@@ -88,7 +88,7 @@ pub(super) async fn wake(
     };
     Ok(ws.protocols([protocol]).max_frame_size(128*1024).max_message_size(128*1024)
         .on_upgrade(move|socket| async move{
-            let exchange=|message|mail_frame(&office,&primary,&permitted,message);
+            let exchange=|message|mail_frame(&office,&primary,&permitted,None,message);
             tokio::select!{_=denied.changed()=>{},_=serve_session(socket,lifetime,notices,exchange)=>{}}
         }))
 }
