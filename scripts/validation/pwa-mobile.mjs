@@ -66,15 +66,15 @@ export async function startOfficeAuthenticator() {
           credential: credentials[0],
         });
       },
-      async submit(request, op, expected = 200) {
-        const { page } = expected === 403 ? stale : phone;
-        const info = await request({ op });
+      async submit(request, op, expected = 200, params = {}) {
+        const { page } = expected === 403 && op === "remove" ? stale : phone;
+        const info = await request({ op, ...params });
         const response = await page.evaluate(
           async ({ op, info }) =>
             (await import("./alerts.js")).credential(op, info),
           { op, info },
         );
-        const result = await request({ op, response }, expected);
+        const result = await request({ op, response, ...params }, expected);
         if (expected === 200) assert.equal(result.ok, true);
         return response.id;
       },

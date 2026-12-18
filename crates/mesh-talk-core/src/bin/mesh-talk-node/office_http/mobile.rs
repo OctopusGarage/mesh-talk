@@ -1,6 +1,7 @@
 //! One-use WebAuthn ceremonies for an already authorized phone.
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use mesh_talk_core::postoffice::public_custody::alerts::{AlertId, Change};
 use webauthn_rs::prelude::{
     Passkey, PasskeyAuthentication, PasskeyRegistration, Uuid, Webauthn, WebauthnBuilder,
 };
@@ -9,7 +10,7 @@ type AccountDevice = ([u8; 32], [u8; 32]);
 
 enum Purpose {
     Register(PasskeyRegistration),
-    Remove(PasskeyAuthentication, String),
+    Assert(PasskeyAuthentication, String, String),
 }
 
 struct Pending {
@@ -19,7 +20,7 @@ struct Pending {
 }
 
 pub(super) struct Mobile {
-    origin: String,
+    pub(super) origin: String,
     verifier: Webauthn,
     pending: Mutex<HashMap<AccountDevice, Pending>>,
 }
@@ -68,17 +69,60 @@ impl Office {
             .map(serde_json::from_str)
             .transpose()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let mut info = json!({"version":1,"passkeys":true,"enabled":false,"pushKey":null,
+        let id = AlertId {
+            account,
+            device,
+            mailbox: decode(&scope.mailbox)?,
+        };
+        let provider = self.push.get().map(|p| p.public.as_str());
+        let mut info = json!({"version":1,"passkeys":true,
+            "enabled":provider.is_some() && public.alert_enabled(id).map_err(public_rejection)?,"pushKey":provider,
             "id": passkey.as_ref().map(|k| URL_SAFE_NO_PAD.encode(k.cred_id()))});
-        match op {
+        let registration;
+        let change = match op {
             "status" => return Ok(Json(info)),
-            "unsubscribe" => return Ok(Json(json!({"ok":true}))),
+            "unsubscribe" => Some(Change::Unsubscribe),
+            "test" if provider.is_some() => Some(Change::Test),
             "test" => return Err(StatusCode::NOT_FOUND),
-            "register" if saved.is_none() => (),
-            "remove" if saved.is_some() => (),
+            "subscribe" => {
+                let provider = provider.ok_or(StatusCode::BAD_REQUEST)?;
+                registration = push::registration(&request)?;
+                Some(Change::Subscribe {
+                    provider,
+                    subscription: &registration.0,
+                    token: registration.1,
+                })
+            }
+            "register" if saved.is_none() => None,
+            "remove" if saved.is_some() => None,
             "register" | "remove" => return Err(StatusCode::CONFLICT),
             _ => return Err(StatusCode::BAD_REQUEST),
+        };
+        let apply = |change, proof| {
+            if !public
+                .change_alert(id, &mobile.origin, proof, change)
+                .map_err(public_rejection)?
+            {
+                return Err(StatusCode::NOT_FOUND);
+            }
+            Ok(Json(json!({"ok":true})))
+        };
+        if let Some(change) = change.as_ref()
+            && (op == "unsubscribe" || saved.is_none())
+        {
+            if request.get("response").is_some() {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            return apply(*change, None);
         }
+        let purpose = match &change {
+            Some(Change::Subscribe {
+                subscription,
+                token,
+                ..
+            }) => json!([op, subscription, token]).to_string(),
+            _ => op.to_owned(),
+        };
         let mut pending = mobile.pending.lock().expect("office ceremonies");
         let now = Instant::now();
         pending.retain(|_, v| v.expires > now);
@@ -92,7 +136,10 @@ impl Office {
                 let (options, state) = verifier
                     .start_passkey_authentication(&[passkey])
                     .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-                (options.public_key.challenge, Purpose::Remove(state, saved))
+                (
+                    options.public_key.challenge,
+                    Purpose::Assert(state, saved, purpose),
+                )
             } else {
                 let (options, state) = verifier
                     .start_passkey_registration(
@@ -141,8 +188,8 @@ impl Office {
                     .register_passkey(&account, &device, &mobile.origin, &credential)
                     .map_err(public_rejection)?;
             }
-            Purpose::Remove(state, expected)
-                if op == "remove" && saved.as_ref() == Some(&expected) =>
+            Purpose::Assert(state, expected, bound)
+                if purpose == bound && saved.as_ref() == Some(&expected) =>
             {
                 let response = serde_json::from_value(response.clone()).map_err(|_| forbidden)?;
                 let verified = verifier
@@ -154,6 +201,13 @@ impl Office {
                     return Err(forbidden);
                 }
                 let _writer = authorize()?;
+                if let Some(change) = change {
+                    let mut current = passkey.ok_or(forbidden)?;
+                    current.update_credential(&verified).ok_or(forbidden)?;
+                    let next = serde_json::to_string(&current)
+                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                    return apply(change, Some((&expected, &next)));
+                }
                 public
                     .remove_passkey(&account, &device, &mobile.origin, &expected)
                     .map_err(public_rejection)?;

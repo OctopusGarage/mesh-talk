@@ -78,6 +78,9 @@ struct Args {
     /// Use independently scoped custody for public browser accounts.
     #[arg(long, requires = "office_http_port")]
     office_http_public: bool,
+    /// Private one-line VAPID JSON for native public mailbox alerts.
+    #[arg(long, requires = "office_http_public")]
+    office_push_file: Option<std::path::PathBuf>,
     /// Import opaque mail from one administrator-approved public mailbox.
     #[arg(long, requires = "post_office")]
     office_upstream: Option<std::path::PathBuf>,
@@ -908,15 +911,29 @@ async fn run_post_office(
             None,
             public_custody,
         )?;
+        if let Some(path) = &args.office_push_file {
+            office.configure_push(path)?;
+        }
+        let sender = office.clone();
         let (stop, mut receiver) = tokio::sync::watch::channel(false);
+        let mut push_stop = receiver.clone();
         background.office_http = Some((
             stop,
             tokio::spawn(async move {
-                let _ = axum::serve(listener, router)
-                    .with_graceful_shutdown(async move {
-                        let _ = receiver.wait_for(|stop| *stop).await;
-                    })
-                    .await;
+                let server = async move {
+                    let _ = axum::serve(listener, router)
+                        .with_graceful_shutdown(async move {
+                            let _ = receiver.wait_for(|stop| *stop).await;
+                        })
+                        .await;
+                };
+                tokio::pin!(server);
+                tokio::select! {
+                    _=&mut server=>return,
+                    _=sender.run_push()=>{},
+                    _=push_stop.wait_for(|stop|*stop)=>{},
+                }
+                server.await;
             }),
         ));
         Some(office)

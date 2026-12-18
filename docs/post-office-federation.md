@@ -1220,8 +1220,9 @@ device and mailbox binding as reads. Its signed payload digest covers the JSON
 packet. Ask for `status` before enrollment.
 
 The native public preview supports registration, status and verified removal
-for an authorized phone on the configured HTTPS origin. It returns a null
-`pushKey` and reports alerts off. The encrypted relay profile retains one
+for an authorized phone on the configured HTTPS origin. Without a push
+configuration it returns a null `pushKey` and reports alerts off.
+The encrypted relay profile retains one
 credential per account and device, up to 256 per account. Changing the
 origin blocks use of an existing credential. Device denial deletes it in
 the same transaction as the sealed directory. Only signed requests trigger
@@ -1236,6 +1237,25 @@ Set `VAPID_PUBLIC_KEY` to the uncompressed point and `VAPID_PRIVATE_KEY` to the
 32-byte private scalar, both unpadded base64url. Set `VAPID_SUBJECT` to an
 operator contact HTTPS URL or mailto URI. Never reuse the office signing key.
 Protect database files and backups as secrets, including subscription URLs.
+
+For a native public relay, use `--office-http-public` with
+`--office-push-file /private/vapid.json`. Put the three VAPID fields above in
+one JSON object on one line, up to 4096 bytes, owner-only (0600 on Unix).
+Keep the private key outside the profile and snapshots. Startup checks that
+the key pair matches and that stored subscriptions use the configured PWA
+origin and provider key. Omitting the file suspends sending. Muting remains
+available. Retain the same key and origin when resuming.
+
+The encrypted profile holds up to 256 subscriptions per account. A new
+deposit from an exact mailbox bridge queues a hint in the custody transaction.
+Only the random token enters the encrypted payload. New hints share the
+first 1.5-second deadline. The HTTP listener owns the sender and cancels it
+at shutdown. It reads at most four due rows at startup or wake and sleeps
+until a queue change or the next deadline. A transient failure retries after
+5, 10, 20 and 40 seconds. The sender checks current access and subscription
+revision before sending and fences each result by revision. Network requests
+have an eight-second deadline and cannot follow redirects. Revocation deletes
+the subscription together with the device credential and sealed contacts.
 
 From a chat on the public route, open connection details, Post-office access,
 then Public office alerts and passkeys. Enable alerts per chat. On iOS, open
@@ -1415,8 +1435,11 @@ A duplicate credential ID, duplicate device, revoked device or disabled
 account with credentials invalidates the import. The original authenticator
 must answer a fresh challenge on the same HTTPS origin after cutover.
 
-Restore rejects accounts with push settings or alerts. Leave such accounts on their current host. Never strip rows to
-make a snapshot pass. A disabled account can retain encrypted mail and
+When the source has push enabled, supply `--push-key VAPID_PUBLIC_KEY`
+to both verification and restore. Subscriptions retain their delivery deadlines,
+retry counts and revisions. Use the same private VAPID configuration at
+startup. Invalid endpoints, mismatched keys and revoked subscriptions fail
+restore. Never strip rows to make a snapshot pass. A disabled account can retain encrypted mail and
 its cursor. Its imported policy blocks access after restart and rejects
 conflicting local grants. Restore rejects a disabled account with residual
 access rules, revocations, directory entries or routes.
@@ -1473,7 +1496,9 @@ Keep the source stopped if export fails and retain its profile and grant file.
 The command checks the signed result before publishing it without overwriting
 an existing file. Import into fresh storage using the handoff procedure above.
 Verify a post-cutover deposit, a denied device and a new credential assertion
-before reopening ingress. The native source currently has no push state.
+before reopening ingress. Supply `--push-key VAPID_PUBLIC_KEY` on export
+when using push. An account with subscriptions requires its exact provider
+key. Keep the destination offline until its private VAPID settings are ready.
 
 ### Office envelope verifier
 

@@ -117,6 +117,10 @@ impl PublicCustody {
                 params![account, device],
             )?;
             db.execute(
+                "DELETE FROM public_alerts WHERE account=?1 AND device=?2",
+                params![account, device],
+            )?;
+            db.execute(
                 "DELETE FROM public_passkeys WHERE account=?1 AND device=?2",
                 params![account, device],
             )?;

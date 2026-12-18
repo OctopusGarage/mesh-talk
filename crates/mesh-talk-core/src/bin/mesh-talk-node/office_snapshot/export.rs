@@ -54,6 +54,20 @@ fn project(policy: Authority, rows: RetainedRows) -> std::io::Result<SnapshotSta
         .map(|d| (hex::encode(d),))
         .collect();
     let denied: HashSet<_> = policy.revoked.into_iter().collect();
+    for row in rows.alerts {
+        if denied.contains(&row.device) {
+            continue;
+        }
+        state.alerts.push(vec![
+            json!(hex::encode(row.device)),
+            json!(hex::encode(row.mailbox)),
+            json!(row.subscription),
+            json!(row.token),
+            json!(row.due),
+            json!(row.attempts),
+            json!(row.revision),
+        ]);
+    }
     state.revoked = denied.iter().map(|d| (hex::encode(d),)).collect();
     state.routes = rows
         .routes
@@ -127,12 +141,19 @@ pub(super) fn run(
     let (cursor, rows) = store
         .export_public_rows(&account, &origin)
         .map_err(std::io::Error::other)?;
+    if rows
+        .alerts
+        .iter()
+        .any(|row| expected.push_key.as_ref() != Some(&row.provider))
+    {
+        return Err(invalid());
+    }
     let snapshot = AccountSnapshot {
         version: 1,
         account: expected.account.clone(),
         identity: expected.office_key.clone(),
         origin,
-        push_key: None,
+        push_key: expected.push_key.clone(),
         cursor,
         state: project(policy, rows)?,
     };

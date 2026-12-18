@@ -21,10 +21,22 @@ pub struct Authority {
 
 #[derive(Default)]
 pub struct RetainedRows {
+    pub alerts: Vec<RetainedAlert>,
     pub passkeys: Vec<(Key, webauthn_rs::prelude::Passkey)>,
     pub mail: Vec<RetainedMail>,
     pub directory: Vec<DirectoryEntry>,
     pub routes: Vec<(Key, u64)>,
+}
+
+pub struct RetainedAlert {
+    pub device: Key,
+    pub mailbox: Key,
+    pub provider: String,
+    pub subscription: String,
+    pub token: String,
+    pub due: Option<i64>,
+    pub attempts: u32,
+    pub revision: String,
 }
 
 pub struct RetainedMail {
@@ -50,6 +62,7 @@ impl IndexedPostOffice {
         rows: RetainedRows,
     ) -> Result<(), LogError> {
         let RetainedRows {
+            alerts,
             passkeys,
             mail,
             directory,
@@ -68,9 +81,20 @@ impl IndexedPostOffice {
                     || !policy.grants.is_empty()
                     || !policy.bridges.is_empty()
                     || !policy.paired_access.is_empty()
+                    || !alerts.is_empty()
                     || !passkeys.is_empty()
                     || !directory.is_empty()
                     || !routes.is_empty()))
+            || alerts.len() > 256
+            || alerts.iter().any(|row| {
+                policy.revoked.contains(&row.device)
+                    || !row.mailbox.starts_with(b"MTF3")
+                    || row.revision.is_empty()
+                    || row.revision.len() > 64
+                    || row
+                        .due
+                        .is_some_and(|due| due <= 0 || due > MAX_WIRE_CURSOR || row.attempts > 4)
+            })
             || passkeys.len() > 256
             || passkeys
                 .iter()
@@ -124,6 +148,7 @@ impl IndexedPostOffice {
             let occupied: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM public_custody_cursor WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_routes WHERE account=?1)
+                 OR EXISTS(SELECT 1 FROM public_alerts WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_passkeys WHERE account=?1)
                  OR EXISTS(SELECT 1 FROM public_directory WHERE account=?1)
                 OR EXISTS(SELECT 1 FROM public_denials WHERE account=?1)
@@ -141,6 +166,16 @@ impl IndexedPostOffice {
             )?;
             for (mailbox,expires) in routes {
                 db.execute("INSERT INTO public_routes VALUES(?1,?2,?3)",params![account,mailbox,expires as i64])?;
+            }
+            if let Some(first) = alerts.first()
+                && (alerts.iter().any(|row| row.provider != first.provider)
+                    || db.query_row("SELECT EXISTS(SELECT 1 FROM public_alerts WHERE provider<>?1 OR origin<>?2)",
+                        params![first.provider,origin],|r|r.get::<_,bool>(0))?) {
+                return Err(rejected());
+            }
+            for row in alerts {
+                db.execute("INSERT INTO public_alerts VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![account,row.device,row.mailbox,origin,row.provider,row.subscription,row.token,row.due,row.attempts,row.revision])?;
             }
             for (device,key) in passkeys {
                 let credential = serde_json::to_string(&key).map_err(|_| rejected())?;
@@ -263,6 +298,7 @@ mod tests {
                     42,
                     Authority::default(),
                     RetainedRows {
+                        alerts: vec![],
                         passkeys: vec![],
                         mail: vec![first, next],
                         routes: vec![(box_id, 1)],

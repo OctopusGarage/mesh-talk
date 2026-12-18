@@ -7,6 +7,8 @@ mod mobile;
 mod public_presence;
 #[path = "office_http/public_wake.rs"]
 mod public_wake;
+#[path = "office_http/push.rs"]
+pub(super) mod push;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -132,6 +134,7 @@ pub(super) struct Office {
     denial_change: tokio::sync::watch::Sender<()>,
     denial_writer: Mutex<()>,
     mobile: Option<mobile::Mobile>,
+    push: std::sync::OnceLock<push::Provider>,
     accounts: Accounts,
     inbox: Option<super::office_lan::Inbox>,
     identity: DeviceIdentity,
@@ -478,6 +481,7 @@ pub(super) fn router(
         accounts,
         exclusions,
         denial_writer: Mutex::new(()),
+        push: Default::default(),
         mobile: mobile::Mobile::new(origin.to_str().map_err(std::io::Error::other)?),
         denial_change: tokio::sync::watch::channel(()).0,
         grants: allowed,
@@ -1339,6 +1343,8 @@ impl Office {
         let mailbox = decode::<32>(&scope.mailbox)?;
         let access = if self.accounts.bridge(scope) {
             Access::AccountBridge
+        } else if self.push.get().is_some() && self.watchers.contains_key(scope) {
+            Access::ScopedBridge(decode(&scope.device)?)
         } else if self.accounts.admits(scope) && !self.bridge_allowed(scope) {
             Access::AccountPhone
         } else {

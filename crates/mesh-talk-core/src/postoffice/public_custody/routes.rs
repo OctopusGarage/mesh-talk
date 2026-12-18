@@ -9,6 +9,7 @@ pub(super) use mesh_talk_protocol::mailbox::browser::account_route_limit;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     Scoped,
+    ScopedBridge(Key),
     AccountPhone,
     AccountBridge,
 }
@@ -46,7 +47,7 @@ pub(super) fn authorize(
     let active = prior.is_some_and(|expires| expires > now);
     // Scoped writers never renew a route, but an existing subscription
     // must still see new custody from these independent writers.
-    if access == Access::Scoped {
+    if matches!(access, Access::Scoped | Access::ScopedBridge(_)) {
         return Ok(if active {
             RouteState::Active
         } else {

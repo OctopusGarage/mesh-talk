@@ -1973,7 +1973,10 @@ the office credential. The native public relay verifies WebAuthn with
 Keep challenges ephemeral and recheck device authority after verification.
 Rotate encrypted records on an exclusive maintenance
 launch before admitting writers. Trigger private mailbox alerts only from new
-bridge deposits. Treat notification delivery as advisory. See
+bridge deposits. Commit native alert deadlines with new custody and use
+the HTTP listener lifetime for sending. Preserve the subscription revision
+across handoffs and guard completion against replacement. Treat notification
+delivery as advisory. See
 [mobile alerts and verification](post-office-federation.md#mobile-alerts-and-verification).
 
 ## Voice messages in chat

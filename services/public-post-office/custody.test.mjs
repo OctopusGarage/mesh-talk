@@ -536,7 +536,13 @@ test("custody survives process replacement, retries and account revocation", asy
       disabled.state.account_access = [];
       assert.equal(JSON.parse((await importDisabled()).stdout).restored, true);
       await assert.rejects(importDisabled());
-      async function withNative(check) {
+      const pushFile = pathJoin(from, "vapid.json");
+      if (push) await writeFile(pushFile, JSON.stringify({
+        VAPID_SUBJECT: "mailto:operator@example.org",
+        VAPID_PUBLIC_KEY: pubKey,
+        VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", keys.privateKey)).d,
+      }), { mode: 0o600 });
+      async function withNative(check, notifications = false) {
         const port = createServer().listen(0, "127.0.0.1");
         await once(port, "listening");
         const http = port.address().port;
@@ -546,6 +552,7 @@ test("custody survives process replacement, retries and account revocation", asy
           "--post-office", "--port", "0", "--discovery-port", "0",
           "--office-http-public", "--office-http-port", String(http),
           "--office-http-grants", grants, "--pwa-origin", settings.PWA_ORIGIN,
+          ...(notifications ? ["--office-push-file", pushFile] : []),
         ], { stdio: ["ignore", "ignore", "inherit"] });
         const exited = once(child, "exit");
         const previous = runtime;
@@ -587,10 +594,11 @@ test("custody survives process replacement, retries and account revocation", asy
       const delegatedAccess = () =>
         call("challenge", account, { mailbox: delegated, certificate });
       const output = pathJoin(from, "native-return.json");
-      const exportNative = (destination, target = account, origin = settings.PWA_ORIGIN) =>
+      const exportNative = (destination, target = account, origin = settings.PWA_ORIGIN, pushKey, source = keystore) =>
         promisify(execFile)(binary, [
           "office-snapshot", destination, "--account", target, "--office-key", owner,
-          "--origin", origin, "--export-keystore", keystore, "--password-file", password,
+          "--origin", origin, "--export-keystore", source, "--password-file", password,
+          ...(pushKey ? ["--push-key", pushKey] : []),
           "--grants", grants,
         ], { timeout: 15000 });
       let credential, beforeRestart, newest, nativeId;
@@ -664,6 +672,73 @@ test("custody survives process replacement, retries and account revocation", asy
       }
       await startProvider(true, folder);
       console.log("Native rollback preserved latest custody, device denials, directory and credentials");
+      if (push) {
+        const params = {
+          token: "ab".repeat(16),
+          subscription: {
+            endpoint: "https://web.push.apple.com/fake",
+            keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pubKey },
+          },
+        };
+        await withNative(async () => {
+          assert.equal((await mobile({ op: "status" })).pushKey, pubKey);
+          await mobile({ op: "subscribe", ...params, subscription: {
+            ...params.subscription, endpoint: "https://127.0.0.1/fake",
+          } }, 400);
+          const swapped = (data, expected) => mobile(
+            data.response ? { ...data, token: "cd".repeat(16) } : data, expected,
+          );
+          await authenticator.submit(swapped, "subscribe", 403, params);
+          assert.equal((await mobile({ op: "status" })).enabled, false);
+          await authenticator.submit(mobile, "subscribe", 200, params);
+          assert.equal((await mobile({ op: "status" })).enabled, true);
+        }, true);
+        const alertFile = pathJoin(from, "native-alert.json");
+        await assert.rejects(exportNative(alertFile));
+        await exportNative(alertFile, account, settings.PWA_ORIGIN, pubKey);
+        const snapshot = JSON.parse(await readFile(alertFile, "utf8"));
+        const alertState = JSON.parse(snapshot.payload);
+        assert.equal(alertState.pushKey, pubKey);
+        assert.equal(alertState.state.alerts.length, 1);
+        const [alert] = alertState.state.alerts;
+        assert.deepEqual(JSON.parse(alert[2]), params.subscription);
+        assert.equal(alert[3], params.token);
+        // Keep the simulated queue offline. No provider receives a network request.
+        alert[4] = Date.now() + 60000;
+        alert[5] = 2;
+        const folder = "push-return";
+        await startProvider(true, folder, true);
+        assert.equal((await rpc("import", await signSnapshot(alertState))).status, 200);
+        const returned = await (await rpc("export")).json();
+        const inbound = pathJoin(from, "worker-alert.json");
+        const fresh = pathJoin(from, "alert-profile", "device");
+        const transfer = (pushKey) => promisify(execFile)(binary, [
+          "office-snapshot", inbound, "--account", account, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--restore-keystore", fresh,
+          "--password-file", password, "--provision-signing-key-file", key,
+          "--push-key", pushKey,
+        ], { timeout: 15000 });
+        await writeFile(inbound, JSON.stringify(returned), { mode: 0o600 });
+        await assert.rejects(transfer("wrong-key"));
+        const invalid = JSON.parse(returned.payload);
+        invalid.state.alerts[0][2] = JSON.stringify({
+          ...params.subscription, endpoint: "https://localhost/fake",
+        });
+        await writeFile(inbound, JSON.stringify(await signSnapshot(invalid)));
+        await assert.rejects(transfer(pubKey));
+        await writeFile(inbound, JSON.stringify(returned));
+        await transfer(pubKey);
+        const check = pathJoin(from, "roundtrip-alert.json");
+        await exportNative(check, account, settings.PWA_ORIGIN, pubKey, fresh);
+        const final = JSON.parse(JSON.parse(await readFile(check, "utf8")).payload);
+        assert.deepEqual(final.state.alerts, alertState.state.alerts);
+        await withNative(async () => {
+          assert.equal((await mobile({ op: "status" })).enabled, true);
+          await mobile({ op: "unsubscribe" });
+          assert.equal((await mobile({ op: "status" })).enabled, false);
+        }, true);
+        console.log("Native VAPID subscription, bound assertion, restart and mute passed");
+      }
       if (push) await withNative(async () => {
         const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
         assert.equal(await authenticator.submit(mobile, "remove"), nativeId);
@@ -702,7 +777,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
     }
     let provider;
-    async function startProvider(maintenance, folder = "migration-worker") {
+    async function startProvider(maintenance, folder = "migration-worker", alerts = false) {
       await provider?.dispose();
       provider = new Miniflare({
         durableObjectsPersist: pathJoin(dir, folder),
@@ -717,6 +792,10 @@ test("custody survives process replacement, retries and account revocation", asy
             },
             bindings: {
               ...settings,
+              ...(alerts ? {
+                VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
+                VAPID_SUBJECT: "https://example.org",
+              } : {}),
               OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
             },
           },

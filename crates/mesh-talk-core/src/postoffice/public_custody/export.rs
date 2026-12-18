@@ -2,7 +2,7 @@
 use super::{
     PublicCustody,
     directory::DirectoryEntry,
-    restore::{RetainedMail, RetainedRows},
+    restore::{RetainedAlert, RetainedMail, RetainedRows},
 };
 use crate::{eventlog::LogError, postoffice::IndexedPostOffice};
 use mesh_talk_protocol::mailbox::browser::public_custody_allows;
@@ -30,6 +30,18 @@ impl IndexedPostOffice {
                 |r| r.get::<_,i64>(0)
             ).optional()?.unwrap_or(0) as u64;
             let mut rows = RetainedRows::default();
+            let mut alerts = db.prepare(
+                "SELECT device,mailbox,provider,subscription,token,due,attempts,revision,origin
+                 FROM public_alerts WHERE account=?1 ORDER BY device,mailbox")?;
+            let mut alerts = alerts.query([account])?;
+            while let Some(row) = alerts.next()? {
+                if row.get_ref(8)?.as_str().ok() != Some(origin) { return Err(invalid()); }
+                rows.alerts.push(RetainedAlert {
+                    device:row.get(0)?, mailbox:row.get(1)?, provider:row.get(2)?,
+                    subscription:row.get(3)?, token:row.get(4)?, due:row.get(5)?,
+                    attempts:row.get(6)?, revision:row.get(7)?,
+                });
+            }
             let mut size = 0;
             let mut mail = db.prepare(
                 "SELECT cursor,mailbox,wire,expires FROM public_custody_mail

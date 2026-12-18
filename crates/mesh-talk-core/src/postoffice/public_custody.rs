@@ -1,4 +1,5 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
+pub mod alerts;
 pub mod directory;
 mod export;
 mod passkeys;
@@ -26,6 +27,7 @@ pub enum DepositChange {
 pub struct PublicCustody {
     profile: Arc<ProfileStorage>,
     changes: watch::Sender<u64>,
+    alert_wake: Arc<tokio::sync::Notify>,
 }
 
 impl PublicCustody {
@@ -66,6 +68,7 @@ impl PublicCustody {
                  CREATE INDEX IF NOT EXISTS public_custody_expiry
                  ON public_custody_mail(expires,account,id);",
         )?;
+        alerts::create_tables(db)?;
         directory::create_tables(db)?;
         passkeys::create_tables(db)?;
         routes::create_tables(db)
@@ -75,6 +78,7 @@ impl PublicCustody {
         Self {
             profile,
             changes: watch::channel(0).0,
+            alert_wake: Arc::default(),
         }
     }
 
@@ -97,62 +101,74 @@ impl PublicCustody {
             ));
         }
         let id = &wire[..32];
-        let (cursor, expires, appended, route) = self.profile.database().transaction(|db| {
-            let now = sql_timestamp(super::plain_custody::unix_ms())?;
-            let route = routes::authorize(db, account, mailbox, access, now)?;
-            let existing = db
-                .prepare_cached(
-                    "SELECT cursor,expires FROM public_custody_mail
+        let (cursor, expires, appended, route, queued) =
+            self.profile.database().transaction(|db| {
+                let now = sql_timestamp(super::plain_custody::unix_ms())?;
+                let route = routes::authorize(db, account, mailbox, access, now)?;
+                let existing = db
+                    .prepare_cached(
+                        "SELECT cursor,expires FROM public_custody_mail
                  WHERE account=?1 AND id=?2 AND expires>?3",
-                )?
-                .query_row(params![account.as_slice(), id, now], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
-                })
-                .optional()?;
-            if let Some((cursor, expires)) = existing {
-                return Ok((cursor, expires, false, route));
-            }
-            let (rows, bytes): (u32, u32) = db
-                .prepare_cached(
-                    "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
+                    )?
+                    .query_row(params![account.as_slice(), id, now], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                    })
+                    .optional()?;
+                if let Some((cursor, expires)) = existing {
+                    return Ok((cursor, expires, false, route, false));
+                }
+                let (rows, bytes): (u32, u32) = db
+                    .prepare_cached(
+                        "SELECT COUNT(*),COALESCE(SUM(length(wire)),0) FROM public_custody_mail
                  WHERE account=?1 AND expires>?2",
+                    )?
+                    .query_row(params![account.as_slice(), now], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?;
+                if !public_custody_allows(rows, bytes, wire.len() as u32) {
+                    return Err(LogError::RelayCapacityUnavailable);
+                }
+                db.prepare_cached(
+                    "DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2",
                 )?
-                .query_row(params![account.as_slice(), now], |row| {
-                    Ok((row.get(0)?, row.get(1)?))
-                })?;
-            if !public_custody_allows(rows, bytes, wire.len() as u32) {
-                return Err(LogError::RelayCapacityUnavailable);
-            }
-            db.prepare_cached("DELETE FROM public_custody_mail WHERE account=?1 AND expires<=?2")?
                 .execute(params![account.as_slice(), now])?;
-            let cursor = db
-                .prepare_cached(
-                    "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
+                let cursor = db
+                    .prepare_cached(
+                        "INSERT INTO public_custody_cursor(account,high_water) VALUES(?1,1)
                  ON CONFLICT(account) DO UPDATE SET high_water=high_water+1
                  WHERE high_water<?2 RETURNING high_water",
-                )?
-                .query_row(params![account.as_slice(), MAX_WIRE_CURSOR], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .optional()?
-                .ok_or(LogError::RepositoryCounterExhausted)?;
-            let expires = now
-                .checked_add(RETENTION_MS)
-                .ok_or(LogError::ClockExhausted)?;
-            db.prepare_cached(
-                "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
+                    )?
+                    .query_row(params![account.as_slice(), MAX_WIRE_CURSOR], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .optional()?
+                    .ok_or(LogError::RepositoryCounterExhausted)?;
+                let expires = now
+                    .checked_add(RETENTION_MS)
+                    .ok_or(LogError::ClockExhausted)?;
+                db.prepare_cached(
+                    "INSERT INTO public_custody_mail(account,mailbox,id,cursor,expires,wire)
                  VALUES(?1,?2,?3,?4,?5,?6)",
-            )?
-            .execute(params![
-                account.as_slice(),
-                mailbox.as_slice(),
-                id,
-                cursor,
-                expires,
-                wire
-            ])?;
-            Ok((cursor, expires, true, route))
-        })?;
+                )?
+                .execute(params![
+                    account.as_slice(),
+                    mailbox.as_slice(),
+                    id,
+                    cursor,
+                    expires,
+                    wire
+                ])?;
+                let queued = match access {
+                    Access::ScopedBridge(sender) => {
+                        alerts::enqueue(db, account, mailbox, &sender, now)?
+                    }
+                    _ => false,
+                };
+                Ok((cursor, expires, true, route, queued))
+            })?;
+        if queued {
+            self.alert_wake.notify_one();
+        }
         if appended {
             self.changes
                 .send_modify(|generation| *generation = generation.wrapping_add(1));

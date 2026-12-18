@@ -79,6 +79,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "gif
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["danger-credential-internals"] }
 webauthn-rs-core = "0.6.3"
 serde_cbor_2 = "0.13"
+web-push-native = { version = "0.6.0", default-features = false, features = ["vapid"] }
 
 # Unix-only: safe lockfile open flags and a `kill(pid, 0)` probe for conservative
 # legacy CLI lock detection. Already in the build graph via socket2/snow.

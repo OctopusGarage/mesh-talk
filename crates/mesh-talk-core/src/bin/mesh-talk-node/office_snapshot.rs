@@ -4,7 +4,9 @@ mod export;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Parser;
 use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
-use mesh_talk_core::postoffice::public_custody::restore::{Authority, RetainedMail, RetainedRows};
+use mesh_talk_core::postoffice::public_custody::restore::{
+    Authority, RetainedAlert, RetainedMail, RetainedRows,
+};
 use mesh_talk_protocol::{
     device::DeviceIdentity,
     mailbox::browser::{public_custody_allows, verify_envelope},
@@ -47,7 +49,7 @@ struct Verify {
     #[arg(long, requires = "password_file")]
     restore_keystore: Option<PathBuf>,
     /// Export from the stopped relay using its current grant file.
-    #[arg(long, requires_all=["password_file","grants"],conflicts_with_all=["restore_keystore","push_key"])]
+    #[arg(long, requires_all=["password_file","grants"],conflicts_with="restore_keystore")]
     export_keystore: Option<PathBuf>,
     #[arg(long, requires = "export_keystore")]
     grants: Option<PathBuf>,
@@ -185,6 +187,15 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<(Value, A
         return Err(invalid());
     }
 
+    if let Some(key) = &snapshot.push_key {
+        let point = URL_SAFE_NO_PAD.decode(key).map_err(|_| invalid())?;
+        if point.len() != 65
+            || point[0] != 4
+            || web_push_native::p256::PublicKey::from_sec1_bytes(&point).is_err()
+        {
+            return Err(invalid());
+        }
+    }
     let state = &snapshot.state;
     if [
         state.account_access.len(),
@@ -308,8 +319,8 @@ fn restore(
     provision: Option<&std::path::Path>,
 ) -> std::io::Result<()> {
     let state = snapshot.state;
-    if snapshot.push_key.is_some()
-        || !state.alerts.is_empty()
+    if (snapshot.push_key.is_none() && !state.alerts.is_empty())
+        || state.alerts.len() > 256
         || state.passkey.len() > 256
         || !matches!(state.settings.as_slice(), [] | [(1,)])
         || !matches!(state.account_access.as_slice(), [] | [(1,)])
@@ -355,6 +366,61 @@ fn restore(
         return Err(invalid());
     }
     policy.grants.retain(|pair| !bridges.contains(pair));
+    let mut alerts = Vec::new();
+    let mut subscriptions = HashSet::new();
+    for row in state.alerts {
+        let [
+            device,
+            mailbox,
+            subscription,
+            token,
+            due,
+            attempts,
+            revision,
+        ] = row.as_slice()
+        else {
+            return Err(invalid());
+        };
+        let device = decode::<32>(device.as_str().ok_or_else(invalid)?)?;
+        let mailbox = decode::<32>(mailbox.as_str().ok_or_else(invalid)?)?;
+        if !subscriptions.insert((device, mailbox))
+            || policy.disabled
+            || policy.revoked.contains(&device)
+            || !mailbox.starts_with(b"MTF3")
+            || bridges.contains(&(device, mailbox))
+            || policy.account_bridges.contains(&device)
+            || !(policy.account_access
+                || policy.grants.contains(&(device, mailbox))
+                || policy.paired_access.iter().any(|(_, m)| *m == mailbox))
+        {
+            return Err(invalid());
+        }
+        let subscription: Value = serde_json::from_str(subscription.as_str().ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+        let packet = json!({"subscription":subscription,"token":token});
+        let (subscription, token) =
+            super::office_http::push::registration(&packet).map_err(|_| invalid())?;
+        let attempts = attempts
+            .as_i64()
+            .filter(|n| (-1..=5).contains(n))
+            .ok_or_else(invalid)?;
+        let due = if due.is_null() {
+            None
+        } else {
+            Some(due.as_i64().ok_or_else(invalid)?)
+        };
+        let revision = revision.as_str().ok_or_else(invalid)?.to_owned();
+        alerts.push(RetainedAlert {
+            device,
+            mailbox,
+            provider: snapshot.push_key.clone().ok_or_else(invalid)?,
+            subscription,
+            token: token.to_owned(),
+            due,
+            attempts: attempts.max(0) as u32,
+            revision,
+        });
+    }
     let mut devices = HashSet::new();
     let mut ids = HashSet::new();
     let mut passkeys = Vec::new();
@@ -444,6 +510,7 @@ fn restore(
             snapshot.cursor,
             policy,
             RetainedRows {
+                alerts,
                 passkeys,
                 mail,
                 directory,
