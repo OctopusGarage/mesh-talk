@@ -258,14 +258,14 @@ fn reference_control_protocol_ready(
         && super::has_account_group_operation_support(target, source, kind)
 }
 
-struct ColdReferenceTrace<'a> {
+pub(super) struct ColdReferenceTrace<'a> {
     target: &'a Node,
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
 }
 impl<'a> ColdReferenceTrace<'a> {
-    fn install(target: &'a Node, source: &Node) -> Self {
+    pub(super) fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();

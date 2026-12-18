@@ -460,6 +460,17 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
             }
         }
     }
+    // Give all three hosts their own reactors before any scheduler starts.
+    // The test runtime owns only the cold hold and the operation assertions.
+    let [source_listener, reference_listener, external_listener]: [_; 3] =
+        listeners.try_into().unwrap();
+    use crate::node::test_support::IndependentPeerRuntime;
+    let mut source_host =
+        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    let mut reference_host =
+        IndependentPeerRuntime::start_multithreaded(reference.clone(), reference_listener).await;
+    let mut external_host =
+        IndependentPeerRuntime::start_multithreaded(external.clone(), external_listener).await;
     let cold_release = Arc::new(tokio::sync::Semaphore::new(0));
     struct ReleaseColdControl(Arc<tokio::sync::Semaphore>);
     impl Drop for ReleaseColdControl {
@@ -509,10 +520,12 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
             release.close();
         });
     }
-    for (target, listener) in [&source, &reference, &external].into_iter().zip(listeners) {
-        tasks.spawn(target.clone().run_accept_loop(listener));
-    }
     source.publish_account_group_access(&mut None);
+    let forward = super::message_action_reference::ColdReferenceTrace::install(&reference, &source);
+    let reverse = super::message_action_reference::ColdReferenceTrace::install(&source, &reference);
+    source_host.launch();
+    external_host.launch();
+    reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
             super::has_account_group_operation_support(
@@ -524,6 +537,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         pull_group_control(&reference, &source, addresses[0], group),
     )
     .await;
+    drop((forward, reverse));
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member
@@ -704,6 +718,11 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         2
     );
     tasks.shutdown().await;
+    tokio::join!(
+        reference_host.stop(),
+        source_host.stop(),
+        external_host.stop()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
