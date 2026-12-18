@@ -107,6 +107,19 @@ fn attachment_retry_delay(failures: &mut u8) -> Duration {
     delay
 }
 
+// Local contention is not a failed transfer. Keep the expired deadline
+// until completion so sustained pressure cannot renew the early retry.
+fn defer_group_data_admission(
+    retry: &mut HashMap<String, std::time::Instant>,
+    worker: String,
+    now: std::time::Instant,
+) {
+    retry
+        .entry(worker)
+        .and_modify(|deadline| *deadline = now + RETRY_INTERVAL)
+        .or_insert(now + Duration::from_millis(500));
+}
+
 /// Deferred synchronization peers retain their place until their retry deadline;
 /// another ready peer can proceed without consuming the deferred demand.
 pub(in crate::node) fn take_ready_mandatory_peer<K>(
@@ -4261,12 +4274,13 @@ impl Node {
                             }
                         } else if file_operation.is_some() {
                             if let Err(error) = result {
-                                let delay = if local_sync_capacity_busy(&error) {
-                                    RETRY_INTERVAL
+                                let now = std::time::Instant::now();
+                                if local_sync_capacity_busy(&error) {
+                                    defer_group_data_admission(&mut retry_attachment, id, now);
                                 } else {
-                                    attachment_retry_delay(attachment_failures.entry(id.clone()).or_default())
-                                };
-                                retry_attachment.insert(id, std::time::Instant::now() + delay);
+                                    let delay = attachment_retry_delay(attachment_failures.entry(id.clone()).or_default());
+                                    retry_attachment.insert(id, now + delay);
+                                }
                             } else {
                                 retry_attachment.remove(&id);
                                 attachment_failures.remove(&id);

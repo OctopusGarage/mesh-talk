@@ -1521,6 +1521,13 @@ must not checkpoint a lower watermark. The monotone rotation and failed-write
 regressions in [file consent storage](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 preserve quiet rotation, restart progress and exact owner fencing.
 
+Scope negative capability evidence to the exchange that produced it. A history
+cooldown must not bypass acknowledgement of a document page. The
+`document_pre_ack_close_preserves_history_and_retries_only_with_session_ready`
+regression in [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
+checks two interrupted negotiations, independent history recovery and a signed
+Draft import while the history cooldown is active.
+
 Retain demand throughout backoff. A future retry deadline makes queued work
 temporarily ineligible; it does not consume that work. Wake the existing scheduler
 at the earliest retained deadline when a worker is available, without relying on

@@ -1832,6 +1832,18 @@ async fn file_result_roundtrip(mode: u8) {
         ),
         "the actual authenticated capability exchange must precede result work"
     );
+    // The initial requester and the fresh retry have distinct workers. Keep
+    // bounded, content-free evidence for the latter through cache preparation.
+    let retry_trace = Arc::new(Mutex::new(InitialFileTrace::default()));
+    *fresh.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let trace = retry_trace.clone();
+        let started = std::time::Instant::now();
+        move |_, event| {
+            if event.starts_with("operation_file_data_") {
+                trace.lock().unwrap().record(started, "fresh", event);
+            }
+        }
+    }));
     let mut fresh_listener = Some(listener);
     if mode < 4 {
         let listener = fresh_listener.take().unwrap();
@@ -1922,8 +1934,9 @@ async fn file_result_roundtrip(mode: u8) {
         .await
         .unwrap_or_else(|_| {
             panic!(
-                "{}",
-                file_result_timeout_stage(&fresh, &source, &account, id, file)
+                "{} workers={:?}",
+                file_result_timeout_stage(&fresh, &source, &account, id, file),
+                retry_trace.lock().unwrap().workers
             )
         });
         tokio::time::timeout(Duration::from_secs(2), fresh.runtime_work.drain())
@@ -1960,8 +1973,9 @@ async fn file_result_roundtrip(mode: u8) {
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "{}",
-            file_result_timeout_stage(&fresh, &source, &account, id, file)
+            "{} workers={:?}",
+            file_result_timeout_stage(&fresh, &source, &account, id, file),
+            retry_trace.lock().unwrap().workers
         )
     });
     assert_eq!(fresh_status.primary_event, Some(event_id));

@@ -1888,6 +1888,24 @@ async fn channel_custody_converges_while_directory_is_held() {
             .await,
         ));
     }
+    let page_trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    *sibling.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let trace = page_trace.clone();
+        let expected = source.identity.public();
+        let started = std::time::Instant::now();
+        move |peer, phase| {
+            if peer == expected
+                && phase.starts_with("page_end ")
+                && (phase.contains("scope=Directory") || phase.contains("scope=Optional"))
+            {
+                let mut pages = trace.lock().unwrap();
+                if pages.len() == 24 {
+                    pages.pop_front();
+                }
+                pages.push_back((started.elapsed().as_millis(), phase));
+            }
+        }
+    }));
     // Hold every hostname request before protocol admission. Arming after
     // launch lets an earlier request pass the hook, then read the new hostname
     // while a later request is held. Channel preparation above pulls only the
@@ -2002,6 +2020,13 @@ async fn channel_custody_converges_while_directory_is_held() {
     *source.account_session_test_hook.lock().unwrap() = None;
     for host in hosts.into_iter().flatten() {
         host.stop().await;
+    }
+    *sibling.account_client_test_hook.lock().unwrap() = None;
+    if result.is_err() {
+        eprintln!(
+            "custody sibling page outcomes: {:?}",
+            page_trace.lock().unwrap()
+        );
     }
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
@@ -3546,12 +3571,12 @@ async fn existing_bounded_account_worker_converges_documents_without_a_new_daemo
     let _ = server.await;
 }
 #[tokio::test]
-async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works() {
+async fn document_pre_ack_close_preserves_history_and_retries_only_with_session_ready() {
     use crate::{
         discovery::roster::PeerRecord,
         node::{
             account_devices::AccountDevice,
-            account_sync_wire::{AccountHistoryFrame, AccountSyncVersion},
+            account_sync_wire::{AccountHistoryFrame, AccountSessionRequest, AccountSyncVersion},
         },
     };
     use tokio::net::TcpListener;
@@ -3580,8 +3605,12 @@ async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works()
             let bytes = channel.recv().await.unwrap();
             let (_, frame) = AccountHistoryFrame::decode_versioned(&bytes).unwrap();
             match frame {
-                AccountHistoryFrame::SessionRequest { .. }
-                | AccountHistoryFrame::DocumentsRequest { .. } => {
+                AccountHistoryFrame::SessionRequest { request, .. } => {
+                    if probes < 2 {
+                        assert!(matches!(request, AccountSessionRequest::Documents { .. }));
+                    } else {
+                        assert!(matches!(request, AccountSessionRequest::History { .. }));
+                    }
                     probes += 1;
                 }
                 AccountHistoryFrame::Request {
@@ -3591,7 +3620,7 @@ async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works()
                     wanted,
                     ..
                 } => {
-                    assert_eq!(probes, 2);
+                    assert_eq!(probes, 3);
                     server
                         .serve_account_history(
                             &mut channel,
@@ -3602,6 +3631,12 @@ async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works()
                             wanted,
                         )
                         .await;
+                    drop(channel);
+                    // History has now installed its one-shot cooldown. The
+                    // next Draft request still has to negotiate and complete.
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let channel = server.privacy_accept(stream).await.unwrap();
+                    server.serve_connection(channel).await;
                     return;
                 }
                 _ => panic!("unexpected old-client frame"),
@@ -3624,15 +3659,9 @@ async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works()
             .await
             .is_err()
     );
-    assert!(
-        cursor
-            .retry_at
-            .unwrap()
-            .duration_since(std::time::Instant::now())
-            .as_secs()
-            > 250
-    );
-    assert!(cursor.error.as_ref().unwrap().contains("upgrade"));
+    assert!(!cursor.requires_upgrade);
+    assert!(cursor.retry_at.is_some());
+    assert!(cursor.error.as_deref().unwrap().contains("interrupted"));
     target
         .pull_account_documents_page(&peer, &mut cursor)
         .await
@@ -3663,6 +3692,23 @@ async fn old_peer_document_probe_has_negative_cooldown_and_history_still_works()
         }
     }
     assert!(completed);
+    drop(exchange);
+    let endpoint = target.peer_endpoint_key(address, &peer.public);
+    assert!(!target.sessions.account_capability_due(&endpoint));
+    source
+        .put_account_document_if(key(), b"recovered draft".to_vec(), None, |commit| commit())
+        .unwrap();
+    cursor.retry_at = None;
+    target
+        .pull_account_documents_page(&peer, &mut cursor)
+        .await
+        .unwrap();
+    assert!(target.sessions.account_capability_due(&endpoint));
+    assert_eq!(
+        target.account_document(&key()).unwrap().unwrap().payload(),
+        b"recovered draft"
+    );
+    target.sessions.clear();
     task.await.unwrap();
 }
 #[test]
@@ -4618,8 +4664,7 @@ async fn unsupported_channel_custody_cooldown_does_not_hide_legacy_document_fail
             let owner = serving.clone();
             tokio::spawn(async move {
                 let mut connection = owner.privacy_accept(stream).await.unwrap();
-                // A history-only legacy client closes every document request,
-                // including capability negotiation and the legacy fallback.
+                // Reject every negotiated document page before acknowledgement.
                 let _ = connection.recv().await;
             });
         }
@@ -8943,8 +8988,8 @@ async fn group_inventory_v4_cooldown_preserves_fallback_while_v5_interruptions_r
                 .iter()
                 .filter(|(domain, _)| *domain == AccountDocumentDomain::DeviceHostname)
                 .count(),
-            if optional_off { 1 } else { 2 },
-            "hostname metadata retains its independent long cooldown and ordinary pooled-session retry"
+            2,
+            "one replacement dial precedes the independent hostname cooldown on fresh or pooled sessions"
         );
         assert!(
             requests
@@ -8957,8 +9002,8 @@ async fn group_inventory_v4_cooldown_preserves_fallback_while_v5_interruptions_r
         let versions: Vec<_> = requests.into_iter().map(|(_, version)| version).collect();
         assert_eq!(
             versions.iter().filter(|version| **version == 4).count(),
-            1,
-            "optional rejection has its own negative cooldown"
+            2,
+            "an interrupted inventory probe gets one replacement before its independent cooldown"
         );
         assert!(
             versions.iter().filter(|version| **version == 5).count() >= 2,
@@ -9685,7 +9730,31 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         post_office: false,
         routes: vec![],
     };
-    let server = tokio::spawn(source.clone().run_accept_loop(listener));
+    let serving = source.clone();
+    let server = tokio::spawn(async move {
+        use crate::node::account_sync_wire::{AccountHistoryFrame, AccountSessionRequest};
+        // Close the first authenticated request before SessionReady. Recovery
+        // must negotiate again without waiting for a capability cooldown.
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut channel = serving.privacy_accept(stream).await.unwrap();
+        let bytes = channel.recv().await.unwrap();
+        let Some((
+            _,
+            AccountHistoryFrame::SessionRequest {
+                request: AccountSessionRequest::Documents { body },
+                ..
+            },
+        )) = AccountHistoryFrame::decode_versioned(&bytes)
+        else {
+            panic!("expected a negotiated hostname page");
+        };
+        assert_eq!(
+            wire::DocumentRequest::decode(&body).unwrap().domain,
+            AccountDocumentDomain::DeviceHostname
+        );
+        drop(channel);
+        serving.run_accept_loop(listener).await;
+    });
     let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
     target
         .pull_account_documents_page(&peer, &mut cursor)
@@ -9731,6 +9800,9 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
             .contains_key(&source.user_id())
     );
     server.abort();
+    if let Err(error) = server.await {
+        assert!(error.is_cancelled());
+    }
 }
 #[tokio::test]
 async fn canonical_left_denies_stale_physical_enqueue_and_fresh_lifetime_restores_it() {

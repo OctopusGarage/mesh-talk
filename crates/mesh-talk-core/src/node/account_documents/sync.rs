@@ -183,7 +183,6 @@ pub(in crate::node) struct DocumentSyncCursor {
     pub(super) remotely_disabled: u16,
     visited: u16,
     settled: u16,
-    supported: bool,
     control_retry_at: Option<Instant>,
     control_upgrade: bool,
     custody_retry_at: Option<Instant>,
@@ -221,7 +220,6 @@ impl Default for DocumentSyncCursor {
             remotely_disabled: 0,
             visited: 0,
             settled: 0,
-            supported: false,
             control_retry_at: None,
             control_upgrade: false,
             custody_retry_at: None,
@@ -1026,8 +1024,12 @@ impl Node {
             cursor.operation_digest = operation_digest;
             cursor.up_to_date = false;
             // A sibling wake can race a short authentication reservation.
-            // Give Directory one early retry before the normal pressure delay.
-            let delay = if cursor.scope == DocumentSyncScope::Directory && !retrying_admission {
+            // Give Control and Directory one early retry before the normal delay.
+            let delay = if matches!(
+                cursor.scope,
+                DocumentSyncScope::Control | DocumentSyncScope::Directory
+            ) && !retrying_admission
+            {
                 Duration::from_millis(250)
             } else {
                 Duration::from_secs(5)
@@ -1254,7 +1256,6 @@ impl Node {
                 return Err(error);
             }
         };
-        cursor.supported |= channel.reusable();
         if domain == AccountDocumentDomain::GroupControl
             && (channel.peer_identity() != &peer.public
                 || !self.certified_sibling(&peer.public)
@@ -1331,10 +1332,6 @@ impl Node {
                         } else {
                             cursor.controls_unavailable();
                         }
-                    } else if !cursor.supported && pre_reply_close {
-                        cursor.requires_upgrade = true;
-                        cursor.retry_at = Some(Instant::now() + Duration::from_secs(300));
-                        cursor.error = Some("peer requires account document upgrade".into());
                     }
                     return Err(failure());
                 }
@@ -1346,7 +1343,6 @@ impl Node {
             };
             match frame {
                 AccountHistoryFrame::DocumentHeader { body } => {
-                    cursor.supported = true;
                     if domain == AccountDocumentDomain::DeviceHostname {
                         cursor.hostname_retry_at = None;
                     }
@@ -1434,7 +1430,6 @@ impl Node {
                     }
                 }
                 AccountHistoryFrame::DocumentsComplete { body } => {
-                    cursor.supported = true;
                     if domain == AccountDocumentDomain::DeviceHostname {
                         cursor.hostname_retry_at = None;
                     }
@@ -2069,6 +2064,18 @@ mod group_control_tests {
             .authentication_admission(target.peer_endpoint_key(peer.addr, &peer.public))
             .await
             .unwrap();
+        let mut cursor = DocumentSyncCursor::control();
+        let before = Instant::now();
+        let error = target
+            .pull_account_documents_page(peer, &mut cursor)
+            .await
+            .unwrap_err();
+        assert!(super::super::super::account_sync::local_sync_capacity_busy(
+            &error
+        ));
+        let delay = Duration::from_millis(250);
+        assert!((before + delay..=Instant::now() + delay).contains(&cursor.retry_at.unwrap()));
+        assert!(!cursor.begin_refresh());
         let mut cursor = DocumentSyncCursor::directory();
         let domain = cursor.domain;
         cursor.digests[domain] = [7; 32];

@@ -1361,7 +1361,7 @@
             "account_history_pages_reuse_one_authenticated_connection",
             "account_session_ready_errors_never_retry_a_legacy_request",
             "account_and_sync_reuse_separate_authenticated_connections",
-            "old_peer_document_probe_has_negative_cooldown_and_history_still_works",
+            "document_pre_ack_close_preserves_history_and_retries_only_with_session_ready",
             "account_legacy_v2_rejects_one_session_probe_then_keeps_one_shot_requests",
             "saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer",
             "inbound_capacity_never_retires_an_active_response_and_resumes_after_completion",

@@ -449,7 +449,7 @@ peer failures and the later of its provisional deadline or five seconds from
 completion. It neither penalizes the peer nor clears failed-route evidence as
 though authentication succeeded.
 Account document pages deferred by local capacity likewise remain queued under
-their exact retry deadline, even without a remote continuation. Directory pages
+their exact retry deadline, even without a remote continuation. Control and Directory pages
 retry once after 250 ms when a local reservation prevents any exchange. Further
 consecutive admission failures use the ordinary five-second delay. Repeated wakes
 cannot bypass that deadline; releasing capacity resumes the saved page without
@@ -4007,9 +4007,18 @@ envelope with a random request ID. A matching ready acknowledgement confirms
 reuse before the ordinary response, without another client request round trip.
 Every request rechecks certified sibling and current policy authority; handlers
 retain their existing deadlines and only continue after a successful terminal
-write. V1 and older V2 peers retain fresh one-shot exchanges. Only an authenticated
-clean close before acknowledgement permits fallback; truncated frames, malformed
-acknowledgements and acknowledged failures do not downgrade. Unsupported-state
+write. Outbound account document pages always require a matching SessionReady,
+even during a history capability cooldown. A retryable close before acknowledgement
+of a base document, group inventory, hostname or channel custody request permits
+one fresh negotiation within the original deadline. A second close fails the page
+without changing history capability.
+Other extension probes on fresh streams and acknowledged pages are never replayed
+by this negotiation owner.
+
+For ordinary history, V1 and older V2 peers retain fresh one-shot exchanges.
+Only an authenticated clean close before acknowledgement permits fallback.
+Truncated frames, malformed acknowledgements and acknowledged failures do
+not downgrade. Unsupported-state
 entries are capped at 256, expire after sixty seconds, and bind the actual
 authenticated endpoint, full identity and privacy generation. A successful
 negotiation clears that endpoint's negative entry.

@@ -642,7 +642,9 @@ For retained outgoing messages, query the recipient account for account DMs and 
 For explicit group data, keep one earliest cooldown wake across journal
 pages. Consume it before rechecking the durable work. A retired candidate
 can cause one final scan but cannot keep a timer alive. Share the existing
-two attachment slots. Check the [retry owner](scheduled-work.md#choose-an-existing-owner)
+two attachment slots. After local admission contention, retain the worker
+deadline through the next attempt so repeated contention cannot renew the
+first 500 ms retry. Check the [retry owner](scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
 
 Do not classify a permanently retrying historical queue as an unlimited active

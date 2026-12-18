@@ -1696,6 +1696,39 @@ mod tests {
     }
 
     #[test]
+    fn explicit_data_admission_retries_once_early_per_worker_until_recovery() {
+        let mut state = LocalMaintenance::default();
+        let mut active = HashSet::new();
+        let mut retry = HashMap::new();
+        let mut now = std::time::Instant::now();
+        let key = String::from("peer");
+        for millis in [500, 10000, 10000] {
+            defer_group_data_admission(&mut retry, key.clone(), now);
+            let due = now + Duration::from_millis(millis);
+            for _ in 0..3 {
+                assert!(
+                    state
+                        .reserve_data([key.clone()], 1, &mut active, &retry, now, Clone::clone)
+                        .is_empty()
+                );
+                assert_eq!(state.maintenance_deadline(), Some(due));
+            }
+            now = due;
+            state.consume_data_retry(now);
+            assert_eq!(
+                state.reserve_data([key.clone()], 1, &mut active, &retry, now, Clone::clone),
+                [key.clone()]
+            );
+            assert!(active.remove(&key));
+            assert_eq!(state.maintenance_deadline(), None);
+        }
+        // Success or a changed route clears the existing worker deadline.
+        retry.remove(&key);
+        defer_group_data_admission(&mut retry, key.clone(), now);
+        assert_eq!(retry[&key], now + Duration::from_millis(500));
+    }
+
+    #[test]
     fn explicit_data_retry_wakes_without_a_sibling_attachment_page() {
         let now = std::time::Instant::now();
         let first = now + RETRY_INTERVAL;
