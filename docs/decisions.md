@@ -1995,6 +1995,12 @@ language. A legacy nonempty language enables automatic transcription until an
 explicit choice is stored. Manual transcription and language overrides apply
 only to the current recording. Late activation replays the bounded encoded take
 after stopping, without another microphone request or a second live audio buffer.
+Check local recognition on opening the recorder or General settings, changing
+language, or returning from an explicit settings link. Probe at most ten menu
+languages plus the system locale, without opening audio, prompting or polling.
+A missing local capability does not prove that a model is missing. Offer the
+Keyboard settings path and keep the original audio. Only retry a requested
+transcription on the same take and language, subject to the draft edit guard.
 See [voice input](help/topics/send-files.md#send-a-voice-message).
 
 Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-video)

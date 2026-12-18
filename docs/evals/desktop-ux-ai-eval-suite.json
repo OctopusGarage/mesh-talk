@@ -303,10 +303,18 @@
       "scenario": "Record a voice message, listen to the preview, record a second take and choose which take to send or discard.",
       "rubric": [
         "Make recording, playback, confirmation and discard distinct. Never request media on mere hover.",
+        "Guide denied access and unavailable local recognition to the relevant Mac settings. Keep audio usable and only resume an explicitly requested transcription of the same recording. Never silently switch languages or send.",
         "Keep the first take available if a retake fails. Previewing or choosing a take must never send it."
       ],
       "context_files": [
         "frontend/src/features/chat/VoiceMessage.tsx",
+        "frontend/src/features/chat/SpeechSetup.tsx",
+        "frontend/src/features/chat/useSpeechReadiness.ts",
+        "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
+        "frontend/src/features/chat/attachments/voiceInput.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "src-tauri/src/speech.rs",
+        "src-tauri/macos/SpeechBridge.swift",
         "frontend/src/features/chat/voicePlayback.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/useVoiceDraft.ts",

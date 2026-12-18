@@ -241,6 +241,16 @@ export function useVoiceDraft(
               restored: !!restored && transcribed.has(restored),
               release: hold.current?.signal,
               snapshot: snapshotSelection,
+              captureOrigin() {
+                const source = origin.current;
+                return () =>
+                  !!source &&
+                  mounted.current &&
+                  panel.current() &&
+                  origin.current === source &&
+                  source.revision === revision.current &&
+                  source.unchanged?.() !== false;
+              },
               reviewTake(file: File | null) {
                 const linked = file && transcribed.has(file) ? file : null;
                 setReview(linked);

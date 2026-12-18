@@ -461,6 +461,8 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
                 speech::voice_input,
+                speech::speech_readiness,
+                speech::open_speech_settings,
                 translation::conversation_translation,
                 translation::relay::configure_translation_relay,
                 translation::translate_message,

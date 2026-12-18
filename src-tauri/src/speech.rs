@@ -20,19 +20,72 @@ fn release(key: &str) {
     }
 }
 
+fn valid_locale(locale: &str) -> bool {
+    (2..=24).contains(&locale.len()) && locale.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct SpeechReadiness {
+    permission: String,
+    languages: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+pub(crate) async fn speech_readiness(
+    locales: Vec<String>,
+) -> Result<SpeechReadiness, CommandError> {
+    // The ten menu entries plus the current system locale.
+    if locales.len() > 11 || !locales.iter().all(|s| valid_locale(s)) {
+        return Err(CommandError::InvalidInput("invalid speech locales".into()));
+    }
+    tokio::task::spawn_blocking(move || SpeechReadiness {
+        permission: native("", "permissions", &[]),
+        languages: locales
+            .into_iter()
+            .map(|locale| {
+                let status = native("", &format!("check:{locale}"), &[]);
+                (locale, status)
+            })
+            .collect(),
+    })
+    .await
+    .map_err(|_| CommandError::Internal("speech unavailable".into()))
+}
+
+fn settings_url(target: &str) -> Option<&'static str> {
+    match target {
+        "microphone" => {
+            Some("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        }
+        "speech" => Some(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition",
+        ),
+        "keyboard" => Some("x-apple.systempreferences:com.apple.Keyboard-Settings.extension"),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn open_speech_settings<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    target: String,
+) -> Result<(), CommandError> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = settings_url(&target)
+        .filter(|_| cfg!(target_os = "macos"))
+        .ok_or_else(|| CommandError::InvalidInput("invalid speech settings".into()))?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| CommandError::Internal("cannot open speech settings".into()))
+}
+
 fn valid(id: &str, action: &str, count: usize) -> bool {
     id.len() == 36
         && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
         && match action {
             "append" => (1..=8192).contains(&count),
             "finish" | "cancel" => count == 0,
-            other => {
-                count == 0
-                    && other.strip_prefix("start:").is_some_and(|locale| {
-                        (2..=24).contains(&locale.len())
-                            && locale.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
-                    })
-            }
+            other => count == 0 && other.strip_prefix("start:").is_some_and(valid_locale),
         }
 }
 
@@ -148,6 +201,47 @@ mod tests {
     fn detached_audio_is_rejected_without_opening_a_recognizer() {
         for action in ["append", "finish", "cancel"] {
             assert_eq!(native("absent", action, &[0]), "!failed");
+        }
+    }
+
+    #[test]
+    fn settings_allow_only_known_panes() {
+        assert!(
+            settings_url("microphone")
+                .unwrap()
+                .ends_with("Privacy_Microphone")
+        );
+        assert!(
+            settings_url("speech")
+                .unwrap()
+                .ends_with("Privacy_SpeechRecognition")
+        );
+        assert!(
+            settings_url("keyboard")
+                .unwrap()
+                .contains("Keyboard-Settings")
+        );
+        assert!(settings_url("https://example.org").is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn probe_real_recognizers_without_prompting_or_opening_audio() {
+        assert!(speech_readiness(vec!["en-US".into(); 12]).await.is_err());
+        assert!(speech_readiness(vec!["../".into()]).await.is_err());
+        let report = speech_readiness(vec!["zh-CN".into(), "en-US".into()])
+            .await
+            .unwrap();
+        assert!(matches!(
+            report.permission.as_str(),
+            "" | "speech" | "microphone"
+        ));
+        assert_eq!(report.languages.len(), 2);
+        for state in report.languages.values() {
+            assert!(matches!(
+                state.as_str(),
+                "ready" | "!busy" | "!setup" | "!unsupported"
+            ));
         }
     }
 

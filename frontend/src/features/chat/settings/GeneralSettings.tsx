@@ -3,7 +3,8 @@ import { FeatureStage, useStageHint } from "../FeatureStage";
 import { earlyAccessTargets } from "./model";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { isMacOverlay } from "@/lib/platform";
-import { speechLanguages } from "../attachments/voiceInput";
+import { useSpeechReadiness } from "../useSpeechReadiness";
+import { SpeechOptions, SpeechSetup } from "../SpeechSetup";
 import { Mic, Languages, MinusSquare, Rocket } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
@@ -14,9 +15,11 @@ export function GeneralSettings({
 }: {
   controller: SettingsController;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const appName = useAppDisplayName();
   const s = c.settings;
+  const language = s?.speech_language || "system";
+  const readiness = useSpeechReadiness(!!s && isMacOverlay(), language);
   return (
     <>
       {s && (
@@ -91,16 +94,15 @@ export function GeneralSettings({
                       )
                     }
                   >
-                    <option value="system">{t("voiceCapture.system")}</option>
-                    {speechLanguages.map((code) => (
-                      <option key={code} value={code}>
-                        {new Intl.DisplayNames([i18n.language], {
-                          type: "language",
-                        }).of(code)}
-                      </option>
-                    ))}
+                    <SpeechOptions report={readiness.report} />
                   </select>
                 }
+              />
+              <SpeechSetup
+                key={language}
+                settings
+                readiness={readiness}
+                language={language}
               />
             </>
           )}

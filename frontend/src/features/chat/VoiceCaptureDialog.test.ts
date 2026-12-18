@@ -28,6 +28,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   recording.mockReset();
+  ipc.mockReset();
 });
 function button(label: string) {
   return [...host.querySelectorAll("button")].find(
@@ -329,10 +330,18 @@ it("keeps the previous clip when a cancelled retake reports permission late", as
   expect(onSend).toHaveBeenCalledWith(clip);
 });
 
+const ipc = vi.hoisted(() =>
+  vi.fn(
+    async (_command: string, _args?: unknown): Promise<unknown> => undefined,
+  ),
+);
+vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc }));
 const speechStart = vi.hoisted(() => vi.fn());
 vi.mock("./attachments/voiceInput", () => ({
   prepareSpeech: speechStart,
   speechLanguages: ["zh-CN", "en-US"],
+  speechLocale: (language: string) =>
+    language === "system" ? navigator.language : language,
 }));
 it.each(["manual", "deadline"])(
   "keeps review on delayed key release after %s stop",
@@ -593,4 +602,272 @@ it("stops live transcription without stopping the recorder or inserting stale wo
   expect(onText).not.toHaveBeenCalled();
   expect(button("voiceCapture.send").disabled).toBe(false);
   expect(button("voiceCapture.transcribe").disabled).toBe(false);
+});
+
+it.each(["resume", "switch", "manual", "dismiss", "edited", "systemChange"])(
+  "scopes settings recovery to the requested take: %s",
+  async (mode) => {
+    let ready = false;
+    ipc.mockImplementation(async (cmd) =>
+      cmd === "speech_readiness"
+        ? {
+            permission: "",
+            languages: {
+              "zh-CN": ready ? "ready" : "!setup",
+              "en-US": "ready",
+            },
+          }
+        : undefined,
+    );
+    const file = new File(["audio"], "voice-note-1s.m4a");
+    const speech = {
+      snapshot: vi.fn(),
+      captureOrigin: () => () => mode !== "edited",
+      scope: { owner: "a", account: "b" },
+      language: mode === "systemChange" ? "system" : "zh-CN",
+      onText: vi.fn(() => true),
+    };
+    const send = vi.fn();
+    const replay = vi.fn();
+    speechStart.mockClear();
+    await act(async () =>
+      root.render(
+        createElement(VoiceCaptureDialog, {
+          initial: { clip: file, previous: null },
+          speech,
+          onCancel: vi.fn(),
+          onSend: send,
+        }),
+      ),
+    );
+    const select = host.querySelector("select")!;
+    expect(select.options[0].text).toContain("English");
+    expect(select.options[1].value).toBe("en-US");
+    expect(select.options[2].text).toContain("voiceCapture.needsSetup");
+    if (mode !== "manual") {
+      speechStart.mockRejectedValueOnce(new Error("!setup"));
+      await act(async () => button("voiceCapture.transcribe").click());
+    }
+    await act(async () => button("voiceCapture.openKeyboard").click());
+    expect(ipc).toHaveBeenCalledWith("open_speech_settings", {
+      target: "keyboard",
+    });
+    if (mode === "switch")
+      await act(async () => {
+        const current = host.querySelector("select")!;
+        current.value = "en-US";
+        current.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    if (mode === "systemChange")
+      vi.stubGlobal("navigator", { language: "zh-CN" });
+    if (mode === "dismiss") await act(async () => root.render(null));
+    ready = true;
+    if (mode === "resume")
+      speechStart.mockResolvedValueOnce({
+        replay,
+        cancel: vi.fn(),
+        finish: async () => "words",
+      });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(replay).toHaveBeenCalledTimes(mode === "resume" ? 1 : 0);
+    expect(speechStart).toHaveBeenCalledTimes(
+      mode === "resume" ? 2 : mode === "manual" ? 0 : 1,
+    );
+    if (mode === "resume") {
+      expect(replay).toHaveBeenCalledWith(file);
+      expect(speech.snapshot).toHaveBeenCalledOnce();
+      expect(speech.onText).toHaveBeenCalledWith(file, "words");
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(recording).not.toHaveBeenCalled();
+  },
+);
+it("keeps the manual path when opening microphone settings fails and never reopens capture", async () => {
+  ipc.mockImplementation(async (cmd) => {
+    if (cmd === "open_speech_settings") throw Error("failed");
+    return { permission: "microphone", languages: {} };
+  });
+  recording.mockRejectedValueOnce(
+    new DOMException("denied", "NotAllowedError"),
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: {
+          scope: { owner: "a", account: "b" },
+          auto: false,
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.openMic").click());
+  expect(ipc).toHaveBeenCalledWith("open_speech_settings", {
+    target: "microphone",
+  });
+  expect(host.textContent).toContain("voiceCapture.micPath");
+  expect(host.textContent).toContain("voiceCapture.openFailed");
+  await act(async () => button("voiceCapture.recheck").click());
+  expect(recording).toHaveBeenCalledOnce();
+});
+
+it("retains language, setup guidance and playback after a rejected check", async () => {
+  ipc
+    .mockResolvedValueOnce({ permission: "", languages: { "zh-CN": "!setup" } })
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ permission: "", languages: { "zh-CN": "ready" } });
+  const clip = new File(["audio"], "voice-note-1s.m4a");
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip, previous: null },
+        speech: {
+          scope: { owner: "a", account: "b" },
+          language: "zh-CN",
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.recheck").click());
+  expect(host.textContent).toContain("voiceCapture.checkFailed");
+  expect(host.textContent).toContain("voiceCapture.setup");
+  expect(host.querySelector("select")?.value).toBe("zh-CN");
+  expect(host.querySelector("[data-voice-message]")).not.toBeNull();
+  await act(async () => button("voiceCapture.recheck").click());
+  expect(host.textContent).not.toContain("voiceCapture.checkFailed");
+  expect(host.textContent).not.toContain("voiceCapture.setup");
+});
+
+it.each([false, true])(
+  "moves keyboard focus to stop transcription and restores it on cancellation (inline %s)",
+  async (restored) => {
+    document.body.append(host);
+    try {
+      speechStart.mockImplementationOnce(() => new Promise(() => {}));
+      const clip = new File(["audio"], "voice-note-1s.m4a");
+      await act(async () =>
+        root.render(
+          createElement(VoiceCaptureDialog, {
+            initial: { clip, previous: null },
+            speech: {
+              restored,
+              scope: { owner: "a", account: "b" },
+              onText: vi.fn(),
+            },
+            onCancel: vi.fn(),
+            onSend: vi.fn(),
+          }),
+        ),
+      );
+      const transcribe = button(
+        restored ? "voiceCapture.redo" : "voiceCapture.transcribe",
+      );
+      transcribe.focus();
+      await act(async () => transcribe.click());
+      expect(document.activeElement).toBe(button("voiceCapture.stopSpeech"));
+      await act(async () => button("voiceCapture.stopSpeech").click());
+      expect(document.activeElement).toBe(
+        button(restored ? "voiceCapture.redo" : "voiceCapture.transcribe"),
+      );
+    } finally {
+      host.remove();
+    }
+  },
+);
+
+it("focuses Record after microphone recovery without starting capture", async () => {
+  document.body.append(host);
+  try {
+    ipc
+      .mockResolvedValueOnce({ permission: "microphone", languages: {} })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({
+        permission: "",
+        languages: { "en-US": "ready" },
+      });
+    recording.mockRejectedValueOnce(
+      new DOMException("denied", "NotAllowedError"),
+    );
+    await act(async () =>
+      root.render(
+        createElement(VoiceCaptureDialog, {
+          speech: {
+            scope: { owner: "a", account: "b" },
+            auto: false,
+            onText: vi.fn(),
+          },
+          onCancel: vi.fn(),
+          onSend: vi.fn(),
+        }),
+      ),
+    );
+    const open = button("voiceCapture.openMic");
+    open.focus();
+    await act(async () => open.click());
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(document.activeElement).toBe(button("voiceCapture.record"));
+    expect(recording).toHaveBeenCalledOnce();
+  } finally {
+    host.remove();
+  }
+});
+
+it("does not infer consent to replay after settings from automatic transcription", async () => {
+  const file = new File(["audio"], "voice-note-1s.m4a");
+  let ready = false;
+  ipc.mockImplementation(async (cmd) =>
+    cmd === "speech_readiness"
+      ? { permission: "", languages: { "zh-CN": ready ? "ready" : "!setup" } }
+      : undefined,
+  );
+  speechStart.mockClear().mockRejectedValueOnce(new Error("!setup"));
+  recording.mockImplementation(
+    (_signal, start, stopping) =>
+      new Promise((resolve) =>
+        start(() => {
+          stopping();
+          resolve(file);
+        }),
+      ),
+  );
+  const send = vi.fn();
+  const onText = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: {
+          scope: { owner: "a", account: "b" },
+          auto: true,
+          language: "zh-CN",
+          onText,
+        },
+        onCancel: vi.fn(),
+        onSend: send,
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.stop").click());
+  await act(async () => button("voiceCapture.openKeyboard").click());
+  ready = true;
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(speechStart).toHaveBeenCalledOnce();
+  expect(recording).toHaveBeenCalledOnce();
+  expect(onText).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(button("voiceCapture.transcribe").disabled).toBe(false);
+  expect(button("voiceCapture.send").disabled).toBe(false);
 });

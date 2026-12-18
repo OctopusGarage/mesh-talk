@@ -61,18 +61,26 @@ private final class SpeechTake {
     }
     // Only called from a Rust blocking worker. Never wait on the callback queue.
     static func run(_ id: String, _ action: String, _ pcm: UnsafePointer<Int16>, _ count: Int) -> String {
-        if action.hasPrefix("start:") {
+        // Capability checks never request permission, start a task or touch current.
+        if action == "permissions" {
+            let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+            if mic == .denied || mic == .restricted { return "microphone" }
+            let speech = SFSpeechRecognizer.authorizationStatus()
+            return speech == .denied || speech == .restricted ? "speech" : ""
+        }
+        if action.hasPrefix("start:") || action.hasPrefix("check:") {
             let locale = String(action.dropFirst(6))
             guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)),
-                  recognizer.locale.identifier.replacingOccurrences(of: "_", with: "-").lowercased() == locale.lowercased(),
-                  recognizer.supportsOnDeviceRecognition else { return "!unsupported" }
+                  recognizer.locale.identifier.replacingOccurrences(of: "_", with: "-").lowercased() == locale.lowercased() else { return "!unsupported" }
+            guard recognizer.supportsOnDeviceRecognition else { return "!setup" }
+            if action.hasPrefix("check:") { return recognizer.isAvailable ? "ready" : "!busy" }
             if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
                 let signal = DispatchSemaphore(value: 0)
                 SFSpeechRecognizer.requestAuthorization { _ in signal.signal() }
                 _ = signal.wait(timeout: .now() + 45)
             }
             guard SFSpeechRecognizer.authorizationStatus() == .authorized else { return "!permission" }
-            guard recognizer.isAvailable else { return "!failed" }
+            guard recognizer.isAvailable else { return "!busy" }
             return queue.sync {
                 let take = SpeechTake(id, recognizer)
                 current?.retire()

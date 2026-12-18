@@ -1,10 +1,12 @@
 import {
-  speechLanguages,
+  speechLocale,
   prepareSpeech,
   type SpeechScope,
 } from "./attachments/voiceInput";
 
-import { useLayoutEffect, useEffect, useRef, useState, useMemo } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import { useSpeechReadiness } from "./useSpeechReadiness";
+import { SpeechOptions, SpeechSetup } from "./SpeechSetup";
 import { useTranslation } from "react-i18next";
 import {
   Mic,
@@ -104,6 +106,7 @@ type Session = {
   stopped?: boolean;
   settle?: (file: File | null) => void;
   discard?: boolean;
+  explicitTranscript?: boolean;
 };
 function Take({
   file,
@@ -163,6 +166,7 @@ export function VoiceCaptureDialog({
     restored?: boolean;
     reviewTake?: (file: File | null) => boolean;
     snapshot?: (insertOnly?: boolean) => void;
+    captureOrigin?: () => () => boolean;
     onText: (file: File, words: string) => boolean;
   };
   initial?: import("./attachments/useAttachmentIntake").VoiceTake;
@@ -172,20 +176,10 @@ export function VoiceCaptureDialog({
   onCancel: () => void;
   onSend: (file: File) => Promise<boolean>;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const active = useRef<Session | null>(null);
-  const locale = i18n?.language || "en";
-  const supported = !!speech;
-  const options = useMemo(() => {
-    if (!supported) return null;
-    const names = new Intl.DisplayNames([locale], { type: "language" });
-    return speechLanguages.map((code) => (
-      <option key={code} value={code}>
-        {names.of(code)}
-      </option>
-    ));
-  }, [locale, supported]);
   const [language, setLanguage] = useState(speech?.language || "system");
+  const readiness = useSpeechReadiness(!!speech, language);
   const [requested, setRequested] = useState(
     speech?.auto ?? !!speech?.language,
   );
@@ -193,16 +187,31 @@ export function VoiceCaptureDialog({
   // The encoder completion belongs to the original record() call. Read the
   // latest per-take choice without restarting the microphone or caching PCM.
   const replayLanguage = useRef<string | null>(null);
+  const recovery = useRef<{
+    file: File;
+    locale: string;
+    current?: () => boolean;
+  } | null>(null);
+  function rememberFailure(file: File, locale: string) {
+    recovery.current = {
+      file,
+      locale,
+      current: latestSpeech.current?.captureOrigin?.(),
+    };
+  }
   function changeTake(enabled: boolean, locale: string) {
+    recovery.current = null;
     setRequested(enabled);
     setLanguage(locale);
+    setSpeechIssue("");
     if (!live) return;
     const session = active.current;
     if (!session || session.stopped) return;
+    session.explicitTranscript =
+      enabled && (!requested || session.explicitTranscript);
     session.recognizer?.cancel();
     session.recognizer = undefined;
     setPartial("");
-    setSpeechIssue("");
     replayLanguage.current = enabled ? locale : null;
   }
   const [partial, setPartial] = useState("");
@@ -259,18 +268,24 @@ export function VoiceCaptureDialog({
       transcribe.current?.focus();
     wasAsking.current = askInsert;
   }, [askInsert, recognizing]);
+  const focusStop = useRef(false);
+  const cancelledAtStop = useRef(false);
   const wasRecognizing = useRef(false);
   useLayoutEffect(() => {
+    if (recognizing && focusStop.current && focusOnBackground())
+      remove.current?.focus({ preventScroll: true });
+    focusStop.current = false;
     if (
       wasRecognizing.current &&
       !recognizing &&
-      !inline &&
+      (!inline || cancelledAtStop.current) &&
       focusOnBackground()
     )
       (transcribe.current && !transcribe.current.disabled
         ? transcribe.current
         : remove.current
       )?.focus();
+    cancelledAtStop.current = false;
     wasRecognizing.current = recognizing;
   }, [recognizing, inline]);
   const retry = useRef<HTMLButtonElement>(null);
@@ -291,6 +306,7 @@ export function VoiceCaptureDialog({
       sendAudio.current?.focus({ preventScroll: true });
   }, [review, error]);
   async function submit(file: File) {
+    recovery.current = null;
     active.current?.controller.abort();
     active.current = null;
     setRecognizing(false);
@@ -306,6 +322,10 @@ export function VoiceCaptureDialog({
     setError("voiceCapture.sendFailed");
   }
   function speechError(error: unknown, retained: boolean) {
+    if (error instanceof Error && error.message === "!setup")
+      return "voiceCapture.setup";
+    if (error instanceof Error && error.message === "!busy")
+      return "voiceCapture.busy";
     if (error instanceof Error && error.message === "!unsupported")
       return "voiceCapture.unsupported";
     if (error instanceof Error && error.message === "!permission")
@@ -313,12 +333,13 @@ export function VoiceCaptureDialog({
     return retained ? "voiceCapture.unavailable" : "voiceCapture.startFailed";
   }
   async function completeSpeech(session: Session, file: File, replay?: string) {
+    const locale = replay && speechLocale(replay);
     setRecognizing(true);
     try {
-      if (replay && speech) {
+      if (locale && speech) {
         session.recognizer = await prepareSpeech(
           speech.scope,
-          replay,
+          locale,
           session.controller.signal,
           (words) => {
             if (active.current === session) setPartial(words);
@@ -331,7 +352,10 @@ export function VoiceCaptureDialog({
       if (words && latestSpeech.current?.onText(file, words)) setInline(true);
       else setSpeechIssue("voiceCapture.unavailable");
     } catch (error) {
-      if (active.current === session) setSpeechIssue(speechError(error, true));
+      if (active.current === session) {
+        if (session.explicitTranscript && locale) rememberFailure(file, locale);
+        setSpeechIssue(speechError(error, true));
+      }
     } finally {
       session.recognizer?.cancel();
       if (active.current === session) {
@@ -341,15 +365,28 @@ export function VoiceCaptureDialog({
       }
     }
   }
-  function retrySpeech(file: File) {
+  function retrySpeech(file: File, resume = false) {
     if (active.current || sending || speech?.blocked) return;
-    const session = { controller: new AbortController() };
+    const session = {
+      controller: new AbortController(),
+      explicitTranscript: true,
+    };
+    recovery.current = null;
     active.current = session;
     setError("");
     setSpeechIssue("");
     setPartial("");
-    speech?.snapshot?.(inline);
+    // Recovery must preserve the selection and revision of the failed request.
+    if (!resume) speech?.snapshot?.(inline);
     void completeSpeech(session, file, language);
+  }
+  function requestTranscript() {
+    if (!clip || !speech || speech.blocked || active.current) return;
+    if (inline && speech.edited?.()) setAskInsert(true);
+    else {
+      focusStop.current = document.activeElement === transcribe.current;
+      retrySpeech(clip);
+    }
   }
   async function record(initialGesture = false) {
     if (active.current || sending) return;
@@ -359,6 +396,7 @@ export function VoiceCaptureDialog({
       controller: new AbortController(),
       held: initialGesture && !!speech?.release,
     };
+    recovery.current = null;
     active.current = session;
     setPhase("starting");
     setError("");
@@ -509,6 +547,8 @@ export function VoiceCaptureDialog({
       return;
     }
     if (recognizing) {
+      cancelledAtStop.current = document.activeElement === remove.current;
+      recovery.current = null;
       setPartial("");
       active.current?.controller.abort();
       active.current = null;
@@ -589,12 +629,53 @@ export function VoiceCaptureDialog({
       }}
     >
       <div className="mx-auto max-w-[820px]">
-        {speechIssue && (
-          <p role="alert" className="mb-2 text-sm text-destructive">
-            {t(speechIssue)}
-          </p>
-        )}
-        {error && (
+        {speech &&
+          !confirm &&
+          !askInsert &&
+          !recognizing &&
+          (review || live || (phase === "starting" && speechIssue)) && (
+            <SpeechSetup
+              key={JSON.stringify([
+                speech.scope.owner,
+                speech.scope.account,
+                language,
+                phase,
+                speechIssue,
+                error,
+              ])}
+              readiness={readiness}
+              language={language}
+              live={!review}
+              issue={error === "voiceCapture.permission" ? error : speechIssue}
+              onReady={() => {
+                if (error === "voiceCapture.permission") {
+                  setError("");
+                  const focused = document.activeElement;
+                  if (
+                    focused === document.body ||
+                    focused?.closest("[data-speech-setup]")
+                  )
+                    retry.current?.focus({ preventScroll: true });
+                  return;
+                }
+                const pending = recovery.current;
+                recovery.current = null;
+                if (
+                  !pending ||
+                  pending.file !== clip ||
+                  pending.locale !== speechLocale(language) ||
+                  pending.current?.() === false
+                )
+                  return;
+                setSpeechIssue("");
+                if (review && clip && !speech.blocked) {
+                  if (inline && speech.edited?.()) setAskInsert(true);
+                  else retrySpeech(clip, true);
+                }
+              }}
+            />
+          )}
+        {(!speech || error !== "voiceCapture.permission") && error && (
           <p role="alert" className="mb-2 text-sm text-destructive">
             {t(error)}
           </p>
@@ -622,23 +703,18 @@ export function VoiceCaptureDialog({
                   variant="outline"
                   ref={transcribe}
                   disabled={speech.blocked}
-                  onClick={() => {
-                    if (!clip) return;
-                    if (inline && speech.edited?.()) setAskInsert(true);
-                    else retrySpeech(clip);
-                  }}
+                  onClick={requestTranscript}
                 >
                   {t(inline ? "voiceCapture.redo" : "voiceCapture.transcribe")}
                 </Button>
               )}
               <select
                 aria-label={t("voiceCapture.language")}
-                className="max-w-44 rounded-md border bg-background px-2 py-1.5"
+                className="max-w-full rounded-md border bg-background px-2 py-1.5"
                 value={language}
                 onChange={(e) => changeTake(requested, e.target.value)}
               >
-                <option value="system">{t("voiceCapture.system")}</option>
-                {options}
+                <SpeechOptions report={readiness.report} />
               </select>
               {live && requested && replayLanguage.current && (
                 <span role="status">{t("voiceCapture.afterStop")}</span>

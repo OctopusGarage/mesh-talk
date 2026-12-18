@@ -24,7 +24,7 @@
         "guide": "docs/help/topics/send-files.md#send-a-voice-message",
         "invariants": [
           {
-            "name": "Bound PCM input, require on-device recognition and keep the recording available when recognition fails.",
+            "name": "Probe at most eleven locales without requesting permission or opening audio. Allow only microphone, speech recognition and keyboard panes. Bound PCM input, require on-device recognition and keep the recording available when recognition fails.",
             "reference": "docs/decisions.md#voice-messages-in-chat"
           }
         ]

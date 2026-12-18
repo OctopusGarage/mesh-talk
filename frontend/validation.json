@@ -3574,6 +3574,8 @@
         "frontend/src/features/chat/useVoiceDraft.ts",
         "frontend/src/features/chat/attachments/voiceInput.ts",
         "frontend/src/features/chat/attachments/voiceInput.test.ts",
+        "frontend/src/features/chat/SpeechSetup.tsx",
+        "frontend/src/features/chat/useSpeechReadiness.ts",
         "frontend/src/features/chat/VoiceCaptureDialog.tsx",
         "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
         "frontend/src/features/chat/attachments/voiceRecording.ts",
@@ -3596,7 +3598,7 @@
         "guide": "docs/help/topics/send-files.md#send-a-voice-message",
         "invariants": [
           {
-            "name": "Manual transcription remains available when automatic transcription is off. A per-take language override never changes account preferences. Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions.",
+            "name": "Returning from setup retries only a requested transcript for the same take and language, without capturing or sending. Manual transcription remains available when automatic transcription is off. A per-take language override never changes account preferences. Only a final local transcript can edit its originating draft. Interim results never enter translation. Sending text and sending the original recording are distinct actions.",
             "reference": "docs/help/topics/send-files.md#send-a-voice-message"
           },
           {
