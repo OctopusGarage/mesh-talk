@@ -16,6 +16,12 @@ foto = "foto"
 cliente = "cliente"
 
 [default.extend-identifiers]
+# WebAuthn credential keys and their library identifiers (CBOR Object Signing and Encryption).
+cose = "cose"
+COSEAlgorithm = "COSEAlgorithm"
+COSEKey = "COSEKey"
+COSEKeyType = "COSEKeyType"
+convertCOSEtoPKCS = "convertCOSEtoPKCS"
 # "UPnP" (Universal Plug and Play) trips the Pn->On heuristic.
 UPnP = "UPnP"
 # PNG filter 4 uses the Paeth predictor (a proper algorithm name).
