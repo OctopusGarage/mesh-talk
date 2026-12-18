@@ -119,6 +119,10 @@ fn default_remote_access_schedule_days() -> [bool; 7] {
     [false, true, true, true, true, true, false]
 }
 
+fn default_remote_access_wake_lead_minutes() -> u16 {
+    5
+}
+
 impl Default for RemoteAccessSchedule {
     fn default() -> Self {
         Self {
@@ -226,6 +230,12 @@ pub struct AppSettings {
     /// Restrict remote access to local scheduled hours on this host.
     #[serde(default)]
     pub remote_access_schedule: RemoteAccessSchedule,
+    /// Arm a best-effort host wake timer before the next allowed remote window.
+    #[serde(default)]
+    pub remote_access_wake_enabled: bool,
+    /// Minutes before the next window start to request host wake.
+    #[serde(default = "default_remote_access_wake_lead_minutes")]
+    pub remote_access_wake_lead_minutes: u16,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
     #[serde(default)]
@@ -315,6 +325,16 @@ fn default_true() -> bool {
     true
 }
 
+fn apply_remote_wake_policy(settings: &AppSettings) {
+    crate::power::configure_remote_wake(crate::power::RemoteWakeConfig {
+        enabled: settings.remote_access_wake_enabled,
+        start_minutes: settings.remote_access_schedule.workday_start_minutes,
+        end_minutes: settings.remote_access_schedule.workday_end_minutes,
+        active_weekdays: settings.remote_access_schedule.active_weekdays,
+        lead_minutes: settings.remote_access_wake_lead_minutes,
+    });
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -334,6 +354,8 @@ impl Default for AppSettings {
             optional_features: Default::default(),
             keep_awake_remote_access: true,
             remote_access_schedule: Default::default(),
+            remote_access_wake_enabled: false,
+            remote_access_wake_lead_minutes: default_remote_access_wake_lead_minutes(),
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -429,6 +451,10 @@ struct AccountSettings {
     keep_awake_remote_access: bool,
     #[serde(default)]
     remote_access_schedule: RemoteAccessSchedule,
+    #[serde(default)]
+    remote_access_wake_enabled: bool,
+    #[serde(default = "default_remote_access_wake_lead_minutes")]
+    remote_access_wake_lead_minutes: u16,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
@@ -490,6 +516,8 @@ impl From<&AppSettings> for AccountSettings {
             optional_features: value.optional_features,
             keep_awake_remote_access: value.keep_awake_remote_access,
             remote_access_schedule: value.remote_access_schedule,
+            remote_access_wake_enabled: value.remote_access_wake_enabled,
+            remote_access_wake_lead_minutes: value.remote_access_wake_lead_minutes,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
@@ -546,6 +574,8 @@ impl AccountSettings {
             optional_features: self.optional_features,
             keep_awake_remote_access: self.keep_awake_remote_access,
             remote_access_schedule: self.remote_access_schedule,
+            remote_access_wake_enabled: self.remote_access_wake_enabled,
+            remote_access_wake_lead_minutes: self.remote_access_wake_lead_minutes,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
@@ -733,7 +763,11 @@ impl AppSettings {
                 && matches!(key.split_once(':'), Some(("account" | "channel", id)) if !id.is_empty())
                 && matches!(duration, 60_000 | 300_000 | 3_600_000 | 86_400_000)
         });
-        if !valid_tone || !valid_expiry || (self.retention_seconds > 0 && self.retention_days > 0) {
+        if !valid_tone
+            || !valid_expiry
+            || self.remote_access_wake_lead_minutes > 180
+            || (self.retention_seconds > 0 && self.retention_days > 0)
+        {
             return Err(CommandError::InvalidInput(
                 "Invalid local chat preferences".into(),
             ));
@@ -883,6 +917,7 @@ impl SettingsState {
             .map(|owner| (owner.clone(), inner.current.retention_days))
     }
     pub fn set(&self, value: AppSettings) {
+        apply_remote_wake_policy(&value);
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.global = GlobalSettings {
@@ -931,12 +966,14 @@ impl SettingsState {
         inner.revision += 1;
         let loaded = account.with_global(&inner.global);
         loaded.validate_local()?;
+        apply_remote_wake_policy(&loaded);
         inner.current = loaded;
         inner.owner = Some(owner.to_owned());
         Ok(())
     }
 
     pub(crate) fn deactivate(&self) {
+        apply_remote_wake_policy(&AppSettings::default());
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.owner = None;
@@ -971,6 +1008,7 @@ impl SettingsState {
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user.clone();
         inner.current = AccountSettings::from(&settings).with_global(&inner.global);
+        apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
 
@@ -1011,6 +1049,7 @@ impl SettingsState {
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user;
         inner.current = AccountSettings::default().with_global(&inner.global);
+        apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
 }
@@ -1525,6 +1564,8 @@ fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> A
     next.optional_features = previous.optional_features;
     next.keep_awake_remote_access = previous.keep_awake_remote_access;
     next.remote_access_schedule = previous.remote_access_schedule;
+    next.remote_access_wake_enabled = previous.remote_access_wake_enabled;
+    next.remote_access_wake_lead_minutes = previous.remote_access_wake_lead_minutes;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
     next.speech_language.clone_from(&previous.speech_language);
@@ -3342,6 +3383,9 @@ mod tests {
         new.message_tone = "".into();
         Arc::make_mut(&mut new.conversation_expiry).insert("account:a".into(), 1);
         assert!(new.validate_local().is_err());
+        Arc::make_mut(&mut new.conversation_expiry).insert("account:a".into(), 60_000);
+        new.remote_access_wake_lead_minutes = 181;
+        assert!(new.validate_local().is_err());
     }
 
     #[test]
@@ -3368,6 +3412,11 @@ mod tests {
         assert!(!s.physical_lan_only);
         assert!(!s.bridge_discovery_enabled, "bridge discovery defaults off");
         assert_eq!(s.remote_access_schedule, RemoteAccessSchedule::default());
+        assert!(!s.remote_access_wake_enabled);
+        assert_eq!(
+            s.remote_access_wake_lead_minutes,
+            default_remote_access_wake_lead_minutes()
+        );
         assert_eq!(
             serde_json::to_value(&s).unwrap()["origin_sharing_enabled"],
             serde_json::json!(false),

@@ -270,6 +270,9 @@ without introducing a separate polling owner or persistent wake setting.
 Allow one local daily-window schedule (single start/end time plus selected
 weekdays) to gate remote-access grants. Outside that schedule, reject new grants and retire
 existing grants so wake retention and input authorization stop together.
+Add a best-effort system wake lead for the next scheduled window. For this
+MVP, arm the host wake timer on Linux only and preserve existing behavior on
+unsupported hosts instead of introducing a failing requirement.
 
 ## Keep range completion distinct from direct attachment negotiation
 

@@ -529,6 +529,10 @@ export interface AppSettings extends Partial<ChatLayout> {
   keep_awake_remote_access?: boolean;
   /** Restrict remote access to local scheduled hours. */
   remote_access_schedule?: RemoteAccessSchedule;
+  /** Best-effort system wake before the next allowed remote-access window. */
+  remote_access_wake_enabled?: boolean;
+  /** Minutes before the allowed window to request wake. */
+  remote_access_wake_lead_minutes?: number;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;
   peer_mailbox?: {

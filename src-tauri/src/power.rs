@@ -28,6 +28,19 @@ pub(crate) fn acquire() -> Result<WakeLease, WakeError> {
     Ok(WakeLease::new())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RemoteWakeConfig {
+    pub enabled: bool,
+    pub start_minutes: u16,
+    pub end_minutes: u16,
+    pub active_weekdays: [bool; 7],
+    pub lead_minutes: u16,
+}
+
+pub(crate) fn configure_remote_wake(config: RemoteWakeConfig) {
+    wake_scheduler().configure(config);
+}
+
 struct Manager {
     state: Mutex<State>,
 }
@@ -96,6 +109,128 @@ impl Manager {
 fn manager() -> &'static Manager {
     static MANAGER: OnceLock<Manager> = OnceLock::new();
     MANAGER.get_or_init(Manager::new)
+}
+
+struct WakeScheduler {
+    state: Mutex<WakeState>,
+}
+
+struct WakeState {
+    alarm: Option<wake_platform::Alarm>,
+}
+
+impl WakeScheduler {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(WakeState { alarm: None }),
+        }
+    }
+
+    fn configure(&self, config: RemoteWakeConfig) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state.alarm = None;
+        if !schedule_valid(config) {
+            return;
+        }
+        let Some((weekday, minute_of_day)) = local_weekday_and_minute() else {
+            return;
+        };
+        let now = std::time::SystemTime::now();
+        let Some(next_start) = next_schedule_start(config, weekday, minute_of_day, now) else {
+            return;
+        };
+        let wake_at = next_start
+            .checked_sub(Duration::from_secs(u64::from(config.lead_minutes) * 60))
+            .unwrap_or(now);
+        match wake_platform::arm(wake_at) {
+            Ok(alarm) => {
+                state.alarm = Some(alarm);
+            }
+            Err(error) => {
+                log::warn!("could not arm remote wake timer: {error}");
+            }
+        }
+    }
+}
+
+fn wake_scheduler() -> &'static WakeScheduler {
+    static WAKE_SCHEDULER: OnceLock<WakeScheduler> = OnceLock::new();
+    WAKE_SCHEDULER.get_or_init(WakeScheduler::new)
+}
+
+fn schedule_valid(config: RemoteWakeConfig) -> bool {
+    config.enabled
+        && config.start_minutes < 24 * 60
+        && config.end_minutes <= 24 * 60
+        && config.start_minutes < config.end_minutes
+        && config.active_weekdays.iter().any(|day| *day)
+        && config.lead_minutes <= 180
+}
+
+fn next_schedule_start(
+    config: RemoteWakeConfig,
+    weekday: u8,
+    minute_of_day: u16,
+    now: std::time::SystemTime,
+) -> Option<std::time::SystemTime> {
+    if weekday > 6 {
+        return None;
+    }
+    let mut best_delta: Option<u64> = None;
+    for day_offset in 0..7u16 {
+        let day = (u16::from(weekday) + day_offset) % 7;
+        if !config.active_weekdays[usize::from(day)] {
+            continue;
+        }
+        let delta_minutes = if day_offset == 0 {
+            if minute_of_day < config.start_minutes {
+                u64::from(config.start_minutes - minute_of_day)
+            } else {
+                continue;
+            }
+        } else {
+            u64::from((24 * 60 - minute_of_day) + (day_offset - 1) * 24 * 60 + config.start_minutes)
+        };
+        if delta_minutes == 0 {
+            continue;
+        }
+        best_delta = Some(best_delta.map_or(delta_minutes, |old| old.min(delta_minutes)));
+    }
+    let delta = best_delta?;
+    now.checked_add(Duration::from_secs(delta.saturating_mul(60)))
+}
+
+#[cfg(unix)]
+fn local_weekday_and_minute() -> Option<(u8, u16)> {
+    let mut now: libc::time_t = 0;
+    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
+    unsafe {
+        if libc::time(&mut now) == -1 {
+            return None;
+        }
+        if libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
+            return None;
+        }
+    }
+    let local = unsafe { local.assume_init() };
+    let minute = local.tm_hour.checked_mul(60)?.checked_add(local.tm_min)?;
+    Some((
+        u8::try_from(local.tm_wday).ok()?,
+        u16::try_from(minute).ok()?,
+    ))
+}
+
+#[cfg(windows)]
+fn local_weekday_and_minute() -> Option<(u8, u16)> {
+    use windows::Win32::System::Time::{GetLocalTime, SYSTEMTIME};
+    let mut local = SYSTEMTIME::default();
+    unsafe { GetLocalTime(&mut local) };
+    let minute = u16::from(local.wHour)
+        .checked_mul(60)?
+        .checked_add(u16::from(local.wMinute))?;
+    Some((u8::try_from(local.wDayOfWeek).ok()?, minute))
 }
 
 #[cfg(test)]
@@ -268,11 +403,121 @@ mod platform {
 }
 
 #[cfg(test)]
+mod wake_platform {
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use std::time::SystemTime;
+
+    static ARMED_AT: AtomicI64 = AtomicI64::new(0);
+    static ARMED: AtomicUsize = AtomicUsize::new(0);
+    static DISARMED: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Debug)]
+    pub(super) struct Error(pub(super) &'static str);
+
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
+        }
+    }
+
+    pub(super) struct Alarm;
+
+    pub(super) fn arm(when: SystemTime) -> Result<Alarm, Error> {
+        let epoch = when
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| Error("invalid wake time"))?
+            .as_secs() as i64;
+        ARMED_AT.store(epoch, Ordering::SeqCst);
+        ARMED.fetch_add(1, Ordering::SeqCst);
+        Ok(Alarm)
+    }
+
+    impl Drop for Alarm {
+        fn drop(&mut self) {
+            DISARMED.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    pub(super) fn reset() {
+        ARMED_AT.store(0, Ordering::SeqCst);
+        ARMED.store(0, Ordering::SeqCst);
+        DISARMED.store(0, Ordering::SeqCst);
+    }
+
+    pub(super) fn armed() -> usize {
+        ARMED.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn disarmed() -> usize {
+        DISARMED.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(all(not(test), target_os = "linux"))]
+mod wake_platform {
+    use std::process::Command;
+    use std::time::SystemTime;
+
+    #[derive(Debug)]
+    pub(super) struct Error(pub(super) &'static str);
+
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
+        }
+    }
+
+    pub(super) struct Alarm;
+
+    pub(super) fn arm(when: SystemTime) -> Result<Alarm, Error> {
+        let epoch = when
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|_| Error("invalid wake time"))?
+            .as_secs()
+            .to_string();
+        let status = Command::new("rtcwake")
+            .arg("--mode")
+            .arg("no")
+            .arg("--time")
+            .arg(epoch)
+            .status()
+            .map_err(|_| Error("could not run rtcwake"))?;
+        if !status.success() {
+            return Err(Error("rtcwake failed"));
+        }
+        Ok(Alarm)
+    }
+}
+
+#[cfg(all(not(test), not(target_os = "linux")))]
+mod wake_platform {
+    use std::time::SystemTime;
+
+    #[derive(Debug)]
+    pub(super) struct Error(pub(super) &'static str);
+
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "{}", self.0)
+        }
+    }
+
+    pub(super) struct Alarm;
+
+    pub(super) fn arm(_: SystemTime) -> Result<Alarm, Error> {
+        Err(Error("wake timers currently supported on Linux hosts only"))
+    }
+}
+
+#[cfg(test)]
 mod tests {
-    use super::{acquire, platform};
+    use super::{
+        RemoteWakeConfig, acquire, configure_remote_wake, next_schedule_start, platform,
+        wake_platform,
+    };
     use std::sync::Mutex;
     use std::thread;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -322,5 +567,42 @@ mod tests {
         drop(second);
         thread::sleep(super::release_grace() + Duration::from_millis(20));
         assert_eq!(platform::released(), 1);
+    }
+
+    #[test]
+    fn next_schedule_start_uses_selected_weekday() {
+        let schedule = RemoteWakeConfig {
+            enabled: true,
+            start_minutes: 9 * 60,
+            end_minutes: 18 * 60,
+            active_weekdays: [false, true, true, true, true, true, true],
+            lead_minutes: 5,
+        };
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(0);
+        let next = next_schedule_start(schedule, 5, 20 * 60, now).expect("next");
+        let delta = next.duration_since(now).expect("delta").as_secs();
+        assert_eq!(delta, 13 * 3600);
+    }
+
+    #[test]
+    fn scheduler_arms_and_replaces_alarm() {
+        let _guard = TEST_LOCK.lock().expect("test lock");
+        wake_platform::reset();
+        configure_remote_wake(RemoteWakeConfig {
+            enabled: true,
+            start_minutes: 9 * 60,
+            end_minutes: 18 * 60,
+            active_weekdays: [true, true, true, true, true, true, true],
+            lead_minutes: 5,
+        });
+        assert_eq!(wake_platform::armed(), 1);
+        configure_remote_wake(RemoteWakeConfig {
+            enabled: false,
+            start_minutes: 9 * 60,
+            end_minutes: 18 * 60,
+            active_weekdays: [true, true, true, true, true, true, true],
+            lead_minutes: 5,
+        });
+        assert!(wake_platform::disarmed() >= 1);
     }
 }

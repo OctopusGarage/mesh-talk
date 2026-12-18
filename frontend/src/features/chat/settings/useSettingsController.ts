@@ -191,6 +191,11 @@ export function useSettingsController(open: boolean) {
     const next = {
       ...settings,
       keep_awake_remote_access: settings.keep_awake_remote_access ?? true,
+      remote_access_wake_enabled: settings.remote_access_wake_enabled ?? false,
+      remote_access_wake_lead_minutes: Math.max(
+        0,
+        Math.min(180, settings.remote_access_wake_lead_minutes ?? 5),
+      ),
       remote_access_schedule: {
         enabled: remoteAccessSchedule.enabled ?? false,
         workday_start_minutes:

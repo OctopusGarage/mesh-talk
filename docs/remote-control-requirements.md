@@ -161,6 +161,10 @@ interruption still retire the grant and end control eligibility.
 Hosts can optionally restrict remote access to one local daily window
 (single start and end time with selected weekdays). Outside that window, new grants are
 rejected and active grants retire shortly after the next schedule poll.
+Hosts can also request a best-effort system wake lead (0–60 minutes) before
+the next allowed window. The initial MVP arms Linux wake timers via the local
+OS alarm capability. Availability still depends on host permissions, firmware
+and power policy; unsupported hosts keep existing behavior without wake.
 Choose a window of 1, 8, 24 or 168 hours or allow access until stopped
 or locked. Each visit defaults to ten minutes. Choose 30, 60 or 240 minutes
 or the rest of the grant. The earlier deadline wins. The host validates

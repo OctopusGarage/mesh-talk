@@ -582,6 +582,61 @@ function AccessSetup({
             <label className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-sm font-medium">
+                  {t("linkedView.wakeScheduleTitle")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t("linkedView.wakeScheduleDescription")}
+                </p>
+              </div>
+              <Switch
+                id="setting-remote-wake-schedule"
+                checked={controls.settings?.remote_access_wake_enabled ?? false}
+                disabled={controls.saving}
+                onCheckedChange={(enabled) =>
+                  void controls.update(
+                    { remote_access_wake_enabled: enabled },
+                    "notifications",
+                  )
+                }
+              />
+            </label>
+            {controls.settings?.remote_access_wake_enabled && (
+              <label className="flex min-w-0 flex-col gap-1 text-xs">
+                {t("linkedView.wakeLead")}
+                <select
+                  id="setting-remote-wake-lead"
+                  className={SELECT_CLASS + " w-full"}
+                  value={String(
+                    controls.settings?.remote_access_wake_lead_minutes ?? 5,
+                  )}
+                  disabled={controls.saving}
+                  onChange={(event) =>
+                    void controls.update(
+                      {
+                        remote_access_wake_lead_minutes: Number(
+                          event.target.value,
+                        ),
+                      },
+                      "notifications",
+                    )
+                  }
+                >
+                  {[0, 5, 10, 15, 30, 60].map((minutes) => (
+                    <option key={minutes} value={minutes}>
+                      {t("linkedView.wakeLeadMinutes", { count: minutes })}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {t("linkedView.wakeScheduleHint")}
+            </p>
+          </div>
+          <div className="space-y-2 rounded border px-3 py-2">
+            <label className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium">
                   {t("linkedView.workdayScheduleTitle")}
                 </p>
                 <p className="text-xs text-muted-foreground">

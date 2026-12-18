@@ -233,6 +233,8 @@ it("updates keep-awake and workday schedule preferences from remote access setti
             settings: {
               ...controller.settings!,
               keep_awake_remote_access: true,
+              remote_access_wake_enabled: false,
+              remote_access_wake_lead_minutes: 5,
               remote_access_schedule: {
                 enabled: false,
                 workday_start_minutes: 540,
@@ -304,6 +306,8 @@ it("updates selected schedule weekdays from remote access settings", async () =>
             settings: {
               ...controller.settings!,
               keep_awake_remote_access: true,
+              remote_access_wake_enabled: false,
+              remote_access_wake_lead_minutes: 5,
               remote_access_schedule: {
                 enabled: true,
                 workday_start_minutes: 540,
@@ -331,6 +335,63 @@ it("updates selected schedule weekdays from remote access settings", async () =>
           active_weekdays: [false, true, true, true, true, true, true],
         },
       },
+      "notifications",
+    );
+  } finally {
+    useSettings.setState(previous);
+    useChat.setState(before);
+    if (old) Object.defineProperty(navigator, "mediaDevices", old);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
+it("updates wake schedule preferences from remote access settings", async () => {
+  const { PreparedViewSettings } = await import("./PreparedViewSettings");
+  const { useSettings } = await import("@/store/settings");
+  const { useChat } = await import("@/store/chat");
+  const update = vi.fn().mockResolvedValue(true);
+  const old = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getDisplayMedia: vi.fn() },
+  });
+  vi.stubGlobal("RTCPeerConnection", class {});
+  const previous = useSettings.getState();
+  const before = useChat.getState();
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    await act(async () =>
+      root.render(
+        createElement(PreparedViewSettings, {
+          owner: "alice",
+          controller: {
+            ...controller,
+            settings: {
+              ...controller.settings!,
+              keep_awake_remote_access: true,
+              remote_access_wake_enabled: false,
+              remote_access_wake_lead_minutes: 5,
+              remote_access_schedule: {
+                enabled: true,
+                workday_start_minutes: 540,
+                workday_end_minutes: 1080,
+                active_weekdays: [false, true, true, true, true, true, false],
+              },
+            },
+            saving: false,
+            update,
+          },
+        }),
+      ),
+    );
+    const wakeToggle = host.querySelector<HTMLButtonElement>(
+      "#setting-remote-wake-schedule",
+    );
+    expect(wakeToggle).not.toBeNull();
+    await act(async () => wakeToggle!.click());
+    expect(update).toHaveBeenLastCalledWith(
+      { remote_access_wake_enabled: true },
       "notifications",
     );
   } finally {

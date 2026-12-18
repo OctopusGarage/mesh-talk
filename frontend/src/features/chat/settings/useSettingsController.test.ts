@@ -57,6 +57,8 @@ const initial: AppSettings = {
   retention_days: 0,
   calls_enabled: false,
   keep_awake_remote_access: true,
+  remote_access_wake_enabled: false,
+  remote_access_wake_lead_minutes: 5,
   remote_access_schedule: {
     enabled: false,
     workday_start_minutes: 540,
