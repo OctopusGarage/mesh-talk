@@ -1067,6 +1067,11 @@ diagnostic must run passing tests; every selected Vitest file must report at
 least one passing assertion. Output separates Cargo compilation/inventory from
 test execution time; existing stage logs retain queue time and overall duration.
 
+When the public post-office custody test is selected, affected validation rebuilds
+the shared WASM bindings before running tests. On a new checkout, install the
+service dependencies with `npm ci --prefix services/public-post-office` and the
+locked toolchain with `npm run setup:wasm --prefix packages/web-protocol`.
+
 For parallel agents, assign one module owner and its focused plan to each agent.
 After combining their changes, one integration owner reruns the combined plan
 and the applicable mandatory gates. Reuse remains limited to the existing clean,
