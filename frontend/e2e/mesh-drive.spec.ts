@@ -97,7 +97,7 @@ test("Drive isolates library listings and resumes a local object from its receip
     page.getByTestId("open-message-favorites"),
     drive,
     page.getByRole("button", { name: "Moments", exact: true }),
-    page.getByRole("button", { name: "Nearby posts", exact: true }),
+    page.getByRole("button", { name: "Forum", exact: true }),
   ];
   let previousRight = 0;
   const top = (await drive.boundingBox())!.y;

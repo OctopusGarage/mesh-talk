@@ -179,9 +179,9 @@ export function ForumEditor({
             disabled={disabled}
             value={draft.text}
             onChange={change}
-            rows={7}
+            rows={12}
             maxLength={8192}
-            className="block w-full resize-y bg-transparent p-3 text-sm leading-6 focus-visible:outline-ring focus-visible:-outline-offset-2"
+            className="block w-full resize-y bg-transparent p-4 text-base leading-7 focus-visible:outline-ring focus-visible:-outline-offset-2"
             onPaste={(e) => {
               const files = Array.from(e.clipboardData.files);
               if (files.length) {

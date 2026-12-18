@@ -236,6 +236,8 @@
       "id": "frontend-nearby-posts",
       "paths": [
         "frontend/src/features/chat/nearby/",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/e2e/nearby-posts.spec.ts",
         "frontend/e2e/moments.spec.ts",
         "frontend/src/lib/api/nearby.ts",
@@ -243,6 +245,7 @@
       ],
       "frontend": [
         "src/features/chat/nearby/NearbyDialog.test.ts",
+        "src/features/chat/ChatAppIdle.test.ts",
         "src/features/chat/nearby/nearbyReader.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/lib/localeParity.test.ts",
@@ -254,6 +257,14 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          },
+          {
+            "name": "The Forum page retains active edits across list refreshes and restores a saved draft only for its local account and device.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          },
           {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
             "reference": "docs/communication-channels.md#personal-moments"

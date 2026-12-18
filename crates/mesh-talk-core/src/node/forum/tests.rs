@@ -581,3 +581,116 @@ fn moments_reject_invalid_bodies_and_reclaim_a_full_page_slot_after_deletion() {
     assert!(publish("still full".into(), vec![]).is_err());
     assert!(node.nearby_page(0).unwrap().0.is_empty());
 }
+
+/// Pair two isolated test processes via a trusted control channel carrying only
+/// signed public announcements. Set MESH_FORUM_TEST_LOCAL and MESH_FORUM_TEST_PEER
+/// to the host IPs, and MESH_FORUM_TEST_ROLE to author or reader.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires two physical hosts and a public announcement exchange"]
+async fn physical_forum_exchange() {
+    use crate::discovery::announce::{decode, encode};
+    use std::io::Write;
+    let line = || {
+        let mut text = String::new();
+        std::io::stdin().read_line(&mut text).unwrap();
+        text.trim().to_string()
+    };
+    let signal = |s: &str| {
+        println!("FORUM_TEST {s}");
+        std::io::stdout().flush().unwrap();
+    };
+    let local = std::env::var("MESH_FORUM_TEST_LOCAL")
+        .unwrap()
+        .parse::<Ipv4Addr>()
+        .unwrap();
+    let peer = std::env::var("MESH_FORUM_TEST_PEER")
+        .unwrap()
+        .parse::<Ipv4Addr>()
+        .unwrap();
+    let role = std::env::var("MESH_FORUM_TEST_ROLE").unwrap();
+    let socket = TcpListener::bind((local, 0)).await.unwrap();
+    let key = DeviceIdentity::generate();
+    let account = Account::generate();
+    let own = Announce::new_with_account(
+        &key,
+        &account,
+        "forum-test",
+        socket.local_addr().unwrap().port(),
+    );
+    signal(&hex::encode(encode(&own)));
+    let other = decode(&hex::decode(line()).unwrap()).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let (node, _, _) = node_with_files(temp.path(), key, account, &other);
+    node.set_forum_host_guard(|| true);
+    node.configure_privacy(
+        temp.path(),
+        "pw",
+        &own,
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let physical = node.forum_physical_link(
+        socket.local_addr().unwrap(),
+        SocketAddr::from((peer, other.tcp_port)),
+    );
+    {
+        let mut roster = node.roster.lock().unwrap();
+        roster.forget(&other.public());
+        if physical {
+            roster.update(&other, peer.into(), &node.user_id());
+        } else {
+            roster.update_routed(&other, peer.into(), &node.user_id());
+        }
+    }
+    let id = [83; 16];
+    let server = tokio::spawn(node.clone().run_inbound_connections_for_test(socket));
+    if role == "author" {
+        node.nearby_write(Some(id), Some(0), Some("physical forum fixture"))
+            .unwrap();
+        node.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        signal(if physical { "lan" } else { "routed" });
+        assert_eq!(line(), "extend");
+        node.nearby_set_sharing_scope_if(ForumSharingScope::AllEligible, |f| f())
+            .await
+            .unwrap();
+        signal("ready");
+        assert_eq!(line(), "pause");
+        node.nearby_set_sharing_if(false, |f| f()).await.unwrap();
+        signal("paused");
+        assert_eq!(line(), "finish");
+    } else {
+        assert_eq!(role, "reader");
+        let route = line();
+        assert_eq!(route, if physical { "lan" } else { "routed" });
+        let device = &other.user_id;
+        let _ = node.refresh_forum_peer(device).await;
+        assert_eq!(node.nearby_page(0).unwrap().0.len(), usize::from(physical));
+        signal("extend");
+        assert_eq!(line(), "ready");
+        node.refresh_forum_peer(device).await.unwrap();
+        node.fetch_forum_body(device, id).await.unwrap();
+        let post = node.nearby_page(0).unwrap().0.remove(0);
+        assert_eq!(
+            node.nearby_cached_entry(device, id).unwrap().unwrap().body,
+            "physical forum fixture"
+        );
+        node.nearby_bookmark(device, id).unwrap();
+        node.nearby_mark_read(&post.author, id, post.revision)
+            .unwrap();
+        signal("pause");
+        assert_eq!(line(), "paused");
+        node.nearby_clear_cache().unwrap();
+        let _ = node.refresh_forum_peer(device).await;
+        assert!(node.nearby_page(0).unwrap().0.is_empty());
+        assert_eq!(
+            node.nearby_favorite(&post.author, id)
+                .unwrap()
+                .unwrap()
+                .body
+                .as_deref(),
+            Some("physical forum fixture")
+        );
+        signal("finish");
+    }
+    server.abort();
+}

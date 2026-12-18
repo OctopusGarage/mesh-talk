@@ -179,7 +179,7 @@ test("Favorites, Drive, Moments and Nearby posts open independently by keyboard 
   await page.keyboard.press("Escape");
   await expect(moments).toBeFocused();
   await page.keyboard.press("Tab");
-  const nearby = page.getByRole("button", { name: "Nearby posts" });
+  const nearby = page.getByRole("button", { name: "Forum" });
   await expect(nearby).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(

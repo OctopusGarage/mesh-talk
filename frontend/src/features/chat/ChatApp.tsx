@@ -9,12 +9,15 @@ import {
   startAutomaticDownloads,
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountProtectionNotice } from "./AccountProtectionNotice";
 import { SidebarContactDialogs } from "./HiddenContactsDialog";
+import type { ForumDraft } from "./nearby/ForumEditor";
+import { restorePageFocus } from "@/components/ui/focus-restoration";
+import { ForumPage } from "./nearby/NearbyDialog";
 import { Sidebar } from "./Sidebar";
 import { ConversationView } from "./ConversationView";
 import { CallDialog } from "./CallDialog";
@@ -51,6 +54,35 @@ export function ChatApp() {
   const ready = useChat((s) => s.ready);
   const presenceRun = useChat((s) => s.runEpoch);
   const presenceIdentity = useChat((s) => s.identityEpoch);
+  const scope = JSON.stringify([
+    owner,
+    generation,
+    presenceRun,
+    presenceIdentity,
+  ]);
+  const [forumScope, setForumScope] = useState<string | null>(null);
+  const [forumDraft, setForumDraft] = useState<{
+    scope: string;
+    draft: ForumDraft;
+  } | null>(null);
+  if (forumDraft && (!ready || forumDraft.scope !== scope)) setForumDraft(null);
+  const parkDraft = useCallback(
+    (draft: ForumDraft | null) =>
+      setForumDraft(draft ? { scope, draft } : null),
+    [scope],
+  );
+  const forumOpen = ready && !!owner && forumScope === scope;
+  const restoreForum = useRef(false);
+  useEffect(() => {
+    if (!forumOpen && restoreForum.current) {
+      restoreForum.current = false;
+      const target = recoveryFocus.current?.querySelector<HTMLElement>(
+        "[data-forum-shortcut]",
+      );
+      if (target) restorePageFocus(target);
+    }
+  }, [forumOpen]);
+  if (forumScope !== null && !forumOpen) setForumScope(null);
   const downloadPersistenceError = useAutomaticDownloads(
     (s) => s.persistenceError,
   );
@@ -162,6 +194,7 @@ export function ChatApp() {
     const [activePeerDevices, activeChannel] = JSON.parse(
       notificationContext,
     ) as [string[], string | null];
+    if (forumOpen) return;
     void chatApi
       .setNotificationContext(
         activePeerDevices,
@@ -172,7 +205,7 @@ export function ChatApp() {
     return () => {
       void chatApi.setNotificationContext([], null).catch(() => {});
     };
-  }, [notificationContext, generation, i18n.resolvedLanguage]);
+  }, [notificationContext, forumOpen, generation, i18n.resolvedLanguage]);
 
   useEffect(() => {
     if (owner) return startUnreadBadge(owner);
@@ -222,12 +255,25 @@ export function ChatApp() {
           data-testid="chat-shell"
           className="relative flex min-h-0 flex-1 overflow-hidden"
         >
-          <SidebarContactDialogs
-            scope={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
-          >
-            <Sidebar />
-          </SidebarContactDialogs>
-          <ConversationView />
+          {forumOpen ? (
+            <ForumPage
+              parked={forumDraft?.draft ?? null}
+              setParked={parkDraft}
+              onClose={() => {
+                restoreForum.current = true;
+                setForumScope(null);
+              }}
+            />
+          ) : (
+            <>
+              <SidebarContactDialogs
+                scope={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+              >
+                <Sidebar onForum={() => setForumScope(scope)} />
+              </SidebarContactDialogs>
+              <ConversationView />
+            </>
+          )}
           {owner && ready && (
             <DirectTransfers
               key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}

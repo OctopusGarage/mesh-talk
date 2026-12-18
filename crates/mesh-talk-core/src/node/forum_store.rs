@@ -21,6 +21,7 @@ mod media;
 pub(in crate::node) mod moments;
 mod reader;
 mod replica;
+mod workspace;
 pub use replica::NearbyConflict;
 mod signing;
 pub(super) use signing::{attest_account_original, verify_forum_body};
@@ -94,6 +95,7 @@ impl ForumStore {
             }
             reader::migrate_authors(tx)?;
             media::initialize(tx)?;
+            workspace::initialize(tx)?;
             Ok(())
         })?;
         self.ready.store(true, Ordering::Release);

@@ -690,6 +690,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::moment_write,
                 crate::chat_commands::moment_refresh,
                 crate::chat_commands::nearby_board,
+                crate::chat_commands::nearby_personal,
                 crate::chat_commands::nearby_close,
                 crate::chat_commands::nearby_refresh,
                 crate::chat_commands::nearby_read,

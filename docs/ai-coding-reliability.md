@@ -1780,6 +1780,13 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+A paginated list owns its visible rows. Only an explicit edit decision or
+retirement of the owning runtime should discard an active edit. Preserve the
+original write precondition when a refresh replaces the page. Independently
+remove reader content that loses visibility. The forum regressions in
+[NearbyDialog.test.ts](../frontend/src/features/chat/nearby/NearbyDialog.test.ts)
+exercise both cases.
+
 When a signed projection accompanies an independently valid identity, enforce
 the projection proof at the endpoint that requires it. Exercise removal of
 all projected fields together with their signature. The [phone enrollment

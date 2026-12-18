@@ -1,32 +1,55 @@
 import { useState } from "react";
-import { Dialog } from "@/components/ui/dialog";
-import { deferredView } from "../deferredView";
+import { useTranslation } from "react-i18next";
+import type { ForumDraft } from "./ForumEditor";
 import { Radar } from "lucide-react";
+import { deferredView } from "../deferredView";
 import { FeatureTrigger } from "../FeatureStage";
+
 const NearbyContents = deferredView(
   async () => (await import("./NearbyContents")).default,
-  "reader",
-  "trigger",
+  undefined,
+  "page",
 );
-export function NearbyDialog({ ready }: { ready: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [attempt, retry] = useState(0);
-  if (!ready && open) setOpen(false);
+
+export function ForumShortcut({
+  ready,
+  onOpen,
+}: {
+  ready: boolean;
+  onOpen: () => void;
+}) {
   return (
-    <Dialog open={open && ready} onOpenChange={setOpen}>
-      <FeatureTrigger
-        feature="forum"
-        icon={Radar}
-        disabled={!ready}
-        {...NearbyContents.intent}
+    <FeatureTrigger
+      feature="forum"
+      icon={Radar}
+      disabled={!ready}
+      data-forum-shortcut=""
+      onClick={onOpen}
+      {...NearbyContents.intent}
+    />
+  );
+}
+
+export interface ForumPageProps {
+  onClose: () => void;
+  parked: ForumDraft | null;
+  setParked: (draft: ForumDraft | null) => void;
+}
+export function ForumPage(props: ForumPageProps) {
+  const { t } = useTranslation();
+  const [attempt, retry] = useState(0);
+  return (
+    <main
+      data-nearby-board=""
+      aria-label={t("earlyAccess.forumAlias")}
+      className="flex min-w-0 flex-1 flex-col bg-background"
+    >
+      <NearbyContents
+        cancelLoad={props.onClose}
+        key={attempt}
+        onRetry={() => retry((n) => n + 1)}
+        {...props}
       />
-      {open && ready && (
-        <NearbyContents
-          cancelLoad={() => setOpen(false)}
-          key={attempt}
-          onRetry={() => retry((value) => value + 1)}
-        />
-      )}
-    </Dialog>
+    </main>
   );
 }

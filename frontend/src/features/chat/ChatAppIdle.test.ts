@@ -22,10 +22,39 @@ vi.mock("react-i18next", async (importOriginal) => ({
   }),
 }));
 vi.mock("./Sidebar", () => ({
-  Sidebar: () => {
+  Sidebar: ({ onForum }: { onForum: () => void }) => {
     mocks.shell();
-    return null;
+    return createElement(
+      "button",
+      { "data-forum-shortcut": "", onClick: onForum },
+      "Forum",
+    );
   },
+}));
+vi.mock("./nearby/NearbyDialog", () => ({
+  ForumPage: ({
+    parked,
+    setParked,
+    onClose,
+  }: import("./nearby/NearbyDialog").ForumPageProps) =>
+    createElement(
+      "button",
+      {
+        "data-page": "",
+        onClick: () => {
+          setParked({
+            title: "Private draft",
+            id: "draft",
+            text: "text",
+            images: [],
+            markdown: true,
+            revision: 0,
+          });
+          onClose();
+        },
+      },
+      parked?.title ?? "Empty",
+    ),
 }));
 vi.mock("./ConversationView", () => ({ ConversationView: () => null }));
 vi.mock("./DirectTransfer", () => ({ DirectTransfers: () => null }));
@@ -268,4 +297,36 @@ it("recovers a failed privacy read on focus and stops retrying after success", a
     window.dispatchEvent(new Event("focus"));
   });
   expect(reads).toBe(3);
+});
+
+it("restores chat focus and notification context while isolating forum drafts by runtime", async () => {
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  useChat.setState({ ready: true });
+  await mount();
+  const shortcut = () =>
+    host.querySelector<HTMLButtonElement>("[data-forum-shortcut]")!;
+  const page = () => host.querySelector<HTMLButtonElement>("[data-page]")!;
+  await act(async () => shortcut().click());
+  expect(contexts()[contexts().length - 1]).toMatchObject({
+    activeChannel: null,
+  });
+  expect(shortcut()).toBeNull();
+  await act(async () => page().click());
+  expect(document.activeElement).toBe(shortcut());
+  expect(contexts()[contexts().length - 1]).toMatchObject({
+    activeChannel: "channel-a",
+  });
+  await act(async () => shortcut().click());
+  expect(page().textContent).toBe("Private draft");
+  await act(async () =>
+    useAuth.setState({
+      user: { id: "bob", username: "bob", display_name: "Bob" },
+      generation: 2,
+    }),
+  );
+  expect(page()).toBeNull();
+  await act(async () => shortcut().click());
+  expect(page().textContent).toBe("Empty");
 });

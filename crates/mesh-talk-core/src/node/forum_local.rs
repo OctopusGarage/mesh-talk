@@ -41,7 +41,37 @@ impl From<ForumEntry> for NearbyPost {
     }
 }
 
+#[derive(Serialize)]
+pub struct NearbyWorkspace {
+    pub draft: Option<String>,
+    pub seen: Vec<(String, String, u64)>,
+    pub history: bool,
+}
 impl Node {
+    pub fn nearby_workspace(&self) -> Result<NearbyWorkspace, NodeError> {
+        let (draft, seen) = self.forum_store.workspace()?;
+        Ok(NearbyWorkspace {
+            draft,
+            seen,
+            history: self.device_sync_policy().history,
+        })
+    }
+    pub fn nearby_replace_draft(
+        &self,
+        previous: Option<&str>,
+        draft: Option<&str>,
+    ) -> Result<(), NodeError> {
+        Ok(self.forum_store.replace_draft(previous, draft)?)
+    }
+    pub fn nearby_mark_read(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        revision: u64,
+    ) -> Result<(), NodeError> {
+        Ok(self.forum_store.mark_read(author, id, revision)?)
+    }
+
     /// The desktop host supplies current unlocked session authority. A node with
     /// no host policy installed cannot exchange forum data.
     pub fn set_forum_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
@@ -78,7 +108,15 @@ impl Node {
     }
 
     pub fn nearby_page(&self, offset: usize) -> Result<(Vec<NearbyPost>, bool), NodeError> {
-        let (entries, more) = self.forum_store.snapshot_page(offset)?;
+        self.nearby_filtered_page(offset, false, None)
+    }
+    pub fn nearby_filtered_page(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+    ) -> Result<(Vec<NearbyPost>, bool), NodeError> {
+        let (entries, more) = self.forum_store.board_page(offset, recent, author)?;
         let posts = entries
             .into_iter()
             .filter(|entry| self.nearby_entry_visible(entry))
@@ -174,6 +212,26 @@ impl Node {
             .iter()
             .map(|bytes| STANDARD.encode(bytes))
             .collect())
+    }
+
+    pub fn nearby_hosting(&self) -> Result<bool, NodeError> {
+        Ok(self.forum_store.hosting()?)
+    }
+
+    pub async fn nearby_set_hosting_if(
+        &self,
+        enabled: bool,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        let _policy = self.privacy.gate.write().await;
+        authorize(&mut || {
+            self.forum_store.set_hosting(enabled)?;
+            if !enabled {
+                self.forum_catalog.sharing_restricted();
+            }
+            self.note_forum_catalog_change();
+            Ok(())
+        })
     }
 
     pub fn nearby_sharing(&self) -> Result<bool, NodeError> {

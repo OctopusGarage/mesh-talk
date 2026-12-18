@@ -198,7 +198,7 @@ An author account owns each post ID. A device can publish offline and choose
 off, physical LAN, or all policy-eligible reachable networks for its own
 serving scope. Previous opt-ins retain LAN scope. An enabled authorized
 sibling with history synchronization can receive signed originals and media,
-edit them, and serve its copy under its own scope. Concurrent edits retain
+edit them, and serve its copy under its own scope when hosting is enabled. Concurrent edits retain
 their parent-linked versions for explicit resolution. Withdrawal dominates
 an independently edited live branch. Only author replicas serve posts.
 
@@ -228,6 +228,47 @@ author withdrawal. Missing content is reported as pending. Reachability
 changes and one-shot author invalidations trigger conditional checks. No
 per-post timer or reader-to-reader forwarding is required. Up to 256 saves
 are retained per local account. The managed image store has a 96 MiB cap.
+
+The desktop Forum page replaces the conversation pane while open. The list
+stays mounted beside the reader on wide screens and is hidden during narrow
+reading. Search matches local author names and signed previews. Enter and
+filtered page navigation scan at most eight local pages per action and retain
+only the resulting page. The encrypted index applies author selection and
+recent-update ordering across originals and received posts before the 128-row
+page boundary. Update time comes from the signed revision and is not a
+trusted global clock. Tags come from the preview. Every four successful
+author refreshes can project intermediate results without starting a second
+summary exchange.
+
+The participant database owns one explicitly saved draft (640 KiB serialized,
+including local images) and the last 2,048 opened post revisions per account
+and device. These survive a restart and clearing browser or browsing caches.
+A draft update compares the previous saved value. Publishing remains subject
+to the original revision, even after moving off the page. Reading records
+stay private. Opt-in smart offline reading attempts at most two uncached
+visible entries per visit, sequentially after summary refresh, under the
+existing body, media and reader limits. Prefetch sends no read marker and
+does not create a favorite. Closing the page retires its network requests.
+
+Hosting is independent of general sharing. New profiles start with hosting
+off. Previously sharing devices retain their established behavior on migration.
+A hosting device must also enable sharing, stay unlocked and satisfy the same
+route and contact checks. History sync controls new replica acquisition.
+Disabling hosting invalidates open serving sessions and excludes revisions
+signed by other devices from pages, status, bodies and images. An edit signed
+on this device is its own publication. Reader copies cannot serve. No remote
+erasure of previously obtained copies is implied.
+
+For a two-host transport check, run the ignored test
+`node::forum::tests::physical_forum_exchange` with `--nocapture --test-threads=1`
+on each host. Set `MESH_FORUM_TEST_ROLE` to `author` or `reader` and set
+`MESH_FORUM_TEST_LOCAL` and `MESH_FORUM_TEST_PEER` to the endpoints’ mutually
+reachable IPv4 addresses. A jump host’s SSH client address may differ from
+the reader’s address. Forward each line’s payload after `FORUM_TEST ` to
+the other process’s stdin over a trusted control channel. Both processes
+must pass. This seeds signed discovery observations and exercises live
+transport, changes of scope and offline favorites. It does not test automatic
+discovery. Record whether the participants reported `lan` or `routed`.
 
 ## Personal Moments
 

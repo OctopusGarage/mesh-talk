@@ -15,7 +15,7 @@ import {
 export function deferredView<P extends object>(
   load: () => Promise<ComponentType<P>>,
   frame?: DialogFrame,
-  dialogOwner: "fallback" | "trigger" = "fallback",
+  dialogOwner: "fallback" | "trigger" | "page" = "fallback",
 ) {
   type View = ComponentType<P>;
   let ready: View | undefined;
@@ -68,10 +68,13 @@ export function deferredView<P extends object>(
         {t("common.retry")}
       </Button>
     );
-    if (!cancelLoad)
+    if (!cancelLoad || dialogOwner === "page")
       return (
         <div role={failed ? "alert" : "status"}>
           {label} {retry}
+          {cancelLoad && (
+            <Button onClick={cancelLoad}>{t("common.back")}</Button>
+          )}
         </div>
       );
     // Shortcut dialogs already own a trigger. Reuse that root so cancelling

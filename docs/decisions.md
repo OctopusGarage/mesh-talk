@@ -1665,6 +1665,14 @@ turn this evidence into a dial address, live presence or a delivery receipt.
 This also covers prior office-only contacts whose last proof carries the
 office port. Do not replay completed account messages to newly learned devices.
 
+## Give the desktop forum its own page
+
+Long reading and editing sessions need a stable list and independent navigation.
+Keep the network reader scoped to the page. The encrypted participant database owns the explicitly saved draft and
+revision markers for each account and device. Hosting another authorized
+device’s synced revisions requires a separate local hosting choice. The existing
+[author and offline-copy rules](communication-channels.md#nearby-posts) still apply.
+
 ## Keep nearby publishing in Mesh Talk
 
 Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.

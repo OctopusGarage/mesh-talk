@@ -91,7 +91,7 @@ mod forum_store;
 pub use forum_store::ForumSharingScope;
 pub use forum_store::NearbyConflict;
 mod forwarding;
-pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost};
+pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost, NearbyWorkspace};
 pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,

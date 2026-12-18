@@ -21,7 +21,17 @@ export interface NearbyFavorite {
   markdown?: boolean;
   body: string | null;
 }
+export interface NearbyBoardQuery {
+  recent: boolean;
+  author: string | null;
+}
 export interface NearbyBoard {
+  hosting?: boolean;
+  workspace?: {
+    draft: string | null;
+    seen: [string, string, number][];
+    history: boolean;
+  };
   scope?: ForumScope;
   more: boolean;
   sharing: boolean;
@@ -31,8 +41,26 @@ export interface NearbyBoard {
 
 export function nearbyApi(owner: string, view: string) {
   return {
-    board: (open: boolean, offset: number) =>
-      invoke<NearbyBoard>("nearby_board", { owner, view, open, offset }),
+    board: (open: boolean, offset: number, query?: NearbyBoardQuery) =>
+      invoke<NearbyBoard>("nearby_board", {
+        owner,
+        view,
+        open,
+        offset,
+        ...(query ? { query } : {}),
+      }),
+    replaceDraft: (previous: string | null, draft: string | null) =>
+      invoke<void>("nearby_personal", {
+        owner,
+        view,
+        change: { kind: "draft", previous, draft },
+      }),
+    markRead: (author: string, id: string, revision: number) =>
+      invoke<void>("nearby_personal", {
+        owner,
+        view,
+        change: { kind: "read", author, id, revision },
+      }),
     refresh: (device: string, before: number | null = null) =>
       invoke<{ next: number | null }>("nearby_refresh", {
         owner,
@@ -77,6 +105,8 @@ export function nearbyApi(owner: string, view: string) {
       updates.onmessage = onChange;
       await invoke<void>("nearby_watch", { owner, view, updates });
     },
+    hosting: (scope: ForumScope, hosting: boolean) =>
+      invoke<void>("nearby_scope", { owner, scope, hosting }),
     scope: (scope: ForumScope) =>
       invoke<void>("nearby_scope", { owner, scope }),
     bookmark: (device: string, id: string) =>

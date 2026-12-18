@@ -49,6 +49,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
         case "nearby_scope":
           scope = String(args.scope);
           return;
+        case "nearby_personal":
         case "nearby_watch":
         case "nearby_close":
           return;
@@ -112,8 +113,8 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   page.on("request", (r) => {
     if (r.url().includes("tracker.invalid")) automatic.push(r.url());
   });
-  await page.getByRole("button", { name: "Nearby posts", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  await page.getByRole("button", { name: "Forum", exact: true }).click();
+  const dialog = page.getByRole("main", { name: "Forum" });
   await dialog.locator("summary").focus();
   await page.keyboard.press("Enter");
   const scope = dialog.getByRole("combobox");
@@ -221,4 +222,102 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   ).toBeVisible();
   await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
   expect(automatic).toEqual([]);
+});
+
+test("Forum preserves its two-pane reader and collapses cleanly on narrow screens", async ({
+  page,
+}, testInfo) => {
+  await enterChatShell(page);
+  await page.evaluate(() => {
+    const system = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = system.invoke.bind(system);
+    const posts = [
+      "Building a local archive",
+      "Quiet hours for the workshop",
+      "Weekend photo walk",
+    ].map((title, index) => ({
+      author: "acc_writer",
+      device: "device_writer",
+      id: String(index),
+      owned: false,
+      cached: true,
+      revision: 1,
+      updated: 1700000000000 - index * 100000,
+      preview: title + "\n\nA field guide for the neighborhood. #workshop",
+    }));
+    let hosting = false;
+    system.invoke = async (cmd, args) => {
+      if (cmd === "nearby_board")
+        return {
+          posts,
+          scope: "lan",
+          hosting,
+          sharing: true,
+          peers: [],
+          more: false,
+          workspace: args.open
+            ? { history: true, seen: [], draft: null }
+            : undefined,
+        };
+      if (cmd === "nearby_scope") {
+        hosting = Boolean(args.hosting);
+        return;
+      }
+      if (
+        cmd === "nearby_watch" ||
+        cmd === "nearby_close" ||
+        cmd === "nearby_personal"
+      )
+        return;
+      if (cmd === "nearby_read")
+        return {
+          body:
+            posts[Number(args.id)].preview +
+            "\n\n" +
+            "Local copies stay readable when the author is away. ".repeat(15),
+          revision: 1,
+        };
+      return invoke(cmd, args);
+    };
+  });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "Forum", exact: true }).click();
+  const forum = page.getByRole("main", { name: "Forum" });
+  await forum.locator("summary").first().click();
+  const hosting = forum.getByRole("checkbox", { name: /Host synced posts/ });
+  await hosting.check();
+  await expect(hosting).toBeChecked();
+  await forum.locator("summary").first().click();
+  const entry = forum.getByRole("button", { name: /Building a local archive/ });
+  await entry.click();
+  const article = forum.locator("article");
+  await expect(article).toBeVisible();
+  await expect(entry).toBeVisible();
+  const row = await entry.boundingBox(),
+    body = await article.boundingBox();
+  expect(row!.x + row!.width).toBeLessThan(body!.x);
+  for (const width of [1280, 560]) {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(article).toBeVisible();
+    if (width < 1024) await expect(entry).toBeHidden();
+    expect(
+      await forum.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await testInfo.attach("forum-" + width, {
+      body: await forum.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
+  }
+  await forum.getByRole("button", { name: "Back to posts" }).click();
+  await expect(entry).toBeFocused();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });

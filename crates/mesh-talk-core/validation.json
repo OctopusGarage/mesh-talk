@@ -185,6 +185,10 @@
         "guide": "docs/communication-channels.md#nearby-posts",
         "invariants": [
           {
+            "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          },
+          {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
             "reference": "docs/communication-channels.md#personal-moments"
           },

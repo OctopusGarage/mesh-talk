@@ -396,7 +396,7 @@ test("shortcut hints explain feature stages on hover and focus without changing 
   const sidebar = page.getByTestId("sidebar");
   const tip = page.getByRole("tooltip");
   for (const [name, label, stage, hint] of [
-    ["Nearby posts", "Nearby", "experimental", "may change or disappear"],
+    ["Forum", "Forum", "experimental", "may change or disappear"],
     ["Moments", "Moments", "experimental", "may change or disappear"],
     ["My drive", "Drive", "preview", "still being refined"],
   ]) {
@@ -404,13 +404,21 @@ test("shortcut hints explain feature stages on hover and focus without changing 
     await expect(action).toHaveText(label);
     await expect(action.locator(`svg[data-stage="${stage}"]`)).toBeVisible();
     await action.click();
-    const dialog = page.getByRole("dialog", { name, exact: true });
+    const dialog = page.getByRole(name === "Forum" ? "main" : "dialog", {
+      name,
+      exact: true,
+    });
     await expect(dialog).toBeVisible();
     await expect(
       dialog.locator('h2 svg[data-stage="' + stage + '"]'),
     ).toBeVisible();
     await expect(tip).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await dialog
+      .getByRole("button", {
+        name: name === "Forum" ? "Back" : "Close",
+        exact: true,
+      })
+      .click();
     await expect(action).toBeFocused();
     await expect(tip).toHaveCount(0);
     await action.hover();

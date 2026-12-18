@@ -6,7 +6,7 @@ import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
 import { MomentsDialog } from "./nearby/MomentsDialog";
-import { NearbyDialog } from "./nearby/NearbyDialog";
+import { ForumShortcut } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import {
   useEffect,
@@ -173,7 +173,7 @@ function PersonalShortcut({ row }: { row: ConversationListRow }) {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ onForum }: { onForum?: () => void }) {
   const { t } = useTranslation();
   const [deletingChat, setDeletingChat] = useState<{
     id: string;
@@ -472,7 +472,8 @@ export function Sidebar() {
             key={`moments:${sessionScope}`}
             ready={ready && !!owner}
           />
-          <NearbyDialog
+          <ForumShortcut
+            onOpen={onForum ?? (() => {})}
             key={`nearby:${sessionScope}`}
             ready={ready && !!owner}
           />

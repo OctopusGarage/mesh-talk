@@ -36,7 +36,24 @@ For different networks, read [Connect across networks](routed-networks.md). For 
 
 ## Read nearby posts
 
-Open **Nearby posts** in the sidebar. This experimental forum starts with sharing off on each device. Write offline, use Markdown and add
+Open **Forum** in the sidebar. Select a post to read it beside the list on wide
+screens. Search matches titles, excerpts and authors on this page. Press Enter
+to search from the first page, then use Next to continue. Select an author
+in a post to filter by account. Choose **Latest updates** to sort across pages. **Save draft** keeps one
+draft on this device across restarts. Resume it to update the saved version.
+Unread tracks the last opened version on this device.
+
+Expand the network settings to enable **Smart offline** for this visit.
+It can cache up to two posts with images. Use **Save post** to keep a copy
+independently of the browsing cache.
+
+To keep serving posts when your publishing device goes offline, enable history
+sync on an authorized second device, wait for the posts to appear there, then
+enable hosting and choose a sharing scope on that device. Keep it running and
+unlocked. Disable hosting there to stop serving posts signed on other devices.
+Turning off history sync alone only stops new copies from arriving.
+
+This experimental forum starts with sharing off on each device. Write offline, use Markdown and add
 images by pasting, dropping or choosing a file. Preview the post before
 publishing. Set the sharing scope separately on each device. The LAN scope
 follows the current physical network. **All permitted reachable networks**

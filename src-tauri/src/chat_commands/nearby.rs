@@ -75,11 +75,65 @@ fn post_id(value: &str) -> Result<[u8; 16], CommandError> {
 
 #[derive(Serialize)]
 pub struct Board {
+    hosting: bool,
     sharing: bool,
     scope: ForumSharingScope,
     peers: Vec<String>,
     posts: Vec<NearbyPost>,
     more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<mesh_talk_core::node::NearbyWorkspace>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct BoardQuery {
+    recent: bool,
+    author: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PersonalChange {
+    Draft {
+        previous: Option<String>,
+        draft: Option<String>,
+    },
+    Read {
+        author: String,
+        id: String,
+        revision: u64,
+    },
+}
+
+#[tauri::command]
+pub async fn nearby_personal(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    change: PersonalChange,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let lifetime = app.nearby_view.subscribe(admission.lease(), &view, false)?;
+    admission
+        .blocking(move |runtime, _| {
+            if lifetime.has_changed().unwrap_or(true) {
+                return Err(closed());
+            }
+            let node = runtime.handle();
+            match change {
+                PersonalChange::Draft { previous, draft } => {
+                    node.nearby_replace_draft(previous.as_deref(), draft.as_deref())?
+                }
+                PersonalChange::Read {
+                    author,
+                    id,
+                    revision,
+                } => node.nearby_mark_read(&author, post_id(&id)?, revision)?,
+            }
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
@@ -90,6 +144,7 @@ pub async fn nearby_board(
     view: String,
     open: Option<bool>,
     offset: Option<usize>,
+    query: Option<BoardQuery>,
 ) -> Result<Board, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
     let lifetime = app
@@ -105,8 +160,18 @@ pub async fn nearby_board(
                 return Err(closed());
             }
             let node = runtime.handle();
-            let (posts, more) = node.nearby_page(offset.unwrap_or(0))?;
+            let query = query.unwrap_or_default();
+            let (posts, more) = node.nearby_filtered_page(
+                offset.unwrap_or(0),
+                query.recent,
+                query.author.as_deref(),
+            )?;
             let board = Board {
+                hosting: node.nearby_hosting()?,
+                workspace: open
+                    .unwrap_or(false)
+                    .then(|| node.nearby_workspace())
+                    .transpose()?,
                 sharing: node.nearby_sharing()?,
                 scope: node.nearby_sharing_scope()?,
                 peers: node.forum_peers(),
@@ -465,10 +530,20 @@ pub async fn nearby_scope(
     state: tauri::State<'_, NodeState>,
     owner: String,
     scope: ForumSharingScope,
+    hosting: Option<bool>,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
         .detached(move |runtime, admission| {
             Box::pin(async move {
+                if let Some(enabled) = hosting {
+                    runtime
+                        .handle()
+                        .nearby_set_hosting_if(enabled, |commit| {
+                            admission.authorize_accept(runtime, commit)
+                        })
+                        .await?;
+                    return Ok(());
+                }
                 runtime
                     .handle()
                     .nearby_set_sharing_scope_if(scope, |commit| {

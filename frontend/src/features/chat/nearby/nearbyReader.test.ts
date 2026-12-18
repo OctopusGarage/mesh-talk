@@ -97,3 +97,23 @@ it("ignores failures delivered after retirement and coalesces a duplicate manual
   await reader.run(true);
   expect(onError).not.toHaveBeenCalled();
 });
+
+it("projects a batch before waiting for the last author and stops on retirement", async () => {
+  const order: string[] = [];
+  let live = true;
+  const snapshot = vi.fn(async () => {
+    order.push("local");
+    if (order.length > 1) live = false;
+    return ["a", "b", "c", "d", "e"];
+  });
+  const reader = createNearbyReader(
+    snapshot,
+    async (device) => {
+      order.push(device);
+    },
+    () => live,
+    vi.fn(),
+  );
+  await reader.run(true);
+  expect(order).toEqual(["local", "a", "b", "c", "d", "local"]);
+});

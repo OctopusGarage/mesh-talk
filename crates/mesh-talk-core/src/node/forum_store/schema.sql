@@ -157,3 +157,15 @@ CREATE TABLE IF NOT EXISTS personal_moment(
 CREATE TABLE IF NOT EXISTS moment_reader(
  owner TEXT NOT NULL, local TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL,
  PRIMARY KEY(owner,local,grant_id,id)) WITHOUT ROWID;
+
+-- Local-only UI state. Never included in account replicas or public pages.
+CREATE TABLE IF NOT EXISTS nearby_forum_draft (
+    account BLOB NOT NULL, device BLOB NOT NULL, draft TEXT NOT NULL,
+    PRIMARY KEY(account,device)
+);
+CREATE TABLE IF NOT EXISTS nearby_forum_seen (
+    seq INTEGER PRIMARY KEY, account BLOB NOT NULL, device BLOB NOT NULL,
+    author TEXT NOT NULL, id BLOB NOT NULL, revision INTEGER NOT NULL,
+    UNIQUE(account, device, author, id)
+);
+CREATE INDEX IF NOT EXISTS nearby_forum_seen_recent ON nearby_forum_seen(account,device,seq DESC);

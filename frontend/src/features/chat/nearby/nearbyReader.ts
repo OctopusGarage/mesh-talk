@@ -16,10 +16,15 @@ export function createNearbyReader(
       if (!current()) return;
       const wanted = [...peers].filter((device) => all || !known.has(device));
       known = peers;
+      let completed = 0;
       for (const device of wanted) {
         if (!current()) return;
         try {
           await refresh(device);
+          // Show early results without taking another network reader slot.
+          completed++;
+          if (completed % 4 === 0 && completed < wanted.length && current())
+            await snapshot();
         } catch (error) {
           if (current()) onError(error);
         }

@@ -2,7 +2,21 @@
 // Retain the event only through this turn, even when no trigger takes focus.
 const restoring = new WeakMap<Document, Event>();
 
+let pageTarget: HTMLElement | undefined;
+
+/** A returning page focuses its remounted shortcut without opening its tooltip. */
+export function restorePageFocus(target: HTMLElement) {
+  const previous = pageTarget;
+  pageTarget = target;
+  try {
+    target.focus({ preventScroll: true });
+  } finally {
+    pageTarget = previous;
+  }
+}
+
 export function isRestoringFocus(document: Document) {
+  if (pageTarget && document.activeElement === pageTarget) return true;
   const event = restoring.get(document);
   return !!event && event.eventPhase !== Event.NONE;
 }

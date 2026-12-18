@@ -1,3 +1,4 @@
+import { Slot } from "@radix-ui/react-slot";
 import { Eye, FlaskConical, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button, type ButtonProps } from "@/components/ui/button";
@@ -55,27 +56,31 @@ export function FeatureTrigger({
 }: ButtonProps & { feature: EarlyFeature; icon: LucideIcon }) {
   const { t } = useTranslation();
   const { label, content } = useStageHint(feature);
+  const title = t(
+    feature === "forum"
+      ? "earlyAccess.forumAlias"
+      : featureStages[feature].title,
+  );
+  const Trigger = feature === "forum" ? Slot : DialogTrigger;
   return (
     <ControlHint
       content={
         <>
-          <span className="block font-semibold">
-            {t(featureStages[feature].title)}
-          </span>
+          <span className="block font-semibold">{title}</span>
           {content}
         </>
       }
       side="top"
     >
-      <DialogTrigger
-        asChild
+      <Trigger
+        {...(feature === "forum" ? {} : { asChild: true })}
         onClick={disabled ? (event) => event.preventDefault() : undefined}
       >
         <Button
           {...(disabled ? {} : props)}
           aria-disabled={disabled}
           variant="ghost"
-          aria-label={t(featureStages[feature].title)}
+          aria-label={title}
           aria-description={label}
           className="sidebar-shortcut group"
         >
@@ -93,7 +98,7 @@ export function FeatureTrigger({
             )}
           </span>
         </Button>
-      </DialogTrigger>
+      </Trigger>
     </ControlHint>
   );
 }

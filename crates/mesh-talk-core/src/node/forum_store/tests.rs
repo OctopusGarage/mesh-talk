@@ -666,3 +666,109 @@ fn legacy_literal_envelope_stays_plain_in_reader_and_favorite_after_index_advanc
     assert!(!cached.markdown);
     assert_eq!(cached.body.as_deref(), Some(body.as_str()));
 }
+
+#[test]
+fn forum_workspace_reopens_and_orders_before_paging() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    node.nearby_replace_draft(None, Some(r#"{"text":"private"}"#))
+        .unwrap();
+    assert!(node.nearby_replace_draft(None, Some("{}")).is_err());
+    assert!(
+        node.nearby_replace_draft(None, Some(&"a".repeat(660000)))
+            .is_err()
+    );
+    let author = DeviceIdentity::generate();
+    let peer = author.public().ed25519_pub;
+    let cert = Account::generate().certify(&peer);
+    let entries = (1..=130)
+        .map(|id| {
+            signing::sign(
+                &author,
+                &cert,
+                [id; 16],
+                1,
+                131 - u64::from(id),
+                Some("entry"),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut expected = entries.clone();
+    expected.sort_by_key(|s| std::cmp::Reverse((s.updated_at_ms, s.post_id)));
+    for batch in entries.chunks(32) {
+        node.forum_store
+            .cache_summaries(&peer, &cert.account_ed25519_pub, batch)
+            .unwrap();
+    }
+    node.nearby_write(None, None, Some("mine")).unwrap();
+    node.nearby_mark_read(&cert.account_id(), [1; 16], 1)
+        .unwrap();
+    node.close_profile().unwrap();
+    let reopened = open(root.path());
+    let workspace = reopened.nearby_workspace().unwrap();
+    assert_eq!(workspace.draft.as_deref(), Some(r#"{"text":"private"}"#));
+    assert_eq!(
+        workspace.seen,
+        vec![(cert.account_id(), hex::encode([1; 16]), 1)]
+    );
+    let store = &reopened.forum_store;
+    let (first, more) = store.board_page(0, true, Some(&cert.account_id())).unwrap();
+    assert!(more);
+    assert_eq!(first.len(), 128);
+    assert_eq!(first[0].summary.post_id, expected[0].post_id);
+    let (last, more) = store
+        .board_page(128, true, Some(&cert.account_id()))
+        .unwrap();
+    assert!(!more);
+    assert_eq!(last.len(), 2);
+    assert_eq!(last[0].summary.post_id, expected[128].post_id);
+    assert!(
+        store
+            .board_page(0, true, None)
+            .unwrap()
+            .0
+            .iter()
+            .any(|p| p.owned)
+    );
+    reopened
+        .nearby_replace_draft(workspace.draft.as_deref(), None)
+        .unwrap();
+    assert!(reopened.nearby_workspace().unwrap().draft.is_none());
+}
+
+#[test]
+fn forum_workspace_migrates_sharing_and_evicts_oldest_read_marker() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let store = &node.forum_store;
+    assert!(!store.hosting().unwrap());
+    store.set_sharing_scope(ForumSharingScope::Lan).unwrap();
+    node.nearby_write(None, None, Some("legacy")).unwrap();
+    store
+        .write(|db| {
+            db.execute_batch(
+                "DROP TABLE nearby_forum_hosting;
+            UPDATE nearby_forum_original SET forum_updated=NULL,publisher=NULL,local_signer=NULL;",
+            )?;
+            workspace::initialize(db)?;
+            db.execute(
+                "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2048)
+            INSERT INTO nearby_forum_seen(account,device,author,id,revision)
+            SELECT ?1,?2,printf('author%d',n),zeroblob(16),1 FROM ids",
+                params![store.account, store.device],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.hosting().unwrap());
+    store.set_hosting(false).unwrap();
+    assert_eq!(store.page_for_reader(None, true).unwrap().len(), 1);
+    store.mark_read("author1", [0; 16], 2).unwrap();
+    store.mark_read("new", [1; 16], 1).unwrap();
+    let (_, seen) = store.workspace().unwrap();
+    assert_eq!(seen.len(), 2048);
+    assert_eq!(seen[0].0, "author3");
+    assert_eq!(seen[2046].2, 2);
+    assert_eq!(seen[2047].0, "new");
+}

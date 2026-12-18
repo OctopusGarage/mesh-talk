@@ -380,6 +380,11 @@ impl Node {
                     }
                     return Ok(());
                 }
+                let hosting = self.forum_store.hosting()?;
+                let may_serve = |s: &forum::ForumSummary| {
+                    hosting
+                        || s.certificate.device_ed25519_pub == self.identity.public().ed25519_pub
+                };
                 let response = match Request::decode(&bytes).ok_or_else(unavailable)? {
                     Request::Page { before } => {
                         if before.is_none() {
@@ -387,6 +392,7 @@ impl Node {
                                 .get_or_insert_with(|| self.forum_catalog.generation());
                         }
                         let mut rows = self.forum_store.page_for_reader(before, v2)?;
+                        rows.retain(|(_, s)| may_serve(s));
                         for (_, summary) in &mut rows {
                             self.forum_serve_summary(summary)?;
                         }
@@ -394,6 +400,7 @@ impl Node {
                     }
                     Request::Status { known } => {
                         let mut rows = self.forum_store.changed(&known)?;
+                        rows.retain(may_serve);
                         for summary in &mut rows {
                             self.forum_serve_summary(summary)?;
                         }
@@ -402,6 +409,7 @@ impl Node {
                     Request::StatusWithDigest { known } if v2 => {
                         snapshot_generation.get_or_insert_with(|| self.forum_catalog.generation());
                         let mut rows = self.forum_store.changed_with_digest(&known)?;
+                        rows.retain(may_serve);
                         for summary in &mut rows {
                             self.forum_serve_summary(summary)?;
                         }
@@ -425,7 +433,8 @@ impl Node {
                         digest,
                     } => match self.forum_store.record(id)? {
                         Some((mut s, Some(body)))
-                            if !s.withdrawn
+                            if may_serve(&s)
+                                && !s.withdrawn
                                 && s.revision == revision
                                 && s.digest == digest
                                 && (v2 || !forum::is_signed_markdown(&s, &body)) =>

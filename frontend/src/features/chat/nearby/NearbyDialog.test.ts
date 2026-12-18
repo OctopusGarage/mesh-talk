@@ -8,7 +8,21 @@ import type { NearbyBoard } from "@/lib/api/nearby";
 import { useChat } from "@/store/chat";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { usePrivacy } from "@/store/privacy";
-import { NearbyDialog } from "./NearbyDialog";
+import { useState } from "react";
+import type { ForumDraft } from "./ForumEditor";
+import { ForumShortcut, ForumPage } from "./NearbyDialog";
+function NearbyDialog({ ready }: { ready: boolean }) {
+  const [parked, setParked] = useState<ForumDraft | null>(null);
+  const [open, setOpen] = useState(false);
+  if (!ready && open) setOpen(false);
+  return open && ready
+    ? createElement(ForumPage, {
+        parked,
+        setParked,
+        onClose: () => setOpen(false),
+      })
+    : createElement(ForumShortcut, { ready, onOpen: () => setOpen(true) });
+}
 
 const session = vi.hoisted(() => ({ current: true }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -42,17 +56,21 @@ let root: Root;
 let host: HTMLElement;
 let read: () => Promise<{ body: string; revision: number }>;
 const button = (label: string) => {
-  const match = [...document.querySelectorAll("button")].find(
-    (b) =>
-      b.getAttribute("aria-label") === label || b.textContent?.includes(label),
-  );
+  const buttons = [...document.querySelectorAll("button")];
+  const match =
+    buttons.find((b) => b.textContent === label) ??
+    buttons.find(
+      (b) =>
+        b.getAttribute("aria-label") === label ||
+        b.textContent?.includes(label),
+    );
   expect(match, label).toBeDefined();
   return match!;
 };
 const click = (label: string) =>
   act(async () => {
     button(label).click();
-    if (label === "Nearby posts") await import("./NearbyContents");
+    if (label === "Forum") await import("./NearbyContents");
   });
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -102,22 +120,20 @@ afterEach(async () => {
 
 it("opens only on demand, shows cached fallback status, closes the matching view", async () => {
   expect(invoke).not.toHaveBeenCalled();
-  expect(button("Nearby posts").getAttribute("aria-description")).toBe(
-    "Experimental",
-  );
+  expect(button("Forum").getAttribute("aria-description")).toBe("Experimental");
   await act(async () => {
-    button("Nearby posts").focus();
+    button("Forum").focus();
     await import("./NearbyContents");
   });
   expect(invoke).not.toHaveBeenCalled();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  await click("Nearby posts");
+  await click("Forum");
   const stage = i18n.t("earlyAccess.experimental");
   expect(host.querySelector("button")?.textContent).not.toContain(stage);
   expect(
-    document.querySelector('[role="dialog"] h2 svg[data-stage="experimental"]'),
+    document.querySelector('main h2 svg[data-stage="experimental"]'),
   ).not.toBeNull();
-  const dialog = document.querySelector('[role="dialog"]');
+  const dialog = document.querySelector("main");
   expect(dialog).not.toBeNull();
   expect(dialog?.querySelector("h2")?.textContent).not.toContain(stage);
   const call = vi.mocked(invoke).mock.calls[0];
@@ -125,7 +141,7 @@ it("opens only on demand, shows cached fallback status, closes the matching view
     "nearby_board",
     { owner: "owner", view: expect.any(String), open: true, offset: 0 },
   ]);
-  await click("Saved for offline reading");
+  await click("Available offline");
   expect(document.body.textContent).toContain("Last verified copy");
   expect(document.body.textContent).toContain("previously saved revision");
   expect(invoke).toHaveBeenCalledWith("nearby_board", {
@@ -140,7 +156,7 @@ it("opens only on demand, shows cached fallback status, closes the matching view
 });
 
 it("publishes locally while sharing is paused, and explicitly enables sharing", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   expect(document.body.textContent).toContain("private offline copies");
   await click("Write a post");
   const input = document.querySelector("textarea")!;
@@ -184,7 +200,7 @@ it("retires an in-flight body when the same local user's runtime changes", async
     new Promise((done) => {
       resolve = done;
     });
-  await click("Nearby posts");
+  await click("Forum");
   await click("Latest preview");
   session.current = false;
   await act(async () => resolve({ body: "retired body", revision: 2 }));
@@ -196,7 +212,7 @@ it("retires an in-flight body when the same local user's runtime changes", async
 
 it("pages through the local index while every author is offline", async () => {
   board.more = true;
-  await click("Nearby posts");
+  await click("Forum");
   await click("Next page");
   expect(document.body.textContent).toContain("Earlier post");
   expect(document.body.textContent).not.toContain("Latest preview");
@@ -208,7 +224,7 @@ it("pages through the local index while every author is offline", async () => {
 it("keeps the saved revision as an edit precondition and requires confirmation to withdraw", async () => {
   board.posts = [{ ...post, owned: true }];
   read = async () => ({ body: "My text", revision: 2 });
-  await click("Nearby posts");
+  await click("Forum");
   await click("Latest preview");
   await click("Edit");
   const input = document.querySelector("textarea")!;
@@ -251,7 +267,7 @@ it("advances an author's cursor without another body request", async () => {
     return base(cmd, args, opt);
   });
   board.peers = [post.device];
-  await click("Nearby posts");
+  await click("Forum");
   await click("Older posts from Author");
   expect(invoke).toHaveBeenCalledWith("nearby_refresh", {
     owner: "owner",
@@ -273,7 +289,7 @@ it("navigates beyond a fully filtered intermediate page", async () => {
       return Promise.resolve({ ...board, posts: [], more: true });
     return base(cmd, args, opt);
   });
-  await click("Nearby posts");
+  await click("Forum");
   await click("Next page");
   await click("Next page");
   expect(document.body.textContent).toContain("Earlier post");
@@ -294,7 +310,7 @@ it("rechecks changes in peer routes and hides a selected post when its author be
       ? Promise.resolve({ next: null })
       : base(cmd, args, opt),
   );
-  await click("Nearby posts");
+  await click("Forum");
   board.peers = [peer.user_id];
   const refreshes = () =>
     vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_refresh");
@@ -342,7 +358,7 @@ it("rechecks changes in peer routes and hides a selected post when its author be
 
 it("opens a fresh view after a failed initial snapshot and resets an exhausted local page", async () => {
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Snapshot unavailable"));
-  await click("Nearby posts");
+  await click("Forum");
   expect(document.querySelector("[role=alert]")?.textContent).toContain(
     "Snapshot unavailable",
   );
@@ -371,7 +387,7 @@ it("drops a late initial board after close without contacting any of its peers",
       complete = resolve;
     }),
   );
-  await click("Nearby posts");
+  await click("Forum");
   await act(async () => root.render(null));
   await act(async () => complete({ ...board, peers: [post.device] }));
   expect(invoke).not.toHaveBeenCalledWith("nearby_refresh", expect.anything());
@@ -379,7 +395,7 @@ it("drops a late initial board after close without contacting any of its peers",
 });
 
 it("keeps an empty draft local and cancels it without a write", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   await click("Write a post");
   expect(button("Publish").disabled).toBe(true);
   await act(async () => {
@@ -393,29 +409,29 @@ it("keeps an empty draft local and cancels it without a write", async () => {
 });
 
 it("requires a new open after the runtime becomes ready again", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   await act(async () =>
     root.render(createElement(NearbyDialog, { ready: false })),
   );
   expect(document.querySelector("[role=dialog]")).toBeNull();
   vi.mocked(invoke).mockClear();
-  const trigger = button("Nearby posts");
+  const trigger = button("Forum");
   expect(trigger.getAttribute("aria-disabled")).toBe("true");
   await act(async () => trigger.focus());
   expect(document.activeElement).toBe(trigger);
-  await click("Nearby posts");
+  await click("Forum");
   expect(document.querySelector("[role=dialog]")).toBeNull();
   await act(async () =>
     root.render(createElement(NearbyDialog, { ready: true })),
   );
   expect(invoke).not.toHaveBeenCalled();
-  await click("Nearby posts");
+  await click("Forum");
   expect(document.body.textContent).toContain("Latest preview");
 });
 
-it("discards an edit when the post leaves the current page", async () => {
+it("retains an edit when the post leaves the current page", async () => {
   board.posts = [{ ...post, owned: true }];
-  await click("Nearby posts");
+  await click("Forum");
   await click("Latest preview");
   await click("Edit");
   board = {
@@ -430,13 +446,17 @@ it("discards an edit when the post leaves the current page", async () => {
     ],
   };
   await act(async () => useContactPolicy.setState({ contacts: {} }));
+  expect(document.querySelector("textarea")?.value).toContain(
+    "Last verified copy",
+  );
+  await click("Cancel");
   await click("Another post");
   expect(document.querySelector("textarea")).toBeNull();
   expect(document.body.textContent).toContain("Last verified copy");
 });
 
 it("keeps the verified reader open when a sibling serves the same account post", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   await click("Latest preview");
   board = { ...board, posts: [{ ...post, device: "sibling-device" }] };
   await act(async () => useContactPolicy.setState({ contacts: {} }));
@@ -470,7 +490,7 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
     }
     return base(cmd, args, opt);
   });
-  await click("Nearby posts");
+  await click("Forum");
   await click("Clear browsing cache");
   expect(invoke).not.toHaveBeenCalledWith(
     "nearby_clear_cache",
@@ -491,7 +511,7 @@ it("explains an unavailable author and lets the reader dismiss the notice", asyn
       "authorization: Nearby author is unavailable or this connection is ineligible",
     );
   };
-  await click("Nearby posts");
+  await click("Forum");
   await click(post.preview);
   const alert = document.querySelector('[role="alert"]')!;
   expect(alert.textContent).toContain("Author unavailable");
@@ -531,7 +551,7 @@ it("resolves the displayed conflicting heads with the reviewed body and permits 
     if (cmd === "nearby_conflict_images") return Promise.resolve(["YWJj"]);
     return base(cmd, args, opt);
   });
-  await click("Nearby posts");
+  await click("Forum");
   await click(post.preview);
   await click("Review concurrent edits");
   const select = document.querySelector("select")!;
@@ -589,7 +609,7 @@ it("keeps a private note editable after a failed save and returns to the previou
     if (cmd === "nearby_remove_bookmark") removed = true;
     return base(cmd, args, opt);
   });
-  await click("Nearby posts");
+  await click("Forum");
   await click("Save post");
   expect(invoke).toHaveBeenCalledWith("nearby_bookmark", {
     owner: "owner",
@@ -628,7 +648,7 @@ it("keeps a private note editable after a failed save and returns to the previou
 
 it("rechecks conflicting versions after failure and reports when another device has already resolved them", async () => {
   board.posts = [{ ...post, owned: true }];
-  await click("Nearby posts");
+  await click("Forum");
   await click(post.preview);
   vi.mocked(invoke).mockRejectedValueOnce(Error("conflicts unavailable"));
   await click("Review concurrent edits");
@@ -640,7 +660,7 @@ it("rechecks conflicting versions after failure and reports when another device 
 });
 
 it("recovers from a saved listing failure and keeps the list available on a rejected detail read", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   vi.mocked(invoke).mockRejectedValueOnce(Error("unavailable catalog"));
   await click("Saved posts");
   expect(document.body.textContent).toContain("unavailable catalog");
@@ -674,7 +694,7 @@ it("refreshes only an invalidated device, refreshes all on a global change and i
       ? Promise.resolve({ next: null })
       : base(cmd, args, opt),
   );
-  await click("Nearby posts");
+  await click("Forum");
   const watch = vi
     .mocked(invoke)
     .mock.calls.find(([cmd]) => cmd === "nearby_watch")!;
@@ -698,7 +718,7 @@ it("refreshes only an invalidated device, refreshes all on a global change and i
 });
 
 it("previews cache size and clears only after confirmation", async () => {
-  await click("Nearby posts");
+  await click("Forum");
   vi.mocked(invoke).mockResolvedValueOnce(128);
   await click("Clear browsing cache");
   expect(document.body.textContent).toContain("128");
@@ -715,8 +735,8 @@ it("previews cache size and clears only after confirmation", async () => {
 });
 
 it("allows retry after a bookmark fails", async () => {
-  await click("Nearby posts");
-  await click("Saved for offline reading");
+  await click("Forum");
+  await click("Available offline");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("save failed"));
   await click("Save post");
   expect(document.body.textContent).toContain("save failed");
@@ -726,7 +746,7 @@ it("allows retry after a bookmark fails", async () => {
 
 it("bookmarks an uncached post from the index without reading it first", async () => {
   board.posts = [{ ...post, cached: false }];
-  await click("Nearby posts");
+  await click("Forum");
   await click("Save post");
   expect(document.body.textContent).toContain("Post added to saved posts");
   expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
@@ -740,7 +760,7 @@ it("reports a failed subscription without losing cached entries", async () => {
       ? Promise.reject(new Error("watch unavailable"))
       : base(cmd, args, opt),
   );
-  await click("Nearby posts");
+  await click("Forum");
   expect(document.body.textContent).toContain("watch unavailable");
   expect(document.body.textContent).toContain("Latest preview");
 });
@@ -750,11 +770,11 @@ it("ignores a read failure after account retirement", async () => {
     session.current = false;
     throw new Error("stale read");
   };
-  await click("Nearby posts");
-  await click("Saved for offline reading");
+  await click("Forum");
+  await click("Available offline");
   expect(document.body.textContent).not.toContain("stale read");
   const before = vi.mocked(invoke).mock.calls.length;
-  await click("Saved for offline reading");
+  await click("Available offline");
   expect(invoke).toHaveBeenCalledTimes(before);
 });
 
@@ -768,7 +788,7 @@ it.each(["My name", ""])(
         user: { id: "owner", username: "mylogin", display_name },
       });
       board.posts = [{ ...post, owned: true }];
-      await click("Nearby posts");
+      await click("Forum");
       expect(document.body.textContent).toContain(display_name || "mylogin");
     } finally {
       useAuth.setState({ user: previous });
@@ -1160,4 +1180,151 @@ it("prevents duplicate submission and preserves a failed publication for retry",
   await click("Publish");
   expect(document.body.textContent).toContain(i18n.t("moments.published"));
   expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("searches across filtered local pages without acquiring a body", async () => {
+  board.more = true;
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_board" && (args as { offset: number }).offset === 128)
+      return Promise.resolve({ ...board, posts: [] });
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  const search = document.querySelector<HTMLInputElement>(
+    'input[type="search"]',
+  )!;
+  await setText(search, "EARLIER");
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+  });
+  expect(button("Earlier post")).toBeDefined();
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("keeps a draft when returning to chat and resumes without publishing", async () => {
+  await click("Forum");
+  await click("Write a post");
+  await setText(document.querySelector("textarea")!, "Draft in progress");
+  await click(i18n.t("nearby.keep"));
+  await click("Back");
+  expect(document.querySelector("main")).toBeNull();
+  await click("Forum");
+  await click(i18n.t("nearby.resume"));
+  expect(document.querySelector("textarea")?.value).toBe("Draft in progress");
+  expect(invoke).not.toHaveBeenCalledWith("nearby_write", expect.anything());
+});
+
+it("tracks the revision actually read and leaves newer versions unread", async () => {
+  await click("Forum");
+  await click("Latest preview");
+  await click("Back to posts");
+  await click(i18n.t("nearby.unread"));
+  expect(button("Latest preview")).toBeDefined();
+  read = async () => ({ body: "Current", revision: 2 });
+  await click("Latest preview");
+  await click("Back to posts");
+  expect(document.body.textContent).not.toContain("Latest preview");
+  expect(document.body.textContent).toContain(i18n.t("nearby.noMatches"));
+});
+
+it("filters signed previews by tag and sorts the local page without fetching media", async () => {
+  board.posts = [
+    { ...post, preview: "Older #本地", updated: 1000 },
+    { ...post, id: "new", preview: "Newer", updated: 2000 },
+  ];
+  await click("Forum");
+  await click(i18n.t("nearby.recent"));
+  expect(document.querySelector("li")?.textContent).toContain("Newer");
+  await act(async () => {
+    [...document.querySelectorAll("button")]
+      .find((b) => b.textContent === "#本地")!
+      .click();
+  });
+  expect(document.querySelectorAll("li")).toHaveLength(1);
+  expect(document.querySelector("li")?.textContent).toContain("Older");
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("restores the encrypted workspace and preserves saved text if a replacement fails", async () => {
+  const draft = JSON.stringify({
+    id: "a".repeat(32),
+    title: "Retained",
+    text: "Local text",
+    revision: 0,
+    markdown: true,
+    images: [],
+  });
+  board.workspace = {
+    draft,
+    history: true,
+    seen: [[post.author, post.id, post.revision]],
+  };
+  await click("Forum");
+  await click(i18n.t("nearby.unread"));
+  expect(document.body.textContent).not.toContain("Latest preview");
+  await click(i18n.t("nearby.resume"));
+  const field = document.querySelector("textarea")!;
+  expect(field.value).toBe("Local text");
+  await setText(field, "new text");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("Draft changed"));
+  await click(i18n.t("nearby.keep"));
+  expect(field.value).toBe("new text");
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    "Draft changed",
+  );
+  await click(i18n.t("nearby.keep"));
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_personal",
+    expect.objectContaining({
+      change: {
+        kind: "draft",
+        previous: draft,
+        draft: expect.stringContaining("new text"),
+      },
+    }),
+  );
+});
+it("only prefetches two eligible entries on opt-in, without marking either read", async () => {
+  board.peers = [post.device];
+  board.posts = [
+    post,
+    ...["a", "b", "c"].map((id) => ({ ...post, id, cached: false })),
+  ];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  const reads = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_read");
+  expect(reads()).toHaveLength(0);
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  expect(reads().map(([, args]) => (args as { id: string }).id)).toEqual([
+    "a",
+    "b",
+  ]);
+  expect(invoke).not.toHaveBeenCalledWith("nearby_personal", expect.anything());
+});
+it("asks the native index to filter the author before pagination", async () => {
+  await click("Forum");
+  await click("Latest preview");
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("p button")!.click(),
+  );
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_board",
+    expect.objectContaining({
+      query: { author: post.author, recent: true },
+      offset: 0,
+    }),
+  );
+  expect(document.querySelector("h3")?.textContent).toBeTruthy();
 });

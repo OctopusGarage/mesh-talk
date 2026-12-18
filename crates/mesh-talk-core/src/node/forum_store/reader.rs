@@ -289,14 +289,14 @@ impl ForumStore {
         db.execute(
                 "INSERT INTO nearby_forum_reader(
                      account, device, device_id, id, summary, revision, withdrawn,
-                     body, body_revision, charge, accessed,author_key,markdown
-                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)
+                     body, body_revision, charge, accessed,author_key,markdown,forum_updated,publisher,indexed_revision
+                 ) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?6)
                  ON CONFLICT(account,device,id) DO UPDATE SET
                      summary=excluded.summary, revision=excluded.revision, withdrawn=excluded.withdrawn,
                      body=excluded.body, body_revision=excluded.body_revision,
-                     charge=excluded.charge, accessed=excluded.accessed, markdown=excluded.markdown",
+                     charge=excluded.charge, accessed=excluded.accessed, markdown=excluded.markdown,forum_updated=excluded.forum_updated,publisher=excluded.publisher,indexed_revision=excluded.revision",
                 params![self.account, peer, PublicIdentity::user_id_from(peer), summary.post_id,
-                    raw, summary.revision as i64, summary.withdrawn, copy.body, copy.body_revision, charge as i64, copy.accessed, account, copy.markdown],
+                    raw, summary.revision as i64, summary.withdrawn, copy.body, copy.body_revision, charge as i64, copy.accessed, account, copy.markdown,i64::try_from(summary.updated_at_ms).unwrap_or(i64::MAX),summary.certificate.account_id()],
             )?;
         Ok(())
     }
@@ -395,7 +395,16 @@ impl ForumStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn snapshot_page(&self, offset: usize) -> Result<(Vec<ForumEntry>, bool)> {
+        self.board_page(offset, false, None)
+    }
+    pub(crate) fn board_page(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+    ) -> Result<(Vec<ForumEntry>, bool)> {
         const PAGE: usize = 128;
         if offset > (author::MAX_RECORDS + CACHE_ENTRIES) as usize {
             return Ok((Vec::new(), false));
@@ -404,17 +413,23 @@ impl ForumStore {
             self.expire(db, cache_clock())?;
             // SQLite streams each branch from its ordered partial index. OFFSET skips
             // rows within this local view. Only a page of summary blobs enters Rust.
-            let mut stmt = db.prepare_cached(
-                "SELECT summary, 1, NULL FROM (
-                    SELECT summary FROM nearby_forum_original
-                    WHERE account=?1 AND device=?2 AND body IS NOT NULL ORDER BY ordinal DESC
-                 ) UNION ALL SELECT summary, 0, body_revision FROM (
-                    SELECT summary, body_revision FROM nearby_forum_reader
-                    WHERE account=?1 AND withdrawn=0 AND NOT EXISTS (SELECT 1 FROM nearby_forum_original o WHERE o.account=?1 AND o.device=?2 AND o.id=nearby_forum_reader.id AND nearby_forum_reader.author_key=?1) ORDER BY ordinal DESC
-                 ) LIMIT ?3 OFFSET ?4",
-            )?;
+            let filter = if author.is_some() { "AND publisher=?5" } else { "AND ?5 IS NULL" };
+            let originals = format!("SELECT summary,1 AS owned,NULL AS cached,forum_updated,ordinal
+                FROM nearby_forum_original WHERE account=?1 AND device=?2 AND body IS NOT NULL {filter}");
+            let copies = format!("SELECT summary,0,body_revision,forum_updated,ordinal
+                FROM nearby_forum_reader WHERE account=?1 AND withdrawn=0 {filter}
+                AND NOT EXISTS (SELECT 1 FROM nearby_forum_original o WHERE o.account=?1
+                    AND o.device=?2 AND o.id=nearby_forum_reader.id AND nearby_forum_reader.author_key=?1)");
+            let query = if recent {
+                format!("{originals} UNION ALL {copies}
+                    ORDER BY forum_updated DESC,ordinal DESC,owned DESC LIMIT ?3 OFFSET ?4")
+            } else {
+                format!("SELECT * FROM ({originals} ORDER BY ordinal DESC)
+                    UNION ALL SELECT * FROM ({copies} ORDER BY ordinal DESC) LIMIT ?3 OFFSET ?4")
+            };
+            let mut stmt = db.prepare_cached(&query)?;
             let rows = stmt.query_map(
-                params![self.account, self.device, (PAGE + 1) as i64, offset as i64],
+                params![self.account, self.device, (PAGE + 1) as i64, offset as i64,author],
                 |r| {
                     Ok((
                         r.get::<_, Vec<u8>>(0)?,

@@ -1339,6 +1339,15 @@ mod tests {
         fixture
             .invoke("nearby_write", json!({"owner":"alice","body":"first post"}))
             .unwrap();
+        let draft = json!({"owner":"alice","view":"first","change":{"kind":"draft","draft":"{}"}});
+        fixture.invoke("nearby_personal", draft.clone()).unwrap();
+        let mut wrong = draft.clone();
+        wrong["owner"] = json!("bob");
+        assert!(fixture.invoke("nearby_personal", wrong).is_err());
+        assert_eq!(
+            fixture.invoke("nearby_board", open.clone()).unwrap()["workspace"]["draft"],
+            "{}"
+        );
         let post = board()["posts"][0].clone();
         let read = json!({"owner":"alice","view":"first","device":post["device"],"id":post["id"]});
         assert_eq!(
@@ -1477,6 +1486,7 @@ mod tests {
                     crate::chat_commands::moment_write,
                     crate::chat_commands::moment_refresh,
                     crate::chat_commands::nearby_board,
+                    crate::chat_commands::nearby_personal,
                     crate::chat_commands::nearby_close,
                     crate::chat_commands::nearby_read,
                     crate::chat_commands::nearby_refresh,

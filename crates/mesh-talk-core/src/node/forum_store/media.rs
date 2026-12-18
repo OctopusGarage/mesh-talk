@@ -140,6 +140,9 @@ impl ForumStore {
             let Some((summary, Some(body))) = self.original_on(db, id)? else {
                 return Ok(None);
             };
+            if summary.certificate.device_ed25519_pub != self.device && !self.hosting_on(db)? {
+                return Ok(None);
+            }
             if summary.revision != revision
                 || !(offset as usize).is_multiple_of(forum::IMAGE_CHUNK_BYTES)
                 || !forum::signed_image_manifest(&summary, &body)
