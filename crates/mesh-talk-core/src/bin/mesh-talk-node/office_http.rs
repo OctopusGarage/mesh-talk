@@ -189,15 +189,24 @@ fn request_scope(body: &Value) -> Result<Scope, Error> {
     })
 }
 
-pub(super) fn router(
-    store: IndexedPostOffice,
-    identity: DeviceIdentity,
+struct AccessRules {
+    watchers: HashMap<Scope, tokio::sync::Semaphore>,
+    accounts: Accounts,
+    exclusions: std::path::PathBuf,
+    allowed: HashSet<Scope>,
+    devices: HashSet<Scope>,
+    paired: HashMap<(String, String), Vec<Scope>>,
+    revoked: HashSet<Scope>,
+    imported: HashMap<[u8; 32], bool>,
+}
+
+fn load_access(
+    store: &IndexedPostOffice,
     grants: &std::path::Path,
-    directory: Option<FederationDirectory>,
-    origin: HeaderValue,
-    inbox: Option<super::office_lan::Inbox>,
-    public_custody: Option<PublicCustody>,
-) -> std::io::Result<(Router, Arc<Office>)> {
+    origin: &HeaderValue,
+    inbox: Option<&super::office_lan::Inbox>,
+    public_custody: Option<&PublicCustody>,
+) -> std::io::Result<AccessRules> {
     let mut data = Vec::new();
     std::fs::File::open(grants)?
         .take(128 * 1024 + 1)
@@ -216,6 +225,7 @@ pub(super) fn router(
     let mut paired = HashMap::<_, Vec<Scope>>::new();
     let mut revoked = HashSet::new();
     let mut accounts = Accounts::default();
+    let mut imported = HashMap::new();
     for rule in rows {
         let grant = match rule {
             Rule::Account(rule) => {
@@ -277,6 +287,7 @@ pub(super) fn router(
         {
             return Err(invalid());
         }
+        imported.insert(account, policy.disabled);
         if policy.disabled {
             // The imported policy reserves this account. No local rule may
             // reopen it, including the separate signed denial endpoint.
@@ -315,7 +326,7 @@ pub(super) fn router(
                 .push(bridge);
         }
     }
-    if let Some(lan) = &inbox {
+    if let Some(lan) = inbox {
         for device in &devices {
             let public = decode(&device.account).map_err(|_| invalid())?;
             if lan.trusts(public) && !accounts.revoked(device) && !revoked.contains(device) {
@@ -324,7 +335,7 @@ pub(super) fn router(
         }
     }
     let exclusions = grants.with_extension("denials");
-    if let Some(public) = &public_custody {
+    if let Some(public) = public_custody {
         accounts
             .revoked
             .extend(public.device_denials().map_err(|_| invalid())?);
@@ -343,6 +354,119 @@ pub(super) fn router(
             }
         }
     }
+    Ok(AccessRules {
+        watchers,
+        accounts,
+        exclusions,
+        allowed,
+        devices,
+        paired,
+        revoked,
+        imported,
+    })
+}
+
+pub(super) fn export_authority(
+    store: &IndexedPostOffice,
+    grants: &std::path::Path,
+    origin: &str,
+    account: [u8; 32],
+) -> std::io::Result<mesh_talk_core::postoffice::public_custody::restore::Authority> {
+    use mesh_talk_core::postoffice::public_custody::restore::Authority;
+    let invalid = || std::io::Error::other("unrepresentable or unknown account policy");
+    let rules = load_access(
+        store,
+        grants,
+        &HeaderValue::from_str(origin).map_err(|_| invalid())?,
+        None,
+        Some(store.existing_public_custody().ok_or_else(invalid)?),
+    )?;
+    let name = hex::encode(account);
+    // The portable table can express only account-wide device denials.
+    if rules.revoked.iter().any(|s| s.account == name) {
+        return Err(invalid());
+    }
+    if rules.imported.get(&account) == Some(&true) {
+        return Ok(Authority {
+            disabled: true,
+            ..Default::default()
+        });
+    }
+    let mut policy = Authority {
+        account_access: rules.accounts.allowed.contains(&account),
+        ..Default::default()
+    };
+    for &(a, d) in &rules.accounts.revoked {
+        if a == account {
+            policy.revoked.push(d);
+        }
+    }
+    for &(a, d) in &rules.accounts.bridges {
+        if a == account && !policy.revoked.contains(&d) {
+            policy.account_bridges.push(d);
+        }
+    }
+    for scope in rules.allowed.iter().filter(|s| s.account == name) {
+        if rules.accounts.revoked(scope) {
+            continue;
+        }
+        let pair = (
+            decode(&scope.device).map_err(|_| invalid())?,
+            decode(&scope.mailbox).map_err(|_| invalid())?,
+        );
+        if rules.watchers.contains_key(scope) {
+            if rules.devices.contains(scope) {
+                return Err(invalid());
+            }
+            policy.bridges.push(pair);
+            if rules
+                .paired
+                .get(&(name.clone(), scope.mailbox.clone()))
+                .is_some_and(|list| list.contains(scope))
+            {
+                policy.paired_access.push(pair);
+            }
+        } else {
+            policy.grants.push(pair);
+        }
+    }
+    if !rules.imported.contains_key(&account)
+        && !policy.account_access
+        && policy.account_bridges.is_empty()
+        && policy.grants.is_empty()
+        && policy.bridges.is_empty()
+        && policy.revoked.is_empty()
+    {
+        return Err(invalid());
+    }
+    Ok(policy)
+}
+
+pub(super) fn router(
+    store: IndexedPostOffice,
+    identity: DeviceIdentity,
+    grants: &std::path::Path,
+    directory: Option<FederationDirectory>,
+    origin: HeaderValue,
+    inbox: Option<super::office_lan::Inbox>,
+    public_custody: Option<PublicCustody>,
+) -> std::io::Result<(Router, Arc<Office>)> {
+    let AccessRules {
+        watchers,
+        accounts,
+        exclusions,
+        allowed,
+        devices,
+        paired,
+        revoked,
+        ..
+    } = load_access(
+        &store,
+        grants,
+        &origin,
+        inbox.as_ref(),
+        public_custody.as_ref(),
+    )?;
     let office = Arc::new(Office {
         inbox,
         identity,
@@ -354,7 +478,7 @@ pub(super) fn router(
         accounts,
         exclusions,
         denial_writer: Mutex::new(()),
-        mobile: mobile::Mobile::new(origin.to_str().map_err(|_| invalid())?),
+        mobile: mobile::Mobile::new(origin.to_str().map_err(std::io::Error::other)?),
         denial_change: tokio::sync::watch::channel(()).0,
         grants: allowed,
         devices,

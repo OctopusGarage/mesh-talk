@@ -54,11 +54,11 @@ impl IndexedPostOffice {
         lease: ProfileStorageLease,
         path: &Path,
         password: &str,
-        identity: DeviceIdentity,
+        identity: impl std::borrow::Borrow<DeviceIdentity>,
     ) -> Result<Self, LogError> {
         let profile = ProfileStorage::open_relay(
             lease,
-            &identity.public(),
+            &identity.borrow().public(),
             path,
             password,
             super::network::unix_now(),

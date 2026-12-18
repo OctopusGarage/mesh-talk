@@ -423,7 +423,7 @@ test("custody survives process replacement, retries and account revocation", asy
         mailbox: box, packet: JSON.stringify(body),
       }));
     const initial = { revision: 1, data: "fixture 🌐" };
-    const updated = { revision: 3, data: "sealed update" };
+    const updated = { revision: 3, data: "sealed update 🌐" };
     const checkDirectory = async (expected) => {
       assert.equal((await directory({ revision: 0 }, mailbox)).status, 403);
       assert.deepEqual(await (await directory({ revision: 0 })).json(), expected);
@@ -586,20 +586,26 @@ test("custody survives process replacement, retries and account revocation", asy
       };
       const delegatedAccess = () =>
         call("challenge", account, { mailbox: delegated, certificate });
-      let credential, beforeRestart;
+      const output = pathJoin(from, "native-return.json");
+      const exportNative = (destination, target = account, origin = settings.PWA_ORIGIN) =>
+        promisify(execFile)(binary, [
+          "office-snapshot", destination, "--account", target, "--office-key", owner,
+          "--origin", origin, "--export-keystore", keystore, "--password-file", password,
+          "--grants", grants,
+        ], { timeout: 15000 });
+      let credential, beforeRestart, newest, nativeId;
       await withNative(async () => {
         await checkDirectory(initial);
+        await assert.rejects(exportNative(output));
+        await assert.rejects(stat(output), { code: "ENOENT" });
         if (push) {
-          const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
           assert.equal((await mobile({ op: "status" })).id, sourceId);
           assert.equal(await authenticator.submit(mobile, "remove", 403), sourceId);
           assert.equal((await mobile({ op: "status" })).id, sourceId);
           assert.equal(await authenticator.submit(mobile, "remove"), sourceId);
           assert.equal((await mobile({ op: "status" })).id, null);
           console.log("Original authenticator verified across Node, Worker and native. Repeated counter rejected");
-          beforeRestart = await checkMobile(mobile, { push: false });
-          credential = (await mobile({ op: "status" })).id;
-          assert.ok(credential);
+          nativeId = await authenticator.submit(mobile, "register");
         }
         await deny(delegates[0]);
         assert.equal((await delegatedAccess()).status, 200);
@@ -616,8 +622,54 @@ test("custody survives process replacement, retries and account revocation", asy
         const { items } = await read.json();
         assert.deepEqual(items.map((item) => item.event), [event]);
         assert.deepEqual(await deposit(account, event, 200), receipt);
-        assert.equal((await deposit(account, await makeEnvelope(), 200)).cursor, retired.cursor + 1);
+        newest = await makeEnvelope();
+        assert.equal((await deposit(account, newest, 200)).cursor, retired.cursor + 1);
         console.log("Native restore preserved the source receipt, deleted tail and denial");
+      });
+      const rules = await readFile(grants, "utf8");
+      await writeFile(grants, JSON.stringify([
+        ...JSON.parse(rules), { role: "revoked", account, device: pub, mailbox: contacts },
+      ]));
+      await assert.rejects(exportNative(output), /unrepresentable or unknown account policy/);
+      await writeFile(grants, rules);
+      await assert.rejects(exportNative(output, account, "https://foreign.example.org"));
+      await assert.rejects(exportNative(output, roots[3]));
+      const summary = JSON.parse((await exportNative(output)).stdout);
+      assert.equal(summary.cursor, retired.cursor + 1);
+      assert.equal(summary.retainedEnvelopes, 2);
+      if (process.platform !== "win32") assert.equal((await stat(output)).mode & 0o777, 0o600);
+      const handoff = await readFile(output, "utf8");
+      await assert.rejects(exportNative(output));
+      assert.equal(await readFile(output, "utf8"), handoff);
+      const disabledOutput = pathJoin(from, "disabled-return.json");
+      await exportNative(disabledOutput, disabledAccount);
+      const disabledState = JSON.parse(JSON.parse(await readFile(disabledOutput, "utf8")).payload).state;
+      assert.deepEqual(disabledState.settings, [[1]]);
+      assert.deepEqual(disabledState.grants, []);
+      const folder = "rollback-from-native";
+      await startProvider(true, folder);
+      assert.equal((await rpc("import", JSON.parse(handoff))).status, 200);
+      await startProvider(false, folder);
+      await checkInventory();
+      await checkDirectory(updated);
+      assert.equal((await delegatedAccess()).status, 403);
+      for (const device of [revoked, ...delegates])
+        assert.equal((await call("challenge", account, { device })).status, 403);
+      assert.deepEqual(await deposit(account, event, 200), receipt);
+      const restored = await call("read", account, await signed("read", account, { after: 0 }));
+      assert.deepEqual((await restored.json()).items.map((item) => item.event), [event, newest]);
+      if (push) {
+        assert.equal((await mobile({ op: "status" })).id, nativeId);
+        assert.equal(await authenticator.submit(mobile, "remove"), nativeId);
+      }
+      await startProvider(true, folder);
+      console.log("Native rollback preserved latest custody, device denials, directory and credentials");
+      if (push) await withNative(async () => {
+        const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
+        assert.equal(await authenticator.submit(mobile, "remove"), nativeId);
+        beforeRestart = await checkMobile(mobile, { push: false });
+        credential = (await mobile({ op: "status" })).id;
+        assert.ok(credential);
       });
       await withNative(async () => {
         await checkDirectory(updated);
@@ -637,6 +689,17 @@ test("custody survives process replacement, retries and account revocation", asy
       await withNative(async () => {
         assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
       });
+      const withdrawn = pathJoin(from, "after-denial.json");
+      await exportNative(withdrawn);
+      const deniedSnapshot = JSON.parse(await readFile(withdrawn, "utf8"));
+      const state = JSON.parse(deniedSnapshot.payload).state;
+      assert.ok(state.revoked.some(([id]) => id === pub));
+      for (const table of ["passkey", "directory", "grants", "bridges", "paired_access"])
+        assert.ok(state[table].every(([id]) => id !== pub));
+      await startProvider(true, "after-native-denial");
+      assert.equal((await rpc("import", deniedSnapshot)).status, 200);
+      await startProvider(false, "after-native-denial");
+      assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
     }
     let provider;
     async function startProvider(maintenance, folder = "migration-worker") {

@@ -1447,8 +1447,33 @@ Start with `--office-http-public` and the exact `--pwa-origin`. Use an empty
 JSON array for the grants file unless other accounts or additional denials
 are needed. A second positive grant source for an imported account fails
 startup. Test reads, duplicate signed receipts and revoked devices before
-enabling ingress. Keep the protected source until acceptance. Native export
-for rollback after new writes remains unavailable.
+enabling ingress. Keep the protected source until acceptance.
+
+#### Export the current native account for rollback
+
+Stop ingress and the native writer. Use the grants file that was active at
+shutdown, the original HTTPS origin and the pinned office key. Choose a new
+file in a private directory outside the relay profile.
+
+```sh
+mesh-talk-node office-snapshot RETURN_SNAPSHOT --account ACCOUNT --office-key OFFICE_KEY \
+  --origin ORIGIN --export-keystore DEVICE_KEYSTORE --password-file PASSWORD_FILE \
+  --grants CURRENT_GRANTS
+```
+
+Export requires the exclusive profile lease. It reads the selected account
+once, preserves mail deadlines and the cursor high water, and applies current
+device denials to grants, delegated access, passkeys and sealed contacts.
+The signed snapshot includes current routes and the disabled flag. Configure
+the destination's administrative credentials and revocation sources separately.
+A mailbox-only denial cannot be represented by the portable device denial
+table. Export refuses this case and ambiguous device and bridge roles.
+Keep the source stopped if export fails and retain its profile and grant file.
+
+The command checks the signed result before publishing it without overwriting
+an existing file. Import into fresh storage using the handoff procedure above.
+Verify a post-cutover deposit, a denied device and a new credential assertion
+before reopening ingress. The native source currently has no push state.
 
 ### Office envelope verifier
 

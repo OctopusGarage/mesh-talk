@@ -1,5 +1,6 @@
 //! Public browser custody inside the relay's leased, encrypted profile.
 pub mod directory;
+mod export;
 mod passkeys;
 pub mod restore;
 pub mod routes;

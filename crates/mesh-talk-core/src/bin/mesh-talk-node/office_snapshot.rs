@@ -1,4 +1,6 @@
 //! Offline verification and restore for the logical account snapshot shared by the public hosts.
+#[path = "office_snapshot/export.rs"]
+mod export;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Parser;
 use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
@@ -7,7 +9,7 @@ use mesh_talk_protocol::{
     device::DeviceIdentity,
     mailbox::browser::{public_custody_allows, verify_envelope},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::HashSet, ffi::OsString, fs::File, io::Read, path::PathBuf};
 use webauthn_rs::prelude::Passkey;
@@ -25,9 +27,9 @@ const MAX_CURSOR: u64 = (1 << 53) - 1;
 const MAX_ROWS: usize = 4096;
 
 #[derive(Parser)]
-#[command(about = "Verify a signed public office snapshot or restore into a stopped relay")]
+#[command(about = "Verify, restore or export a signed public office snapshot")]
 struct Verify {
-    /// Snapshot from the stopped source.
+    /// Snapshot file. Export requires a new path.
     snapshot: PathBuf,
     /// Expected account public key in hex.
     #[arg(long)]
@@ -44,22 +46,27 @@ struct Verify {
     /// Restore into the stopped relay profile with this keystore path.
     #[arg(long, requires = "password_file")]
     restore_keystore: Option<PathBuf>,
-    /// Private password file for the destination identity.
-    #[arg(long, requires = "restore_keystore")]
+    /// Export from the stopped relay using its current grant file.
+    #[arg(long, requires_all=["password_file","grants"],conflicts_with_all=["restore_keystore","push_key"])]
+    export_keystore: Option<PathBuf>,
+    #[arg(long, requires = "export_keystore")]
+    grants: Option<PathBuf>,
+    /// Private password file for the relay identity.
+    #[arg(long)]
     password_file: Option<PathBuf>,
     /// Provision an absent profile directory from a private NODE_SIGNING_PKCS8 file.
     #[arg(long, requires = "restore_keystore")]
     provision_signing_key_file: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SignedSnapshot {
     payload: String,
     signature: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct AccountSnapshot {
     version: u8,
@@ -71,7 +78,7 @@ struct AccountSnapshot {
     state: SnapshotState,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SnapshotState {
     account_access: Vec<(u8,)>,
@@ -90,7 +97,7 @@ struct SnapshotState {
 
 // Only the pinned office may supply registration evidence. No challenge or
 // private authenticator material crosses the offline snapshot boundary.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OfficeCredential {
     id: String,
@@ -448,6 +455,16 @@ fn restore(
 
 pub(super) fn run_cli(args: impl Iterator<Item = OsString>) -> std::io::Result<()> {
     let expected = Verify::parse_from(args);
+    if let (Some(path), Some(password), Some(grants)) = (
+        &expected.export_keystore,
+        &expected.password_file,
+        &expected.grants,
+    ) {
+        return export::run(&expected, path, password, grants);
+    }
+    if expected.restore_keystore.is_none() && expected.password_file.is_some() {
+        return Err(invalid());
+    }
     if !std::fs::metadata(&expected.snapshot)?.is_file() {
         return Err(invalid());
     }
@@ -485,6 +502,8 @@ mod tests {
             origin: url::Url::parse("https://example.org").unwrap(),
             push_key: None,
             restore_keystore: None,
+            export_keystore: None,
+            grants: None,
             password_file: None,
             provision_signing_key_file: None,
         };
