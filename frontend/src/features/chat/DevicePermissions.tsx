@@ -10,6 +10,7 @@ import {
   Mic,
   Monitor,
   MousePointer2,
+  Mouse,
   Speech,
 } from "lucide-react";
 import { readWithDeadline } from "@/lib/readDeadline";
@@ -23,17 +24,25 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { isMacOverlay, isTauri } from "@/lib/platform";
-import { SettingsRow, SettingsSection } from "./settings/primitives";
+import {
+  LaunchAtLogin,
+  SettingsRow,
+  SettingsSection,
+} from "./settings/primitives";
 
+const deviceLabel = (key: string) =>
+  "permissions." +
+  (key === "accessibility" ? "input" : key === "input" ? "remoteInput" : key);
 const devices = {
   screen: Monitor,
   accessibility: MousePointer2,
+  input: Mouse,
   microphone: Mic,
   camera: Camera,
   speech: Speech,
   photos: Images,
 };
-type Device = keyof typeof devices | "input" | "network";
+type Device = keyof typeof devices | "network";
 type Status =
   | "granted"
   | "prompt"
@@ -75,10 +84,12 @@ function usePermissions() {
 export function PermissionLink({
   target,
   compact = false,
+  speechAction,
   status,
   "aria-describedby": description,
 }: {
-  target: Device;
+  target: Device | "keyboard";
+  speechAction?: { label: string; open: () => void; failed: () => void };
   compact?: boolean;
   status?: Status;
   "aria-describedby"?: string;
@@ -87,10 +98,9 @@ export function PermissionLink({
   const [state, setState] = useState<"busy" | "failed">();
   const opening = useRef(false);
   const mac = isMacOverlay();
-  const label = t(
-    "permissions." + (target === "accessibility" ? "input" : target),
-  );
+  const label = speechAction?.label ?? t(deviceLabel(target));
   const request = status === "prompt";
+
   const action =
     request || status === "unconfirmed"
       ? t("permissions.enable")
@@ -104,14 +114,22 @@ export function PermissionLink({
     (target === "camera" || target === "microphone")
   )
     return <span className="block">{t("permissions.linux")}</span>;
-  if (!mac && !(windows && (target === "camera" || target === "microphone")))
+  if (
+    !speechAction &&
+    !mac &&
+    !(windows && (target === "camera" || target === "microphone"))
+  )
     return null;
   async function open() {
     if (opening.current) return;
     opening.current = true;
     setState("busy");
     try {
-      if (mac && !request && (target === "speech" || target === "microphone"))
+      speechAction?.open();
+      if (
+        speechAction ||
+        (mac && !request && (target === "speech" || target === "microphone"))
+      )
         await invoke("open_speech_settings", { target });
       else
         await invoke("open_device_permission", {
@@ -121,6 +139,7 @@ export function PermissionLink({
         });
       setState(undefined);
     } catch {
+      speechAction?.failed();
       setState("failed");
     } finally {
       opening.current = false;
@@ -134,73 +153,137 @@ export function PermissionLink({
         id={status ? "permission-" + target : undefined}
         variant={status === "granted" ? "ghost" : "outline"}
         aria-describedby={description}
-        aria-label={action + " · " + label}
+        aria-label={speechAction?.label ?? action + " · " + label}
         disabled={state === "busy" || status === "restricted"}
         onClick={open}
       >
-        {compact ? action : label}
-        {!request && !status && <span aria-hidden="true">↗</span>}
+        {speechAction?.label ?? (compact ? action : label)}
+        {!speechAction && !request && !status && (
+          <span aria-hidden="true">↗</span>
+        )}
       </Button>
-      {state === "failed" && (
+      {!speechAction && state === "failed" && status !== "granted" && (
         <span role="alert">{t("notificationPermission.openFailed")}</span>
       )}
     </span>
   );
 }
 
+type Key = keyof typeof devices;
+const keys = Object.keys(devices) as Key[];
+function needsReview(status?: Status) {
+  return status === "prompt" || status === "denied" || status === "unconfirmed";
+}
+
 export function DevicePermissions() {
   const { t } = useTranslation();
   const { allowed, recheck } = usePermissions();
+  const [review, setReview] = useState<Key[]>();
+  const remaining = keys.filter((key) => needsReview(allowed?.[key]));
+  const current = review?.[0];
+  const next = review?.slice(1).filter((key) => remaining.includes(key)) ?? [];
+  const reviewed =
+    current && ["granted", "limited"].includes(allowed?.[current] ?? "");
+  const section = useRef<HTMLDivElement>(null);
+  function select(queue?: Key[]) {
+    setReview(queue);
+    const button = section.current?.querySelector<HTMLButtonElement>(
+      queue?.length ? "#permission-" + queue[0] : "#permission-" + current,
+    );
+    button?.focus();
+  }
   return (
     <SettingsSection title={t("permissions.title")}>
-      {(Object.keys(devices) as (keyof typeof devices)[]).map((target) => {
-        const Icon = devices[target];
-        const status = allowed?.[target];
-        const granted = status === "granted";
-        return (
-          <SettingsRow
-            key={target}
-            id={"permission-" + target}
-            icon={<Icon className="size-4" />}
-            title={t(
-              "permissions." + (target === "accessibility" ? "input" : target),
-            )}
-            desc={
-              <span
-                role="status"
-                aria-live="polite"
-                className={
-                  granted
-                    ? "inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
-                    : ""
+      <div ref={section}>
+        {!current && remaining.length > 1 && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-review=""
+            onClick={() => select(remaining)}
+          >
+            {t("permissions.review")} · {remaining.length}
+          </Button>
+        )}
+        {keys.map((target) => {
+          const Icon = devices[target];
+          const status = allowed?.[target];
+          const granted = status === "granted";
+          return (
+            <div
+              key={target}
+              className={
+                current === target
+                  ? "rounded-lg bg-primary/5 px-3"
+                  : "border-b last:border-b-0"
+              }
+            >
+              <SettingsRow
+                id={"permission-" + target}
+                icon={<Icon className="size-4" />}
+                title={t(deviceLabel(target))}
+                desc={
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    className={
+                      granted
+                        ? "inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
+                        : ""
+                    }
+                  >
+                    {granted && <Check className="size-3" aria-hidden="true" />}
+                    {t(
+                      allowed === undefined
+                        ? "notificationPermission.checking"
+                        : granted
+                          ? "notificationPermission.granted"
+                          : !status || status === "unknown"
+                            ? "notificationPermission.unknown"
+                            : status === "unconfirmed"
+                              ? "permissions.off"
+                              : "permissions." + status,
+                    )}
+                  </span>
                 }
-              >
-                {granted && <Check className="size-3" aria-hidden="true" />}
-                {t(
-                  allowed === undefined
-                    ? "notificationPermission.checking"
-                    : granted
-                      ? "notificationPermission.granted"
-                      : !status || status === "unknown"
-                        ? "notificationPermission.unknown"
-                        : status === "unconfirmed"
-                          ? "permissions.off"
-                          : "permissions." + status,
-                )}
-              </span>
-            }
-            control={
-              status === "restricted" ? null : (
-                <PermissionLink
-                  target={target}
-                  compact
-                  status={status ?? "unknown"}
-                />
-              )
-            }
-          />
-        );
-      })}
+                control={
+                  status === "restricted" ? null : (
+                    <PermissionLink
+                      target={target}
+                      compact
+                      status={status ?? "unknown"}
+                    />
+                  )
+                }
+              />
+              {current === target && (
+                <div className="flex flex-wrap items-center gap-2 pb-3">
+                  {next.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={reviewed ? "default" : "outline"}
+                      onClick={() => select(next)}
+                    >
+                      {t(reviewed ? "permissions.next" : "permissions.skip")} ·{" "}
+                      {t(deviceLabel(next[0]))}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => select()}
+                  >
+                    {t("permissions.finish")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
       <Button type="button" size="sm" variant="ghost" onClick={recheck}>
         {t("notificationPermission.checkAgain")}
       </Button>
@@ -208,10 +291,7 @@ export function DevicePermissions() {
   );
 }
 
-export function PermissionsPage({
-  controller,
-  onPermissionDestination,
-}: SettingsPageProps) {
+export function PermissionsPage({ controller }: SettingsPageProps) {
   const { t } = useTranslation();
   useEffect(watchNotificationPermission, []);
   return (
@@ -238,6 +318,7 @@ export function PermissionsPage({
       <SettingsSection>
         {isMacOverlay() && (
           <SettingsRow
+            id="permission-network"
             title={t("permissions.network")}
             desc={t("permissions.networkHelp")}
             control={
@@ -245,29 +326,7 @@ export function PermissionsPage({
             }
           />
         )}
-        <SettingsRow
-          title={t("settings.launchAtLogin")}
-          desc={
-            controller.autostart.loaded
-              ? t(
-                  controller.autostart.on
-                    ? "permissions.on"
-                    : "permissions.disabled",
-                )
-              : t("common.loading")
-          }
-          control={
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                onPermissionDestination?.("setting-launch-at-login")
-              }
-            >
-              {t("permissions.manage")}
-            </Button>
-          }
-        />
+        <LaunchAtLogin controller={controller} permissions />
       </SettingsSection>
     </>
   );

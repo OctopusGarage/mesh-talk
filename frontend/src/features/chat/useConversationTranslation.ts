@@ -329,6 +329,7 @@ export function nativeRequest(
   priority = true,
   purpose?:
     | ComparisonPurpose
+    | { selection: { provider: "google" | RelaySlot } }
     | "draft"
     | "draft_retry"
     | "draft_once"

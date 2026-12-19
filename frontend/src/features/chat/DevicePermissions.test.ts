@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { LaunchAtLogin } from "./settings/primitives";
+import type { SettingsController } from "./settings/useSettingsController";
 import { DevicePermissions } from "./DevicePermissions";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -85,4 +87,81 @@ it("offers first-use requests, distinguishes restricted and limited, and refresh
   events.changed();
   expect(invoke).toHaveBeenCalledTimes(3);
   expect(events.stop).toHaveBeenCalled();
+});
+
+it("reviews missing access without requesting the next device or equating AX with input", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  invoke.mockReset().mockResolvedValueOnce({
+    accessibility: "granted",
+    input: "unconfirmed",
+    microphone: "prompt",
+    camera: "restricted",
+    photos: "limited",
+  });
+  await act(async () => root.render(createElement(DevicePermissions)));
+  const click = async (selector: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  await click("[data-review]");
+  expect(document.activeElement?.id).toBe("permission-input");
+  expect(host.textContent).toContain("permissions.remoteInput");
+  expect(host.textContent).toContain("permissions.skip");
+  await click("#permission-input");
+  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+    target: "input",
+    zh: true,
+  });
+  invoke.mockResolvedValueOnce({
+    accessibility: "granted",
+    input: "granted",
+    microphone: "prompt",
+    camera: "restricted",
+    photos: "limited",
+  });
+  await act(async () => events.changed());
+  const next = [...host.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("permissions.next"),
+  )!;
+  await act(async () => next.click());
+  expect(document.activeElement?.id).toBe("permission-microphone");
+  expect(invoke).toHaveBeenCalledTimes(3);
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+it("uses the login-item owner and reports failures on the permissions page", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const setAutostartEnabled = vi.fn();
+  const controller = {
+    autostart: { loaded: true, on: false },
+    setAutostartEnabled,
+  } as unknown as SettingsController;
+  await act(async () =>
+    root.render(
+      createElement(LaunchAtLogin, { controller, permissions: true }),
+    ),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("#permission-login")!.click(),
+  );
+  expect(setAutostartEnabled).toHaveBeenCalledWith(true, "permissions");
+  await act(async () =>
+    root.render(
+      createElement(LaunchAtLogin, {
+        controller: {
+          ...controller,
+          autostartError: "Unavailable",
+          autostart: { loaded: false, on: false },
+        },
+        permissions: true,
+      }),
+    ),
+  );
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(
+    host.querySelector<HTMLButtonElement>("#permission-login")!.disabled,
+  ).toBe(true);
+  await act(async () => root.unmount());
 });

@@ -5,7 +5,6 @@ import type { SettingsController } from "./useSettingsController";
 export type SettingsPageProps = {
   controller: SettingsController;
   onDraftChange: (draft: boolean) => void;
-  onPermissionDestination?: (control: string) => void;
   onAgentSettings: () => void;
   onNotifications: () => void;
 };

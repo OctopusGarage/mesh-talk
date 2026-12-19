@@ -448,10 +448,13 @@ export function useSettingsController(open: boolean) {
     );
   };
 
-  const setAutostartEnabled = (on: boolean) => {
+  const setAutostartEnabled = (
+    on: boolean,
+    category: "general" | "permissions" = "general",
+  ) => {
     if (!autostart.loaded) return Promise.resolve(false);
     return save(
-      "general",
+      category,
       async () => {
         await settingsApi.setAutostart(on);
         try {

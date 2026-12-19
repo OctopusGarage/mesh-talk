@@ -3086,6 +3086,13 @@ listener before a healthy one. The [invalidation tests](../frontend/src/lib/even
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
 also check the next scheduled wake.
 
+Cross-app selection must preserve the original input owner across the switch
+to a helper panel. Revalidate the source and selection before dispatch, reject
+stale replacements and retain a manual copy path. Check actual panel bounds
+against the editor after resizing. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
+exercise cancellation and stale results. Native acceptance also requires a
+real external editor, denied access and confirmation of the resulting text.
+
 Native key injection needs an observed matching press and release before another
 key-dependent action. A helper exit or rendered frame does not establish release;
 focus may move to `BODY` when the activated control unmounts. Validate the owned

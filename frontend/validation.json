@@ -2925,6 +2925,7 @@
         "frontend/src/features/chat/screenshot/useScreenshotShortcuts.test.ts",
         "frontend/src/features/chat/DevicePermissions.tsx",
         "frontend/src/lib/selectionOverlayPermission.ts",
+        "frontend/src/features/chat/SpeechSetup.tsx",
         "frontend/src/features/chat/settings/loadSettingsPage.ts",
         "frontend/src/features/chat/DevicePermissions.test.ts",
         "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
@@ -2963,7 +2964,7 @@
         "guide": "docs/settings.md#screenshot-shortcuts",
         "invariants": [
           {
-            "name": "Explicit device requests and recovery use current system state. Background grant events refresh visible views without capturing media or starting a call.",
+            "name": "Review and skip move focus only. Explicit device requests and recovery use current system state. Background grant events refresh visible views without capturing media or starting a call.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
           {

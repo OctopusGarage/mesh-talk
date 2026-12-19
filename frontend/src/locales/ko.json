@@ -2326,6 +2326,11 @@
     "linkFailed": "링크를 열지 못했습니다. 다시 시도하거나 브라우저에서 온라인 설명서를 여세요."
   },
   "permissions": {
+    "remoteInput": "원격 입력",
+    "review": "권한 검토",
+    "next": "다음",
+    "finish": "검토 종료",
+    "skip": "건너뛰기",
     "on": "켜기",
     "disabled": "끄기",
     "network": "로컬 네트워크",

@@ -23,6 +23,9 @@ pub(super) fn inventory() -> String {
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Purpose {
     Manual,
+    Selection {
+        provider: Provider,
+    },
     // Explicit one-message confirmation, never inferred from automatic policy.
     Compare {
         primary: Provider,
@@ -57,6 +60,7 @@ pub(super) fn authorized(
         return false;
     }
     match purpose {
+        Purpose::Selection { .. } => false,
         Purpose::Compare {
             primary,
             provider: confirmed,

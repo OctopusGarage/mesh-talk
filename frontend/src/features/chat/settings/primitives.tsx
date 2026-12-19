@@ -1,3 +1,6 @@
+import { Rocket } from "lucide-react";
+import { Button as RetryButton } from "@/components/ui/button";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
@@ -158,5 +161,52 @@ export function SettingsError({
         )}
       </button>
     </div>
+  );
+}
+
+export function LaunchAtLogin({
+  controller: c,
+  permissions = false,
+}: {
+  controller: SettingsController;
+  permissions?: boolean;
+}) {
+  const { t } = useTranslation();
+  const appName = useAppDisplayName();
+  const id = permissions ? "permission-login" : "setting-launch-at-login";
+  return (
+    <>
+      <SettingsRow
+        id={id}
+        icon={<Rocket className="h-4 w-4" />}
+        title={t("settings.launchAtLogin")}
+        desc={t("settings.launchAtLoginDesc", { appName })}
+        control={
+          <Switch
+            id={id}
+            checked={c.autostart.on}
+            disabled={c.saving || !c.autostart.loaded}
+            onCheckedChange={(on) =>
+              permissions
+                ? void c.setAutostartEnabled(on, "permissions")
+                : void c.setAutostartEnabled(on)
+            }
+          />
+        }
+      />
+      {c.autostartError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+          {t("settings.loadFailed", { error: c.autostartError })}
+          <RetryButton
+            size="sm"
+            variant="outline"
+            disabled={c.saving}
+            onClick={c.reload}
+          >
+            {t("common.retry")}
+          </RetryButton>
+        </div>
+      )}
+    </>
   );
 }

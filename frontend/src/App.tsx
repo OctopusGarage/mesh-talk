@@ -1,4 +1,5 @@
 import { TranslationSessionProvider } from "@/features/chat/TranslationSessionProvider";
+import { ExternalSelectionBridge } from "@/features/chat/ExternalSelectionBridge";
 import { nativeAppearance } from "@/lib/appearancePersistence";
 import { initializeAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
@@ -331,6 +332,9 @@ export default function App() {
 
   return (
     <>
+      {owner && !locked && !loggingOut && (
+        <ExternalSelectionBridge key={generation} />
+      )}
       {/* macOS overlay title bar is transparent and covered by the webview, so the top
           title-bar band isn't draggable unless we mark it. One full-width strip (the
           ~28px traffic-light zone, where no controls sit — the headers are inset below it)

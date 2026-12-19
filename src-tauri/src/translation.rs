@@ -103,6 +103,8 @@ impl Default for Policy {
 #[serde(default, deny_unknown_fields)]
 struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
+    selection_provider: Option<Provider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     relay: Option<relay::Config>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     relays: BTreeMap<Provider, relay::Config>,
@@ -113,6 +115,7 @@ struct Preferences {
 }
 #[derive(serde::Serialize)]
 pub(crate) struct Effective {
+    selection_provider: Provider,
     relay: Option<relay::Config>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     relays: BTreeMap<Provider, relay::Config>,
@@ -130,6 +133,18 @@ impl Preferences {
             self.relays.get(&slot)
         }
     }
+    fn remember_selection(&mut self, choice: SelectionPreference) -> Result<(), CommandError> {
+        if choice.provider.relay_index().is_some()
+            && !self
+                .config(choice.provider)
+                .is_some_and(|config| Some(&config.revision) == choice.revision.as_ref())
+        {
+            return Err(CommandError::Authorization("Relay changed".into()));
+        }
+        self.selection_provider = (choice.provider != Provider::System).then_some(choice.provider);
+        Ok(())
+    }
+
     fn validate_revisions(
         &self,
         policy: &Policy,
@@ -262,6 +277,7 @@ fn update(
     }
     let local = settings.overrides.get(&peer);
     Ok(Effective {
+        selection_provider: settings.selection_provider.unwrap_or_default(),
         relay: settings.relay.clone(),
         relays: settings.relays.clone(),
         policy: local.unwrap_or(&settings.defaults).clone(),
@@ -269,6 +285,12 @@ fn update(
         device_defaults: settings.defaults.clone(),
         inherited: peer != "defaults" && local.is_none(),
     })
+}
+
+#[derive(serde::Deserialize)]
+pub(crate) struct SelectionPreference {
+    provider: Provider,
+    revision: Option<String>,
 }
 
 #[tauri::command]
@@ -282,6 +304,7 @@ pub(crate) async fn conversation_translation(
     policy: Option<Policy>,
     reset: Option<bool>,
     relay_revisions: Option<BTreeMap<Provider, String>>,
+    selection: Option<SelectionPreference>,
 ) -> Result<Option<Effective>, CommandError> {
     let profile = DeviceProfile::capture(&auth, &node, &owner, account)?;
     tokio::task::spawn_blocking(move || {
@@ -296,7 +319,15 @@ pub(crate) async fn conversation_translation(
         {
             peers.validate_revisions(next, &relay_revisions.unwrap_or_default())?;
         }
-        let write = policy.is_some() || reset == Some(true);
+        let write = policy.is_some() || reset == Some(true) || selection.is_some();
+        if let Some(choice) = selection {
+            if peer != "defaults" || policy.is_some() || reset == Some(true) {
+                return Err(CommandError::Validation(
+                    "Invalid selection preference".into(),
+                ));
+            }
+            peers.remember_selection(choice)?;
+        }
         let value = update(&mut peers, peer, policy, reset.unwrap_or(false))?;
         let prepared = write
             .then_some(())
@@ -319,6 +350,30 @@ pub(crate) struct OnlineRequest {
     purpose: online::Purpose,
     relay_revision: Option<String>,
     relay_slot: Option<Provider>,
+}
+
+impl OnlineRequest {
+    fn valid_scope(&self) -> bool {
+        match self.purpose {
+            online::Purpose::Selection { .. } => self.peer == "defaults",
+            _ => valid_peer(&self.peer),
+        }
+    }
+
+    fn authorized(&self, policy: &Policy, provider: Provider, code: &str) -> bool {
+        // A one-shot selection never inherits or modifies chat automation.
+        match self.purpose {
+            online::Purpose::Selection {
+                provider: confirmed,
+            } => {
+                self.peer == "defaults"
+                    && confirmed == provider
+                    && provider != Provider::System
+                    && online::target(code).is_some()
+            }
+            _ => online::authorized(policy, provider, code, self.purpose),
+        }
+    }
 }
 
 #[tauri::command]
@@ -348,7 +403,7 @@ pub(crate) async fn translate_message(
         if mode == 1 {
             return profile.with_current(|| Ok((0, online::inventory())));
         }
-        if mode != 0 || !valid_peer(&request.peer) {
+        if mode != 0 || !request.valid_scope() {
             return Err(CommandError::Validation(
                 "Invalid online translation".into(),
             ));
@@ -378,7 +433,7 @@ pub(crate) async fn translate_message(
                     MAX_SETTINGS_BYTES,
                 )?;
                 let effective = update(&mut settings, request.peer.clone(), None, false)?;
-                if !online::authorized(&effective.policy, provider, &target, request.purpose) {
+                if !request.authorized(&effective.policy, provider, &target) {
                     return Err(CommandError::Authorization(
                         "Online translation disabled".into(),
                     ));
@@ -417,7 +472,7 @@ pub(crate) async fn translate_message(
         };
         return profile.with_current(|| Ok(result));
     }
-    let result = native::translate(text, target, mode).await;
+    let result = native::translate(text, target, mode, false).await;
     profile.with_current(|| Ok(result))
 }
 
@@ -426,9 +481,14 @@ mod native {
     pub(super) fn available() -> bool {
         false
     }
-    pub(super) async fn translate(_: String, _: String, _: u8) -> (i32, String) {
+    pub(super) async fn translate(_: String, _: String, _: u8, _: bool) -> (i32, String) {
         (3, String::new())
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) async fn translate_selection(text: String, target: String, mode: u8) -> (i32, String) {
+    native::translate(text, target, mode, true).await
 }
 
 #[cfg(target_os = "macos")]
@@ -447,6 +507,7 @@ mod native {
             text: *const c_char,
             target: *const c_char,
             mode: u8,
+            selection: bool,
             callback: Callback,
         );
     }
@@ -476,7 +537,12 @@ mod native {
         }
     }
 
-    pub(super) async fn translate(text: String, target: String, mode: u8) -> (i32, String) {
+    pub(super) async fn translate(
+        text: String,
+        target: String,
+        mode: u8,
+        selection: bool,
+    ) -> (i32, String) {
         let (true, Ok(input), Ok(target)) = (available(), CString::new(text), CString::new(target))
         else {
             return (3, String::new());
@@ -496,7 +562,16 @@ mod native {
             slot.0
         };
         // SAFETY: Swift copies the input before dispatching to the main actor.
-        unsafe { mesh_translate(id, input.as_ptr(), target.as_ptr(), mode, complete) }
+        unsafe {
+            mesh_translate(
+                id,
+                input.as_ptr(),
+                target.as_ptr(),
+                mode,
+                selection,
+                complete,
+            )
+        }
         tokio::time::timeout(Duration::from_secs(if mode == 2 { 302 } else { 17 }), rx)
             .await
             .ok()
@@ -513,6 +588,24 @@ mod tests {
     fn linked_bridge_matches_system_availability() {
         assert_eq!(native::available(), objc2::available!(macos = 15.0));
     }
+    #[test]
+    fn selection_is_one_shot_and_bound_to_the_displayed_provider() {
+        let mut request: OnlineRequest = serde_json::from_str(
+            r#"{"peer":"defaults","purpose":{"selection":{"provider":"relay2"}},"relay_slot":"relay2","relay_revision":"v1"}"#,
+        ).unwrap();
+        let policy = Policy::default();
+        assert!(request.valid_scope());
+        assert!(request.authorized(&policy, Provider::Relay2, "zh-Hans"));
+        assert!(!request.authorized(&policy, Provider::Relay2, "unknown"));
+        assert!(!request.authorized(&policy, Provider::Google, "en"));
+        assert!(!request.authorized(&policy, Provider::Relay, "en"));
+        request.peer = "a".repeat(32);
+        assert!(!request.valid_scope());
+        request.peer = "defaults".into();
+        request.purpose = online::Purpose::Manual;
+        assert!(!request.valid_scope());
+    }
+
     #[test]
     fn online_requires_explicit_conversation_policy_and_matching_purpose() {
         use online::Purpose::*;
@@ -758,12 +851,36 @@ mod tests {
             ..Policy::default()
         };
         update(&mut prefs, "defaults".into(), Some(policy), false).unwrap();
+        assert!(prefs.selection_provider.is_none());
+        prefs
+            .remember_selection(SelectionPreference {
+                provider: Provider::Google,
+                revision: None,
+            })
+            .unwrap();
+        assert!(
+            prefs
+                .remember_selection(SelectionPreference {
+                    provider: Provider::Relay2,
+                    revision: None
+                })
+                .is_err()
+        );
         config_store::prepare_account_write(&path, &prefs)
             .unwrap()
             .commit_durable()
             .unwrap();
         let mut restored = config_store::read_account_bounded(&path, MAX_SETTINGS_BYTES).unwrap();
         let old = update(&mut restored, id.clone(), None, false).unwrap();
+        assert!(old.selection_provider == Provider::Google);
+        assert!(old.policy.provider == Provider::System);
+        restored
+            .remember_selection(SelectionPreference {
+                provider: Provider::System,
+                revision: None,
+            })
+            .unwrap();
+        assert!(restored.selection_provider.is_none());
         assert!(old.policy.enabled && !old.inherited);
         assert_eq!(old.policy.target, "en");
         let group = format!("group:{id}{id}");

@@ -2326,6 +2326,11 @@
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
   "permissions": {
+    "remoteInput": "Remote input",
+    "review": "Review permissions",
+    "next": "Next",
+    "finish": "Finish review",
+    "skip": "Skip",
     "on": "On",
     "disabled": "Off",
     "network": "Local network",

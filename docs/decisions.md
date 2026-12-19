@@ -3,6 +3,21 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep cross-app selection separate from chat drafts
+
+A nonactivating AppKit panel owns external selection and translation at the
+source pointer. Never restore the main window or route external text through
+the chat composer. Opening the panel or changing the service or target
+requests one translation using the displayed service, including Google or AI.
+Selection gestures, typing and settings refreshes never trigger uploads.
+Handle Select All from keyboard and active-app menu events. Prefer selection
+bounds over the pointer for keyboard actions. Never probe by copying text.
+The Rust translation preferences store the last selection service separately
+from chat policy per device profile. Use the active Mesh Talk popover colors.
+Option-click stays local and leaves the preference unchanged. Use one bounded selection ticket and
+revalidate the source before replacement. Never poll the clipboard or type
+into the current foreground application. See [settings](settings.md#desktop-chat-translation).
+
 ## Guide device permissions at the point of use
 
 Read system permissions on demand and on return to the visible permission
@@ -14,6 +29,10 @@ Keep media capture, linked-device approval and input authorization separate.
 Use the Permissions category for machine access. Guide settings switches
 without a drag target for media, photos and notifications. Confirm each
 grant with its platform owner before notifying visible views to refresh.
+Dismiss cross-app selection before guiding Accessibility, including WeChat
+and quick replacement. A stale entry can be reset only after the explicit
+replace action scoped to the current bundle and service. Never reset on drop.
+A reset does not grant access or resume the original action.
 See [platform permissions](../specifications/platform_permissions.md).
 
 ## Build one PWA protocol layout

@@ -83,7 +83,18 @@ and uses window bounds to estimate the inside bottom of the detail pane.
 Missing geometry falls back to the screen bottom without an arrow. Drag the
 whole row at least two points or turn on the existing entry. The empty row
 shows the drop instruction until release. Right-click to reveal the app in
-Finder. Close the guide if it covers an entry. Media, photos, notifications and Local Network
+Finder or choose **Replace & continue**. Move the card by its heading if it
+covers an entry. When a bundle is dropped over the list but access remains unconfirmed,
+the same repair action appears on the row. One click targets
+the installed Mesh Talk bundle and ScreenCapture or Accessibility via
+`tccutil`. Accessibility is shared by selection and input. After a successful reset the app requests the selected permission again
+without an intermediate confirmation. The OS owns approval. If reset fails,
+remove the old entry with the minus button and drag again. Never infer a
+stale entry from a drop, access another app's decisions or reset on drag.
+Cross-app selection explicitly opens this guide before reading text if
+Accessibility is missing. Select the text again after granting access.
+Review pending permissions in Settings one at a time. Skipping and moving
+to the next row only move focus, without requesting access. Media, photos, notifications and Local Network
 show switch guidance only. Local Network skips grant polling. A drop is never a grant. On a verified transition
 the card becomes a click-through confirmation for 2.4 seconds. Visible views
 re-read current access on native invalidation and focus. Restart if prompted.
@@ -93,8 +104,11 @@ A single guide owns a nonactivating card and a click-through arrow for up
 to 90 seconds. Switching away pauses tracking and checks. Returning to
 Mesh Talk, closing, locking, sleeping or changing sessions ends the guide.
 While Settings is active, sample geometry at most every 400 ms when still
-and up to 30 times per second with the mouse held. Check access every
-1.5 seconds and after dragging. Allow one outstanding query of each kind.
+and up to 60 times per second with the mouse held. Check draggable
+access every 750 ms, other observable access every 1.5 seconds, and
+recheck once after release (250 ms, coalesced). Allow one outstanding
+query of each kind. A single user-confirmed repair process is asked to
+terminate after five seconds and remains admitted until it exits.
 No idle polling or persisted permission cache. Verify with a signed bundle on each supported macOS release, including
 cancelled drags, existing entries, removal and restart. Recheck remote
 approval independently after any interruption.

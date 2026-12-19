@@ -3,6 +3,7 @@ use crate::commands::CommandError;
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn mesh_permission_language(language: *const std::ffi::c_char);
     fn mesh_prepare_permission_guide(kind: i32);
     fn mesh_permission_status(kind: i32) -> u32;
     fn mesh_request_permission(kind: i32) -> bool;
@@ -46,6 +47,25 @@ pub(crate) fn prepare_native_guide(selection: bool) {
 pub(crate) fn dismiss_guide() {
     // SAFETY: kind zero queues dismissal on the AppKit main thread.
     unsafe { mesh_prepare_permission_guide(0) }
+}
+
+// Only the main view owns the application language. Native prompts may
+// originate outside that view, so retain the language for this process only.
+#[tauri::command]
+pub(crate) fn permission_guide_language<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    language: String,
+) {
+    #[cfg(target_os = "macos")]
+    if window.label() == "main"
+        && language.len() <= 12
+        && let Ok(tag) = std::ffi::CString::new(language)
+    {
+        // SAFETY: the native entry copies the UTF-8 tag before returning.
+        unsafe { mesh_permission_language(tag.as_ptr()) };
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, language);
 }
 
 #[tauri::command]

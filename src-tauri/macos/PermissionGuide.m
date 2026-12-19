@@ -92,6 +92,68 @@ bool mesh_request_permission(int kind) {
     return false;
 }
 
+// The main webview selects a supported locale. No webview-provided text
+// is interpolated into the system-facing guide.
+static NSString *guideLanguage;
+void mesh_permission_language(const char *tag) {
+    NSString *language = [NSString stringWithUTF8String:tag];
+    dispatch_async(dispatch_get_main_queue(), ^{ guideLanguage = language; });
+}
+
+static NSUInteger languageIndex(NSString *tag) {
+    NSArray *tags = @[@"en", @"es", @"pt-BR", @"ja", @"ko", @"zh-Hans", @"zh-Hant", @"yue"];
+    NSUInteger index = [tags indexOfObject:tag ?: @""];
+    if (index != NSNotFound) return index;
+    if ([tag hasPrefix:@"zh-Hant"] || [tag hasPrefix:@"zh-TW"] || [tag hasPrefix:@"zh-HK"]) return 6;
+    if ([tag hasPrefix:@"zh"]) return 5;
+    if ([tag hasPrefix:@"pt"]) return 2;
+    index = [tags indexOfObject:[tag componentsSeparatedByString:@"-"].firstObject ?: @""];
+    return index == NSNotFound ? 0 : index;
+}
+
+typedef NS_ENUM(NSUInteger, GuideText) {
+    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideAgain
+};
+
+static NSString *guideText(NSUInteger language, GuideText key) {
+    static NSArray *strings;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        strings = @[
+            @[@"Drop into the list above", @"Suelta en la lista superior", @"Solte na lista acima", @"上のリストにドロップ", @"위 목록에 놓기", @"松手放入上方列表", @"放入上方列表", @"放入上面列表"], // Drop
+            @[@"Enable in Settings", @"Activar en Ajustes", @"Ativar nos Ajustes", @"設定で許可", @"설정에서 허용", @"在设置中开启", @"在設定中開啟", @"喺設定開啟"], // Enable
+            @[@"Drag up ↑", @"Arrastra ↑", @"Arraste ↑", @"上にドラッグ ↑", @"위로 드래그 ↑", @"向上拖动 ↑", @"向上拖移 ↑", @"向上拖 ↑"], // Drag
+            @[@"Allow Mesh Talk · %@", @"Permite Mesh Talk · %@", @"Permita Mesh Talk · %@", @"%@で Mesh Talk を許可", @"%@에서 Mesh Talk 허용", @"请在系统设置中允许%@", @"請在系統設定中允許%@", @"請喺系統設定允許%@"], // Allow
+            @[@"Turn on Mesh Talk", @"Activa Mesh Talk", @"Ative o Mesh Talk", @"Mesh Talk をオンにする", @"Mesh Talk 켜기", @"开启 Mesh Talk", @"開啟 Mesh Talk", @"開啟 Mesh Talk"], // Restart
+            @[@"Drag up for %@ or turn on Mesh Talk", @"%@ · Arrastra o activa Mesh Talk", @"%@ · Arraste ou ative Mesh Talk", @"%@ · 上にドラッグするかオンにします", @"%@ · 위로 드래그하거나 켜세요", @"拖入上方列表开启%@，已有则打开开关", @"拖入上方列表開啟%@，已有則打開開關", @"拖入上面列表開啟%@，已有就撳開關"], // Instructions
+            @[@"Back to Mesh Talk", @"Volver a Mesh Talk", @"Voltar ao Mesh Talk", @"Mesh Talk に戻る", @"Mesh Talk으로 돌아가기", @"返回 Mesh Talk", @"返回 Mesh Talk", @"返去 Mesh Talk"], // Back
+            @[@"Close", @"Cerrar", @"Fechar", @"閉じる", @"닫기", @"关闭", @"關閉", @"關閉"], // Close
+            @[@"Show in Finder", @"Mostrar en Finder", @"Mostrar no Finder", @"Finder に表示", @"Finder에서 보기", @"在 Finder 中显示", @"在 Finder 中顯示", @"喺 Finder 顯示"], // Finder
+            @[@"Drag up or turn on Mesh Talk", @"Arrastra o activa Mesh Talk", @"Arraste ou ative Mesh Talk", @"上にドラッグするかオンにします", @"위로 드래그하거나 켜세요", @"拖入上方列表，已有则开启", @"拖入上方列表，已有則開啟", @"拖入上面列表，已有就開啟"], // Short
+            @[@"✓  %@ · Limited access", @"✓  %@ · Acceso limitado", @"✓  %@ · Acesso limitado", @"✓  %@ · 一部のみ", @"✓  %@ · 제한된 접근", @"✓  %@ · 有限访问", @"✓  %@ · 有限取用", @"✓  %@ · 有限存取"], // LimitedToast
+            @[@"✓  %@ enabled", @"✓  %@ activado", @"✓  %@ ativado", @"✓  %@を許可しました", @"✓  %@ 허용됨", @"✓  已允许%@", @"✓  已允許%@", @"✓  已允許%@"], // SuccessToast
+            @[@"Replace & continue", @"Reemplazar", @"Substituir", @"置き換えて続行", @"교체하고 계속", @"替换并继续", @"替換並繼續", @"替換並繼續"],
+            @[@"Remove the old entry with −, then drag again", @"Elimina la entrada con − y vuelve a arrastrar", @"Remova com − e arraste de novo", @"古い項目を − で削除し再度ドラッグ", @"−로 기존 항목을 지운 후 다시 드래그하세요", @"选中旧条目点 − 移除，再重新拖入", @"選取舊項目按 − 移除，再重新拖入", @"揀舊項目撳 − 移除，再拖入"],
+            @[@"Allow Mesh Talk", @"Permite Mesh Talk", @"Permita o Mesh Talk", @"Mesh Talk を許可", @"Mesh Talk 허용", @"请允许 Mesh Talk", @"請允許 Mesh Talk", @"請允許 Mesh Talk"],
+        ];
+    });
+    return strings[key][language];
+}
+
+static NSString *permissionName(NSUInteger language, int kind) {
+    NSArray *names = @[
+        @[@"", @"Screen Recording", @"Accessibility", @"Accessibility", @"Microphone", @"Camera", @"Speech Recognition", @"Photos", @"Notifications", @"Local network"],
+        @[@"", @"Grabación de pantalla", @"Accesibilidad", @"Accesibilidad", @"Micrófono", @"Cámara", @"Reconocimiento de voz", @"Fotos", @"Notificaciones", @"Red local"],
+        @[@"", @"Gravação de tela", @"Acessibilidade", @"Acessibilidade", @"Microfone", @"Câmera", @"Reconhecimento de fala", @"Fotos", @"Notificações", @"Rede local"],
+        @[@"", @"画面収録", @"アクセシビリティ", @"アクセシビリティ", @"マイク", @"カメラ", @"音声認識", @"写真", @"通知", @"ローカルネットワーク"],
+        @[@"", @"화면 기록", @"손쉬운 사용", @"손쉬운 사용", @"마이크", @"카메라", @"음성 인식", @"사진", @"알림", @"로컬 네트워크"],
+        @[@"", @"屏幕录制", @"辅助功能", @"辅助功能", @"麦克风", @"摄像头", @"语音识别", @"照片", @"通知", @"本地网络"],
+        @[@"", @"螢幕錄製", @"輔助使用", @"輔助使用", @"麥克風", @"相機", @"語音辨識", @"照片", @"通知", @"區域網路"],
+        @[@"", @"螢幕錄製", @"輔助使用", @"輔助使用", @"咪高峰", @"相機", @"語音辨識", @"相片", @"通知", @"本地網絡"],
+    ];
+    return names[language][kind];
+}
+
 static BOOL reduced(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
@@ -121,6 +183,33 @@ static NSRect dockFrame(NSRect window, NSRect area) {
     return NSMakeRect(round(x), MAX(NSMinY(area)+8, MIN(y, NSMaxY(area)-height)), round(w), height);
 }
 
+// A user can move the card out of the way by its header. Preserve only the
+// offset for this visit, clamped to the display containing Settings.
+static NSRect shiftedFrame(NSRect frame, NSRect area, NSPoint offset) {
+    frame.origin.x = MAX(NSMinX(area)+8, MIN(NSMinX(frame)+offset.x,NSMaxX(area)-NSWidth(frame)-8));
+    frame.origin.y = MAX(NSMinY(area)+8, MIN(NSMinY(frame)+offset.y,NSMaxY(area)-NSHeight(frame)-8));
+    return frame;
+}
+
+@interface MeshGuideHeading : NSTextField
+@property NSPoint lastPoint;
+@property(copy) void (^shift)(NSPoint);
+@end
+@implementation MeshGuideHeading
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)resetCursorRects { [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor]; }
+- (void)mouseDown:(NSEvent *)event {
+    self.lastPoint = NSEvent.mouseLocation;
+    [NSCursor.closedHandCursor set];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    NSPoint p = NSEvent.mouseLocation;
+    self.shift(NSMakePoint(p.x-self.lastPoint.x,p.y-self.lastPoint.y));
+    self.lastPoint = p;
+}
+- (void)mouseUp:(NSEvent *)event { [NSCursor.arrowCursor set]; }
+@end
+
 static BOOL shouldDrag(NSPoint start, NSPoint current) {
     return hypot(current.x-start.x, current.y-start.y) >= 2;
 }
@@ -147,8 +236,10 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 @end
 
 @interface MeshAppDrag : NSView <NSDraggingSource>
-@property BOOL hover, pressed, dragging, zh, switchOnly;
+@property BOOL hover, pressed, dragging, switchOnly, repairing, hasRepair;
+@property NSUInteger language;
 @property NSPoint start;
+@property NSRect destination;
 @property(copy) void (^dragChanged)(BOOL, BOOL);
 @end
 
@@ -166,8 +257,8 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 - (void)mouseEntered:(NSEvent *)event { self.hover = YES; self.needsDisplay = YES; }
 - (void)mouseExited:(NSEvent *)event { self.hover = NO; self.needsDisplay = YES; }
 - (void)mouseDown:(NSEvent *)event {
-    if (self.switchOnly) return;
-    self.start = event.locationInWindow;
+    if (self.switchOnly || self.repairing) return;
+    self.start = [self convertPoint:event.locationInWindow fromView:nil];
     self.pressed = YES;
     self.needsDisplay = YES;
     [NSCursor.closedHandCursor set];
@@ -187,7 +278,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
         [path setLineDash:dash count:2 phase:0];
         [[NSColor.whiteColor colorWithAlphaComponent:.32] setStroke];
         [path stroke];
-        NSString *label = self.zh ? @"松手放入上方权限列表" : @"Drop into the permission list above";
+        NSString *label = guideText(self.language,GuideDrop);
         NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:12],
             NSForegroundColorAttributeName:NSColor.lightGrayColor};
         [label drawAtPoint:NSMakePoint((NSWidth(rect)-[label sizeWithAttributes:attrs].width)/2,15) withAttributes:attrs];
@@ -202,16 +293,15 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
     [@"Mesh Talk" drawAtPoint:NSMakePoint(51,14) withAttributes:@{
         NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName:NSColor.whiteColor}];
-    if (preview) return;
-    NSString *action = self.switchOnly ? (self.zh ? @"在设置中开启" : @"Enable in Settings") :
-        (self.zh ? @"向上拖动 ↑" : @"Drag up ↑");
+    if (preview || self.hasRepair) return;
+    NSString *action = guideText(self.language,self.switchOnly ? GuideEnable : GuideDrag);
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
         NSForegroundColorAttributeName:highlight ? blue : NSColor.lightGrayColor};
     [action drawAtPoint:NSMakePoint(NSWidth(rect)-[action sizeWithAttributes:attrs].width-14,15) withAttributes:attrs];
 }
 - (void)drawRect:(NSRect)dirty { [self paint:self.bounds preview:NO]; }
 - (void)mouseDragged:(NSEvent *)event {
-    NSPoint p = event.locationInWindow;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (!self.pressed || !shouldDrag(self.start, p)) return;
     self.pressed = NO;
     self.dragging = YES;
@@ -223,8 +313,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
         return YES;
     }];
     NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:NSBundle.mainBundle.bundleURL];
-    p = [self convertPoint:p fromView:nil];
-    [item setDraggingFrame:NSMakeRect(p.x-38,p.y-22,152,44) contents:preview];
+    [item setDraggingFrame:NSMakeRect(p.x-MAX(12,MIN(140,152*self.start.x/MAX(1,NSWidth(self.bounds)))),p.y-22,152,44) contents:preview];
     NSDraggingSession *session = [self beginDraggingSessionWithItems:@[item] event:event source:self];
     session.animatesToStartingPositionsOnCancelOrFail = !reduced();
 }
@@ -234,33 +323,83 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
         (NSDragOperationCopy | NSDragOperationLink | NSDragOperationGeneric) : NSDragOperationNone;
 }
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
+    [self finishDrag:point operation:op];
+}
+- (void)finishDrag:(NSPoint)point operation:(NSDragOperation)op {
     self.dragging = NO;
-    self.alphaValue = 1;
+    if (!reduced()) {
+        self.alphaValue = .45;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = .14;
+            self.animator.alphaValue = 1;
+        } completionHandler:nil];
+    }
     self.hover = NSPointInRect([self convertPoint:[self.window convertPointFromScreen:point] fromView:nil], self.bounds);
     [self releasePress];
-    self.dragChanged(NO, op != NSDragOperationNone);
+    // A duplicate bundle may be refused by Settings. Offer the same recovery
+    // when released over the list, without treating this as proof of access.
+    BOOL overList = NSPointInRect(point,self.destination) && point.y > NSMaxY(self.window.frame);
+    self.dragChanged(NO, op != NSDragOperationNone || overList);
+}
+@end
+
+// Keep actions readable while System Settings is key. NSButton still
+// owns hit testing, accessibility and press tracking.
+@interface MeshGuideButton : NSButton
+@end
+@implementation MeshGuideButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    BOOL pill = NSWidth(self.bounds) > 40;
+    BOOL pressed = self.highlighted;
+    if (pill || pressed) {
+        NSColor *fill = NSColor.whiteColor;
+        [[fill colorWithAlphaComponent:pressed ? .32 : .12] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:8 yRadius:8] fill];
+    }
+    NSDictionary *style = @{NSFontAttributeName:[NSFont systemFontOfSize:pill ? 12 : 18 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName:[NSColor.whiteColor colorWithAlphaComponent:self.enabled ? .96 : .6]};
+    NSSize size = [self.title sizeWithAttributes:style];
+    [self.title drawAtPoint:NSMakePoint(round(NSMidX(self.bounds)-size.width/2),round(NSMidY(self.bounds)-size.height/2)) withAttributes:style];
 }
 @end
 
 // Main thread owns all transitions. The two workers return observations only.
 @interface MeshPermissionPanel : NSPanel
-@property(strong) NSTimer *expiry, *track, *check;
+@property(strong) NSTimer *expiry, *track, *check, *retry;
+@property(strong) NSButton *repair;
+@property BOOL manual, resetDone;
+- (void)probe;
+- (void)instructions;
 @property(strong) MeshAppDrag *row;
-@property(strong) NSTextField *hint;
+@property(strong) MeshGuideHeading *hint;
+@property NSPoint offset;
 @property(strong) NSPanel *pointer;
 @property(strong) MeshDirectionHint *arrow;
 @property int kind;
-@property BOOL zh, completed, seenMissing, dropped, docked;
+@property NSUInteger language;
+@property BOOL completed, seenMissing, dropped, docked;
 @property pid_t pid;
 @property NSUInteger visit;
 @property NSTimeInterval nextSample;
 @property BOOL followingMouse;
 @end
 static MeshPermissionPanel *guide;
+static NSTask *repairTask;
+
+// Only this installed app and a single selected service.
+// Never issue a system-wide reset or modify the privacy database directly.
+static NSArray *repairArguments(int kind, NSString *bundle) {
+    if (![bundle isEqualToString:@"com.mesh-talk.desktop"] || kind < 1 || kind > 3) return nil;
+    return @[@"reset", kind == 1 ? @"ScreenCapture" : @"Accessibility", bundle];
+}
 
 @implementation MeshPermissionPanel
 - (void)pause {
     self.visit++;
+    self.offset = NSZeroPoint;
+    [self.retry invalidate];
+    self.retry = nil;
     self.pid = 0;
     [self.track invalidate];
     [self.check invalidate];
@@ -287,24 +426,110 @@ static MeshPermissionPanel *guide;
 }
 - (void)instructions {
     if (self.completed) return;
-    NSString *name = [self permissionName];
-    if (self.kind > 3)
-        self.hint.stringValue = self.zh ? [@"请在系统设置中允许" stringByAppendingString:name] :
-            [@"Allow access in " stringByAppendingString:name];
-    else if (self.dropped)
-        self.hint.stringValue = self.zh ? @"打开开关，如有提示请重启应用" : @"Turn on Mesh Talk. Restart if prompted.";
-    else
-        self.hint.stringValue = self.zh ? [NSString stringWithFormat:@"拖入上方列表开启%@，已有则打开开关", name] :
-            [NSString stringWithFormat:@"Drag up for %@ or turn on Mesh Talk",name];
+    self.repair.hidden = !self.dropped || !self.seenMissing || self.row.switchOnly || self.row.dragging;
+    self.repair.enabled = !self.row.repairing;
+    self.repair.title = self.row.repairing ? @"…" : guideText(self.language,GuideRepair);
+    self.row.hasRepair = self.repair && !self.repair.hidden;
+    self.row.needsDisplay = YES;
+    GuideText key = self.manual ? GuideManual : self.resetDone ? GuideAgain : self.kind > 3 ? GuideAllow : self.dropped ? GuideRestart : GuideInstructions;
+    self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
+    CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
+    self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
+    if (!self.manual && !self.resetDone && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
+        self.hint.stringValue = self.kind > 3 ? permissionName(self.language,self.kind) :
+            guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
-- (NSString *)permissionName {
-    NSArray *names = self.zh ? @[@"",@"屏幕录制",@"辅助功能",@"辅助功能",@"麦克风",@"摄像头",@"语音识别",@"照片",@"通知",@"本地网络"] :
-        @[@"",@"Screen Recording",@"Accessibility",@"Accessibility",@"Microphone",@"Camera",@"Speech Recognition",@"Photos",@"Notifications",@"Local Network"];
-    return names[self.kind];
+- (void)finishRepair:(BOOL)success {
+    self.row.repairing = NO;
+    self.manual = !success;
+    self.resetDone = success;
+    self.dropped = NO;
+    self.arrow.hidden = success || !self.docked;
+    [self instructions];
+    if (success && self.pid && self == guide && !self.completed && !self.row.switchOnly) {
+        // Re-register the currently running binary. Only macOS can grant
+        // access. Never start capture, post input, or replay a selection.
+        int kind = self.kind;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            if (@available(macOS 10.15, *)) {
+                if (kind == 1) CGRequestScreenCaptureAccess();
+                else if (kind == 2) CGRequestPostEventAccess();
+                else if (kind == 3) AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{
+                    (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES
+                });
+            }
+        });
+        [self checkSoon];
+    }
+    [self probe];
+}
+- (void)offerRepair:(id)sender {
+    if (self != guide || self.completed || self.row.switchOnly || self.row.repairing ||
+        !self.seenMissing || !self.pid || self.row.dragging) return;
+    self.dropped = YES;
+    self.arrow.hidden = YES;
+    [self repairAccess:nil];
+}
+- (void)repairAccess:(id)sender {
+    if (self != guide || self.completed || !self.pid || self.row.dragging || self.row.switchOnly ||
+        !self.seenMissing || !self.dropped || repairTask) return;
+    NSArray *args = repairArguments(self.kind, NSBundle.mainBundle.bundleIdentifier);
+    if (!args) { [self finishRepair:NO]; return; }
+    // Only reset an unconfirmed entry. Input and Accessibility share a pane.
+    if (statusFor(self.kind) != Unconfirmed ||
+        (self.kind == 2 && statusFor(3) == Allowed)) {
+        self.dropped = NO;
+        [self instructions];
+        [self probe];
+        return;
+    }
+    self.visit++;
+    self.row.repairing = YES;
+    [self instructions];
+    NSTask *task = [NSTask new];
+    task.launchPath = @"/usr/bin/tccutil";
+    task.arguments = args;
+    task.standardOutput = task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    NSUInteger visit = self.visit;
+    __weak MeshPermissionPanel *weak = self;
+    task.terminationHandler = ^(NSTask *finished) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (repairTask != finished) return;
+            repairTask = nil;
+            if (changedHandler) changedHandler();
+            if (weak && weak == guide) {
+                if (weak.visit == visit) [weak finishRepair:finished.terminationStatus == 0];
+                else {
+                    weak.row.repairing = NO;
+                    weak.dropped = NO;
+                    [weak instructions];
+                }
+            }
+        });
+    };
+    repairTask = task;
+    if (![task launchAndReturnError:NULL]) {
+        repairTask = nil;
+        [self finishRepair:NO];
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(), ^{
+        if (repairTask == task && task.running) [task terminate];
+    });
+}
+- (void)checkSoon {
+    if (self.kind == 9 || !self.pid || self.completed || self.retry.valid) return;
+    __weak MeshPermissionPanel *weak = self;
+    self.retry = [NSTimer scheduledTimerWithTimeInterval:.25 repeats:NO block:^(__unused NSTimer *timer) {
+        [weak probe];
+    }];
 }
 - (NSButton *)button:(NSString *)label x:(CGFloat)x width:(CGFloat)w action:(SEL)action {
-    NSButton *button = [NSButton buttonWithTitle:label target:self action:action];
+    MeshGuideButton *button = [MeshGuideButton new];
+    button.title = label;
+    button.target = self;
+    button.action = action;
     button.frame = NSMakeRect(x,65,w,28);
     if (x>100) button.autoresizingMask = NSViewMinXMargin;
     button.bordered = NO;
@@ -330,12 +555,14 @@ static MeshPermissionPanel *guide;
     surface.layer.borderColor = [NSColor.whiteColor colorWithAlphaComponent:.2].CGColor;
     surface.layer.borderWidth = 1;
     self.contentView = surface;
-    [self button:@"‹" x:7 width:30 action:@selector(back:)].toolTip = self.zh ? @"返回 Mesh Talk" : @"Back to Mesh Talk";
-    [self button:@"×" x:width-37 width:30 action:@selector(stop:)].toolTip = self.zh ? @"关闭" : @"Close";
-    self.hint = [NSTextField labelWithString:@""];
-    self.hint.frame = NSMakeRect(40,68,width-80,20);
+    [self button:@"‹" x:7 width:30 action:@selector(back:)].toolTip = guideText(self.language,GuideBack);
+    [self button:@"×" x:width-37 width:30 action:@selector(stop:)].toolTip = guideText(self.language,GuideClose);
+    self.hint = [[MeshGuideHeading alloc] initWithFrame:NSZeroRect];
+    self.hint.editable = self.hint.selectable = self.hint.bordered = self.hint.drawsBackground = NO;
+    self.hint.frame = NSMakeRect(40,61,width-80,32);
+    self.hint.maximumNumberOfLines = 2;
     self.hint.autoresizingMask = NSViewWidthSizable;
-    self.hint.lineBreakMode = NSLineBreakByTruncatingTail;
+    self.hint.lineBreakMode = NSLineBreakByWordWrapping;
     self.hint.alignment = NSTextAlignmentCenter;
     self.hint.font = [NSFont systemFontOfSize:12];
     self.hint.textColor = NSColor.whiteColor;
@@ -343,18 +570,25 @@ static MeshPermissionPanel *guide;
     [surface addSubview:self.hint];
     self.row = [[MeshAppDrag alloc] initWithFrame:NSMakeRect(14,12,width-28,44)];
     self.row.autoresizingMask = NSViewWidthSizable;
-    self.row.zh = self.zh;
+    self.row.language = self.language;
     self.row.switchOnly = self.kind > 3;
     if (!self.row.switchOnly) {
         NSMenu *menu = [[NSMenu alloc] init];
-        [menu addItemWithTitle:self.zh ? @"在 Finder 中显示" : @"Show in Finder"
+        [menu addItemWithTitle:guideText(self.language,GuideFinder)
             action:@selector(reveal:) keyEquivalent:@""].target = self;
+        [menu addItemWithTitle:guideText(self.language,GuideRepair)
+            action:@selector(offerRepair:) keyEquivalent:@""].target = self;
         self.row.menu = menu;
     }
     [self.row setAccessibilityElement:YES];
     [self.row setAccessibilityRole:NSAccessibilityImageRole];
-    self.row.accessibilityLabel = self.row.switchOnly ? @"Mesh Talk" : self.zh ? @"将 Mesh Talk 拖入权限列表" : @"Drag Mesh Talk to the permission list";
+    self.row.accessibilityLabel = self.row.switchOnly ? @"Mesh Talk" : guideText(self.language,GuideShort);
     [surface addSubview:self.row];
+    if (!self.row.switchOnly) {
+        self.repair = [self button:@"" x:width-157 width:138 action:@selector(repairAccess:)];
+        self.repair.frame = NSMakeRect(width-157,20,138,28);
+        self.repair.hidden = YES;
+    }
     self.pointer = [[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,48,52)
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
@@ -368,16 +602,26 @@ static MeshPermissionPanel *guide;
     self.arrow.wantsLayer = YES;
     [self.pointer.contentView addSubview:self.arrow];
     __weak MeshPermissionPanel *weak = self;
-    self.row.dragChanged = ^(BOOL active, BOOL accepted) {
+    self.hint.shift = ^(NSPoint delta) {
+        MeshPermissionPanel *panel = weak;
+        if (!panel || panel != guide || panel.completed || !panel.screen) return;
+        NSRect old = panel.frame;
+        NSRect next = shiftedFrame(old,panel.screen.visibleFrame,delta);
+        panel.offset = NSMakePoint(panel.offset.x+NSMinX(next)-NSMinX(old),panel.offset.y+NSMinY(next)-NSMinY(old));
+        [panel setFrameOrigin:next.origin];
+    };
+    self.row.dragChanged = ^(BOOL active, BOOL attempted) {
         MeshPermissionPanel *panel = weak;
         if (!panel || panel != guide) return;
-        panel.arrow.hidden = active || accepted || !panel.docked;
+        panel.arrow.hidden = active || attempted || !panel.docked;
+        panel.manual = panel.resetDone = NO;
         if (!active) {
-            panel.dropped = accepted;
-            [panel instructions];
+            panel.dropped = attempted;
+            [panel checkSoon];
             [panel.check fire];
             [panel.track fire];
         }
+        [panel instructions];
     };
 }
 - (void)place:(CGRect)bounds {
@@ -394,17 +638,14 @@ static MeshPermissionPanel *guide;
             if (size > largest) { largest = size; target = screen; window = bounds; }
         }
     }
-    NSRect frame = dockFrame(window,target.visibleFrame);
+    NSRect frame = shiftedFrame(dockFrame(window,target.visibleFrame),target.visibleFrame,self.offset);
     BOOL docked = !NSIsEmptyRect(window);
+    self.row.destination = window;
     if (self.visible && NSEqualRects(frame,self.frame) && self.docked == docked) return;
     self.docked = docked;
-    self.arrow.hidden = !docked || self.dropped || self.row.switchOnly;
+    self.arrow.hidden = !docked || self.dropped || self.resetDone || self.row.switchOnly;
     [self setFrame:frame display:YES];
-    if (!self.dropped && !self.row.switchOnly) {
-        [self instructions];
-        if (self.hint.intrinsicContentSize.width > self.hint.frame.size.width)
-            self.hint.stringValue = self.zh ? @"拖入上方列表，已有则开启" : @"Drag up or turn on Mesh Talk";
-    }
+    [self instructions];
     [self.pointer setFrameOrigin:NSMakePoint(NSMinX(frame)+16,NSMaxY(frame)-7)];
     if (self.visible) return;
     self.alphaValue = reduced() ? 1 : 0;
@@ -427,7 +668,7 @@ static MeshPermissionPanel *guide;
     [self.track invalidate];
     self.followingMouse = pressed;
     __weak MeshPermissionPanel *weak = self;
-    self.track = [NSTimer scheduledTimerWithTimeInterval:pressed ? 1.0/30 : .1
+    self.track = [NSTimer scheduledTimerWithTimeInterval:pressed ? 1.0/60 : .1
         repeats:YES block:^(__unused NSTimer *timer) { [weak follow]; }];
 }
 - (void)follow {
@@ -437,6 +678,7 @@ static MeshPermissionPanel *guide;
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     BOOL pressed = (NSEvent.pressedMouseButtons & 1) != 0;
     if (pressed != self.followingMouse) {
+        if (!pressed) [self checkSoon];
         [self scheduleFollow:pressed];
         self.nextSample = 0;
     }
@@ -459,23 +701,32 @@ static MeshPermissionPanel *guide;
     [self.pointer orderOut:nil];
     for (NSView *view in self.contentView.subviews.copy)
         if (view != self.hint) [view removeFromSuperview];
-    NSString *format = limited ? (self.zh ? @"✓  %@ · 有限访问" : @"✓  %@ · Limited access") :
-        (self.zh ? @"✓  已允许%@" : @"✓  %@ enabled");
-    self.hint.stringValue = [NSString stringWithFormat:format,[self permissionName]];
+    NSString *format = guideText(self.language,limited ? GuideLimitedToast : GuideSuccessToast);
+    self.hint.stringValue = [format stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = nil;
     self.hint.textColor = NSColor.systemGreenColor;
     self.hint.font = [NSFont boldSystemFontOfSize:13];
     self.hint.alignment = NSTextAlignmentCenter;
     CGFloat w = self.hint.intrinsicContentSize.width+36;
     NSRect frame = NSMakeRect(NSMidX(self.frame)-w/2,MAX(NSMinY(self.screen.visibleFrame)+8,NSMinY(self.frame)-66),w,40);
-    [self setFrame:frame display:YES];
-    self.hint.frame = NSMakeRect(8,10,w-16,20);
+    if (self.visible && !reduced()) {
+        self.hint.frame = NSMakeRect(8,(NSHeight(self.frame)-20)/2,NSWidth(self.frame)-16,20);
+        self.hint.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin | NSViewMaxYMargin;
+        [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+            ctx.duration = .2;
+            ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+            [self.animator setFrame:frame display:YES];
+        } completionHandler:nil];
+    } else {
+        [self setFrame:frame display:YES];
+        self.hint.frame = NSMakeRect(8,10,w-16,20);
+    }
     self.ignoresMouseEvents = YES;
     NSAccessibilityPostNotification(self.hint, NSAccessibilityValueChangedNotification);
 }
 - (void)probe {
     static BOOL checking;
-    if (checking || self.completed || self.row.dragging || !self.pid) return;
+    if (checking || self.completed || self.row.dragging || self.row.repairing || !self.pid || self.kind == 9) return;
     checking = YES;
     int kind = self.kind;
     NSUInteger visit = self.visit;
@@ -484,27 +735,26 @@ static MeshPermissionPanel *guide;
         BOOL allowed = status == Allowed || status == Limited;
         dispatch_async(dispatch_get_main_queue(), ^{
             checking = NO;
-            if (guide != self || visit != self.visit || self.row.dragging) return;
+            if (guide != self || visit != self.visit || self.row.dragging || self.row.repairing) return;
             if (status == Unknown) return;
             if (!allowed) {
-                self.seenMissing = YES;
+                if (!self.seenMissing) { self.seenMissing = YES; [self instructions]; }
                 return;
             }
             if (!self.seenMissing) { [self close]; return; }
             self.completed = YES;
             [self.track invalidate];
             [self.check invalidate];
+            [self.retry invalidate];
             if (changedHandler) changedHandler();
             [self showSuccess:status == Limited];
-            if (!reduced()) {
-                self.alphaValue = 0;
-                [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-                    context.duration = .18;
-                    self.animator.alphaValue = 1;
-                } completionHandler:nil];
-            }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2400*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-                if (guide == self) [self close];
+                if (guide != self) return;
+                if (reduced()) { [self close]; return; }
+                [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+                    ctx.duration = .15;
+                    self.animator.alphaValue = 0;
+                } completionHandler:^{ if (guide == self) [self close]; }];
             });
         });
     });
@@ -527,7 +777,7 @@ static MeshPermissionPanel *guide;
     [self follow];
     // Local Network has no read-only grant query. Never infer it from discovery.
     if (self.kind != 9) {
-        self.check = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
+        self.check = [NSTimer scheduledTimerWithTimeInterval:self.kind <= 3 ? .75 : 1.5 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
         [self probe];
     }
 }
@@ -540,7 +790,7 @@ void mesh_permission_guide(int kind, bool zh) {
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
     guide.kind = kind;
-    guide.zh = zh;
+    guide.language = languageIndex(guideLanguage ?: (zh ? @"zh-Hans" : NSLocale.preferredLanguages.firstObject));
     [guide build];
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     [center addObserver:guide selector:@selector(changed:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
@@ -554,7 +804,13 @@ void mesh_permission_guide(int kind, bool zh) {
 
 void mesh_prepare_permission_guide(int kind) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSString *lang = NSLocale.preferredLanguages.firstObject;
-        mesh_permission_guide(kind, [lang hasPrefix:@"zh"] || [lang hasPrefix:@"yue"]);
+        mesh_permission_guide(kind, false);
     });
+}
+
+// Called only on the AppKit thread by a deliberate cross-app selection action.
+bool mesh_open_accessibility_guide(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+    mesh_permission_guide(3, false);
+    return [NSWorkspace.sharedWorkspace openURL:url];
 }

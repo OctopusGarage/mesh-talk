@@ -34,6 +34,20 @@ test(
         ],
         {
           input: `
+#import <ApplicationServices/ApplicationServices.h>
+#import <AppKit/AppKit.h>
+static dispatch_semaphore_t requested;
+static int requestedKind;
+static void recordRequest(int kind) {
+    requestedKind = kind;
+    dispatch_semaphore_signal(requested);
+}
+#define CGRequestScreenCaptureAccess() recordRequest(1)
+#define CGRequestPostEventAccess() recordRequest(2)
+#define AXIsProcessTrustedWithOptions(...) recordRequest(3)
+#define CGPreflightScreenCaptureAccess() false
+#define CGPreflightPostEventAccess() false
+#define AXIsProcessTrusted() false
 #import "src-tauri/macos/PermissionGuide.m"
 #include <assert.h>
 int main(void) {
@@ -42,6 +56,20 @@ int main(void) {
         NSRect settings = NSMakeRect(-1400, 110, 800, 650);
         NSRect card = dockFrame(settings, left);
         assert(NSContainsRect(left, card));
+        assert(NSContainsRect(left, shiftedFrame(card,left,NSMakePoint(5000,-5000))));
+        assert(!repairArguments(9,@"com.mesh-talk.desktop"));
+        assert(!repairArguments(3,@"com.other.app"));
+        assert(!repairArguments(0,nil));
+        assert([repairArguments(1,@"com.mesh-talk.desktop")[1] isEqual:@"ScreenCapture"]);
+        for(int k=2;k<=3;k++) {
+            NSArray *args=repairArguments(k,@"com.mesh-talk.desktop");
+            assert(args.count==3 && [args.firstObject isEqual:@"reset"] && [args[1] isEqual:@"Accessibility"] && [args.lastObject isEqual:@"com.mesh-talk.desktop"]);
+        }
+        assert(languageIndex(@"zh-TW")==6 && languageIndex(@"pt-BR")==2 && languageIndex(@"yue")==7);
+        for (int lang=0;lang<8;lang++) {
+            for (int key=0;key<=GuideAgain;key++) assert(guideText(lang,key).length);
+            for (int k=1;k<=9;k++) assert(permissionName(lang,k).length);
+        }
         assert(NSMinY(card) == NSMinY(settings)+14);
         assert(NSContainsRect(settings,card));
         assert(NSWidth(dockFrame(NSMakeRect(-1400,0,650,550),left)) < NSWidth(card));
@@ -60,13 +88,43 @@ int main(void) {
         guide.arrow.hidden = NO;
         for (int x=18; x<417; x+=8)
             assert([guide.contentView hitTest:NSMakePoint(x,32)] == guide.row);
-        for (int lang=0; lang<2; lang++) for (int drop=0; drop<2; drop++) {
-            guide.zh = lang;
+        for (int lang=0; lang<8; lang++) for (int drop=0; drop<2; drop++) {
+            guide.language = lang;
             guide.dropped = drop;
             [guide instructions];
             assert(guide.hint.intrinsicContentSize.width <= NSWidth(guide.hint.frame));
         }
         assert(!guide.visible);
+        guide.seenMissing=YES;
+        guide.row.destination=NSMakeRect(0,0,800,650);
+        [guide.row finishDrag:NSMakePoint(300,300) operation:NSDragOperationNone];
+        assert(guide.dropped && !guide.repair.hidden && !guide.completed && !repairTask);
+        [guide.row finishDrag:NSMakePoint(-20,10) operation:NSDragOperationNone];
+        assert(!guide.dropped && guide.repair.hidden && !guide.completed && !repairTask);
+        assert(guide.row.menu.numberOfItems==2);
+        guide.dropped=YES;
+        [guide instructions];
+        assert(!guide.repair.hidden && !repairTask);
+        assert([guide.repair.title isEqual:guideText(guide.language,GuideRepair)]);
+        assert(guide.repair.action==@selector(repairAccess:));
+        guide.pid=0;
+        [guide finishRepair:NO];
+        assert(guide.manual && !guide.dropped && guide.repair.hidden && !guide.completed);
+        [guide finishRepair:YES];
+        assert(guide.resetDone && !guide.dropped && !guide.completed);
+        requested = dispatch_semaphore_create(0);
+        guide.pid=1;
+        for (int k=1;k<=3;k++) {
+            guide.kind=k;
+            [guide finishRepair:YES];
+            assert(dispatch_semaphore_wait(requested,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC))==0);
+            assert(requestedKind==k && !guide.completed);
+        }
+        [guide checkSoon];
+        NSTimer *retry=guide.retry;
+        [guide checkSoon];
+        assert(guide.retry==retry && retry.valid);
+        guide.pid=0;
         assert(guide.pointer.ignoresMouseEvents);
         assert(!guide.pointer.visible);
         [guide scheduleFollow:NO];
@@ -74,9 +132,9 @@ int main(void) {
         [guide scheduleFollow:YES];
         assert(!idle.valid);
         NSTimer *follow=guide.track;
-        assert(follow.valid && follow.timeInterval < 0.034);
+        assert(follow.valid && follow.timeInterval < 0.017);
         [guide pause];
-        assert(!follow.valid && !guide.track && !guide.check);
+        assert(!follow.valid && !retry.valid && !guide.track && !guide.check);
         [guide showSuccess:NO];
         assert(guide.ignoresMouseEvents && NSHeight(guide.frame)==40);
         [guide close];
@@ -95,6 +153,33 @@ int main(void) {
 `,
         },
       );
+      execFileSync(bin);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Missing Accessibility on an external selection opens the guide without opening translation",
+  { skip: process.platform !== "darwin" },
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "mesh-selection-guide-"));
+    try {
+      const bin = join(dir, "fixture");
+      execFileSync("clang", [
+        "-fobjc-arc",
+        "-fblocks",
+        "src-tauri/macos/SelectionOverlayTests.m",
+        "-framework",
+        "AppKit",
+        "-framework",
+        "ApplicationServices",
+        "-framework",
+        "QuartzCore",
+        "-o",
+        bin,
+      ]);
       execFileSync(bin);
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -71,7 +71,7 @@ an accessible horizontal navigation strip.
 | Experience              | Notifications & calls | Notifications, message previews, calling, ringtone and microphone/camera checks.                 |
 | Experience              | Shortcuts             | Screenshot bindings, opt-in global registration, registration status and reset.                               |
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
-| Privacy & data          | Permissions           | [System access](../specifications/platform_permissions.md#device-permissions), notification authorization and a link to launch at login. |
+| Privacy & data          | Permissions           | [System access](../specifications/platform_permissions.md#device-permissions), remote input, notification authorization and the shared launch-at-login switch. |
 | Privacy & data          | Files & downloads     | Attachment receiving defaults and download destination; conversation-specific overrides remain available.     |
 | Privacy & data          | History & backup      | Local retention, encrypted backup, last-backup metadata and restore guidance.                                 |
 | Connection & extensions | Discovery & connections | Visibility, reply permissions, device discovery and routed networks. |
@@ -661,6 +661,30 @@ and delivery still require an installed application check on each supported OS;
 unit tests do not certify system banner appearance.
 
 ## Desktop chat translation
+
+Both selection panels remember the last service chosen for this account on
+this device, including after restart. The first choice is Apple on-device
+translation. Removing or replacing the selected AI profile resets the choice
+to Apple. The preference stores only a service identifier. Selecting text
+alone never uploads it. Opening the panel translates immediately with the
+remembered service. Choosing a service or target language translates again.
+With Google or an AI profile, these actions send the source to that service.
+Editing the source alone does not upload it. Press **Translate** to retry
+or translate edited text. No selection changes chat defaults.
+
+On macOS, Integrations controls the cross-app button.
+While signed in and unlocked, drag, double-click, press **Command-A** or
+extend a selection with Shift and arrows. Menu **Select All** also works
+when the app exposes the menu action or full range through Accessibility.
+The button uses selection or editor bounds when available, then the last
+click in that app or the pointer. It expires after eight seconds. WeChat gestures offer the button before confirming text because its
+editor may omit accessibility attributes. Clicking it can borrow the clipboard
+for a targeted copy. The panel opens beside the selection without raising
+Mesh Talk and uses its theme colors. Click the Mesh Talk logo to preview the result
+and choose **Translate & Replace** in the panel. Option-click the logo to
+translate and replace directly on-device. Selecting all targets the entire input.
+Replacement rechecks the source and selected text before a
+targeted paste. If verification fails, copy the result manually. Replacement never sends a message.
 
 Open **Settings → Appearance & language → Chat translation** for
 defaults on this device. In an ordinary direct chat or group, open **More →

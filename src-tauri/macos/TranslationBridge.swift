@@ -14,12 +14,16 @@ public func available() -> Bool {
 // All AppKit and translationTask lifetimes belong to the main actor. Only
 // borrowed UTF-8 crosses the ABI, copied synchronously on either side.
 @_cdecl("mesh_translate")
-public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: UnsafePointer<CChar>, _ mode: UInt8, _ callback: @escaping Completion) {
+public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: UnsafePointer<CChar>, _ mode: UInt8, _ selection: Bool, _ callback: @escaping Completion) {
     guard #available(macOS 15, *) else { callback(id, nil, 3); return }
     let text = String(cString: input)
     let code = String(cString: language)
     Task { @MainActor in
         let job = Job(id, callback)
+        if selection {
+            job.selectionHost = NSApp.windows.first { $0.identifier?.rawValue == "mesh-selection" && $0.isVisible }
+            guard job.selectionHost != nil else { job.finish(3); return }
+        }
         job.start(text, code, mode)
     }
 }
@@ -28,6 +32,7 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
 @MainActor private final class Job {
     let id: UInt64
     var callback: Completion?
+    var selectionHost: NSWindow?
     var host: NSView?
     var work: Task<Void, Never>?
     var deadline: Task<Void, Never>?
@@ -116,7 +121,9 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
     }
 
     func attach(_ source: Locale.Language, _ target: Locale.Language, _ text: String?, prepare: Bool = false) {
-        guard let content = NSApp.mainWindow?.contentView else { finish(3); return }
+        // A nonactivating selection panel can be key while the chat window is hidden.
+        if selectionHost?.isVisible == false { finish(3); return }
+        guard let content = (selectionHost ?? NSApp.mainWindow)?.contentView else { finish(3); return }
         let view = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)
             .allowsHitTesting(false)
             .translationTask(source: source, target: target) { session in

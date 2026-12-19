@@ -160,6 +160,7 @@ impl Config {
         !matches!(
             purpose,
             online::Purpose::Manual
+                | online::Purpose::Selection { .. }
                 | online::Purpose::DraftOnce
                 | online::Purpose::DraftRetry
                 | online::Purpose::Compare { .. }
@@ -294,6 +295,9 @@ impl Config {
 }
 
 fn replace(prefs: &mut Preferences, slot: Provider, config: Option<Config>) {
+    if prefs.selection_provider == Some(slot) {
+        prefs.selection_provider = None;
+    }
     if slot == Provider::Relay {
         prefs.relay = config;
     } else if let Some(config) = config {

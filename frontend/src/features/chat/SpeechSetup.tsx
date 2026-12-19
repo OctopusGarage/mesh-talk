@@ -1,7 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { PermissionLink } from "./DevicePermissions";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ExternalLink } from "lucide-react";
+
 import { speechLanguages, speechLocale } from "./attachments/voiceInput";
 
 import type { Readiness } from "./useSpeechReadiness";
@@ -151,31 +151,31 @@ export function SpeechSetup({
       )}
       {!live &&
         target &&
-        (mic && denied ? ["microphone", "speech"] : [target]).map((pane) => (
-          <button
+        (mic && denied
+          ? (["microphone", "speech"] as const)
+          : ([target] as const)
+        ).map((pane) => (
+          <PermissionLink
             key={pane}
-            type="button"
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-            onClick={() => {
-              setFailed(false);
-              setAway(true);
-              void invoke("open_speech_settings", { target: pane }).catch(
-                () => {
-                  setFailed(true);
-                  setAway(false);
-                },
-              );
+            target={pane}
+            speechAction={{
+              label: t(
+                pane === "microphone"
+                  ? "voiceCapture.openMic"
+                  : pane === "speech"
+                    ? "voiceCapture.openSpeech"
+                    : "voiceCapture.openKeyboard",
+              ),
+              open: () => {
+                setFailed(false);
+                setAway(true);
+              },
+              failed: () => {
+                setFailed(true);
+                setAway(false);
+              },
             }}
-          >
-            {t(
-              pane === "microphone"
-                ? "voiceCapture.openMic"
-                : pane === "speech"
-                  ? "voiceCapture.openSpeech"
-                  : "voiceCapture.openKeyboard",
-            )}
-            <ExternalLink aria-hidden className="size-3.5" />
-          </button>
+          />
         ))}
       {!live && (checkFailed || target || message === "voiceCapture.busy") && (
         <button

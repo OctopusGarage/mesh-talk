@@ -2326,6 +2326,11 @@
     "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador."
   },
   "permissions": {
+    "remoteInput": "Entrada remota",
+    "review": "Revisar permisos",
+    "next": "Siguiente",
+    "finish": "Finalizar revisión",
+    "skip": "Omitir",
     "on": "Activado",
     "disabled": "Desactivado",
     "network": "Red local",

@@ -2326,6 +2326,11 @@
     "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。"
   },
   "permissions": {
+    "remoteInput": "远程控制输入",
+    "review": "逐项检查权限",
+    "next": "下一项",
+    "finish": "结束检查",
+    "skip": "跳过",
     "on": "开",
     "disabled": "关闭",
     "network": "本地网络",

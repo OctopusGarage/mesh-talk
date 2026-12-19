@@ -1290,11 +1290,15 @@
       "rubric": [
         "Distinguish the feature preference from system permission and show a recovery path if opening settings fails.",
         "Give the floating action an accessible name and require explicit activation before acting on selected text.",
+        "Select all with Command-A while the pointer is away from the editor, then through Edit and context menus. Check the icon near the input and no clipboard or translation action until clicked. Repeat with a scrolled composer and a second display.",
+        "In both panels switch from Apple to Google and a named AI profile. Check the active Mesh Talk theme, no upload from selection alone, automatic translation on opening and service or target changes, no stale result after a switch and the same service after reopening and restarting. Verify account isolation, local-only Option-click and fallback to Apple after removing the selected AI profile.",
+        "Click the bubble with Mesh Talk hidden. Keep the result beside the original editor, leave the main window hidden and replace only the original selection.",
         "Verify that disabling the preference stops observation and dismisses the floating action."
       ],
       "context_files": [
         "frontend/src/features/chat/SelectionOverlayPermissionHelp.tsx",
-        "frontend/src/features/chat/SelectionOverlayWindow.tsx",
+        "frontend/src/features/chat/SelectionPanel.tsx",
+        "src-tauri/macos/SelectionOverlay.m",
         "frontend/src/lib/externalSelection.ts",
         "src-tauri/src/selection_overlay.rs"
       ]

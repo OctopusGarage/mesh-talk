@@ -392,7 +392,6 @@ export function SettingsDialog({
                 controller={controller}
                 onReady={focusRequestedControl}
                 onDraftChange={setPresetDraft}
-                onPermissionDestination={showControl}
                 onAgentSettings={() =>
                   showControl("setting-local-agent-access")
                 }

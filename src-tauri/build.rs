@@ -25,6 +25,7 @@ fn main() {
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");
         println!("cargo:rerun-if-changed=macos/LinkedInput.m");
         println!("cargo:rerun-if-changed=macos/LinkedDesktop.m");
+        println!("cargo:rerun-if-changed=macos/SelectionOverlay.m");
         println!("cargo:rerun-if-changed=macos/PermissionGuide.m");
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
         let mut picker = cc::Build::new();
@@ -32,6 +33,7 @@ fn main() {
             .file("macos/MediaPicker.m")
             .file("macos/LinkedInput.m")
             .file("macos/LinkedDesktop.m")
+            .file("macos/SelectionOverlay.m")
             .file("macos/PermissionGuide.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")

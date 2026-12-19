@@ -15,14 +15,14 @@ import {
 import { ControlHint } from "@/components/ui/control-hint";
 import { FeatureStage, useStageHint } from "../FeatureStage";
 import { earlyAccessTargets } from "./model";
-import { useAppDisplayName } from "@/lib/appIconTheme";
+
 import { isMacOverlay } from "@/lib/platform";
 import { useSpeechReadiness } from "../useSpeechReadiness";
 import { SpeechOptions, SpeechSetup } from "../SpeechSetup";
-import { Mic, Languages, MinusSquare, Rocket } from "lucide-react";
+import { Mic, Languages, MinusSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
-import { SettingsRow } from "./primitives";
+import { LaunchAtLogin, SettingsRow } from "./primitives";
 import type { SettingsController } from "./useSettingsController";
 export function GeneralSettings({
   controller: c,
@@ -30,7 +30,7 @@ export function GeneralSettings({
   controller: SettingsController;
 }) {
   const { t } = useTranslation();
-  const appName = useAppDisplayName();
+
   const s = c.settings;
   const features = readFeatures(s?.optional_features);
   const initiator = useRef<HTMLElement | null>(null);
@@ -62,36 +62,7 @@ export function GeneralSettings({
     <>
       {s && (
         <>
-          <SettingsRow
-            id="setting-launch-at-login"
-            icon={<Rocket className="h-4 w-4" />}
-            title={t("settings.launchAtLogin")}
-            desc={t("settings.launchAtLoginDesc", { appName })}
-            control={
-              <Switch
-                id="setting-launch-at-login"
-                checked={c.autostart.on}
-                disabled={c.saving || !c.autostart.loaded}
-                onCheckedChange={(on) => void c.setAutostartEnabled(on)}
-              />
-            }
-          />
-          {c.autostartError && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center gap-2 text-xs"
-            >
-              {t("settings.loadFailed", { error: c.autostartError })}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={c.saving}
-                onClick={c.reload}
-              >
-                {t("common.retry")}
-              </Button>
-            </div>
-          )}
+          <LaunchAtLogin controller={c} />
           <SettingsRow
             id="setting-close-to-tray"
             icon={<MinusSquare className="h-4 w-4" />}

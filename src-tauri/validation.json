@@ -32,7 +32,18 @@
     },
     {
       "id": "desktop-selection-overlay",
-      "paths": ["src-tauri/src/selection_overlay.rs"],
+      "node": ["scripts/diagnostics/permission-guide.test.mjs"],
+      "paths": [
+        "src-tauri/src/selection_overlay.rs",
+        "src-tauri/macos/SelectionOverlay.m",
+        "src-tauri/macos/SelectionOverlayTests.m",
+        "frontend/src/features/chat/SelectionPanel.tsx",
+        "frontend/src/features/chat/useSelectionServices.ts",
+        "frontend/src/features/chat/ExternalSelectionBridge.tsx",
+        "frontend/src/features/chat/ComposerSelectionAction.test.ts",
+        "frontend/src/lib/externalSelection.ts"
+      ],
+      "rust": [{"package": "mesh-talk", "filters": ["selection_overlay::tests::", "translation::tests::selection_is_one_shot", "translation::tests::preferences_reopen_and_isolate_peers"]}],
       "frontend": [
         "src/features/chat/ComposerSelectionAction.test.ts",
         "src/features/chat/settings/model.test.ts"
@@ -42,13 +53,13 @@
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Applying a replacement requires an explicit action and must never send a message.",
+            "name": "Keep the external assistant at the source without activating the main window. Restore the last service per device profile without changing chat defaults. Use the active theme. Translate on opening and on service or target change. Never upload on selection, typing or profile refresh alone. Applying a replacement requires an explicit action and must never send a message.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]
       },
       "escalation": [
-        "Verify native selection capture, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
+        "Verify native selection capture including keyboard and menu Select All, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
       ]
     },
     {
@@ -1807,7 +1818,7 @@
         "guide": "docs/help/topics/screenshots.md#platform-behavior",
         "invariants": [
           {
-            "name": "Only an explicit permission request arms the Mac guide. Screen and accessibility use bundle dragging. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
+            "name": "Only an explicit permission request arms the Mac guide. A drop never resets access. One explicit replacement re-requests a single service for this bundle. Screen and accessibility use bundle dragging. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
           {

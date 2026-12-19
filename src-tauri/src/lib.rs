@@ -301,8 +301,6 @@ pub fn run_tauri_configured(
                 });
             }
             crate::tray::create_system_tray(&app.handle().clone())?;
-            crate::selection_overlay::ensure_selection_overlay_window(&app.handle().clone())?;
-            crate::selection_overlay::start_selection_overlay_monitor(&app.handle().clone());
 
             // Chat-history retention: one app-lifetime task that periodically erases messages
             // older than the configured window. Spawned once here (not per-login) so tasks
@@ -422,7 +420,6 @@ pub fn run_tauri_configured(
         .manage(app_state)
         .manage(settings_state)
         .manage(crate::screenshot_shortcuts::ScreenshotShortcutState::default())
-        .manage(crate::selection_overlay::SelectionOverlayState::default())
         .manage(crate::events::NotificationContextState::default())
         .manage(crate::reception_host::ReceptionHostState::default())
         .manage(trust_state)
@@ -472,6 +469,7 @@ pub fn run_tauri_configured(
                 speech::voice_input,
                 speech::speech_readiness,
                 speech::open_speech_settings,
+                permissions::permission_guide_language,
                 permissions::device_permissions,
                 permissions::open_device_permission,
                 translation::conversation_translation,
@@ -548,8 +546,6 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_call_signal,
                 linked_controller::verify_linked_controller,
                 crate::selection_overlay::selection_overlay_set_active,
-                crate::selection_overlay::selection_overlay_apply_text,
-                crate::selection_overlay::selection_overlay_trigger,
                 crate::selection_overlay::selection_overlay_permission,
                 crate::selection_overlay::request_selection_overlay_permission,
                 crate::selection_overlay::open_selection_overlay_settings,

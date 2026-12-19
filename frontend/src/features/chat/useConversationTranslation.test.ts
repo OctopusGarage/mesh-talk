@@ -17,7 +17,10 @@ import {
 } from "./useConversationTranslation";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-vi.mock("@/lib/platform", () => ({ isTauri: () => true }));
+vi.mock("@/lib/platform", async (original) => ({
+  ...(await original<typeof import("@/lib/platform")>()),
+  isTauri: () => true,
+}));
 const lock = vi.hoisted(() => ({ locked: false }));
 vi.mock("@/store/appLock", () => ({ useAppLock: () => lock.locked }));
 
@@ -318,7 +321,8 @@ vi.mock("@/store/chat", () => ({
   useChat: (pick: (state: unknown) => unknown) =>
     pick({ myAccountId: "account" }),
 }));
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (original) => ({
+  ...(await original<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: "en" } }),
 }));
 

@@ -67,6 +67,8 @@ export const SETTINGS_CONTROLS: Record<
   permissions: {
     "permission-screen": "permissions.screen",
     "permission-accessibility": "permissions.input",
+    "permission-input": "permissions.remoteInput",
+    "permission-network": "permissions.network",
     "permission-camera": "permissions.camera",
     "permission-microphone": "permissions.microphone",
     "permission-speech": "permissions.speech",

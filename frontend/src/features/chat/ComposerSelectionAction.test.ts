@@ -8,17 +8,21 @@ import { Composer } from "./Composer";
 let root: Root;
 let container: HTMLDivElement;
 
+vi.mock(import("@tauri-apps/api/core"), async (original) => ({
+  ...(await original()),
+  invoke: vi.fn(),
+}));
 vi.mock("@/lib/motion", () => ({ useMotionOK: () => false }));
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
     left: 20,
-    top: 20,
+    top: 440,
     width: 320,
     height: 80,
     right: 340,
-    bottom: 100,
+    bottom: 520,
     x: 20,
     y: 20,
     toJSON() {},
@@ -44,7 +48,7 @@ it("shows a selection action button and applies replacement text", async () => {
           onSend: () => true,
           placeholder: "Message",
           mentionNames: [],
-          initialDraft: "abcdef",
+          initialDraft: "abc，ef",
         }),
       ),
     ),
@@ -66,20 +70,330 @@ it("shows a selection action button and applies replacement text", async () => {
   );
   expect(action).not.toBeNull();
 
+  const api = await import("@tauri-apps/api/core");
+  vi.mocked(api.invoke).mockResolvedValue([0, "translated"]);
   await act(async () => action!.click());
-  const panel = container.querySelector(
+  const panel = document.body.querySelector<HTMLElement>(
     '[data-testid="composer-selection-panel"]',
   );
-  expect(panel).not.toBeNull();
-  await act(async () =>
-    Array.from(panel!.querySelectorAll("button"))
-      .find((button) => button.textContent === "Explain")!
-      .click(),
+  expect(panel?.parentElement).toBe(document.body);
+  expect(panel?.style.position).toBe("fixed");
+  expect(parseFloat(panel!.style.bottom)).toBeGreaterThan(
+    window.innerHeight - 440,
   );
   await act(async () =>
     Array.from(panel!.querySelectorAll("button"))
-      .find((button) => button.textContent === "Apply")!
+      .find((button) => button.textContent === "Translate & Replace")!
       .click(),
   );
-  expect(input.value).toBe("aExplanation:\nbcdef");
+  expect(input.value).toBe("atranslatedef");
+});
+
+it("keeps Select All inside the visible composer and waits for a click", async () => {
+  const draft = "长文本\n".repeat(100);
+  const onSend = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend,
+        placeholder: "Message",
+        mentionNames: [],
+        initialDraft: draft,
+      }),
+    ),
+  );
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '[data-testid="composer-input"]',
+  )!;
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.mocked(invoke).mockReset().mockResolvedValue([0, "translated"]);
+  await act(async () => {
+    input.focus();
+    input.select();
+    document.dispatchEvent(new Event("selectionchange"));
+    input.dispatchEvent(
+      new KeyboardEvent("keyup", { key: "a", metaKey: true, bubbles: true }),
+    );
+  });
+  const action = container.querySelector<HTMLButtonElement>(
+    '[data-testid="composer-selection-action"]',
+  )!;
+  expect(parseFloat(action.style.left) + 32).toBeLessThanOrEqual(320);
+  expect(parseFloat(action.style.top) + 32).toBeLessThanOrEqual(80);
+  expect(invoke).not.toHaveBeenCalledWith(
+    "translate_message",
+    expect.anything(),
+  );
+  await act(async () => action.click());
+  expect(invoke).toHaveBeenCalledWith(
+    "translate_message",
+    expect.objectContaining({ text: draft }),
+  );
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+it("translates on opening and preserves the result if the source changed", async () => {
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  const invoke = vi
+    .mocked(api.invoke)
+    .mockReset()
+    .mockResolvedValue([0, "你好"]);
+  const close = vi.fn();
+  const apply = vi.fn().mockRejectedValue(new Error("stale"));
+  await act(async () =>
+    root.render(
+      createElement(SelectionPanel, { initial: "Hello", close, apply }),
+    ),
+  );
+  const find = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === label,
+    )!;
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith(
+    "translate_message",
+    expect.objectContaining({ text: "Hello", target: "zh-Hans", mode: 0 }),
+  );
+  await act(async () => find("Translate & Replace").click());
+  expect(apply).toHaveBeenCalledWith("你好");
+  expect(close).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(document.querySelectorAll("textarea")[1].value).toBe("你好");
+  invoke.mockRestore();
+});
+
+it("starts only the native assistant and stops it on disable", async () => {
+  const { ExternalSelectionBridge } = await import("./ExternalSelectionBridge");
+  const { setExternalSelectionEnabled } =
+    await import("@/lib/externalSelection");
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  setExternalSelectionEnabled(true);
+  await act(async () =>
+    root.render(
+      createElement(StrictMode, null, createElement(ExternalSelectionBridge)),
+    ),
+  );
+  expect(invoke).toHaveBeenLastCalledWith("selection_overlay_set_active", {
+    active: true,
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => setExternalSelectionEnabled(false));
+  expect(invoke).toHaveBeenLastCalledWith("selection_overlay_set_active", {
+    active: false,
+  });
+  vi.restoreAllMocks();
+  localStorage.removeItem("mesh-talk.external-selection.enabled");
+});
+
+it("auto-translates once on opening, changing service or target, and ignores profile refreshes", async () => {
+  const { useAuth } = await import("@/store/auth");
+  const { useChat } = await import("@/store/chat");
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { refreshDefaults } = await import("./translationSession");
+  const previous = useAuth.getState().user;
+  const account = useChat.getState().myAccountId;
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  useAuth.setState({
+    user: { id: "local", username: "local", display_name: "local" },
+  });
+  useChat.setState({ myAccountId: "account" });
+  const call = vi.mocked(invoke).mockReset();
+  call
+    .mockResolvedValueOnce({
+      provider: "google",
+      relays: {
+        relay2: {
+          name: "My AI",
+          revision: "rev2",
+          endpoint: "https://ai.example.test/v1",
+        },
+      },
+    })
+    .mockResolvedValueOnce([0, '{"de":true}'])
+    .mockResolvedValue([0, "result"]);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, {
+          initial: "Hello",
+          apply: vi.fn(),
+          close: vi.fn(),
+        }),
+      ),
+    );
+    const [language, service] = document.querySelectorAll("select");
+    const select = async (el: HTMLSelectElement, value: string) =>
+      act(async () => {
+        el.value = value;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    expect(service.textContent).toContain("My AI");
+    expect(service.value).toBe("system");
+    expect(call.mock.calls[call.mock.calls.length - 1]?.[1]).not.toHaveProperty(
+      "online",
+    );
+    call.mockClear();
+    await select(service, "google");
+    await select(language, "de");
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(call).toHaveBeenCalledWith("conversation_translation", {
+      owner: "local",
+      account: "account",
+      peer: "defaults",
+      selection: { provider: "google" },
+    });
+
+    expect(call).toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        target: "de",
+        text: "Hello",
+        online: {
+          peer: "defaults",
+          purpose: { selection: { provider: "google" } },
+        },
+      }),
+    );
+    await select(service, "relay2");
+    expect(document.body.textContent).toContain("ai.example.test");
+    expect(document.querySelectorAll("textarea")[1].value).toBe("result");
+    expect(call).toHaveBeenCalledTimes(5);
+    expect(call).toHaveBeenCalledWith(
+      "conversation_translation",
+      expect.objectContaining({
+        selection: { provider: "relay2", revision: "rev2" },
+      }),
+    );
+    expect(call).toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        online: {
+          peer: "defaults",
+          purpose: { selection: { provider: "relay2" } },
+          relay_slot: "relay2",
+          relay_revision: "rev2",
+        },
+      }),
+    );
+    call.mockResolvedValueOnce({}).mockResolvedValueOnce([0, "{}"]);
+    await act(async () => refreshDefaults.forEach((refresh) => refresh(true)));
+    expect(service.value).toBe("stale");
+    expect(call).toHaveBeenCalledTimes(7);
+    expect(document.querySelectorAll("textarea")[1].value).toBe("");
+
+    await act(async () => root.render(null));
+    call
+      .mockClear()
+      .mockResolvedValueOnce({ selection_provider: "google" })
+      .mockResolvedValueOnce([0, "{}"]);
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, {
+          initial: "Hello",
+          apply: vi.fn(),
+          close: vi.fn(),
+        }),
+      ),
+    );
+    const reopened = document.querySelectorAll("select")[1];
+    expect(reopened.value).toBe("google");
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(call).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        text: "Hello",
+        mode: 0,
+        online: {
+          peer: "defaults",
+          purpose: { selection: { provider: "google" } },
+        },
+      }),
+    );
+    await select(reopened, "system");
+    expect(call).toHaveBeenCalledWith(
+      "conversation_translation",
+      expect.objectContaining({ selection: { provider: "system" } }),
+    );
+    const { ExternalSelectionBridge } =
+      await import("./ExternalSelectionBridge");
+    const { setExternalSelectionEnabled } =
+      await import("@/lib/externalSelection");
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    setExternalSelectionEnabled(true);
+    call
+      .mockReset()
+      .mockResolvedValueOnce({
+        selection_provider: "google",
+        relay: {
+          name: "Local AI",
+          revision: "rev1",
+          endpoint: "https://ai.example.test/private/path",
+          model: "hidden-model",
+        },
+      })
+      .mockResolvedValueOnce([0, '{"de":true}'])
+      .mockResolvedValue(undefined);
+    document.documentElement.style.setProperty("--primary", "163 43% 30%");
+    await act(async () => root.render(createElement(ExternalSelectionBridge)));
+    const args = call.mock.calls[call.mock.calls.length - 1][1] as {
+      options: string;
+    };
+    const options = JSON.parse(args.options);
+    expect(options.preferred).toBe("google");
+    expect(options.palette.primary).toBe("163 43% 30%");
+    expect(
+      options.choices.map((choice: { request: unknown }) => choice.request),
+    ).toEqual([
+      {
+        owner: "local",
+        account: "account",
+        online: {
+          peer: "defaults",
+          purpose: { selection: { provider: "google" } },
+        },
+      },
+      {
+        owner: "local",
+        account: "account",
+        online: {
+          peer: "defaults",
+          purpose: { selection: { provider: "relay" } },
+          relay_slot: "relay",
+          relay_revision: "rev1",
+        },
+      },
+    ]);
+    expect(options.languages.de).toBeTruthy();
+    call
+      .mockReset()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce([0, "{}"])
+      .mockResolvedValue(undefined);
+    await act(async () => useChat.setState({ myAccountId: "another" }));
+    expect(call).toHaveBeenCalledWith("conversation_translation", {
+      owner: "local",
+      account: "another",
+      peer: "defaults",
+    });
+    const other = call.mock.calls[call.mock.calls.length - 1][1] as {
+      options: string;
+    };
+    expect(JSON.parse(other.options).preferred).toBe("system");
+    expect(other.options).not.toContain("Local AI");
+    expect(args.options).not.toMatch(/hidden-model|private\/path|Hello/);
+  } finally {
+    await act(async () => root.render(null));
+    document.documentElement.style.removeProperty("--primary");
+    localStorage.removeItem("mesh-talk.external-selection.enabled");
+    vi.restoreAllMocks();
+    useAuth.setState({ user: previous });
+    useChat.setState({ myAccountId: account });
+    call.mockRestore();
+  }
 });
