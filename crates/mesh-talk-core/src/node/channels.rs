@@ -6618,7 +6618,16 @@ mod fanout_tests {
                 // full parent must serve the real session in both directions.
                 for (from, to) in [(0, 1), (1, 0)] {
                     loop {
-                        let mut connection = nodes[from].privacy_dial(addresses[to], &nodes[to].identity.public()).await.unwrap();
+                        // The live parents also dial during setup. Local admission
+                        // pressure can defer this warmup before a session exists.
+                        let mut connection = match nodes[from].privacy_dial(addresses[to], &nodes[to].identity.public()).await {
+                            Ok(connection) => connection,
+                            Err(error) if super::super::session_pool::local_capacity_busy(&error) => {
+                                tokio::task::yield_now().await;
+                                continue;
+                            }
+                            Err(error) => panic!("authenticated duplex dial failed: {error}"),
+                        };
                         let store = nodes[from].sync_store(&nodes[to].identity.public());
                         match super::super::session::request_round(&mut connection, &store, group).await {
                             Ok(_) => break,

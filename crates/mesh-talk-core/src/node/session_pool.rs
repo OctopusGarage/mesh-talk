@@ -2429,6 +2429,7 @@ mod tests {
     fn local_capacity_backpressure_never_classifies_identity_or_protocol_failures_as_busy() {
         for message in [
             "peer authentication capacity busy",
+            "peer socket capacity busy",
             "TCP connection capacity busy",
             "historical route capacity busy",
             "historical route retry deferred",
