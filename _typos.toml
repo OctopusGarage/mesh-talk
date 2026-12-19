@@ -51,6 +51,11 @@ extend-glob = ["flags.svg", "country-flags.spec.ts"]
 BA = "BA"
 FO = "FO"
 
+[type.permission-guide]
+extend-glob = ["PermissionGuide.m"]
+# Portuguese instructions for enabling Mesh Talk in macOS settings.
+extend-ignore-re = ['\b[Aa]tive (o )?Mesh Talk\b']
+
 [type.changelog]
 extend-glob = ["CHANGELOG.md"]
 # Release-please commit-link labels are identifiers, not English words.
