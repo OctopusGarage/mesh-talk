@@ -304,7 +304,8 @@ export default function Contents({
   }, [editor, linkMode]);
   const [value, setValue] = useState("");
   const recipientFilter = useRef({ key: "", query: "" });
-  const [initialFilter, setInitialFilter] = useState("");
+  const [previousRecipient, setPreviousRecipient] = useState("");
+  const [recipientQuery, setRecipientQuery] = useState("");
   const listing = useRef<HTMLFieldSetElement>(null);
   const [checking, setChecking] = useState(true);
   useLayoutEffect(() => {
@@ -534,6 +535,8 @@ export default function Contents({
       !selected &&
       ((editor && editor !== "folder") || linkMode === "create")
     ) {
+      if ((editor === "send" || editor === "grant") && value)
+        setPreviousRecipient(value);
       if (editor !== "rename") {
         restoreRow.current = true;
         edit(undefined);
@@ -547,13 +550,19 @@ export default function Contents({
         ),
       );
     }
-  }, [checking, page, selected, editor, linkMode, t]);
+  }, [checking, page, selected, editor, linkMode, t, value]);
   useLayoutEffect(() => {
-    if (!page || checking || retryScroll.current === null || !rows.current)
+    if (
+      editor ||
+      !page ||
+      checking ||
+      retryScroll.current === null ||
+      !rows.current
+    )
       return;
     rows.current.scrollTop = retryScroll.current;
     retryScroll.current = null;
-  }, [page, checking]);
+  }, [page, checking, editor]);
   useLayoutEffect(() => {
     if (!checking && !busy && page && listing.current)
       resumeWorkspaceRow(listing.current);
@@ -646,6 +655,7 @@ export default function Contents({
       namesMenu.current?.focus();
       return;
     }
+    if (!editor && rows.current) retryScroll.current = rows.current.scrollTop;
     confirmName(undefined);
     audienceChanged.current = false;
     renameSummary.current = undefined;
@@ -659,8 +669,9 @@ export default function Contents({
         recipientFilter.current.key === key
           ? recipientFilter.current.query
           : "";
+      if (recipientFilter.current.key !== key) setPreviousRecipient("");
       recipientFilter.current = { key, query };
-      setInitialFilter(query);
+      setRecipientQuery(query);
     }
     edit(mode);
     setDays(7);
@@ -1956,7 +1967,7 @@ export default function Contents({
                 notify(t("common.done"));
               }}
               onRetired={() => reload((n) => n + 1)}
-              onClose={() => edit(undefined)}
+              onClose={() => leaveEditor(false)}
               working={working}
             />
           )}
@@ -2014,6 +2025,16 @@ export default function Contents({
                 )}
               {(editor === "grant" || editor === "send") && (
                 <div className="grid w-full min-w-0 gap-1">
+                  {previousRecipient && (
+                    <p role="status" className="break-all text-sm">
+                      {t("workspace.previousRecipient")} ·{" "}
+                      <bdi>
+                        {audiences.find(
+                          (choice) => choice.id === previousRecipient,
+                        )?.label ?? previousRecipient}
+                      </bdi>
+                    </p>
+                  )}
                   <p className="text-sm text-muted-foreground">
                     {t(
                       editor === "grant"
@@ -2085,12 +2106,16 @@ export default function Contents({
                 </>
               ) : editor === "send" || editor === "grant" ? (
                 <DriveAudience
-                  initialQuery={initialFilter}
+                  query={recipientQuery}
                   onQuery={(query) => {
                     recipientFilter.current.query = query;
+                    setRecipientQuery(query);
                   }}
                   value={value}
-                  onChange={setValue}
+                  onChange={(next) => {
+                    setPreviousRecipient("");
+                    setValue(next);
+                  }}
                   choices={audiences}
                 />
               ) : (

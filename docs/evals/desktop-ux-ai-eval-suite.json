@@ -681,6 +681,8 @@
       ],
       "context_files": [
         "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveNetwork.tsx",
+        "frontend/src/features/chat/drive/driveRemote.ts",
         "frontend/src/features/chat/drive/DriveVersions.tsx",
         "frontend/src/features/chat/drive/DriveBackup.tsx"
       ]
@@ -770,6 +772,7 @@
         "frontend/src/locales/en.json": [
           "settings",
           "earlyAccess",
+          "sidebar",
           "translation",
           "meshDrive",
           "personalStatus",
@@ -781,6 +784,7 @@
         "frontend/src/locales/zh-Hans.json": [
           "settings",
           "earlyAccess",
+          "sidebar",
           "translation",
           "meshDrive",
           "personalStatus",
@@ -1096,6 +1100,16 @@
         "Make refresh, empty and failure states understandable. Preserve edits on failure or accidental dismissal and support keyboard return from a photo or draft."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/src/features/chat/nearby/MomentBody.tsx",
+        "frontend/src/features/chat/nearby/useMomentDraft.ts",
+        "frontend/src/features/chat/nearby/momentRefresh.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/lib/readDeadline.ts",
+        "src-tauri/src/chat_commands/nearby.rs",
+        "crates/mesh-talk-core/src/node/forum_store/moments.rs",
+        "crates/mesh-talk-core/src/node/forum/moments.rs",
         "frontend/src/features/chat/nearby/MomentsDialog.tsx",
         "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/src/features/chat/featureStages.ts",
@@ -1244,6 +1258,9 @@
         "Check the split view at its minimum width, mouse and keyboard resizing, collapse on narrow windows and native drop routing to the visible pane."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/MomentBody.tsx",
+        "frontend/src/features/chat/nearby/useMomentDraft.ts",
+        "frontend/src/features/chat/nearby/momentRefresh.ts",
         "frontend/src/components/ui/popover.tsx",
         "frontend/src/features/chat/drive/DriveAudience.tsx",
         "frontend/src/features/chat/nearby/ForumEditor.test.ts",

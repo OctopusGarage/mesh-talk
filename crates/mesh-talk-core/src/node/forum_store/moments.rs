@@ -118,7 +118,9 @@ impl Node {
                 if prior.text != payload.body.text || prior.images != payload.body.images {
                     return Err(reject("Conflicting submission"));
                 }
-                return Ok("published");
+                // The original grant snapshot is immutable. A retry must never
+                // acknowledge publication to a newly reviewed audience.
+                return Ok("alreadyPublished");
             }
             let grants = self.moment_grants.lock().expect("moment grants");
             if audience(&grants) != expected {
@@ -176,9 +178,9 @@ impl Node {
         Ok(())
     }
 
-    pub fn moment_audience(&self) -> (usize, String) {
+    pub fn moment_audience(&self) -> (Vec<(String, String)>, String) {
         let grants = self.moment_grants.lock().expect("moment grants");
-        (grants.len(), audience(&grants))
+        (grants.keys().cloned().collect(), audience(&grants))
     }
 
     pub fn moment_page(

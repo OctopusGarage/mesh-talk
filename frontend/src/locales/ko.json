@@ -140,7 +140,12 @@
     "title": "모먼트",
     "mine": "내 게시물",
     "scope": "게시 전에 이 기기에서 인증한 연락처만 볼 수 있습니다. 오프라인 사본을 보관할 수 있습니다.",
-    "audience": "이 기기에서 인증한 독자 {{readers}}명. 나중에 인증한 사람은 이 게시물을 볼 수 없습니다.",
+    "audience": "인증된 기기 {{readers}}대. 나중에 인증한 기기에는 이 게시물이 표시되지 않습니다.",
+    "devices": "이 게시물을 볼 수 있는 인증된 기기",
+    "interrupted": "사진 준비가 중단되었습니다.",
+    "alreadyPublished": "이미 게시되었습니다. 원래 공개 대상이 유지되며 새 기기는 추가되지 않았습니다.",
+    "confirmAudience": "공개 범위 확인",
+    "returnView": "이전 화면으로 돌아가기",
     "prompt": "지금 이 순간을 공유하세요…",
     "compose": "새 게시물",
     "empty": "아직 게시물이 없습니다.",
@@ -150,6 +155,8 @@
     "photo": "사진 {{number}}"
   },
   "workspace": {
+    "previousRecipient": "파일이 변경되었습니다. 받는 사람을 다시 선택하세요. 이전 선택",
+    "resizeHint": "좌우 화살표로 너비를 조절하세요. Esc로 끌기를 취소하거나 채팅으로 돌아갑니다.",
     "renameScopeChanged": "권한이 변경되었습니다. 이름 변경을 다시 열어 공개 범위를 확인하세요.",
     "latestMoments": "최신 게시물로 돌아가기",
     "showList": "대화 목록 표시",
@@ -1457,6 +1464,7 @@
     "empty": "검색어를 입력하여 대화를 검색하세요.",
     "recentCoverage": "대화마다 최근 메시지 {{count}}개를 검색합니다.",
     "truncated": "검색 결과가 더 있습니다. 검색어를 구체적으로 입력하세요.",
+    "navigationCancelled": "대화가 변경되었습니다. 원본 메시지를 다시 여세요.",
     "contextUnavailable": "이 메시지는 더 이상 볼 수 없습니다.",
     "legacyUnavailable": "이전 형식의 대화는 현재 연락처 목록에서 열 수 없습니다."
   },

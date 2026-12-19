@@ -140,7 +140,12 @@
     "title": "Momentos",
     "mine": "Mis momentos",
     "scope": "Solo los contactos verificados en este dispositivo antes de publicar pueden leer y guardar copias sin conexión.",
-    "audience": "Lectores verificados en este dispositivo · {{readers}}. Los contactos nuevos no verán esta publicación.",
+    "audience": "Dispositivos verificados · {{readers}}. Los nuevos no verán esta publicación.",
+    "devices": "Dispositivos verificados para esta publicación",
+    "interrupted": "Se interrumpió la preparación de la foto.",
+    "alreadyPublished": "Ya se publicó. Se conservó la audiencia original sin añadir dispositivos.",
+    "confirmAudience": "Confirmar público",
+    "returnView": "Volver a la vista anterior",
     "prompt": "Comparte un momento…",
     "compose": "Nuevo momento",
     "empty": "Aún no hay momentos.",
@@ -150,6 +155,8 @@
     "photo": "Foto {{number}}"
   },
   "workspace": {
+    "previousRecipient": "El archivo cambió. Vuelve a elegir el destinatario. Selección anterior",
+    "resizeHint": "Usa las flechas izquierda y derecha para ajustar el tamaño. Esc cancela el arrastre o vuelve al chat.",
     "renameScopeChanged": "Los permisos cambiaron. Vuelve a abrir Renombrar para confirmar quién verá el cambio.",
     "latestMoments": "Volver a las publicaciones recientes",
     "showList": "Mostrar conversaciones",
@@ -1457,6 +1464,7 @@
     "empty": "Escribe para buscar en tus conversaciones.",
     "recentCoverage": "Busca en los {{count}} mensajes más recientes de cada conversación.",
     "truncated": "Hay más coincidencias. Acota la búsqueda.",
+    "navigationCancelled": "La conversación cambió. Vuelve a abrir el mensaje original.",
     "contextUnavailable": "Este mensaje ya no está disponible.",
     "legacyUnavailable": "Esta conversación antigua no se puede abrir desde la lista de contactos actual."
   },

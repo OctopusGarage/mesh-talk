@@ -4,7 +4,7 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import {
   defaultFeatures,
@@ -36,6 +36,10 @@ export function GeneralSettings({
   const initiator = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [pending, setPending] = useState<OptionalFeatures>();
+  // A failed readback retires the snapshot even when the native write succeeded.
+  useEffect(() => {
+    if (!s) setPending(undefined);
+  }, [s]);
   const saveFeatures = async (next: OptionalFeatures) => {
     if (await c.update({ optional_features: next }, "general"))
       setPending(undefined);
@@ -304,7 +308,7 @@ function EarlyAccessRow({
       >
         <div className="flex items-center gap-2 text-sm font-medium">
           <FeatureStage feature={feature} />
-          <span className="min-w-0 break-words" title={t(entry.title)}>
+          <span className="min-w-0 truncate" title={t(entry.title)}>
             {t(entry.title)}
           </span>
           <span className="ms-auto" />
@@ -327,7 +331,7 @@ function EarlyAccessRow({
             t("earlyAccess.forumAlias") + " · "}
           {t("earlyAccess." + entry.availability)} · {t(entry.detail)}
           <span className="hidden group-focus-within:block [@media(hover:none)]:block">
-            {label} · {hint}
+            {t(entry.title)} · {label} · {hint}
           </span>
         </p>
         {feature === "drive" && features.drive && (

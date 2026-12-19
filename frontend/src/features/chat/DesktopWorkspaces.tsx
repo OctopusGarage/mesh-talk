@@ -374,6 +374,8 @@ export function DesktopWorkspaces({
             if (e.relatedTarget) dividerHadFocus.current = false;
           }}
           aria-label={t("workspace.resize")}
+          aria-description={t("workspace.resizeHint")}
+          title={t("workspace.resizeHint")}
           aria-orientation="vertical"
           aria-valuemin={min}
           aria-valuemax={max}

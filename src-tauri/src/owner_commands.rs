@@ -1294,6 +1294,7 @@ mod tests {
         };
         let initial = read(true);
         assert_eq!(initial["posts"], json!([]));
+        assert_eq!(initial["recipients"], json!([]));
         let write = |owner: &str| {
             fixture.invoke(
                 "moment_write",

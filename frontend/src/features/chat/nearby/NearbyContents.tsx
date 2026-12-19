@@ -142,6 +142,7 @@ export default function NearbyContents({
     // Activity retains state across visits. Recheck visibility before showing cached text.
     review(false);
     setConnected(false);
+    setPrefetch(false);
     setBoard(null);
     setFailedRead(null);
     setPartialRefresh(false);
@@ -1146,7 +1147,7 @@ export default function NearbyContents({
               />
             </Activity>
           )}
-          {board && !savedOpen && (
+          {(board || (draft && connected && view.current)) && !savedOpen && (
             <>
               {draft !== null ? (
                 <form
@@ -1154,8 +1155,11 @@ export default function NearbyContents({
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (
+                      board &&
+                      !busy &&
                       !reviewing &&
                       !preparing &&
+                      !interruptedImage &&
                       packed &&
                       draft.text.trim() &&
                       byteCount <= 8192
@@ -1163,7 +1167,8 @@ export default function NearbyContents({
                       void save(packed.body);
                   }}
                 >
-                  {draft.revision > 0 &&
+                  {board &&
+                    draft.revision > 0 &&
                     failedEdit === draft.id &&
                     view.current && (
                       <NearbyConflictEditor
@@ -1314,7 +1319,7 @@ export default function NearbyContents({
                         <Button
                           variant="outline"
                           type="button"
-                          disabled={busy || preparing}
+                          disabled={!board || busy || preparing}
                           onClick={() => void storeDraft(draft)}
                         >
                           {t("nearby.keep")}
@@ -1346,6 +1351,8 @@ export default function NearbyContents({
                         disabled={
                           busy ||
                           preparing ||
+                          !board ||
+                          !!interruptedImage ||
                           !draft.text.trim() ||
                           byteCount > 8192
                         }

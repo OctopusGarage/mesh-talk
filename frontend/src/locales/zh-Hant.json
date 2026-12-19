@@ -140,7 +140,12 @@
     "title": "朋友圈",
     "mine": "我的動態",
     "scope": "僅供發佈前在本機已驗證的聯絡人查看。對方可保留離線副本。",
-    "audience": "本機已驗證的讀者共 {{readers}} 人。之後驗證的人看不到這則動態。",
+    "audience": "已驗證的裝置共 {{readers}} 台。之後驗證的裝置看不到這則動態。",
+    "devices": "可查看這則動態的已驗證裝置",
+    "interrupted": "圖片處理已中斷。",
+    "alreadyPublished": "先前已發佈，仍按首次發佈時的可見範圍顯示，未新增裝置。",
+    "confirmAudience": "確認可見範圍",
+    "returnView": "返回先前瀏覽的位置",
     "prompt": "分享這一刻……",
     "compose": "發動態",
     "empty": "還沒有動態。",
@@ -150,6 +155,8 @@
     "photo": "圖片 {{number}}"
   },
   "workspace": {
+    "previousRecipient": "檔案已變更，請重新選擇接收者。上次選擇",
+    "resizeHint": "按左右方向鍵調整寬度。按 Esc 取消拖曳或返回聊天。",
     "renameScopeChanged": "權限已變更，請重新開啟重新命名視窗，確認修改對誰可見。",
     "latestMoments": "返回最新動態",
     "showList": "展開對話列表",
@@ -1457,6 +1464,7 @@
     "empty": "輸入關鍵字以搜尋你的對話。",
     "recentCoverage": "搜尋每段對話中最近的 {{count}} 則訊息。",
     "truncated": "還有更多相符結果，請縮小搜尋範圍。",
+    "navigationCancelled": "對話已切換，請重新開啟原訊息。",
     "contextUnavailable": "這則訊息已無法使用。",
     "legacyUnavailable": "無法從目前的聯絡人清單開啟這段舊格式對話。"
   },

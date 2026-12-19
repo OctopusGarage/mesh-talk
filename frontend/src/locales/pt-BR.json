@@ -140,7 +140,12 @@
     "title": "Momentos",
     "mine": "Meus momentos",
     "scope": "Apenas contatos verificados neste dispositivo antes da publicação podem ler e manter cópias offline.",
-    "audience": "Leitores verificados neste dispositivo · {{readers}}. Novos contatos não verão esta publicação.",
+    "audience": "Dispositivos verificados · {{readers}}. Novos dispositivos não verão esta publicação.",
+    "devices": "Dispositivos verificados para esta publicação",
+    "interrupted": "A preparação da foto foi interrompida.",
+    "alreadyPublished": "Já publicado. O público original foi mantido e nenhum dispositivo foi adicionado.",
+    "confirmAudience": "Confirmar público",
+    "returnView": "Voltar à visualização anterior",
     "prompt": "Compartilhe um momento…",
     "compose": "Novo momento",
     "empty": "Nenhum momento ainda.",
@@ -150,6 +155,8 @@
     "photo": "Foto {{number}}"
   },
   "workspace": {
+    "previousRecipient": "O arquivo mudou. Escolha o destinatário novamente. Seleção anterior",
+    "resizeHint": "Use as setas esquerda e direita para redimensionar. Esc cancela o arrasto ou volta à conversa.",
     "renameScopeChanged": "As permissões mudaram. Reabra Renomear para confirmar quem verá a alteração.",
     "latestMoments": "Voltar às publicações recentes",
     "showList": "Mostrar conversas",
@@ -1457,6 +1464,7 @@
     "empty": "Digite para buscar nas suas conversas.",
     "recentCoverage": "Busca nas {{count}} mensagens mais recentes de cada conversa.",
     "truncated": "Há mais resultados. Refine a busca.",
+    "navigationCancelled": "A conversa mudou. Abra a mensagem original novamente.",
     "contextUnavailable": "Esta mensagem não está mais disponível.",
     "legacyUnavailable": "Não é possível abrir esta conversa antiga pela lista atual de contatos."
   },

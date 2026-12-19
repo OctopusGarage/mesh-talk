@@ -126,10 +126,15 @@ export function SettingsDialog({
     if (category !== "privacy") setPresetDraft(false);
     if (panel.current) panel.current.scrollTop = 0;
   }, [category]);
-  const recoverLayout = useRef(false);
+  const generalOrigin = useRef("#setting-early-access");
+  const recoverLayout = useRef<SettingsCategory | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!open || category !== "appearance") {
-      recoverLayout.current = false;
+    if (
+      !open ||
+      (category !== "appearance" && category !== "general") ||
+      (recoverLayout.current && recoverLayout.current !== category)
+    ) {
+      recoverLayout.current = undefined;
       return;
     }
     if (
@@ -145,19 +150,24 @@ export function SettingsDialog({
       )
         retry?.focus();
     } else if (recoverLayout.current && controller.settings) {
-      recoverLayout.current = false;
+      recoverLayout.current = undefined;
       if (
         document.activeElement === document.body ||
         document.activeElement === panel.current
       )
-        focusTarget.current = "#setting-chat-layout";
+        focusTarget.current =
+          category === "general"
+            ? generalOrigin.current
+            : "#setting-chat-layout";
     }
   }, [category, open, controller.loadError, controller.settings]);
   const focusRequestedControl = useCallback(() => {
     if (!focusTarget.current) return;
-    const editor = panel.current?.querySelector<HTMLElement>(
-      focusTarget.current,
-    );
+    const editor =
+      panel.current?.querySelector<HTMLElement>(focusTarget.current) ??
+      (focusTarget.current === generalOrigin.current
+        ? panel.current?.querySelector<HTMLElement>("#setting-early-access")
+        : null);
     if (!editor) return;
     const details = editor.closest("details");
     if (details) details.open = true;
@@ -333,6 +343,12 @@ export function SettingsDialog({
           <div
             id="settings-category-panel"
             ref={panel}
+            onFocusCapture={(event) => {
+              if (category !== "general") return;
+              const origin =
+                event.target.closest<HTMLElement>('[id^="setting-"]');
+              if (origin) generalOrigin.current = "#" + origin.id;
+            }}
             role="region"
             aria-labelledby={`settings-nav-${category}`}
             tabIndex={0}
@@ -368,9 +384,11 @@ export function SettingsDialog({
                 error={controller.loadError}
                 onRetry={() => {
                   recoverLayout.current =
-                    category === "appearance" &&
-                    (recoverLayout.current ||
-                      controller.loadError?.kind === "refresh");
+                    (category === "appearance" || category === "general") &&
+                    (recoverLayout.current === category ||
+                      controller.loadError?.kind === "refresh")
+                      ? category
+                      : undefined;
                   controller.reload();
                 }}
               />

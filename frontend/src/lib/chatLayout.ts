@@ -81,7 +81,12 @@ export function visibleInPane(target: HTMLElement, region: HTMLElement) {
 // focus while the workspace fallback still owns it, never from another pane.
 const pendingRow = new WeakMap<
   HTMLElement,
-  { key: string; start?: number | null; end?: number | null }
+  {
+    key: string;
+    start?: number | null;
+    end?: number | null;
+    direction?: HTMLInputElement["selectionDirection"];
+  }
 >();
 export function rememberWorkspaceRow(
   region: HTMLElement,
@@ -92,7 +97,12 @@ export function rememberWorkspaceRow(
     pendingRow.set(
       region,
       previous instanceof HTMLInputElement
-        ? { key, start: previous.selectionStart, end: previous.selectionEnd }
+        ? {
+            key,
+            start: previous.selectionStart,
+            end: previous.selectionEnd,
+            direction: previous.selectionDirection,
+          }
         : { key },
     );
   else pendingRow.delete(region);
@@ -131,6 +141,10 @@ export function resumeWorkspaceRow(list: HTMLElement) {
       saved.start != null &&
       saved.end != null
     )
-      row.setSelectionRange(saved.start, saved.end);
+      row.setSelectionRange(
+        saved.start,
+        saved.end,
+        saved.direction ?? undefined,
+      );
   }
 }

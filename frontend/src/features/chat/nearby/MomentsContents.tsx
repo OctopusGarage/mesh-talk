@@ -1,3 +1,4 @@
+import type { useMomentDraft } from "./useMomentDraft";
 import { usePrivacy } from "@/store/privacy";
 import { MomentBody } from "./MomentBody";
 import { refreshMoments } from "./momentRefresh";
@@ -5,7 +6,13 @@ import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { PersonalStatus } from "../PersonalStatus";
-import { useLayoutEffect, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -46,45 +53,60 @@ interface Feed {
   posts: Post[];
   more: boolean;
   readers: number;
+  recipients: [string, string][];
   audience: string;
   peers: string[];
 }
 type Filter = { author: string } | null;
-function nameOf(post: Post) {
-  const { user } = useAuth.getState();
-  if (post.owned && user) return user.display_name || user.username;
-  const { accounts, peers, favorites } = useChat.getState();
-  return displayIdentity({
-    accountId: post.author,
-    deviceId: post.device,
-    accounts,
-    peers,
-    favorites,
-  }).name;
+function Recipient({ account, device }: { account: string; device: string }) {
+  const name = useChat(
+    ({ accounts, peers, favorites }) =>
+      displayIdentity({
+        accountId: account,
+        deviceId: device,
+        accounts,
+        peers,
+        favorites,
+      }).name,
+  );
+  return (
+    <li className="break-all">
+      <bdi>{name}</bdi> · <code>{device}</code>
+    </li>
+  );
 }
 
-interface DraftProps {
-  text: string;
-  images: string[];
-  request: string;
-  onPublished: () => void;
-  setText: (text: string) => void;
-  setImages: (images: string[]) => void;
-}
 export default function MomentsContents({
   text,
   images,
   setText,
   setImages,
   request,
-  onPublished,
-}: DraftProps) {
+  result,
+  reviewed,
+  review,
+  settle,
+  consume,
+  interruptedImage,
+  setInterruptedImage,
+  pendingWrite,
+  setPendingWrite,
+  deleted,
+  setDeleted,
+  failedDeletes,
+  recordDeletion,
+}: ReturnType<typeof useMomentDraft>) {
   const { t } = useTranslation();
   const [feed, setFeed] = useState<Feed>();
+  const ownName = useAuth(({ user }) => user?.display_name || user?.username);
+  const accounts = useChat((state) => state.accounts);
+  const peers = useChat((state) => state.peers);
+  const favorites = useChat((state) => state.favorites);
   const [filter, setFilter] = useState<Filter>(null);
   const [offset, setOffset] = useState(0);
   const [draft, setDraft] = useState(false);
   const [audienceReady, setAudienceReady] = useState(false);
+  const changed = audienceReady && feed && reviewed !== feed.audience;
   const [loadFailed, setLoadFailed] = useState(false);
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
@@ -105,16 +127,17 @@ export default function MomentsContents({
       wasEditing.current &&
       !draft &&
       notice !== "moments.published" &&
+      notice !== "moments.alreadyPublished" &&
       (document.activeElement === document.body ||
         document.activeElement?.closest("[data-workspace=moments]"))
     )
       compose.current?.focus();
     wasEditing.current = draft;
   }, [draft, notice]);
-  const dirty = !!(text || images.length);
+  const dirty = !!(text || images.length || interruptedImage);
   const converting = useRef<string | null>(null);
-  const [interruptedImage, setInterruptedImage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [processingImage, setProcessingImage] = useState(false);
+  const busy = pendingWrite || processingImage;
   const editor = useRef<HTMLTextAreaElement>(null);
   const enteringDraft = useRef(false);
   useLayoutEffect(() => {
@@ -124,7 +147,6 @@ export default function MomentsContents({
     }
   }, [draft]);
   const [sync, setSync] = useState(false);
-  const [failedDelete, setFailedDelete] = useState("");
   const [error, setError] = useState("");
   const privacy = usePrivacy((state) => state.snapshot);
   const awaitingLocal = useRef(true);
@@ -167,6 +189,11 @@ export default function MomentsContents({
     top: number;
     expanded: string;
   }>();
+  const origin = useRef<{
+    offset: number;
+    top: number;
+    expanded: string;
+  } | null>(null);
   const awaitingFeed = useRef(true);
   const anchor = useRef<{ key: string; top: number } | null>(null);
   function rememberPost() {
@@ -212,9 +239,8 @@ export default function MomentsContents({
     const args = { owner: lease.owner, view: crypto.randomUUID() };
     session.current = args;
     if (converting.current !== null) {
-      setInterruptedImage(converting.current);
       converting.current = null;
-      setBusy(false);
+      setProcessingImage(false);
     }
     return () => {
       session.current = null;
@@ -252,6 +278,7 @@ export default function MomentsContents({
         setOffset(offset - 8);
         return;
       }
+      if (!filter) origin.current = null;
       setReturnPage(undefined);
       awaitingLocal.current = false;
       setFeed(local);
@@ -290,103 +317,166 @@ export default function MomentsContents({
       alive = false;
     };
   }, [filter, offset, revision, localRevision, privacy]);
-  function navigate(next: Filter, page = 0, focus = true) {
-    anchor.current = null;
-    if (next !== filter || page !== offset) {
-      if (feed)
-        setReturnPage({
-          filter,
+  const navigate = useCallback(
+    (next: Filter, page = 0, focus = true) => {
+      anchor.current = null;
+      if (!filter && next && feed)
+        origin.current = {
           offset,
           top: panel.current?.scrollTop ?? lastScroll.current,
           expanded,
-        });
+        };
+      if (next !== filter || page !== offset) {
+        if (feed)
+          setReturnPage({
+            filter,
+            offset,
+            top: panel.current?.scrollTop ?? lastScroll.current,
+            expanded,
+          });
+        setFeed(undefined);
+      }
+      setFilter(next);
+      setOffset(page);
+      setRemove("");
+      setExpanded("");
+      setNotice("");
+      if (focus && !restoreFeed.current) heading.current?.focus();
+      lastScroll.current = 0;
+      panel.current?.scrollTo?.(0, 0);
+    },
+    [feed, filter, offset, expanded],
+  );
+  const restorePublication = useRef(false);
+  // Activity reconnects this effect on return. The parent retains a result
+  // until a visible editor has reconciled it, including a remounted dialog.
+  useLayoutEffect(() => {
+    if (!result) return;
+    consume();
+    if (result === "published" || result === "alreadyPublished") {
+      setError("");
+      setDraft(false);
+      setInterruptedImage(null);
+      navigate(null, 0, false);
       setFeed(undefined);
+      setNotice("moments." + result);
+      restorePublication.current = true;
+      updateLocal((v) => v + 1);
+    } else {
+      setDraft(true);
+      setError("moments." + result);
+      if (result === "changed") {
+        setAudienceReady(false);
+        updateLocal((v) => v + 1);
+      }
     }
-    setFilter(next);
-    setOffset(page);
+  }, [result, consume, navigate, setInterruptedImage]);
+  useEffect(() => {
+    if (
+      !restorePublication.current ||
+      (notice !== "moments.published" && notice !== "moments.alreadyPublished")
+    )
+      return;
+    restorePublication.current = false;
+    const surface = heading.current?.closest(
+      '[data-workspace="moments"],[role="dialog"]',
+    );
+    if (
+      document.activeElement === document.body ||
+      surface?.contains(document.activeElement) ||
+      document.activeElement?.closest('[data-tool="moments"]')
+    )
+      heading.current?.focus({ preventScroll: true });
+  }, [notice]);
+  useLayoutEffect(() => {
+    if (!deleted) return;
+    setDeleted(false);
+    setFeed(undefined);
     setRemove("");
-    setExpanded("");
-    setNotice("");
-    if (focus && !restoreFeed.current) heading.current?.focus();
-    setError("");
-    lastScroll.current = 0;
-    panel.current?.scrollTo?.(0, 0);
-  }
+    setNotice("moments.deleted");
+    updateLocal((v) => v + 1);
+  }, [deleted, setDeleted]);
   async function write(id?: string) {
     const args = session.current;
     if (
       !args ||
       busy ||
       writing.current ||
-      (!id && (!audienceReady || !feed?.audience || !request))
+      (!id &&
+        (interruptedImage ||
+          !audienceReady ||
+          changed ||
+          !reviewed ||
+          !request))
     )
       return;
     writing.current = true;
-    setBusy(true);
+    setPendingWrite(true);
     setNotice("");
     setError("");
     try {
       const outcome = await invoke<string>("moment_write", {
         request: id ? null : request,
-        audience: id ? null : feed?.audience,
+        audience: id ? null : reviewed,
         ...args,
         body: id ? null : { text: text.trim(), images },
         remove: id ?? null,
       });
-      if (outcome === "changed" || outcome === "full") {
-        if (session.current === args) {
-          setError(outcome === "changed" ? "moments.changed" : "moments.full");
-          if (outcome === "changed") {
-            setAudienceReady(false);
-            updateLocal((v) => v + 1);
-          }
-        }
-        return;
-      }
-      if (!id) onPublished();
-      if (session.current !== args) {
-        if (session.current) updateLocal((v) => v + 1);
-        return;
-      }
-      restoreFeed.current = !!id;
       if (!id) {
-        setDraft(false);
-        setInterruptedImage("");
+        settle(
+          outcome === "changed" ||
+            outcome === "full" ||
+            outcome === "published" ||
+            outcome === "alreadyPublished"
+            ? outcome
+            : "publishFailed",
+        );
+        return;
       }
+      if (outcome !== "deleted") {
+        recordDeletion(id, true);
+        return;
+      }
+      recordDeletion(id, false);
+      if (session.current !== args) {
+        setDeleted(true);
+        return;
+      }
+      restoreFeed.current = true;
       const ownsFocus =
         document.activeElement === document.body ||
         !!panel.current?.contains(document.activeElement);
-      navigate(id ? filter : null, 0, ownsFocus);
+      navigate(filter, 0, ownsFocus);
       setFeed(undefined);
-      if (id) setFailedDelete("");
-      setNotice(id ? "moments.deleted" : "moments.published");
+      setNotice("moments.deleted");
       updateLocal((v) => v + 1);
     } catch {
-      if (session.current !== args) return;
-      if (id) setFailedDelete(id);
-      else setError("moments.publishFailed");
+      if (!id) settle("publishFailed");
+      else recordDeletion(id, true);
     } finally {
       writing.current = false;
-      setBusy(false);
+      setPendingWrite(false);
     }
   }
   async function add(file: File) {
     const args = session.current;
     if (!args || busy || converting.current) return;
-    setInterruptedImage("");
     converting.current = file.name.slice(0, 100) || t("nearby.addImage");
-    setBusy(true);
+    setInterruptedImage({ name: converting.current, invalid: false });
+    setProcessingImage(true);
     setError("");
     try {
       const image = await prepareForumImage(file);
       if (session.current !== args) return;
       setImages([...images, image.data].slice(0, 2));
+      setInterruptedImage(null);
     } catch {
-      if (session.current === args) setError("nearby.imageError");
+      if (session.current === args && converting.current)
+        setInterruptedImage({ name: converting.current, invalid: true });
     } finally {
       if (session.current === args) {
         converting.current = null;
-        setBusy(false);
+        setProcessingImage(false);
       }
     }
   }
@@ -403,7 +493,8 @@ export default function MomentsContents({
   );
   const refresh = () => {
     setSync(true);
-    navigate(filter);
+    if (offset) navigate(filter);
+    else rememberPost();
     reload((v) => v + 1);
   };
   return (
@@ -412,6 +503,13 @@ export default function MomentsContents({
       onEscapeKeyDown={(event) => {
         if (event.isComposing || event.keyCode === 229) {
           event.preventDefault();
+          return;
+        }
+        const disclosure = panel.current?.querySelector("details[open]");
+        if (disclosure?.contains(document.activeElement)) {
+          event.preventDefault();
+          disclosure.removeAttribute("open");
+          disclosure.querySelector("summary")?.focus();
           return;
         }
         // The nested surface can mount before Radix registers its layer.
@@ -462,7 +560,13 @@ export default function MomentsContents({
           <Button
             variant="ghost"
             disabled={busy}
-            onClick={() => navigate(filter ? null : mine)}
+            onClick={() => {
+              const saved = origin.current;
+              if (!filter || !saved) return navigate(filter ? null : mine);
+              navigate(null, saved.offset);
+              setExpanded(saved.expanded);
+              lastScroll.current = saved.top;
+            }}
           >
             {filter ? t("common.back") : t("moments.mine")}
           </Button>
@@ -481,9 +585,10 @@ export default function MomentsContents({
           <Button
             ref={compose}
             hidden={draft}
-            disabled={busy || (!feed && !text && !images.length)}
+            disabled={busy || (!feed && !dirty)}
             aria-expanded={draft}
             onClick={() => {
+              if (!dirty && feed) review(feed.audience);
               enteringDraft.current = !draft;
               setDraft(!draft);
               setError("");
@@ -500,6 +605,7 @@ export default function MomentsContents({
             className="mx-auto mt-4 min-w-0 max-w-2xl space-y-4"
             onKeyDown={(e) => {
               if (
+                e.defaultPrevented ||
                 e.key !== "Escape" ||
                 e.nativeEvent.isComposing ||
                 e.nativeEvent.keyCode === 229
@@ -525,7 +631,10 @@ export default function MomentsContents({
                 placeholder={t("moments.prompt")}
                 aria-label={t("moments.prompt")}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setError("");
+                  setText(e.target.value);
+                }}
                 readOnly={busy}
               />
               {images.length > 0 && (
@@ -541,9 +650,10 @@ export default function MomentsContents({
                         " · " +
                         t("moments.photo", { number: i + 1 })
                       }
-                      onClick={() =>
-                        setImages(images.filter((_, j) => i !== j))
-                      }
+                      onClick={() => {
+                        setError("");
+                        setImages(images.filter((_, j) => i !== j));
+                      }}
                     >
                       <img
                         className="size-20 rounded-lg object-cover"
@@ -591,9 +701,69 @@ export default function MomentsContents({
                   ? t("moments.audience", { readers: feed.readers })
                   : t("moments.private")}
             </p>
-            {interruptedImage && (
+            {audienceReady && !!feed?.recipients?.length && (
+              <details
+                key={feed.audience}
+                open={!!changed}
+                onKeyDown={(e) => {
+                  if (
+                    e.defaultPrevented ||
+                    e.key !== "Escape" ||
+                    !e.currentTarget.open ||
+                    e.nativeEvent.isComposing ||
+                    e.nativeEvent.keyCode === 229
+                  )
+                    return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector("summary")?.focus();
+                }}
+                className="text-sm"
+              >
+                <summary className="cursor-pointer">
+                  {t("moments.devices")}
+                </summary>
+                <ul
+                  className="max-h-36 overflow-auto space-y-1"
+                  tabIndex={0}
+                  aria-label={t("moments.devices")}
+                >
+                  {feed.recipients.map(([account, device]) => (
+                    <Recipient
+                      key={account + device}
+                      account={account}
+                      device={device}
+                    />
+                  ))}
+                </ul>
+              </details>
+            )}
+            {changed && (
+              <div role="alert" className="space-y-2">
+                <p className="text-sm">{t("moments.changed")}</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    review(feed.audience);
+                    setError("");
+                    editor.current?.focus();
+                  }}
+                >
+                  {t("moments.confirmAudience")}
+                </Button>
+              </div>
+            )}
+            {interruptedImage && !busy && (
               <p role="alert" className="text-sm [overflow-wrap:anywhere]">
-                {t("common.loadFailed")} · {interruptedImage}{" "}
+                {t(
+                  interruptedImage.invalid
+                    ? "nearby.imageError"
+                    : "moments.interrupted",
+                )}{" "}
+                · {interruptedImage.name}{" "}
                 <button
                   type="button"
                   disabled={busy || images.length >= 2}
@@ -605,15 +775,28 @@ export default function MomentsContents({
                 <button
                   type="button"
                   className="underline"
-                  onClick={() => setInterruptedImage("")}
+                  onClick={() => setInterruptedImage(null)}
                 >
                   {t("common.dismiss")}
                 </button>
               </p>
             )}
-            {error && (
+            {error && !changed && (
               <p role="alert" className="text-sm text-destructive">
                 {t(error)}
+                {error === "moments.full" && (
+                  <button
+                    type="button"
+                    className="ml-2 underline"
+                    onClick={() => {
+                      setDraft(false);
+                      setError("");
+                      navigate(mine);
+                    }}
+                  >
+                    {t("moments.keep")} · {t("moments.mine")}
+                  </button>
+                )}
               </p>
             )}
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -632,8 +815,10 @@ export default function MomentsContents({
                 type="submit"
                 disabled={
                   !audienceReady ||
+                  !!changed ||
                   !feed ||
                   busy ||
+                  !!interruptedImage ||
                   (!text.trim() && !images.length)
                 }
               >
@@ -674,7 +859,7 @@ export default function MomentsContents({
                 updateLocal((v) => v + 1);
               }}
             >
-              {t("common.back")}
+              {t("moments.returnView")}
             </Button>
           )}
           {loadFailed && (
@@ -697,7 +882,16 @@ export default function MomentsContents({
           </p>
         )}
         {feed?.posts.map((post) => {
-          const name = nameOf(post);
+          const name =
+            post.owned && ownName
+              ? ownName
+              : displayIdentity({
+                  accountId: post.author,
+                  deviceId: post.device,
+                  accounts,
+                  peers,
+                  favorites,
+                }).name;
           const key = post.device + post.id;
           const date = new Date(post.stamp);
 
@@ -709,7 +903,7 @@ export default function MomentsContents({
                   data-workspace-row={key}
                   aria-label={t("moments.by", { name })}
                   title={t("moments.by", { name })}
-                  className="flex min-w-0 items-center gap-3 text-left hover:underline"
+                  className="flex min-w-0 items-center gap-3 text-left underline decoration-dotted underline-offset-4 hover:decoration-solid"
                   onClick={() =>
                     navigate(post.owned ? mine : { author: post.author })
                   }
@@ -749,6 +943,7 @@ export default function MomentsContents({
                       </Button>
                     </DialogTrigger>
                     <DialogContent
+                      closeDisabled={busy}
                       onCloseAutoFocus={afterWrite}
                       className="max-w-sm"
                     >
@@ -770,7 +965,7 @@ export default function MomentsContents({
                           src={"data:image/jpeg;base64," + post.images[0]}
                         />
                       )}
-                      {failedDelete === post.id && (
+                      {!busy && failedDeletes.includes(post.id) && (
                         <p role="alert" className="text-sm text-destructive">
                           {t("moments.deleteFailed")}
                         </p>
@@ -799,18 +994,22 @@ export default function MomentsContents({
                   </Dialog>
                 )}
               </div>
-              {post.owned && failedDelete === post.id && remove !== key && (
-                <p role="alert" className="ml-12 text-sm text-destructive">
-                  {t("moments.deleteFailed")}{" "}
-                  <button
-                    className="underline"
-                    disabled={busy || draft}
-                    onClick={() => setRemove(key)}
-                  >
-                    {t("common.retry")}
-                  </button>
-                </p>
-              )}
+              {post.owned &&
+                failedDeletes.includes(post.id) &&
+                remove !== key && (
+                  <p role="alert" className="ml-12 text-sm text-destructive">
+                    {t("moments.deleteFailed")}{" "}
+                    <button
+                      className="underline"
+                      disabled={busy || draft}
+                      onClick={() => {
+                        setRemove(key);
+                      }}
+                    >
+                      {t("common.retry")}
+                    </button>
+                  </p>
+                )}
               <MomentBody
                 post={post}
                 name={name}

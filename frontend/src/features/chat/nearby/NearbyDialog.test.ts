@@ -1010,9 +1010,7 @@ it("keeps Moments separate, read-only for visitors and scoped to the open view",
     expect.objectContaining({ author: "me" }),
   );
   await click("New moment");
-  expect(document.body.textContent).toContain(
-    "Verified readers on this device · 1",
-  );
+  expect(document.body.textContent).toContain("Verified devices · 1");
   await setText(document.querySelector("textarea")!, "hello");
   await click("Publish");
   expect(invoke).toHaveBeenCalledWith(
@@ -1101,6 +1099,8 @@ it("reports local read, partial refresh and recovery separately and scopes a kep
 async function openMomentsPage(posts: object[]) {
   const { MomentsDialog } = await import("./MomentsDialog");
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "moment_write")
+      return (args as { remove?: string }).remove ? "deleted" : "published";
     if (cmd !== "moment_feed") return;
     const { offset } = args as { offset: number };
     return {
@@ -1119,6 +1119,97 @@ async function openMomentsPage(posts: object[]) {
     await import("./MomentsContents");
   });
 }
+
+async function reopenMoments() {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  for (const ready of [false, true]) {
+    await act(async () => root.render(createElement(MomentsDialog, { ready })));
+  }
+  await click("Moments");
+}
+
+it("identifies an interrupted photo after the standalone editor unmounts", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  const media = await import("./forumContent");
+  await setText(document.querySelector("textarea")!, "Keep my photo");
+  let finish!: () => void;
+  const prepare = vi.spyOn(media, "prepareForumImage").mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({ data: "YQ==", bytes: 1, digest: "a" });
+      }),
+  );
+  try {
+    const input =
+      document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", {
+      value: [new File(["x"], "lake.jpg")],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await reopenMoments();
+    await act(async () => finish());
+    await click("Resume draft");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "lake.jpg",
+    );
+    expect(button("Publish").disabled).toBe(true);
+    await click(i18n.t("common.dismiss"));
+    expect(document.body.textContent).not.toContain("lake.jpg");
+    expect(button("Publish").disabled).toBe(false);
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
+it.each(["success", "failure"])(
+  "reconciles late delete %s with the reopened standalone feed",
+  async (outcome) => {
+    const posts = [
+      {
+        ...post,
+        owned: true,
+        id: "own",
+        stamp: 1,
+        images: [],
+        text: "My post",
+      },
+    ];
+    await openMomentsPage(posts);
+    await click("Delete moment");
+    let finish!: () => void;
+    vi.mocked(invoke).mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (outcome === "failure") reject(new Error("offline"));
+            else {
+              posts.pop();
+              resolve("deleted");
+            }
+          };
+        }),
+    );
+    await act(async () => {
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent === "Delete moment")!
+        .click();
+    });
+    await reopenMoments();
+    expect(document.querySelector("article")).toBeTruthy();
+    await act(async () => finish());
+    if (outcome === "failure")
+      expect(document.querySelector("article")?.textContent).toContain(
+        i18n.t("moments.deleteFailed"),
+      );
+    else {
+      expect(document.querySelector("article")).toBeNull();
+      expect(document.body.textContent).toContain(i18n.t("moments.deleted"));
+    }
+  },
+);
 
 it("keeps only the chosen photo after an invalid image, removal and Escape", async () => {
   await openMomentsPage([]);
@@ -1354,6 +1445,18 @@ it("expands a long Moment and switches between the author and own feeds", async 
   }
 });
 
+it("acknowledges a prior publication without claiming a new audience", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  await setText(document.querySelector("textarea")!, "Repeat request");
+  vi.mocked(invoke).mockResolvedValueOnce("alreadyPublished");
+  await click("Publish");
+  expect(document.body.textContent).toContain(
+    i18n.t("moments.alreadyPublished"),
+  );
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
 it("prevents duplicate submission and preserves a failed publication for retry", async () => {
   await openMomentsPage([]);
   await click("New moment");
@@ -1381,6 +1484,10 @@ it("prevents duplicate submission and preserves a failed publication for retry",
   await act(async () => fail());
   expect(document.body.textContent).toContain(i18n.t("moments.publishFailed"));
   expect(document.querySelector("textarea")?.value).toBe("Retry me");
+  vi.mocked(invoke).mockResolvedValueOnce("unknown");
+  await click("Publish");
+  expect(document.querySelector("textarea")?.value).toBe("Retry me");
+  expect(document.body.textContent).toContain(i18n.t("moments.publishFailed"));
   await click("Publish");
   expect(document.body.textContent).toContain(i18n.t("moments.published"));
   expect(document.querySelector("textarea")).toBeNull();
@@ -2195,6 +2302,7 @@ it("keeps a Moment after audience replacement or capacity refusal and retries th
     if (cmd === "moment_feed")
       return {
         audience: "replacement",
+        recipients: [["account", "replacement-device"]],
         readers: 1,
         posts: [],
         peers: [],
@@ -2207,7 +2315,12 @@ it("keeps a Moment after audience replacement or capacity refusal and retries th
   });
   await click("Publish");
   expect(document.body.textContent).toContain(i18n.t("moments.changed"));
+  expect(document.querySelector("form details[open]")?.textContent).toContain(
+    "replacement-device",
+  );
   expect(writes).toHaveLength(1);
+  expect(button("Publish").disabled).toBe(true);
+  await click("Confirm audience");
   await click("Publish");
   expect(document.body.textContent).toContain(i18n.t("moments.full"));
   expect(document.querySelector("textarea")?.value).toBe("keep me");

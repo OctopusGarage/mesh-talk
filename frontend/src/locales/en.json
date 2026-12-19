@@ -140,7 +140,12 @@
     "title": "Moments",
     "mine": "My moments",
     "scope": "Only contacts you verified on this device before posting can read. They can keep offline copies.",
-    "audience": "Verified readers on this device · {{readers}}. New contacts won’t see earlier posts.",
+    "audience": "Verified devices · {{readers}}. New contacts won’t see earlier posts.",
+    "devices": "Verified devices for this post",
+    "interrupted": "Photo preparation was interrupted.",
+    "alreadyPublished": "Already posted. The original audience was kept. No new devices were added.",
+    "confirmAudience": "Confirm audience",
+    "returnView": "Return to previous view",
     "prompt": "Share a moment…",
     "compose": "New moment",
     "empty": "No moments yet.",
@@ -150,6 +155,8 @@
     "photo": "Photo {{number}}"
   },
   "workspace": {
+    "previousRecipient": "File changed. Choose the recipient again. Previous choice",
+    "resizeHint": "Use Left and Right to resize. Escape cancels a drag or returns to chat.",
     "renameScopeChanged": "Permissions changed. Reopen Rename to confirm who can see the change.",
     "latestMoments": "Return to latest posts",
     "showList": "Show conversation list",
@@ -1457,6 +1464,7 @@
     "empty": "Type to search your conversations.",
     "recentCoverage": "Searches the most recent {{count}} messages per conversation.",
     "truncated": "More matches exist. Refine your search.",
+    "navigationCancelled": "The conversation changed. Open the original message again to retry.",
     "contextUnavailable": "This message is no longer available.",
     "legacyUnavailable": "This legacy conversation cannot be opened from the current contact list."
   },

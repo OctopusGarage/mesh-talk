@@ -109,14 +109,17 @@ export function FeatureTrigger({
 }
 
 export function RemoteViewStage() {
-  const { label, hint } = useStageHint("remoteControl");
+  const { label, hint, content } = useStageHint("remoteControl");
   return (
-    <span
-      className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground"
-      title={hint}
-    >
-      <FeatureStage feature="remoteControl" />
-      {label}
-    </span>
+    <ControlHint content={content}>
+      <span
+        tabIndex={0}
+        className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground"
+        aria-description={hint}
+      >
+        <FeatureStage feature="remoteControl" />
+        {label}
+      </span>
+    </ControlHint>
   );
 }

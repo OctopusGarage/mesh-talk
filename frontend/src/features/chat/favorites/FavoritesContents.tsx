@@ -469,7 +469,11 @@ export default function FavoritesContents({
       const result = await readWithDeadline(() =>
         chat.searchContext(lease.owner!, reference),
       );
-      if (!current() || useChat.getState().active !== conversation) return;
+      if (!current()) return;
+      if (useChat.getState().active !== conversation) {
+        setActionError(t("search.navigationCancelled"));
+        return;
+      }
       if (
         result.status !== "found" ||
         !sameSearchReference(result.reference, reference) ||
@@ -501,9 +505,16 @@ export default function FavoritesContents({
         now.activeRequest === activeRequest
       )
         onClose();
+      else if (current()) setActionError(t("search.navigationCancelled"));
     } catch {
-      if (current() && useChat.getState().active === conversation)
-        setActionError(t("search.contextUnavailable"));
+      if (current())
+        setActionError(
+          t(
+            useChat.getState().active === conversation
+              ? "search.contextUnavailable"
+              : "search.navigationCancelled",
+          ),
+        );
     } finally {
       if (current()) setOpening(false);
     }

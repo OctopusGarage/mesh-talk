@@ -140,7 +140,12 @@
     "title": "朋友圈",
     "mine": "我的动态",
     "scope": "仅在本机发布前已验证的联系人可见。对方可保留离线副本。",
-    "audience": "本机已验证的读者共 {{readers}} 人。之后验证的人看不到这条动态。",
+    "audience": "已验证的设备共 {{readers}} 台。之后验证的设备看不到这条动态。",
+    "devices": "可查看这条动态的已验证设备",
+    "interrupted": "图片处理中断。",
+    "alreadyPublished": "此前已发布，仍按首次发布时的可见范围展示，未添加新设备。",
+    "confirmAudience": "确认可见范围",
+    "returnView": "返回上次浏览的位置",
     "prompt": "分享这一刻……",
     "compose": "发动态",
     "empty": "还没有动态。",
@@ -150,6 +155,8 @@
     "photo": "图片 {{number}}"
   },
   "workspace": {
+    "previousRecipient": "文件已变更，请重新选择接收方。上次选择",
+    "resizeHint": "按左右方向键调整宽度。按 Esc 取消拖动或返回聊天。",
     "renameScopeChanged": "权限已变化，请重新打开重命名窗口，确认修改对谁可见。",
     "latestMoments": "返回最新动态",
     "showList": "展开会话列表",
@@ -1457,6 +1464,7 @@
     "empty": "输入关键字以搜索你的会话。",
     "recentCoverage": "搜索每段对话中最近的 {{count}} 条消息。",
     "truncated": "还有更多匹配结果，请缩小搜索范围。",
+    "navigationCancelled": "对话已切换，请重新打开原消息。",
     "contextUnavailable": "这条消息已不可用。",
     "legacyUnavailable": "无法从当前联系人列表打开这段旧格式对话。"
   },

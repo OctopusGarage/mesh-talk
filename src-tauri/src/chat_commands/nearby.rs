@@ -779,6 +779,7 @@ pub struct MomentFeed {
     posts: Vec<mesh_talk_core::node::Moment>,
     peers: Vec<String>,
     readers: usize,
+    recipients: Vec<(String, String)>,
     audience: String,
     more: bool,
 }
@@ -817,7 +818,7 @@ pub async fn moment_feed(
             }
             let node = runtime.handle();
             let (posts, more) = node.moment_page(offset, author.as_deref())?;
-            let (readers, audience) = node.moment_audience();
+            let (recipients, audience) = node.moment_audience();
             Ok(MomentFeed {
                 posts,
                 more,
@@ -826,7 +827,8 @@ pub async fn moment_feed(
                 } else {
                     vec![]
                 },
-                readers,
+                readers: recipients.len(),
+                recipients,
                 audience,
             })
         })

@@ -51,17 +51,19 @@ for (const [theme, width, height] of [
         text: "Finished the first chapter today.",
         images: [] as string[],
       };
-      let failures = 2;
+      let pageReads = 0;
       let deleted = false,
         fail = true;
       api.invoke = async (cmd, args) => {
         if (cmd === "moment_feed" && args.offset === 8) {
-          if (failures-- > 0) {
+          // Fail two forward reads and the first Back from an author filter.
+          if ([1, 2, 4].includes(++pageReads)) {
             throw new Error("local read interrupted");
           }
           return {
             audience: "snapshot",
             readers: 1,
+            recipients: [[other.author, other.device]],
             more: false,
             peers: [],
             posts: [{ ...other, text: "Earlier chapter" }],
@@ -71,6 +73,7 @@ for (const [theme, width, height] of [
           return {
             audience: "snapshot",
             readers: 1,
+            recipients: [[other.author, other.device]],
             more: !args.author && !deleted,
             peers: ["bob"],
             posts: [...(deleted ? [] : [own]), other].filter(
@@ -83,17 +86,23 @@ for (const [theme, width, height] of [
         if (cmd === "moment_write") {
           if (args.remove) deleted = true;
           else {
+            if (!deleted) return "full";
             if (fail) {
               fail = false;
               throw new Error("write failed");
             }
+            await new Promise<void>((resolve) => {
+              window.addEventListener("moment-ack", () => resolve(), {
+                once: true,
+              });
+            });
             deleted = false;
             own = {
               ...own,
               ...(args.body as { text: string; images: string[] }),
             };
           }
-          return;
+          return args.remove ? "deleted" : "published";
         }
         if (cmd === "nearby_close") return;
         return invoke(cmd, args);
@@ -113,7 +122,7 @@ for (const [theme, width, height] of [
     await expect(dialog.getByRole("article")).toHaveCount(2);
     await expect(dialog.getByText(/Showing local posts/)).toBeVisible();
     await shot("feed");
-    const photo = button("Photo 1");
+    const photo = dialog.getByRole("button", { name: /^Photo 1 · bob · /i });
     await photo.focus();
     await page.keyboard.press("Enter");
     await expect(
@@ -129,12 +138,23 @@ for (const [theme, width, height] of [
     await button("Next page").focus();
     await page.keyboard.press("Enter");
     await expect(button("Retry")).toBeVisible();
-    await button("Back").click();
+    await button("Return to previous view").click();
     await expect(dialog.getByRole("article")).toHaveCount(2);
     await button("Next page").click();
     await button("Retry").click();
     await expect(dialog.getByText("Earlier chapter")).toBeVisible();
     await expect(dialog.getByRole("heading")).toBeFocused();
+    await button("Show moments by bob").click();
+    await expect(
+      dialog.getByText("A quiet morning by the lake."),
+    ).toBeVisible();
+    await button("Back").click();
+    await button("Return to previous view").click();
+    await expect(
+      dialog.getByText("A quiet morning by the lake."),
+    ).toBeVisible();
+    await button("Back").click();
+    await expect(dialog.getByText("Earlier chapter")).toBeVisible();
     await button("Previous page").click();
     await expect(dialog.getByRole("heading")).toBeFocused();
     await button("My moments").click();
@@ -147,6 +167,11 @@ for (const [theme, width, height] of [
     await button("Cancel").click();
     await button("New moment").click();
     await shot("compose");
+    await dialog.locator("summary").click();
+    await expect(dialog.getByText("device_bob_2222")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog.locator("summary")).toBeFocused();
+    await expect(dialog.getByText("device_bob_2222")).toBeHidden();
     const editor = dialog.locator("textarea");
     await editor.fill("A new chapter");
     await page
@@ -166,8 +191,11 @@ for (const [theme, width, height] of [
       buffer: Buffer.from(jpeg, "base64"),
     });
     await expect(button("Remove · Photo 1")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(button("Resume draft")).toBeFocused();
+    await button("Publish").click();
+    await expect(dialog.getByRole("alert")).toContainText("64 posts");
+    await button("Keep draft · My moments").click();
+    await expect(button("Resume draft")).toBeVisible();
+    await expect(dialog.getByRole("article")).toHaveCount(1);
     await button("Delete moment").click();
     await dialog.getByRole("button", { name: "Delete moment" }).click();
     await expect(dialog.getByRole("heading")).toBeFocused();
@@ -178,6 +206,16 @@ for (const [theme, width, height] of [
     await expect(dialog.getByRole("alert")).toContainText("Couldn’t publish");
     await expect(editor).toHaveValue("A new chapter");
     await button("Publish").click();
+    await expect(editor).toHaveJSProperty("readOnly", true);
+    await page
+      .getByTestId("sidebar-shortcuts")
+      .getByRole("button", { name: "Chat", exact: true })
+      .click();
+    await expect(editor).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("moment-ack")));
+    await button("Moments").click();
+    await expect(dialog.getByText("Moment published.")).toBeVisible();
+    await expect(editor).toBeHidden();
     await expect(dialog.getByText("A new chapter")).toBeVisible();
     await expect(dialog.getByRole("heading")).toBeFocused();
     await button("Delete moment").click();

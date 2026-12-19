@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe, Link, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -9,19 +9,20 @@ export function DriveAudience({
   choices,
   value,
   onChange,
-  initialQuery = "",
+  query: controlledQuery,
   onQuery,
 }: {
   choices: { id: string; label: string }[];
-  initialQuery?: string;
+  query?: string;
   onQuery?: (query: string) => void;
   value: string;
   onChange: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const [query, updateQuery] = useState(initialQuery);
+  const [localQuery, updateQuery] = useState("");
+  const query = controlledQuery ?? localQuery;
   function setQuery(next: string) {
-    updateQuery(next);
+    if (controlledQuery === undefined) updateQuery(next);
     onQuery?.(next);
   }
   const term = query.trim().toLocaleLowerCase();
@@ -35,6 +36,17 @@ export function DriveAudience({
   const access = choices.some(
     (c) => c.id.startsWith("public/") || c.id.startsWith("bearer/"),
   );
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const pane = list.current;
+    const row = pane?.querySelector("input:checked")?.closest("label");
+    if (!pane || !row) return;
+    const bounds = pane.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom > bounds.bottom)
+      pane.scrollTop += rect.bottom - bounds.bottom;
+    else if (rect.top < bounds.top) pane.scrollTop += rect.top - bounds.top;
+  }, [value, query, choices]);
   const selected = choices.find((choice) => choice.id === value);
   return (
     <fieldset className="grid w-full min-w-0 gap-2">
@@ -75,7 +87,10 @@ export function DriveAudience({
           }}
         />
       </div>
-      <div className="max-h-[32dvh] overflow-y-auto overscroll-contain rounded-md border">
+      <div
+        ref={list}
+        className="max-h-[32dvh] overflow-y-auto overscroll-contain rounded-md border"
+      >
         {visible.map(({ id, label }) => {
           const [kind, key] = id.split("/");
           return (

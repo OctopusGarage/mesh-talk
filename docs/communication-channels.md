@@ -340,11 +340,17 @@ history. Validate the digest, text and up to two managed JPEGs before replacing
 cached state. Only a complete successful exchange reconciles deletions.
 An offline or no-longer-authorized reader can retain previous copies.
 
-The publisher checks the displayed grant set again when taking the publication
-snapshot. A mismatch requires another user submission. An unchanged draft
-keeps its request ID across retries. The original and its local receipt share
+The editor shows the device count and expandable identities from the same
+grant snapshot. Keep the reviewed audience with the session draft. If a
+refresh changes it, require confirmation before publishing. The publisher
+checks the displayed grant set again when taking the publication snapshot.
+A mismatch requires another user submission. An unchanged draft
+keeps its request ID across retries. A matching receipt reports an earlier
+publication with its original audience, even after grant changes. The original and its local receipt share
 one transaction and deletion lifetime. A receipt with different content is
-rejected. Drafts stay in the desktop session.
+rejected. Drafts and pending writes stay in the desktop session. Reconcile
+late results on return, and require retry or explicit dismissal of an
+interrupted attachment before publishing.
 
 Filter author and visibility before counting pages. Resolve only visible page
 bodies and recheck privacy before returning them. The participant database

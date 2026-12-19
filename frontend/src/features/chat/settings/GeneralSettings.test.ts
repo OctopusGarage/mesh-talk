@@ -87,7 +87,7 @@ it("interpolates the active display name into launch-at-login copy and updates s
     ]);
     expect(update).not.toHaveBeenCalled();
     const toggle = (id: string) =>
-      catalog.querySelector<HTMLButtonElement>(
+      host.querySelector<HTMLButtonElement>(
         "#setting-early-access-" + id + ' [role="switch"]',
       )!;
     const action = (name: string) =>
@@ -95,7 +95,28 @@ it("interpolates the active display name into launch-at-login copy and updates s
         (b) => b.textContent === name,
       )!;
     expect(toggle("remoteControl").getAttribute("aria-checked")).toBe("false");
-    await act(async () => toggle("drive").click());
+    await act(async () => toggle("moments").click());
+    update.mockResolvedValueOnce(false);
+    await act(async () => action("Save").click());
+    await act(async () =>
+      root.render(
+        createElement(GeneralSettings, {
+          controller: { ...controller, settings: null },
+        }),
+      ),
+    );
+    await act(async () =>
+      root.render(createElement(GeneralSettings, { controller })),
+    );
+    expect(action("Save")).toBeUndefined();
+    update.mockClear();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '#setting-early-access-drive [role="switch"]',
+        )!
+        .click(),
+    );
     expect(update).not.toHaveBeenCalled();
     await act(async () => action("Cancel").click());
     expect(update).not.toHaveBeenCalled();

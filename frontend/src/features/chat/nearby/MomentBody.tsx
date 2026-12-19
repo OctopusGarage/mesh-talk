@@ -15,7 +15,7 @@ export function MomentBody({
   photo,
   setPhoto,
 }: {
-  post: { text: string; images: string[] };
+  post: { text: string; images: string[]; stamp: number };
   name: string;
   postKey: string;
   expanded: string;
@@ -28,7 +28,7 @@ export function MomentBody({
   return (
     <div className="ml-12 mt-2 space-y-2">
       {post.text && (
-        <p dir="auto" className="whitespace-pre-wrap break-words">
+        <p dir="auto" className="selectable whitespace-pre-wrap break-words">
           {chars.length > 320 && expanded !== postKey
             ? chars.slice(0, 320).join("") + "…"
             : post.text}
@@ -57,6 +57,11 @@ export function MomentBody({
               >
                 <DialogTrigger asChild>
                   <button
+                    aria-label={[
+                      label,
+                      name,
+                      new Date(post.stamp).toLocaleString(),
+                    ].join(" · ")}
                     data-workspace-row={"photo:" + postKey + ":" + i}
                     className="min-w-0 cursor-zoom-in rounded-lg"
                   >

@@ -896,12 +896,16 @@ fn moments_visible_pages_evictions_and_submission_receipts() {
         "changed"
     );
     assert!(node.moment_page(0, Some("me")).unwrap().0.is_empty());
-    for _ in 0..2 {
-        assert_eq!(
-            node.submit_moment(body.clone(), &node.moment_audience().1, "r")
-                .unwrap(),
-            "published"
-        );
-    }
+    assert_eq!(
+        node.submit_moment(body.clone(), &node.moment_audience().1, "r")
+            .unwrap(),
+        "published"
+    );
+    node.replace_moment_grants(Default::default());
+    assert_eq!(
+        node.submit_moment(body, &node.moment_audience().1, "r")
+            .unwrap(),
+        "alreadyPublished"
+    );
     assert_eq!(node.moment_page(0, Some("me")).unwrap().0.len(), 1);
 }
