@@ -59,7 +59,7 @@
         ]
       },
       "escalation": [
-        "Verify native selection capture including keyboard and menu Select All, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
+        "Verify native selection capture including keyboard and menu Select All with short text in a wide editor, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
       ]
     },
     {

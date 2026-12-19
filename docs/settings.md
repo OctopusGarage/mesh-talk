@@ -676,8 +676,9 @@ On macOS, Integrations controls the cross-app button.
 While signed in and unlocked, drag, double-click, press **Command-A** or
 extend a selection with Shift and arrows. Menu **Select All** also works
 when the app exposes the menu action or full range through Accessibility.
-The button uses selection or editor bounds when available, then the last
-click in that app or the pointer. It expires after eight seconds. WeChat gestures offer the button before confirming text because its
+For Select All the button follows the last visible character when its bounds
+are available. Otherwise it stays near the start of the selection or editor,
+falling back to the last click in that app or the pointer. It expires after eight seconds. WeChat gestures offer the button before confirming text because its
 editor may omit accessibility attributes. Clicking it can borrow the clipboard
 for a targeted copy. The panel opens beside the selection without raising
 Mesh Talk and uses its theme colors. Click the Mesh Talk logo to preview the result

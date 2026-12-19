@@ -3089,7 +3089,9 @@ also check the next scheduled wake.
 Cross-app selection must preserve the original input owner across the switch
 to a helper panel. Revalidate the source and selection before dispatch, reject
 stale replacements and retain a manual copy path. Check actual panel bounds
-against the editor after resizing. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
+against the editor after resizing. Test short text in a wide field, a scrolled
+end marker and a provider returning editor bounds for a single character.
+Do not treat the editor's trailing edge as the text endpoint. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
 exercise cancellation and stale results. Native acceptance also requires a
 real external editor, denied access and confirmation of the resulting text.
 

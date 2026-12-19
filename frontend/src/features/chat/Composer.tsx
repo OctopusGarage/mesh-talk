@@ -804,13 +804,22 @@ export function Composer({
         );
       return;
     }
-    // The end marker may be scrolled out of view after Select All.
-    const full = start === 0 && end === textarea.value.length;
-    const rect = textarea.getBoundingClientRect();
-    const anchor = full
-      ? { x: rect.right - 44, y: rect.top }
-      : textareaSelectionAnchor(textarea, end);
+    const anchor = textareaSelectionAnchor(textarea, end);
     if (!anchor) return;
+    // Select All can leave the end marker outside the scrolled viewport.
+    // The field's right edge does not describe the width of selected text.
+    if (start === 0 && end === textarea.value.length) {
+      const rect = textarea.getBoundingClientRect();
+      if (
+        anchor.y < rect.top ||
+        anchor.y >= rect.bottom ||
+        anchor.x < rect.left ||
+        anchor.x > rect.right
+      ) {
+        anchor.x = rect.left + 12;
+        anchor.y = rect.top;
+      }
+    }
     const rootRect =
       textarea.parentElement?.getBoundingClientRect() ??
       root.getBoundingClientRect();

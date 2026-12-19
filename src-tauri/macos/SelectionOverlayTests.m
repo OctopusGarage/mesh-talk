@@ -79,8 +79,14 @@ int main(void) {
     assert(fullRange(CFRangeMake(0,8),@8) && !fullRange(CFRangeMake(0,0),@0));
     assert(!fullRange(CFRangeMake(1,7),@8) && !fullRange(CFRangeMake(0,3),@8));
     NSPoint fallback = NSMakePoint(70,220);
-    assert(NSEqualPoints(selectAllAnchor(CGRectZero,900,fallback),fallback));
-    assert(NSEqualPoints(selectAllAnchor(CGRectMake(-840,600,240,40),900,fallback),NSMakePoint(-612,300)));
+    assert(NSEqualPoints(selectAllAnchor(CGRectZero,CGRectZero,CGRectZero,900,fallback),fallback));
+    CGRect wide = CGRectMake(18,65,736,140);
+    CGRect glyph = CGRectMake(101,82,14,23);
+    assert(NSEqualPoints(selectAllAnchor(glyph,wide,wide,900,fallback),NSMakePoint(115,818)));
+    assert(NSEqualPoints(selectAllAnchor(wide,wide,wide,900,fallback),NSMakePoint(66,835)));
+    assert(NSEqualPoints(selectAllAnchor(CGRectZero,CGRectZero,wide,900,fallback),NSMakePoint(66,835)));
+    assert(NSEqualPoints(selectAllAnchor(CGRectOffset(glyph,-900,0),CGRectZero,CGRectOffset(wide,-900,0),900,fallback),NSMakePoint(-785,818)));
+    assert(NSEqualPoints(selectAllAnchor(CGRectOffset(glyph,0,500),CGRectZero,wide,900,fallback),NSMakePoint(66,835)));
     assert(!requests && !replacements);
     for(int x=-1440;x<=1440;x+=1440){
         NSRect screen=NSMakeRect(x,0,1440,900);

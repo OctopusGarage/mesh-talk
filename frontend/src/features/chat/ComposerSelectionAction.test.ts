@@ -89,6 +89,39 @@ it("shows a selection action button and applies replacement text", async () => {
   expect(input.value).toBe("atranslatedef");
 });
 
+it("places Select All beside short text in a wide composer", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: vi.fn(),
+        placeholder: "Message",
+        mentionNames: [],
+        initialDraft: "都提交一下，",
+      }),
+    ),
+  );
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '[data-testid="composer-input"]',
+  )!;
+  const box = input.getBoundingClientRect();
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      if (this.tagName === "SPAN" && this.textContent === "\u200b")
+        return { ...box, left: 115, top: 448, width: 0, height: 20 };
+      return { ...box, width: 736, right: 756 };
+    },
+  );
+  await act(async () => {
+    input.focus();
+    input.select();
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  const button = container.querySelector<HTMLButtonElement>(
+    '[data-testid="composer-selection-action"]',
+  )!;
+  expect(parseFloat(button.style.left)).toBe(115 - box.left + 8);
+});
+
 it("keeps Select All inside the visible composer and waits for a click", async () => {
   const draft = "长文本\n".repeat(100);
   const onSend = vi.fn();
@@ -118,7 +151,7 @@ it("keeps Select All inside the visible composer and waits for a click", async (
   const action = container.querySelector<HTMLButtonElement>(
     '[data-testid="composer-selection-action"]',
   )!;
-  expect(parseFloat(action.style.left) + 32).toBeLessThanOrEqual(320);
+  expect(parseFloat(action.style.left)).toBeLessThan(60);
   expect(parseFloat(action.style.top) + 32).toBeLessThanOrEqual(80);
   expect(invoke).not.toHaveBeenCalledWith(
     "translate_message",

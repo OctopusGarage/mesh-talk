@@ -666,11 +666,11 @@ static void prepareBubble(void) {
     [button setAccessibilityLabel:button.toolTip];
 }
 
-static void showBubble(NSPoint point) {
+static void showBubble(NSPoint point, BOOL pointerGesture) {
     anchor = point;
     prepareBubble();
     // Leave room for an existing selection bar on the other side of the pointer.
-    BOOL beside = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"top.xy.msnip"].count > 0;
+    BOOL beside = pointerGesture && [NSRunningApplication runningApplicationsWithBundleIdentifier:@"top.xy.msnip"].count > 0;
     for (NSScreen *screen in NSScreen.screens) {
         if (!NSPointInRect(point,screen.frame)) continue;
         NSRect f = screen.visibleFrame;
@@ -685,7 +685,7 @@ static void showBubble(NSPoint point) {
 
 static void offer(NSPoint point) {
     if ([source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"]) {
-        showBubble(point);
+        showBubble(point,YES);
         return;
     }
     uint64_t ticket = generation;
@@ -695,7 +695,7 @@ static void offer(NSPoint point) {
         inspect(ticket, ^(NSString *text, id focus, id window, id range) {
             (void)focus; (void)window; (void)range;
             busy = NO;
-            if (current(ticket) && text.length && text.length <= 8000) showBubble(point);
+            if (current(ticket) && text.length && text.length <= 8000) showBubble(point,YES);
         });
     });
 }
@@ -729,21 +729,49 @@ static BOOL readAXValue(id value, AXValueType type, void *output) {
     return AXValueGetValue((__bridge AXValueRef)value,type,output);
 }
 
-static CGRect selectionBounds(id focus, id range) {
+static CGRect rangeBounds(id focus, id range) {
     CFTypeRef value = NULL;
     CGRect frame = CGRectZero;
     if (range && AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
         kAXBoundsForRangeParameterizedAttribute,(__bridge CFTypeRef)range,&value) == kAXErrorSuccess &&
         readAXValue(CFBridgingRelease(value),kAXValueCGRectType,&frame) && !CGRectIsEmpty(frame)) return frame;
-    if (readAXValue(attr(focus,@"AXPosition"),kAXValueCGPointType,&frame.origin) &&
-        readAXValue(attr(focus,@"AXSize"),kAXValueCGSizeType,&frame.size) && frame.size.height <= 320)
-        return frame;
     return CGRectZero;
 }
 
-static NSPoint selectAllAnchor(CGRect bounds, CGFloat desktopTop, NSPoint fallback) {
-    if (CGRectIsEmpty(bounds) || !isfinite(CGRectGetMaxX(bounds)) || !isfinite(CGRectGetMinY(bounds))) return fallback;
-    return NSMakePoint(CGRectGetMaxX(bounds)-MIN(12,CGRectGetWidth(bounds)/2),desktopTop-CGRectGetMinY(bounds));
+static CGRect editorBounds(id focus) {
+    CGRect frame = CGRectZero;
+    if (readAXValue(attr(focus,@"AXPosition"),kAXValueCGPointType,&frame.origin) &&
+        readAXValue(attr(focus,@"AXSize"),kAXValueCGSizeType,&frame.size)) return frame;
+    return CGRectZero;
+}
+
+static BOOL usableBounds(CGRect rect) {
+    return !CGRectIsEmpty(rect) && isfinite(CGRectGetMaxX(rect)) && isfinite(CGRectGetMaxY(rect)) &&
+        isfinite(CGRectGetMinX(rect)) && isfinite(CGRectGetMinY(rect));
+}
+
+static BOOL visibleGlyph(CGRect glyph, CGRect editor) {
+    return usableBounds(glyph) && glyph.size.width <= 80 && glyph.size.height <= 96 &&
+        (!usableBounds(editor) || CGRectIntersectsRect(glyph,editor));
+}
+
+// Some editors return the whole field even for a one-character AX request.
+// Never use the trailing edge of that rectangle as the end of the text.
+static NSPoint selectAllAnchor(CGRect glyph, CGRect selection, CGRect editor,
+                               CGFloat desktopTop, NSPoint fallback) {
+    BOOL hasEditor = usableBounds(editor);
+    if (visibleGlyph(glyph,editor))
+        return NSMakePoint(CGRectGetMaxX(glyph),desktopTop-CGRectGetMinY(glyph));
+    if (usableBounds(selection)) {
+        CGRect visible = hasEditor ? CGRectIntersection(selection,editor) : selection;
+        if (usableBounds(visible) && visible.size.height <= 320) {
+            CGFloat inset = MIN(48,visible.size.width/2);
+            return NSMakePoint(CGRectGetMinX(visible)+inset,desktopTop-CGRectGetMinY(visible));
+        }
+    }
+    if (hasEditor && editor.size.height <= 320)
+        return NSMakePoint(CGRectGetMinX(editor)+MIN(48,editor.size.width/2),desktopTop-CGRectGetMinY(editor));
+    return fallback;
 }
 
 static BOOL fullRange(CFRange selected, id length) {
@@ -778,15 +806,22 @@ static void offerSelectAll(id menuItem, BOOL shortcutUsed) {
                 id text = attr(focus,@"AXSelectedText");
                 if (![text isKindOfClass:NSString.class] || ![text length] || [text length] > 8000) return;
             }
-            CGRect bounds = selectionBounds(focus,range);
+            CGRect glyph = CGRectZero;
+            if (hasRange && selected.location >= 0 && selected.length > 0 &&
+                selected.location <= LONG_MAX - selected.length) {
+                CFRange last = CFRangeMake(selected.location+selected.length-1,1);
+                glyph = rangeBounds(focus,CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&last)));
+            }
+            CGRect editor = editorBounds(focus);
+            CGRect bounds = visibleGlyph(glyph,editor) ? CGRectZero : rangeBounds(focus,range);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!current(ticket) || busy || assistant.visible || bubble.visible) return;
-                NSPoint point = selectAllAnchor(bounds,NSMaxY(NSScreen.screens.firstObject.frame),fallback);
+                NSPoint point = selectAllAnchor(glyph,bounds,editor,NSMaxY(NSScreen.screens.firstObject.frame),fallback);
                 BOOL visible = NO;
                 for (NSScreen *screen in NSScreen.screens)
                     if (NSPointInRect(point,screen.frame)) { visible = YES; break; }
                 dragging = NO;
-                showBubble(visible ? point : fallback);
+                showBubble(visible ? point : fallback,NO);
             });
         });
     });
