@@ -480,7 +480,10 @@ try {
       window.deny = true;
     });
     await page.locator("#voice-check").click();
-    await page.getByText(/Allow microphone access in your browser/).waitFor();
+    await page
+      .locator("#voice-state")
+      .filter({ hasText: "Allow the microphone in site or system settings, then test again." })
+      .waitFor();
     assert.equal(await page.evaluate(() => window.opened.length), 0);
     await page.evaluate(() => {
       window.deny = false;
