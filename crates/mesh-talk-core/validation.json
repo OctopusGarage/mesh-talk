@@ -3651,6 +3651,7 @@
             "node::file_consent_store::",
             "attachment_relay_notice_is_bounded_and_expires_without_a_timer",
             "node::filebook::indexed::tests::consent_offer_scan_reuses_small_author_window_and_observes_changes",
+            "node::filebook::indexed::tests::manifest_body_statement_reuses_compilation_and_rechecks_current_binding",
             "node::filebook::indexed::tests::group_custody_dispatch_",
             "node::files::channel_receive::tests::",
             "node::file_completion::",

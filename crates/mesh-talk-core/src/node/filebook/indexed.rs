@@ -67,10 +67,8 @@ pub(super) fn active(c: &Connection) -> Result<[u8; 32], LogError> {
         0,
     )
 }
-fn digest(bytes: &[u8]) -> Result<[u8; 32], LogError> {
-    crate::node::files::validated_manifest(bytes)
-        .as_ref()
-        .and_then(crate::node::files::file_transfer_fingerprint)
+fn binding_digest(manifest: &AnyManifest) -> Result<[u8; 32], LogError> {
+    crate::node::files::file_transfer_fingerprint(manifest)
         .ok_or_else(|| invalid("invalid file transfer binding"))
 }
 
@@ -205,8 +203,7 @@ impl IndexedFileBook {
         &self.profile
     }
     pub(crate) fn accepts(&self, manifest: &AnyManifest) -> Result<bool, LogError> {
-        let binding = crate::node::files::file_transfer_fingerprint(manifest)
-            .ok_or_else(|| invalid("invalid file transfer binding"))?;
+        let binding = binding_digest(manifest)?;
         self.profile.database().read(|c| {
             self.check(c)?;
             let stored: Option<Vec<u8>> = c
@@ -518,6 +515,8 @@ impl IndexedFileBook {
         })
     }
 }
+const MANIFEST_BODY_SQL: &str = "SELECT plaintext FROM transcript_bodies WHERE ordinal=?1";
+
 fn manifest_on(
     c: &Connection,
     account: &[u8; 32],
@@ -532,7 +531,7 @@ fn manifest_on(
     let declared: i64 = row.get(1)?;
     let physical: i64 = row.get(2)?;
     let source_digest: [u8; 32] = blob(row, 3)?;
-    let binding_digest: [u8; 32] = blob(row, 4)?;
+    let expected_binding: [u8; 32] = blob(row, 4)?;
     if declared <= 0
         || declared != physical
         || usize::try_from(declared)
@@ -542,17 +541,17 @@ fn manifest_on(
         return Err(invalid("invalid file manifest allocation charge"));
     }
     drop(rows);
-    let body: Vec<u8> = c.query_row(
-        "SELECT plaintext FROM transcript_bodies WHERE ordinal=?1",
-        [ordinal],
-        |r| r.get(0),
-    )?;
-    if <[u8; 32]>::from(Sha256::digest(&body)) != source_digest || digest(&body)? != binding_digest
-    {
+    let body: Vec<u8> = c
+        .prepare_cached(MANIFEST_BODY_SQL)?
+        .query_row([ordinal], |r| r.get(0))?;
+    if <[u8; 32]>::from(Sha256::digest(&body)) != source_digest {
         return Err(invalid("file binding disagrees with retained body"));
     }
     let manifest = crate::node::files::validated_manifest(&body)
-        .ok_or_else(|| invalid("invalid retained file manifest"))?;
+        .ok_or_else(|| invalid("invalid file transfer binding"))?;
+    if binding_digest(&manifest)? != expected_binding {
+        return Err(invalid("file binding disagrees with retained body"));
+    }
     if manifest.file_conv() != file {
         return Err(invalid("file binding changed conversation"));
     }
@@ -588,7 +587,7 @@ pub(crate) fn install_on(
         mark_processed_on(c, entry.event_id)?;
         return Ok(false);
     }
-    let binding = digest(&entry.plaintext)?;
+    let binding = binding_digest(&manifest)?;
     let old: Option<Vec<u8>> = c
         .query_row(
             "SELECT digest FROM file_book_bindings WHERE account=?1 AND file=?2",
@@ -1554,6 +1553,60 @@ mod tests {
             .unwrap();
         assert!(page(None).is_empty());
     }
+    #[test]
+    fn manifest_body_statement_reuses_compilation_and_rechecks_current_binding() {
+        use rusqlite::StatementStatus;
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        for n in 1..=2 {
+            let (entry, original, _) = f.fixture(n);
+            db.transaction(|c| Fixture::install(c, &entry, &original))
+                .unwrap();
+        }
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+        for n in [1, 2, 1, 2] {
+            let file = ConversationId::new([n; 32]);
+            assert_eq!(f.book.manifest(file).unwrap().unwrap().file_conv(), file);
+        }
+        assert!(
+            f.book
+                .manifest(ConversationId::new([3; 32]))
+                .unwrap()
+                .is_none()
+        );
+        db.read(|c| {
+            let body = c.prepare_cached(MANIFEST_BODY_SQL)?;
+            assert_eq!(body.get_status(StatementStatus::Run), 4);
+            assert_eq!(body.get_status(StatementStatus::RePrepare), 0);
+            assert_eq!(body.get_status(StatementStatus::FullscanStep), 0);
+            Ok(())
+        })
+        .unwrap();
+        db.transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "UPDATE file_book_bindings SET digest=zeroblob(32) WHERE file=?1",
+                    [[1u8; 32]]
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(f.book.manifest(ConversationId::new([1; 32])),
+            Err(LogError::CorruptFile(message)) if message.contains("disagrees")));
+        assert!(
+            f.book
+                .manifest(ConversationId::new([2; 32]))
+                .unwrap()
+                .is_some()
+        );
+    }
+
     #[test]
     fn file_metadata_pages_and_warm_open_never_fetch_unselected_manifest_bodies() {
         let f = Fixture::new();
