@@ -413,42 +413,11 @@ fn schedule_allows_weekday(
     minute_of_day >= schedule.workday_start_minutes && minute_of_day < schedule.workday_end_minutes
 }
 
-#[cfg(unix)]
-fn local_weekday_and_minute() -> Option<(u8, u16)> {
-    let mut now: libc::time_t = 0;
-    let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
-    unsafe {
-        if libc::time(&mut now) == -1 {
-            return None;
-        }
-        if libc::localtime_r(&now, local.as_mut_ptr()).is_null() {
-            return None;
-        }
-    }
-    let local = unsafe { local.assume_init() };
-    let minute = local.tm_hour.checked_mul(60)?.checked_add(local.tm_min)?;
-    Some((
-        u8::try_from(local.tm_wday).ok()?,
-        u16::try_from(minute).ok()?,
-    ))
-}
-
-#[cfg(windows)]
-fn local_weekday_and_minute() -> Option<(u8, u16)> {
-    use windows::Win32::System::Time::{GetLocalTime, SYSTEMTIME};
-    let mut local = SYSTEMTIME::default();
-    unsafe { GetLocalTime(&mut local) };
-    let minute = u16::from(local.wHour)
-        .checked_mul(60)?
-        .checked_add(u16::from(local.wMinute))?;
-    Some((u8::try_from(local.wDayOfWeek).ok()?, minute))
-}
-
 fn schedule_allows_now(schedule: RemoteAccessSchedule) -> bool {
     if !schedule.enabled {
         return true;
     }
-    let Some((weekday, minute_of_day)) = local_weekday_and_minute() else {
+    let Some((weekday, minute_of_day)) = crate::power::local_weekday_and_minute() else {
         return false;
     };
     schedule_allows_weekday(schedule, weekday, minute_of_day)

@@ -203,7 +203,7 @@ fn next_schedule_start(
 }
 
 #[cfg(unix)]
-fn local_weekday_and_minute() -> Option<(u8, u16)> {
+pub(crate) fn local_weekday_and_minute() -> Option<(u8, u16)> {
     let mut now: libc::time_t = 0;
     let mut local = std::mem::MaybeUninit::<libc::tm>::uninit();
     unsafe {
@@ -223,13 +223,10 @@ fn local_weekday_and_minute() -> Option<(u8, u16)> {
 }
 
 #[cfg(windows)]
-fn local_weekday_and_minute() -> Option<(u8, u16)> {
-    use windows::Win32::System::Time::{GetLocalTime, SYSTEMTIME};
-    let mut local = SYSTEMTIME::default();
-    unsafe { GetLocalTime(&mut local) };
-    let minute = u16::from(local.wHour)
-        .checked_mul(60)?
-        .checked_add(u16::from(local.wMinute))?;
+pub(crate) fn local_weekday_and_minute() -> Option<(u8, u16)> {
+    // SAFETY: the binding returns an initialized SYSTEMTIME by value.
+    let local = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let minute = local.wHour.checked_mul(60)?.checked_add(local.wMinute)?;
     Some((u8::try_from(local.wDayOfWeek).ok()?, minute))
 }
 
@@ -567,6 +564,13 @@ mod tests {
         drop(second);
         thread::sleep(super::release_grace() + Duration::from_millis(20));
         assert_eq!(platform::released(), 1);
+    }
+
+    #[test]
+    fn schedule_clock_returns_local_weekday_and_minute_in_range() {
+        let (day, minute) = super::local_weekday_and_minute().expect("local clock");
+        assert!(day < 7);
+        assert!(minute < 24 * 60);
     }
 
     #[test]

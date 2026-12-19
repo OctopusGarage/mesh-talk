@@ -1,6 +1,5 @@
 //! One retirement per desktop process. Hold the profile fence through termination.
 use crate::chat_commands::NodeState;
-use std::sync::Arc;
 
 #[derive(Default)]
 pub(crate) struct DesktopExit {
@@ -27,7 +26,7 @@ pub(crate) mod mac {
     };
     use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
     use std::sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     };
 
