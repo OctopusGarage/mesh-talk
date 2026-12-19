@@ -26,12 +26,12 @@ as optional integrations or modes. Do not make them prerequisites.
 
 ## Starting point and dependency direction
 
-Desktop and native offices share the Rust node in mesh-talk-core. The current
-Worker and Node prototype share office-core.mjs. The Node host and standalone
-watcher are development tools until the Worker adapter and native connector
-cover the current contract. Use the shared Rust decisions in the native and
-Worker release hosts. Browser code and host adapters import protocol helpers
-below the application entry points.
+Desktop and native offices share the Rust node in `mesh-talk-core`.
+The Worker imports `office-core.mjs` and loads the shared Rust protocol
+through `worker-wasm.mjs`. The Node development server exercises this
+adapter locally. The standalone watcher remains a conformance fixture.
+For deployed LAN offices, use the [embedded outbound connector](post-office-federation.md#connect-a-native-office-to-an-approved-public-mailbox)
+and give each route one writer.
 
 Dependencies below point from caller to owner. Treat these as modules first.
 Create a crate only when a second consumer, target restriction or measurable
@@ -58,21 +58,28 @@ after a session, account, permission or writer generation changes. The embedded 
 
 ## Deployment choices
 
-The primary self-hosted target is a Rust binary or OCI image on NAS, Linux,
-Alibaba Cloud ECS or another VPS. Keep platform-specific installation and
-service management in [release tooling](post-office-release.md). Ship the same
-protocol conformance suite for every host. A self-host must operate without
-Cloudflare credentials or a vendor control plane.
+Choose one host for each public office. Both hosts serve the same signed
+mailbox protocol. They share request verification, certificate and envelope
+checks, custody admission and receipt reuse through `mesh-talk-protocol`.
+The host implementations own different network and storage code.
 
-For [Workers Rust](https://developers.cloudflare.com/workers/languages/rust/),
-prototype the portable office subset with Durable Objects for serialized
-state and [hibernatable sockets](https://developers.cloudflare.com/durable-objects/best-practices/websockets/).
-Reconstruct authorized sessions on wake and recheck revocation. Measure object
-size, hot accounts, invocation cost and idle behavior. Consider
-[Containers](https://developers.cloudflare.com/containers/) for the native
-image only after validating persistence, exposed protocols, startup and
-long-lived connections. Validate the release hosts from empty stores. Never
-mount two writers on the same database.
+| Deployment | Entry point and network | Durable state and background work |
+| --- | --- | --- |
+| Native public office | Run `mesh-talk-node --post-office` with `--office-http-public`, the loopback HTTP port and grants file behind an HTTPS/WSS proxy. A self-host can run without Cloudflare credentials. | The relay owns its encrypted profile, account-scoped custody and expiry loop. Optional push uses the configured VAPID file. |
+| Cloudflare public office | The Worker handles HTTPS/WSS and dispatches requests to the account Durable Object. It loads protocol checks from the compiled WASM module. | The object owns SQLite transactions, socket authorization and alarms. Cloudflare bindings supply deployment secrets. |
+
+A phone uses the office origin and pinned signing key. Two fresh deployments
+have independent identities and mailboxes. Repointing a URL does not transfer
+mail or grant authority. Follow the [offline restore procedure](post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay)
+when transferring supported state. Never mount two writers on one database.
+
+Keep native binary and OCI packaging in [release tooling](post-office-release.md).
+For the Worker, measure per-account storage, hot-account load, invocation
+cost and idle behavior. Evaluate a container host only after validating
+persistence, exposed protocols, startup and long-lived connections.
+Exercise the same protocol cases on both hosts from empty stores. Check
+native restart and Worker wake separately, including revocation, cursor
+continuity, duplicate deposits, expiry and interrupted delivery.
 
 ## Realtime connections
 

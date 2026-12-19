@@ -960,7 +960,7 @@ The outbox retains the selected office and original event for reconciliation.
 An office submission requires its pinned office key. A missing key blocks
 submission, even when the user selects a new route. Only a custody receipt
 from the pinned office permits an explicit transfer to another office.
-The self-hosted Node adapter counts queued transport bytes before sending
+The Node development adapter counts queued transport bytes before sending
 each reply, hint or heartbeat. It drops a connection if the next frame would
 take its queue beyond 512 KiB. Reconnect resumes from the committed cursor or
 original pending envelope. The native gateway has a five-second send deadline.
