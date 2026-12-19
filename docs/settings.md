@@ -693,7 +693,9 @@ same window may not be detected.
 
 In Rex, dragging shows the icon immediately, even when the terminal program
 draws its own highlight. Click to use the accessible selection. If unavailable,
-Mesh Talk estimates the text between the two visible terminal cells. Clicking
+Mesh Talk estimates the text between the two visible terminal cells. For
+single-line drags that start or end in a small blank margin, it looks inward
+for the nearest character. Multi-line drags require exact endpoints. Clicking
 the icon starts translation with your chosen service in either case. Dragging
 alone sends nothing. If the range cannot be resolved, paste
 the text into the source field. Explicit **Select All** can also open the

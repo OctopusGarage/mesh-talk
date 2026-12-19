@@ -14,14 +14,20 @@ static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *
     else return kAXErrorNoValue;
     return kAXErrorSuccess;
 }
-static BOOL mockCells;
+static BOOL mockCells, wideCells, failCell, secondRow;
+static int positionReads, stringReads;
 static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef parameter, CFTypeRef *value) {
     (void)obj;
     if (!mockCells) return kAXErrorNoValue;
     if (CFEqual(key,kAXRangeForPositionParameterizedAttribute)) {
         CGPoint point;
         if (!AXValueGetValue(parameter,kAXValueCGPointType,&point)) return kAXErrorNoValue;
+        positionReads++;
+        if (failCell) return kAXErrorCannotComplete;
         CFRange cell=CFRangeMake((CFIndex)(point.x/7),1);
+        // The blank margin reports a caret, not a character.
+        if (point.x<14 || (point.x>=42 && point.x<50000)) cell=CFRangeMake(6,0);
+        else if (wideCells) cell=point.x<28 ? CFRangeMake(2,1) : CFRangeMake(3,2);
         *value=AXValueCreate(kAXValueCFRangeType,&cell);
         return kAXErrorSuccess;
     }
@@ -29,10 +35,15 @@ static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef p
     if (!AXValueGetValue(parameter,kAXValueCFRangeType,&span)) return kAXErrorNoValue;
     if (CFEqual(key,kAXBoundsForRangeParameterizedAttribute)) {
         CGRect box=CGRectMake(span.location*7,30,7,14);
+        if (secondRow && span.location==5) box.origin.y=48;
+        if (wideCells) box=CGRectMake(span.location==2?14:28,30,14,14);
         *value=AXValueCreate(kAXValueCGRectType,&box);
-    } else if (CFEqual(key,kAXStringForRangeParameterizedAttribute) && span.location==2 && span.length==4)
-        *value=CFBridgingRetain(@"text");
-    else return kAXErrorNoValue;
+    } else if (CFEqual(key,kAXStringForRangeParameterizedAttribute)) {
+        stringReads++;
+        if (wideCells && span.location==2 && span.length==3) *value=CFBridgingRetain(@"中😀");
+        else if (!wideCells && span.location==2 && span.length==4) *value=CFBridgingRetain(@"text");
+        else return kAXErrorNoValue;
+    } else return kAXErrorNoValue;
     return kAXErrorSuccess;
 }
 #define AXUIElementCopyParameterizedAttributeValue fixtureParameter
@@ -372,7 +383,32 @@ int main(void) {
     id focus=CFBridgingRelease(AXUIElementCreateApplication(getpid()));
     CGPoint a=CGPointMake(15,33), b=CGPointMake(38,33);
     assert([rexDragText(focus,a,b) isEqual:@"text"]);
+    assert(positionReads==2 && stringReads==1);
     assert([rexDragText(focus,b,a) isEqual:@"text"]);
+    CGPoint left=CGPointMake(6,33), right=CGPointMake(50,35);
+    assert([rexDragText(focus,a,right) isEqual:@"text"]);
+    assert([rexDragText(focus,left,right) isEqual:@"text"]);
+    assert([rexDragText(focus,right,left) isEqual:@"text"]);
+    wideCells=YES;
+    assert([rexDragText(focus,right,left) isEqual:@"中😀"]);
+    wideCells=NO;
+    int beforeString=stringReads;
+    positionReads=0;
+    assert(!rexDragText(focus,CGPointMake(43,33),CGPointMake(90,33)));
+    assert(positionReads<=8);
+    assert(!rexDragText(focus,CGPointMake(3,33),CGPointMake(11,33)));
+    secondRow=YES;
+    assert(!rexDragText(focus,left,CGPointMake(38,55)));
+    assert(!rexDragText(focus,a,CGPointMake(50,55)));
+    assert(stringReads==beforeString);
+    assert([rexDragText(focus,a,CGPointMake(38,55)) isEqual:@"text"]);
+    secondRow=NO;
+    beforeString=stringReads;
+    failCell=YES;
+    positionReads=0;
+    assert(!rexDragText(focus,a,b) && positionReads==1);
+    failCell=NO;
+    assert(stringReads==beforeString);
     assert(!rexDragText(focus,a,CGPointMake(38,65)));
     assert(!rexDragText(focus,a,CGPointMake(50000,33)));
     mockCells=NO;
@@ -381,8 +417,8 @@ int main(void) {
     mockCells=YES;
     source=(NSRunningApplication *)[RexEditor new];
     assistant=[HiddenPanel new];
-    down=NSMakePoint(a.x,NSMaxY(NSScreen.screens.firstObject.frame)-a.y);
-    rememberTerminalDrag(NSMakePoint(b.x,down.y),100,board);
+    down=NSMakePoint(left.x,NSMaxY(NSScreen.screens.firstObject.frame)-left.y);
+    rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
     int readsBeforeClick=reads;
     [(MeshSelectionButton *)button openSelection:nil];
     assert(busy && !assistant.inputView.editable && !assistant.runButton.enabled && !terminalRequests);
@@ -394,7 +430,7 @@ int main(void) {
     assert(assistant.inputView.editable && terminalRequests==1 && reads==readsBeforeClick);
     dismiss();
     source=(NSRunningApplication *)[RexEditor new];
-    rememberTerminalDrag(NSMakePoint(b.x,down.y),100,board);
+    rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
     [(MeshSelectionButton *)button openSelection:nil];
     dismiss();
     deadline=[NSDate dateWithTimeIntervalSinceNow:3];
@@ -498,6 +534,6 @@ int main(void) {
     assert(!assistant.resultView.string.length && !assistant.inputView.string.length && !original);
     assert(replacements == 2);
     assert(front==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
-    puts("PASS: Rex drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
+    puts("PASS: Rex inward recovery, wide glyphs, exact multi-line drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
  }
 }

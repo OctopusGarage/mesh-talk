@@ -1032,22 +1032,45 @@ static BOOL visibleGlyph(CGRect glyph, CGRect editor) {
 
 // Both endpoints must map back to visible cells in the same terminal.
 // A drag is an estimate, never permission to upload the inferred text.
-static BOOL rexCell(id focus, CGPoint point, CFRange *cell) {
-    id position = CFBridgingRelease(AXValueCreate(kAXValueCGPointType,&point));
-    CFTypeRef result = NULL;
-    if (!position || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
-        kAXRangeForPositionParameterizedAttribute,(__bridge CFTypeRef)position,&result) != kAXErrorSuccess) return NO;
-    id range = CFBridgingRelease(result);
-    if (!readAXValue(range,kAXValueCFRangeType,cell) || cell->location < 0 ||
-        cell->length <= 0 || cell->length > 32 || cell->location > LONG_MAX-cell->length) return NO;
-    CGRect box = rangeBounds(focus,range);
-    return visibleGlyph(box,CGRectZero) && CGRectContainsPoint(CGRectInset(box,-1,-1),point);
+static BOOL rexCell(id focus, CGPoint point, CGPoint other, CFRange *cell, BOOL *adjusted) {
+    // Rex may report a zero-length insertion point on a blank margin or
+    // the trailing half of a wide glyph. Never search outside the drag.
+    const CGFloat steps[] = {0,1,4,8,12,16,20,24};
+    CGFloat distance = fabs(other.x-point.x);
+    NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 0.08;
+    for (NSUInteger i=0; i<sizeof(steps)/sizeof(steps[0]); i++) {
+        if (steps[i]>distance || (i && NSProcessInfo.processInfo.systemUptime>=deadline)) break;
+        CGPoint probe = CGPointMake(point.x+copysign(steps[i],other.x-point.x),point.y);
+        id position = CFBridgingRelease(AXValueCreate(kAXValueCGPointType,&probe));
+        if (!position) return NO;
+        CFTypeRef result = NULL;
+        AXError error = AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
+            kAXRangeForPositionParameterizedAttribute,(__bridge CFTypeRef)position,&result);
+        if (error == kAXErrorNoValue) continue;
+        if (error != kAXErrorSuccess) return NO;
+        id range = CFBridgingRelease(result);
+        if (!readAXValue(range,kAXValueCFRangeType,cell)) return NO;
+        if (!cell->length) continue;
+        if (cell->location < 0 || cell->length < 0 || cell->length > 32 ||
+            cell->location > LONG_MAX-cell->length) return NO;
+        CGRect box = rangeBounds(focus,range);
+        if (!visibleGlyph(box,CGRectZero) || !CGRectContainsPoint(CGRectInset(box,-1,-1),probe)) return NO;
+        // Horizontal recovery is ambiguous across line breaks. Only shift
+        // when the opposite endpoint is on this same row.
+        if (i && (other.y < CGRectGetMinY(box) || other.y >= CGRectGetMaxY(box))) return NO;
+        *adjusted = i > 0;
+        return YES;
+    }
+    return NO;
 }
 
 static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
     if (![attr(focus,@"AXRole") isEqual:@"AXTextArea"]) return nil;
     CFRange a,b;
-    if (!rexCell(focus,start,&a) || !rexCell(focus,end,&b)) return nil;
+    BOOL movedStart,movedEnd;
+    if (!rexCell(focus,start,end,&a,&movedStart) || !rexCell(focus,end,start,&b,&movedEnd)) return nil;
+    if ((movedStart || movedEnd) && (start.x < end.x ? a.location > b.location : a.location < b.location))
+        return nil;
     CFIndex first = MIN(a.location,b.location);
     CFIndex last = MAX(a.location+a.length,b.location+b.length);
     if (last-first > 4000) return nil;

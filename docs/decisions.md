@@ -32,6 +32,9 @@ never inject input and their results are copy-only.
 In Rex, show the icon on drag even without an accessible selection. On
 click, show the panel before waiting for the terminal and translate the
 accessible selection or a bounded range between two verified visible cells.
+When a Rex drag ends on empty cells, probe horizontally toward the other
+endpoint on the same row only. Keep exact multi-line ranges and never scan
+outside the drag or use a neighboring row.
 Require review for unmatched clipboard text. Never read the full buffer
 as a fallback. Record the clipboard revision at drag end to cover writes
 that precede the key notification.
