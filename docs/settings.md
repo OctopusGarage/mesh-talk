@@ -708,7 +708,21 @@ the drag. Copies that match neither the accessible selection nor the estimated
 text require review before translation. In Terminal, iTerm2 and Ghostty,
 Mesh Talk checks for a new local text clipboard revision at about 90, 290
 and 1200 ms after that command. These terminal fallbacks are copy-only.
-Mesh Talk never sends the keys or pastes the result into the terminal.
+Mesh Talk does not send either copy shortcut.
+
+In Rex, drag over a single Codex input line or its last few characters
+and click the icon. **Replace in Codex** appears only when the visible
+prompt, GPT model footer and selection agree. It assumes the default
+Codex editing keys. Do not use it with remapped keys or Vim mode.
+If needed, Mesh Talk sends Control-E to move to the end, then checks the
+caret. It uses Control-U for a full line or one Backspace per character
+cluster for a suffix of at most 32 clusters. It checks each change before
+continuing and pastes a single-line result without pressing Return.
+The input and translation are limited to 512 UTF-16 code units each.
+The clipboard is restored unless another application changes it.
+A slow connection or focus change can interrupt an edit after deletion.
+Check the terminal before retrying. History, multi-line selections and
+unverified prompts still offer Copy.
 
 While signed in and unlocked, drag, double-click, press **Command-A** or
 extend a selection with Shift and arrows. Menu **Select All** also works

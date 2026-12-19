@@ -3,10 +3,60 @@ static bool trusted = true;
 #define AXIsProcessTrusted() trusted
 #define AXIsProcessTrustedWithOptions(...) false
 #import <AppKit/AppKit.h>
+static NSPasteboard *editBoard;
+static NSString *editLine, *editModel;
+static NSUInteger editSelected;
+static BOOL stallEdit, changeBoard, changedWindow;
+static NSMutableArray *editKeys;
+static int keyDown = -1;
+
+@interface NSPasteboard (MeshFixture)
+@property(class,readonly) NSPasteboard *fixtureBoard;
+@end
+@implementation NSPasteboard (MeshFixture)
++ (NSPasteboard *)fixtureBoard {return editBoard;}
+@end
+#define generalPasteboard fixtureBoard
+
+// Intercept every synthetic event before it can reach any real application.
+static void fixturePost(pid_t pid, CGEventRef event) {
+    NSCAssert(pid == getpid() && editLine && NSThread.isMainThread,@"unexpected injection");
+    int key = (int)CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode);
+    CGEventFlags flags = CGEventGetFlags(event);
+    NSCAssert((key==51 && !flags) || (key==9 && flags==kCGEventFlagMaskCommand) ||
+        ((key==14 || key==32) && flags==kCGEventFlagMaskControl),@"unexpected key");
+    if (CGEventGetType(event)==kCGEventKeyDown) {
+        NSCAssert(keyDown==-1,@"key still down");
+        keyDown=key;
+        return;
+    }
+    NSCAssert(keyDown==key && CGEventGetType(event)==kCGEventKeyUp,@"bad release");
+    keyDown=-1;
+    [editKeys addObject:@(key)];
+    if (stallEdit) return;
+    if (changeBoard) {
+        [editBoard clearContents];
+        [editBoard setString:@"new" forType:NSPasteboardTypeString];
+    }
+    if (key==14) editSelected=0;
+    if (key==32) editLine=@"";
+    if (key==51) editLine=[editLine substringToIndex:
+        [editLine rangeOfComposedCharacterSequenceAtIndex:editLine.length-1].location];
+    if (key==9) editLine=[editLine stringByAppendingString:[editBoard stringForType:NSPasteboardTypeString]];
+}
+#define CGEventPostToPid fixturePost
+
 static int reads;
 static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *value) {
     if (CFEqual(key,kAXFocusedUIElementAttribute)) *value=CFRetain(obj);
     else if (CFEqual(key,kAXRoleAttribute)) *value=CFBridgingRetain(@"AXTextArea");
+    else if (editLine && CFEqual(key,kAXWindowAttribute)) *value=changedWindow ? CFBridgingRetain(@"changed") : CFRetain(obj);
+    else if (editLine && CFEqual(key,kAXInsertionPointLineNumberAttribute)) *value=CFBridgingRetain(@3);
+    else if (editLine && (CFEqual(key,kAXSelectedTextRangeAttribute) || CFEqual(key,kAXVisibleCharacterRangeAttribute))) {
+        CFRange range=CFEqual(key,kAXSelectedTextRangeAttribute) ?
+            CFRangeMake(2+editLine.length-editSelected,editSelected) : CFRangeMake(0,1024);
+        *value=AXValueCreate(kAXValueCFRangeType,&range);
+    }
     else if (CFEqual(key,kAXSelectedTextRangeAttribute)) {
         CFRange selection=CFRangeMake(0,++reads==1?0:5);
         *value=AXValueCreate(kAXValueCFRangeType,&selection);
@@ -18,6 +68,23 @@ static BOOL mockCells, wideCells, failCell, secondRow;
 static int positionReads, stringReads;
 static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef parameter, CFTypeRef *value) {
     (void)obj;
+    if (editLine && CFEqual(key,kAXRangeForLineParameterizedAttribute)) {
+        CFRange row=[(__bridge NSNumber *)parameter intValue]==3 ?
+            CFRangeMake(0,editLine.length+3) : [(__bridge NSNumber *)parameter intValue]==4 ?
+            CFRangeMake(550,1) : CFRangeMake(600,editModel.length);
+        *value=AXValueCreate(kAXValueCFRangeType,&row);
+        return kAXErrorSuccess;
+    }
+    if (editLine && CFEqual(key,kAXStringForRangeParameterizedAttribute)) {
+        CFRange row;
+        if (!AXValueGetValue(parameter,kAXValueCFRangeType,&row)) return kAXErrorNoValue;
+        if (row.location==2 && row.length==(CFIndex)editLine.length) {
+            *value=CFBridgingRetain(editLine);
+            return kAXErrorSuccess;
+        }
+        *value=CFBridgingRetain(row.location==0 ? [NSString stringWithFormat:@"› %@\n",editLine] : row.location==550 ? @"\n" : editModel);
+        return kAXErrorSuccess;
+    }
     if (!mockCells) return kAXErrorNoValue;
     if (CFEqual(key,kAXRangeForPositionParameterizedAttribute)) {
         CGPoint point;
@@ -67,6 +134,10 @@ static NSUInteger fixtureButtons;
 #define pressedMouseButtons meshFixtureButtons
 #define CGWindowListCopyWindowInfo fixtureWindows
 #import "SelectionOverlay.m"
+static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
+    CFRange span;
+    return rexDragRange(focus,start,end,&span);
+}
 static int guides;
 bool mesh_open_accessibility_guide(void) { guides++; return true; }
 #include <assert.h>
@@ -136,6 +207,7 @@ static BOOL simulateVisible;
 // Intercept the paste boundary so the test never posts input on the desktop.
 - (void)replace:(id)sender {
     assert(self.applyButton.enabled && self.resultView.string.length);
+    if (rexDraft) { [super replace:sender]; return; }
     replacements++;
 }
 - (BOOL)isVisible {return YES;}
@@ -212,6 +284,57 @@ static void testDelayedPlacement(void) {
     simulateVisible = NO;
     assert(!placeBubble(generation,bubble.frame,screen,initial));
     dismiss();
+}
+
+static void testRexReplacement(NSPasteboard *board, id focus) {
+    editBoard=board;
+    [board clearContents];
+    [board setString:@"previous" forType:NSPasteboardTypeString];
+    editModel=@"  GPT-5.3-Astra default";
+    editKeys=[NSMutableArray array];
+    for (int scenario=0;scenario<8;scenario++) {
+        source=(NSRunningApplication *)[RexEditor new];
+        terminalDrag.rex=YES;
+        terminalDrag.pid=getpid();
+        copyOnly=YES;
+        editLine=scenario==1 ? @"keep 中👩‍💻" : @"之后再单独处理";
+        original=scenario==1 ? @"中👩‍💻" : editLine;
+        editSelected=scenario==0 ? editLine.length : 0;
+        rexDraft=rexSnapshot(focus);
+        assert(rexSuffix(rexDraft,original));
+        assert(!rexSuffix(rexDraft,@"之后"));
+        assert(!rexPlain(@"foo\rbar") && !rexPlain(@"abc\n") && !rexPlain(@"\033[A"));
+        [editKeys removeAllObjects];
+        if (scenario==2) editLine=@"changed";
+        stallEdit=scenario==3;
+        changedWindow=scenario==6;
+        changeBoard=scenario==7;
+        __block BOOL finished=NO,success=NO;
+        applyRexDraft(generation,scenario==4 ? @"no\nsubmit" : @"later",^(BOOL ok) {
+            finished=YES; success=ok;
+        });
+        if (scenario==5) dismiss();
+        NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+        while (!finished && deadline.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+        assert(finished && !busy && keyDown==-1 && success==(scenario<2));
+        if (scenario==0) {
+            assert(([editKeys isEqual:@[@14,@32,@9]]) && [editLine isEqual:@"later"]);
+        } else if (scenario==1) {
+            assert(([editKeys isEqual:@[@51,@51,@9]]) && [editLine isEqual:@"keep later"]);
+        } else if (scenario==3 || scenario==7) assert(([editKeys isEqual:@[@32]]));
+        else assert(!editKeys.count);
+        assert([[board stringForType:NSPasteboardTypeString] isEqual:(scenario==7 ? @"new" : @"previous")]);
+        dismiss();
+        changedWindow=NO;
+    }
+    changeBoard=NO;
+    editModel=@"ordinary shell";
+    assert(!rexSnapshot(focus));
+    editBoard=nil;
+    editLine=nil;
+    editModel=nil;
+    stallEdit=NO;
 }
 
 int main(void) {
@@ -438,8 +561,31 @@ int main(void) {
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(!busy && terminalRequests==1 && !original && !assistant.inputView.string.length);
     dismiss();
+    // Exercise a real click through the hidden panel with a mapped prompt,
+    // an isolated clipboard and a fake Rex that echoes tagged key pairs.
+    editLine=@"text";
+    editModel=@"  GPT-5.3-Astra default";
+    editKeys=[NSMutableArray array];
+    editBoard=board;
+    source=(NSRunningApplication *)[RexEditor new];
+    rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
+    [(MeshSelectionButton *)button openSelection:nil];
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(rexDraft && !assistant.applyButton.hidden && !assistant.applyButton.enabled);
+    mesh_selection_translated(translationID,0,"translated");
+    drainReplies();
+    assert(assistant.applyButton.enabled && !editKeys.count && !replaceRequest);
+    [assistant replace:nil];
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!busy && !rexDraft && [editLine isEqual:@"translated"]);
+    assert(([editKeys isEqual:@[@32,@9]]));
     assistant=nil;
     mockCells=NO;
+    testRexReplacement(board,focus);
     [board releaseGlobally];
     trusted=false;
     original=@"old selection";
@@ -534,6 +680,6 @@ int main(void) {
     assert(!assistant.resultView.string.length && !assistant.inputView.string.length && !original);
     assert(replacements == 2);
     assert(front==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
-    puts("PASS: Rex inward recovery, wide glyphs, exact multi-line drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
+    puts("PASS: verified Codex line and suffix edits, no submit, stale and stalled edits, Rex inward recovery, wide glyphs, exact multi-line drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
  }
 }

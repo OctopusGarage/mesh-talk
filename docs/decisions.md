@@ -38,6 +38,12 @@ outside the drag or use a neighboring row.
 Require review for unmatched clipboard text. Never read the full buffer
 as a fallback. Record the clipboard revision at drag end to cover writes
 that precede the key notification.
+Only a direct Rex drag matching a visible single-line Codex prompt or
+its suffix may offer an explicit edit. Bind the focused element, window,
+row, selection and original text. Resolve a highlight to an end caret
+before deleting. Recheck the expected row after each edit and after paste.
+Retry observations only. Never send Return or replay a write. Prompt and
+model markers are heuristics, so unmatched layouts stay copy-only.
 History selections belong to the active conversation and offer copy only.
 Prefer the last selected character for keyboard actions. A field-wide
 rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.

@@ -3113,6 +3113,11 @@ Do not treat the editor's trailing edge as the text endpoint. The [composer sele
 exercise cancellation and stale results. Native acceptance also requires a
 real external editor, denied access and confirmation of the resulting text.
 
+A terminal highlight alone cannot authorize editing. Revalidate the prompt,
+window and caret before a destructive key. Require the expected echoed text
+before the next write. Test delayed echoes, changed clipboard ownership and
+stale focus with intercepted key pairs. Never retry an unconfirmed write.
+
 Native key injection needs an observed matching press and release before another
 key-dependent action. A helper exit or rendered frame does not establish release;
 focus may move to `BODY` when the activated control unmounts. Validate the owned

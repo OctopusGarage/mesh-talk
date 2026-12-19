@@ -15,6 +15,7 @@ static BOOL dragging, busy;
 // Keep only a pasteboard revision until the user clicks the logo.
 static NSInteger copiedRevision = -1, beforeCopy = -1;
 static BOOL copyOnly;
+static NSDictionary *rexDraft;
 typedef struct {
     pid_t pid;
     NSPoint end;
@@ -40,6 +41,7 @@ static void dismiss(void) {
     original = nil;
     copiedRevision = -1;
     copyOnly = NO;
+    rexDraft = nil;
     element = windowRef = rangeRef = nil;
     dragging = NO;
 }
@@ -118,7 +120,10 @@ static NSString *readCopiedText(NSPasteboard *board, NSInteger revision) {
     return text;
 }
 
-static NSString *rexDragText(id focus, CGPoint start, CGPoint end);
+static NSString *rexDragRange(id focus, CGPoint start, CGPoint end, CFRange *captured);
+static NSDictionary *rexSnapshot(id focus);
+static BOOL rexSuffix(NSDictionary *draft, NSString *text);
+static BOOL rexPlain(NSString *text);
 static BOOL reviewCapture;
 
 static BOOL matchesTerminalSelection(NSString *copied, NSString *selected, NSString *estimate) {
@@ -131,6 +136,7 @@ static void inspect(uint64_t ticket, ReadResult done) {
     pid_t pid = source.processIdentifier;
     BOOL terminal = copyOnly;
     BOOL locate = terminalDrag.rex && terminalDrag.pid == pid && !original;
+    BOOL checkDraft = locate && !terminalDrag.copyRequested && copiedRevision < 0;
     CGFloat top = locate ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
     CGPoint start = CGPointMake(down.x,top-down.y);
     CGPoint end = CGPointMake(terminalDrag.end.x,top-terminalDrag.end.y);
@@ -143,10 +149,22 @@ static void inspect(uint64_t ticket, ReadResult done) {
         id range = secure || terminal ? nil : attr(focus, @"AXSelectedTextRange");
         id text = secure ? nil : attr(focus, @"AXSelectedText");
         NSString *estimate = nil;
+        CFRange span = CFRangeMake(-1,0);
         if (locate && !secure && (![text isKindOfClass:NSString.class] || ![text length]))
-            estimate = rexDragText(focus,start,end);
+            estimate = rexDragRange(focus,start,end,&span);
+        NSDictionary *draft = nil;
+        if (checkDraft && !secure) {
+            NSString *selected = estimate ?: ([text isKindOfClass:NSString.class] ? text : nil);
+            NSDictionary *snapshot = selected.length ? rexSnapshot(focus) : nil;
+            if (rexSuffix(snapshot,selected)) {
+                NSInteger endIndex = [snapshot[@"start"] integerValue]+[snapshot[@"text"] length];
+                if (estimate ? span.location+span.length == endIndex :
+                    [snapshot[@"length"] unsignedIntegerValue] == selected.length) draft = snapshot;
+            }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!current(ticket) || secure) { done(nil,nil,nil,nil); return; }
+            if (checkDraft) rexDraft = draft;
             if (copiedRevision >= 0 && !original) {
                 NSString *copied = readCopiedText(NSPasteboard.generalPasteboard,copiedRevision);
                 reviewCapture = terminalDrag.rex && !matchesTerminalSelection(copied,text,estimate);
@@ -206,6 +224,7 @@ static NSString *providerForChoice(NSDictionary *choice) {
     return choice[@"request"][@"online"][@"purpose"][@"selection"][@"provider"] ?: @"system";
 }
 static void applySelection(uint64_t, NSString *, void (^)(BOOL));
+static void applyRexDraft(uint64_t, NSString *, void (^)(BOOL));
 static uint64_t translationID;
 static uint64_t replaceRequest;
 // Match the Rust single-flight limit per online service. Retain only the
@@ -450,7 +469,9 @@ static NSPoint anchor;
 }
 - (void)updateButtons {
     self.clipboardButton.enabled = self.resultView.string.length > 0;
-    self.applyButton.enabled = !copyOnly && self.clipboardButton.enabled && original &&
+    self.applyButton.hidden = copyOnly && !rexDraft;
+    BOOL editable = !copyOnly || (rexDraft && [self.inputView.string isEqual:original] && rexPlain(self.resultView.string));
+    self.applyButton.enabled = editable && self.clipboardButton.enabled && original &&
         [self.resultView.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length &&
         ![self.resultView.string isEqual:original] && self.resultView.string.length <= 4000;
 }
@@ -584,12 +605,22 @@ static NSPoint anchor;
     }
     uint64_t ticket = self.ticket;
     [self orderOut:nil];
-    applySelection(ticket,replacementText(original,self.resultView.string),^(BOOL ok) {
+    BOOL terminal = rexDraft != nil;
+    void (^complete)(BOOL) = ^(BOOL ok) {
         if (!ok && ticket == generation && source.active && mesh_selection_unlocked() && selectionAccess()) {
-            self.statusLine.stringValue = label(@"Check selection or use Copy",@"请确认选区或手动复制");
+            if (terminal) {
+                rexDraft = nil;
+                [self updateButtons];
+            }
+            self.statusLine.stringValue = terminal ?
+                label(@"Check terminal input. Use Copy.",@"请检查终端输入，必要时手动复制") :
+                label(@"Check selection or use Copy",@"请确认选区或手动复制");
             [self makeKeyAndOrderFront:nil];
         }
-    });
+    };
+    NSString *value = replacementText(original,self.resultView.string);
+    if (terminal) applyRexDraft(ticket,value,complete);
+    else applySelection(ticket,value,complete);
 }
 @end
 
@@ -661,6 +692,11 @@ static void prepareAssistant(BOOL replace, BOOL reading) {
 }
 
 static void finishAssistant(NSString *error, BOOL replace) {
+    assistant.applyButton.title = rexDraft ? label(@"Replace in Codex",@"替换 Codex 输入") :
+        label(@"Translate & Replace",@"翻译并替换");
+    assistant.applyButton.toolTip = rexDraft ?
+        label(@"Edit the end of the current Codex line without submitting",@"替换当前 Codex 行尾文字，不发送") :
+        label(@"Replace the original selection (⌥↩)",@"替换原选区 (⌥↩)");
     assistant.inputView.editable = assistant.resultView.editable = YES;
     assistant.language.enabled = assistant.service.enabled = YES;
     assistant.inputView.string = original ?: @"";
@@ -854,6 +890,7 @@ static void avoidSelectionBars(uint64_t ticket, BOOL recheck) {
 
 static void showBubble(NSPoint point) {
     anchor = point;
+    if ([source.bundleIdentifier isEqual:@"com.superlogical.rex"]) copyOnly = YES;
     prepareBubble();
     for (NSScreen *screen in NSScreen.screens) {
         if (!NSPointInRect(point,screen.frame)) continue;
@@ -1064,7 +1101,7 @@ static BOOL rexCell(id focus, CGPoint point, CGPoint other, CFRange *cell, BOOL 
     return NO;
 }
 
-static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
+static NSString *rexDragRange(id focus, CGPoint start, CGPoint end, CFRange *captured) {
     if (![attr(focus,@"AXRole") isEqual:@"AXTextArea"]) return nil;
     CFRange a,b;
     BOOL movedStart,movedEnd;
@@ -1075,12 +1112,100 @@ static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
     CFIndex last = MAX(a.location+a.length,b.location+b.length);
     if (last-first > 4000) return nil;
     CFRange span = CFRangeMake(first,last-first);
+    *captured = span;
     id query = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&span));
     CFTypeRef result = NULL;
     if (!query || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
         kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)query,&result) != kAXErrorSuccess) return nil;
     id text = CFBridgingRelease(result);
     return [text isKindOfClass:NSString.class] && [text length] == (NSUInteger)span.length ? text : nil;
+}
+
+// A terminal selection can point at scrollback. Only consider a bounded,
+// visible Codex prompt with an independent insertion line and model footer.
+static id rexParameter(id focus, CFStringRef name, id argument) {
+    CFTypeRef value = NULL;
+    if (!argument || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
+        name,(__bridge CFTypeRef)argument,&value) != kAXErrorSuccess) return nil;
+    return CFBridgingRelease(value);
+}
+
+static NSString *rexRow(id focus, NSInteger line, CFRange *span, CFIndex limit) {
+    id range = rexParameter(focus,kAXRangeForLineParameterizedAttribute,@(line));
+    if (!readAXValue(range,kAXValueCFRangeType,span) || span->location < 0 ||
+        span->length <= 0 || span->length > limit || span->location > LONG_MAX-span->length) return nil;
+    id text = rexParameter(focus,kAXStringForRangeParameterizedAttribute,range);
+    if (![text isKindOfClass:NSString.class] || [text length] != (NSUInteger)span->length) return nil;
+    return [text hasSuffix:@"\n"] ? [text substringToIndex:[text length]-1] : text;
+}
+
+static BOOL rexPlain(NSString *text) {
+    if (!text.length || text.length > 512) return NO;
+    for (NSUInteger i=0; i<text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029) return NO;
+    }
+    return YES;
+}
+
+static NSDictionary *rexSnapshot(id focus) {
+    if (![attr(focus,@"AXRole") isEqual:@"AXTextArea"] ||
+        [attr(focus,@"AXSubrole") isEqual:@"AXSecureTextField"]) return nil;
+    id window = attr(focus,@"AXWindow");
+    NSNumber *line = attr(focus,@"AXInsertionPointLineNumber");
+    CFRange selection,visible,row,separator,footer;
+    if (!window || ![line isKindOfClass:NSNumber.class] || line.integerValue < 0 ||
+        line.integerValue > LONG_MAX-2 ||
+        !readAXValue(attr(focus,@"AXSelectedTextRange"),kAXValueCFRangeType,&selection) ||
+        !readAXValue(attr(focus,@"AXVisibleCharacterRange"),kAXValueCFRangeType,&visible) ||
+        visible.location < 0 || visible.length <= 0 || visible.location > LONG_MAX-visible.length) return nil;
+    NSString *prompt = rexRow(focus,line.integerValue,&row,516);
+    if (![prompt hasPrefix:@"› "] || !rexPlain(prompt) || row.location < visible.location ||
+        row.location+row.length > visible.location+visible.length ||
+        selection.location < row.location+2 || selection.length < 0 || selection.length > 512 ||
+        selection.location > row.location+(CFIndex)prompt.length-selection.length) return nil;
+    NSString *gap = rexRow(focus,line.integerValue+1,&separator,64);
+    if (!gap || [gap stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length) return nil;
+    NSString *model = rexRow(focus,line.integerValue+2,&footer,512);
+    if (![[model.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+          hasPrefix:@"gpt-"]) return nil;
+    return @{@"focus":focus, @"window":window, @"line":line, @"start":@(row.location+2),
+             @"text":[prompt substringFromIndex:2], @"offset":@(selection.location-row.location-2),
+             @"length":@(selection.length)};
+}
+
+// A suffix must end at the caret. If Rex reports a highlighted range,
+// require that exact suffix and separately confirm the caret before erasing.
+static BOOL rexSuffix(NSDictionary *draft, NSString *text) {
+    NSString *line = draft[@"text"];
+    if (!rexPlain(text) || text.length > line.length || ![line hasSuffix:text] ||
+        [line containsString:@"[Pasted Content"] || [line containsString:@"[Image #"]) return NO;
+    NSUInteger selected = [draft[@"length"] unsignedIntegerValue];
+    NSUInteger offset = [draft[@"offset"] unsignedIntegerValue];
+    NSRange suffix = NSMakeRange(line.length-text.length,text.length);
+    if ((selected && selected != text.length) || offset+selected != line.length ||
+        ![[line substringFromIndex:suffix.location] isEqual:text] ||
+        !NSEqualRanges(suffix,[line rangeOfComposedCharacterSequencesForRange:suffix])) return NO;
+    if (suffix.location) {
+        NSUInteger index = line.length;
+        for (int i=0; i<32 && index>suffix.location; i++)
+            index = [line rangeOfComposedCharacterSequenceAtIndex:index-1].location;
+        if (index != suffix.location) return NO;
+    }
+    return YES;
+}
+
+static BOOL sameRexRow(NSDictionary *before, NSDictionary *now) {
+    for (NSString *key in @[@"focus",@"window",@"line",@"start"])
+        if (![before[key] isEqual:now[key]]) return NO;
+    return YES;
+}
+
+static BOOL rexAtEnd(NSDictionary *now, NSString *expected) {
+    // Empty Codex prompts can display a placeholder after the caret.
+    return now && ![now[@"length"] unsignedIntegerValue] &&
+        [now[@"offset"] unsignedIntegerValue] == expected.length &&
+        (!expected.length || [now[@"text"] isEqual:expected]);
 }
 
 // Some editors return the whole field even for a one-character AX request.
@@ -1241,7 +1366,135 @@ static void watchMenus(NSRunningApplication *app) {
     });
 }
 
+// Tag only our targeted events so the global monitor still cancels on real
+// user input. No Return, line breaks, global keystrokes or command strings.
+static const int64_t rexEventTag = 0x4d657368526578;
+static BOOL rexKey(pid_t pid, CGKeyCode code, CGEventFlags flags) {
+    CGEventRef press = CGEventCreateKeyboardEvent(NULL,code,true);
+    CGEventRef release = CGEventCreateKeyboardEvent(NULL,code,false);
+    if (press && release) {
+        CGEventSetFlags(press,flags);
+        CGEventSetFlags(release,flags);
+        CGEventSetIntegerValueField(press,kCGEventSourceUserData,rexEventTag);
+        CGEventSetIntegerValueField(release,kCGEventSourceUserData,rexEventTag);
+        CGEventPostToPid(pid,press);
+        CGEventPostToPid(pid,release);
+    }
+    if (press) CFRelease(press);
+    if (release) CFRelease(release);
+    return press && release;
+}
+
+typedef NS_ENUM(NSInteger, RexStep) { RexCheck, RexCaret, RexErased, RexInserted };
+@interface MeshRexEdit : NSObject
+@property(nonatomic) uint64_t ticket;
+@property(nonatomic) pid_t pid;
+@property(nonatomic,copy) NSDictionary *draft;
+@property(nonatomic,copy) NSString *prefix, *translation, *remaining;
+@property(nonatomic,copy) NSArray *saved;
+@property(nonatomic,strong) NSPasteboard *board;
+@property(nonatomic) NSInteger revision;
+@property(nonatomic) BOOL wroteClipboard;
+@property(nonatomic,copy) void (^done)(BOOL);
+- (void)check:(RexStep)step attempt:(int)attempt;
+@end
+
+@implementation MeshRexEdit
+- (void)finish:(BOOL)success {
+    if (self.saved && self.wroteClipboard) restore(self.board,self.saved,self.revision);
+    busy = NO;
+    if (success) dismiss();
+    self.done(success);
+}
+- (void)advance:(RexStep)step attempt:(int)attempt snapshot:(NSDictionary *)now {
+    if (!current(self.ticket) || !sameRexRow(self.draft,now) ||
+        (self.saved && self.board.changeCount != self.revision)) { [self finish:NO]; return; }
+    if (step == RexCheck) {
+        if (![self.draft isEqual:now]) { [self finish:NO]; return; }
+        if ([now[@"length"] unsignedIntegerValue]) {
+            if (!rexKey(self.pid,14,kCGEventFlagMaskControl)) { [self finish:NO]; return; } // Ctrl-E
+            [self check:RexCaret attempt:0];
+            return;
+        }
+        step = RexCaret;
+    }
+    NSString *expected = step == RexCaret ? self.draft[@"text"] : step == RexErased ?
+        self.remaining : [self.prefix stringByAppendingString:self.translation];
+    if (!rexAtEnd(now,expected) || (!expected.length && [now[@"text"] isEqual:self.draft[@"text"]])) {
+        if (attempt < 3) [self check:step attempt:attempt+1];
+        else [self finish:NO];
+        return;
+    }
+    if (step == RexInserted) { [self finish:YES]; return; }
+    if (step == RexCaret) {
+        // Stage the validated translation before erasing anything. Never
+        // overwrite a newer clipboard revision on failure or cancellation.
+        self.revision = [self.board clearContents];
+        self.wroteClipboard = YES;
+        if (![self.board setString:self.translation forType:NSPasteboardTypeString] ||
+            self.board.changeCount != self.revision || !current(self.ticket)) { [self finish:NO]; return; }
+        self.remaining = self.draft[@"text"];
+    }
+    if (self.remaining.length > self.prefix.length) {
+        BOOL ok;
+        if (!self.prefix.length) {
+            self.remaining = @"";
+            ok = rexKey(self.pid,32,kCGEventFlagMaskControl); // Ctrl-U
+        } else {
+            // Wait for each grapheme deletion to be reflected by Rex before
+            // sending another key. A timeout only retries the read.
+            NSRange last = [self.remaining rangeOfComposedCharacterSequenceAtIndex:self.remaining.length-1];
+            self.remaining = [self.remaining substringToIndex:last.location];
+            ok = rexKey(self.pid,51,0); // Backspace
+        }
+        if (!ok) { [self finish:NO]; return; }
+        [self check:RexErased attempt:0];
+        return;
+    }
+    if (self.board.changeCount != self.revision || !rexKey(self.pid,9,kCGEventFlagMaskCommand)) {
+        [self finish:NO]; return;
+    }
+    [self check:RexInserted attempt:0];
+}
+- (void)check:(RexStep)step attempt:(int)attempt {
+    later(step == RexCheck ? 100 : 100*(1<<attempt), ^{
+        if (!current(self.ticket)) { [self finish:NO]; return; }
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            id app = CFBridgingRelease(AXUIElementCreateApplication(self.pid));
+            AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app,0.2);
+            id focus = attr(app,@"AXFocusedUIElement");
+            NSDictionary *now = [focus isEqual:self.draft[@"focus"]] ? rexSnapshot(focus) : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{ [self advance:step attempt:attempt snapshot:now]; });
+        });
+    });
+}
+@end
+
+static void applyRexDraft(uint64_t ticket, NSString *text, void (^done)(BOOL)) {
+    if (busy || !current(ticket) || !terminalDrag.rex || !rexPlain(text) ||
+        !rexSuffix(rexDraft,original) || ![source.bundleIdentifier isEqual:@"com.superlogical.rex"]) {
+        done(NO); return;
+    }
+    MeshRexEdit *edit = [MeshRexEdit new];
+    edit.ticket = ticket;
+    edit.pid = source.processIdentifier;
+    edit.draft = rexDraft;
+    NSString *line = rexDraft[@"text"];
+    edit.prefix = [line substringToIndex:line.length-original.length];
+    edit.translation = text;
+    edit.board = NSPasteboard.generalPasteboard;
+    edit.revision = edit.board.changeCount;
+    edit.saved = backup(edit.board);
+    if (!edit.saved || edit.revision != edit.board.changeCount) { done(NO); return; }
+    edit.done = done;
+    busy = YES;
+    [edit check:RexCheck attempt:0];
+}
+
 static void observe(NSEvent *event) {
+    if (busy && (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) &&
+        event.CGEvent && CGEventGetIntegerValueField(event.CGEvent,kCGEventSourceUserData) == rexEventTag) return;
+    if (busy && rexDraft && (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)) { dismiss(); return; }
     if (event.type == NSEventTypeFlagsChanged) {
         if (event.keyCode == 54 || event.keyCode == 55) {
             commandReleased = (event.modifierFlags & NSEventModifierFlagCommand) ? -1 : event.timestamp;
