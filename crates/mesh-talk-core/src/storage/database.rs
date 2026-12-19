@@ -597,6 +597,7 @@ impl EncryptedDatabase {
         if changed {
             self.source_epoch.fetch_add(1, Ordering::Release);
         }
+        let release = measurement.as_ref().map(|_| std::time::Instant::now());
         drop(connection);
         // Legacy read closures can perform auto-committed writes, even before
         // returning an error. Conservatively invalidate rather than lose them.
@@ -604,8 +605,8 @@ impl EncryptedDatabase {
             self.source_changes
                 .send_modify(|revision| *revision = revision.wrapping_add(1));
         }
-        if let Some(measurement) = measurement {
-            measurement.finish(rows, (!changed).then_some(0));
+        if let (Some(measurement), Some(release)) = (measurement, release) {
+            measurement.finish(rows, (!changed).then_some(0), None, release);
         }
         result
     }
@@ -771,9 +772,12 @@ impl EncryptedDatabase {
                 .map_err(|e| context("begin database transaction", e)),
         )?;
         let changes_before = tx.total_changes();
-        match self.checked_operation(operation(&tx)) {
+        let result = self.checked_operation(operation(&tx));
+        let committing = measurement.as_ref().map(|_| std::time::Instant::now());
+        match result {
             Ok(value) => match tx.commit() {
                 Ok(()) => {
+                    let commit = committing.map(|started| started.elapsed());
                     if purpose.is_some() {
                         let stamp =
                             match self.checked_operation(Self::main_write_stamp_on(&connection)) {
@@ -803,13 +807,14 @@ impl EncryptedDatabase {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
                     // Observation/logging never retain the durable connection owner.
+                    let release = measurement.as_ref().map(|_| std::time::Instant::now());
                     drop(connection);
                     if source_changed {
                         self.source_changes
                             .send_modify(|revision| *revision = revision.wrapping_add(1));
                     }
-                    if let Some(measurement) = measurement {
-                        measurement.finish(rows, pages);
+                    if let (Some(measurement), Some(release)) = (measurement, release) {
+                        measurement.finish(rows, pages, commit, release);
                     }
                     if let Some(observer) = &self.write_observer
                         && let Some(snapshot) = observation::record(

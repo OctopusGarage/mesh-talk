@@ -442,7 +442,7 @@ impl Node {
     pub(super) fn mailbox_local_binding(&self) -> Result<(i64, i64), LogError> {
         let log = self.log.lock().expect("log lock");
         let repo = log.repository()?;
-        Ok((repo.receive_repair_revision()?, repo.source_revision()?))
+        repo.mailbox_revisions()
     }
     #[cfg(test)]
     pub(super) fn load_mailbox_receipt(

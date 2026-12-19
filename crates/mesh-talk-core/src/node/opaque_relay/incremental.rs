@@ -322,6 +322,8 @@ struct RejectedRetry {
     bridge: u64,
 }
 
+const INITIAL_REJECTION_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
+
 struct RejectionPause {
     scope: RejectedRetry,
     until: tokio::time::Instant,
@@ -342,7 +344,7 @@ impl UploadCache {
     // old streak, and only a second authenticated rejection can lengthen it.
     fn next_rejection_delay(&mut self, scope: &RejectedRetry) -> Option<std::time::Duration> {
         use std::time::Duration;
-        const INITIAL: Duration = Duration::from_secs(30);
+        const INITIAL: Duration = INITIAL_REJECTION_DELAY;
         const LIMIT: Duration = Duration::from_secs(300);
         let now = tokio::time::Instant::now();
         let Some(index) = self
@@ -1603,12 +1605,14 @@ impl Node {
                 privacy: self.privacy.generation.load(Ordering::Acquire),
                 bridge: self.bridge_generation.load(Ordering::Acquire),
             };
-            let Some(delay) = self
+            let next = self
                 .opaque_upload_cache
                 .lock()
                 .expect("upload cache")
-                .next_rejection_delay(&scope)
-            else {
+                .next_rejection_delay(&scope);
+            let Some(delay) = next else {
+                use crate::storage::work_summary::{Activity, activity};
+                activity(Activity::RejectionPaused);
                 return Ok(());
             };
             Some((scope, delay))
@@ -1702,6 +1706,10 @@ impl Node {
                             .lock()
                             .expect("upload cache")
                             .remember_rejection(scope, delay);
+                        if delay > INITIAL_REJECTION_DELAY {
+                            use crate::storage::work_summary::{Activity, activity};
+                            activity(Activity::RejectionRepeated);
+                        }
                     }
                 }
                 if let Some((outer, missing)) = p.missing_parents.take()

@@ -10,15 +10,20 @@ impl EventRepository {
         if budget.vertices == 0 || budget.edges == 0 || budget.bytes < VERTEX_BYTES {
             return Err(LogError::InvalidPageBudget);
         }
-        self.database
-            .transaction(|c| self.order_step_on(c, conv, kind, budget))
+        self.database.transaction(|c| {
+            let started = std::time::Instant::now();
+            self.order_step_on(c, conv, kind, budget, || {
+                started.elapsed() >= std::time::Duration::from_millis(10)
+            })
+        })
     }
-    fn order_step_on(
+    pub(super) fn order_step_on(
         &self,
         c: &Connection,
         conv: &ConversationId,
         kind: CausalOrder,
         budget: OrderWorkBudget,
+        time_up: impl Fn() -> bool,
     ) -> Result<OrderStep, LogError> {
         let mut step = OrderStep::new();
         if self.ensure_order_on(c, conv, kind)? == OrderReadiness::Ready {
@@ -29,6 +34,14 @@ impl EventRepository {
             .order_job(c, conv, kind)?
             .ok_or_else(|| corrupt("missing private order job"))?;
         loop {
+            // Yield only between committed units of work. Always advance at
+            // least one unit and publish an already complete tail immediately.
+            if step.charged_bytes > 0
+                && !(job.phase == TAIL && job.next_rank == job.count)
+                && time_up()
+            {
+                break;
+            }
             match job.phase {
                 OBSOLETE => {
                     if !step.vertex_room(budget) {
@@ -81,7 +94,7 @@ impl EventRepository {
                     if !step.vertex_room(budget) {
                         break;
                     }
-                    let mut stmt=c.prepare(&format!("SELECT id,{},parent_count,commit_ordinal FROM retained_events WHERE domain=?1 AND conversation=?2 AND commit_ordinal>?3 AND commit_ordinal<=?4 ORDER BY commit_ordinal LIMIT 1",kind.column()))?;
+                    let mut stmt=c.prepare_cached(&format!("SELECT id,{},parent_count,commit_ordinal FROM retained_events WHERE domain=?1 AND conversation=?2 AND commit_ordinal>?3 AND commit_ordinal<=?4 ORDER BY commit_ordinal LIMIT 1",kind.column()))?;
                     let mut rows = stmt.query(params![
                         self.domain.0.as_slice(),
                         conv.as_bytes().as_slice(),

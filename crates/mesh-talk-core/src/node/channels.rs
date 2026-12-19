@@ -5086,6 +5086,8 @@ impl Node {
                         None,
                     );
                     return Err(if super::session_pool::local_capacity_busy(&error) {
+                        use crate::storage::work_summary::{Activity, activity};
+                        activity(Activity::GroupDialBusy);
                         RecoveryFailure::LocalPressure
                     } else if remote_failure {
                         RecoveryFailure::Transport
@@ -5138,7 +5140,13 @@ impl Node {
                     Ok(report) if report.applied > 0 => {
                         super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
                     }
-                    Ok(_) => super::work_observation::reason::CHANNEL_SYNC_OK_ZERO,
+                    Ok(report) => {
+                        if report.complete && report.rejected.is_empty() {
+                            use crate::storage::work_summary::{Activity, activity};
+                            activity(Activity::GroupCompleteZero);
+                        }
+                        super::work_observation::reason::CHANNEL_SYNC_OK_ZERO
+                    }
                     Err(super::session::SessionError::NoProgress) => {
                         super::work_observation::reason::CHANNEL_SYNC_NO_PROGRESS
                     }
@@ -5167,6 +5175,8 @@ impl Node {
                             && !received
                             && exchange.retry_closed(origin, &error)
                         {
+                            use crate::storage::work_summary::{Activity, activity};
+                            activity(Activity::GroupProbeRetry);
                             continue 'connect;
                         }
                         if phase == super::session::range_sync::RequestPhase::Finish

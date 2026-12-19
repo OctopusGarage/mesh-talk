@@ -3880,7 +3880,9 @@ privacy and network generations as recovery inputs. Only an actual failed
 TCP/Noise attempt parks the unchanged historical endpoint for five minutes.
 Ordinary speculative probes use 5, 10 and then 20 minutes from the last
 completed failure while the hint remains resident. The extra delay is advisory
-and may be reclaimed after the shared five-minute floor. A periodic scan skips
+and may be reclaimed after the shared five-minute floor. When full, first
+reclaim a slot whose speculative pause has also expired. Active reservations
+and the shared floor stay protected. A periodic scan skips
 a device before launch only when every candidate is historical and deferred.
 Admission checks again under the retry lock. Forced probes, receive, delivery
 and control paths keep their existing policies. With no new evidence, repeated

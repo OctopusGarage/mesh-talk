@@ -129,7 +129,9 @@ impl EventRepository {
             let signed:Option<(Vec<u8>,Vec<u8>)>=c.query_row("SELECT wall_clock,id FROM retained_events WHERE domain=?1 AND conversation=?2 ORDER BY wall_clock DESC,id DESC LIMIT 1",params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let maximum = candidate.into_iter().chain(signed).max().unwrap_or((vec![0;8],vec![0;32]));
             let event_after:i64=c.query_row("SELECT COALESCE(MAX(commit_ordinal),-1) FROM retained_events WHERE domain=?1 AND conversation=?2",params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()],|r|r.get(0))?;
-            c.execute("INSERT INTO history_order_inputs VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(job) DO UPDATE SET stable=excluded.stable,sent_after=excluded.sent_after,received_after=excluded.received_after,files_after=excluded.files_after,maximum_clock=excluded.maximum_clock,maximum_id=excluded.maximum_id,event_after=excluded.event_after,sent_sequence=excluded.sent_sequence",params![job.as_slice(),stable,after[0],after[1],after[2],maximum.0,maximum.1,event_after,sent_sequence.to_be_bytes().as_slice()])?;
+            c.execute("INSERT INTO history_order_inputs VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(job) DO UPDATE SET stable=excluded.stable,sent_after=excluded.sent_after,received_after=excluded.received_after,files_after=excluded.files_after,maximum_clock=excluded.maximum_clock,maximum_id=excluded.maximum_id,event_after=excluded.event_after,sent_sequence=excluded.sent_sequence
+            WHERE (stable,sent_after,received_after,files_after,maximum_clock,maximum_id,event_after,sent_sequence)
+               IS NOT (excluded.stable,excluded.sent_after,excluded.received_after,excluded.files_after,excluded.maximum_clock,excluded.maximum_id,excluded.event_after,excluded.sent_sequence)",params![job.as_slice(),stable,after[0],after[1],after[2],maximum.0,maximum.1,event_after,sent_sequence.to_be_bytes().as_slice()])?;
             Ok(())
         })
     }

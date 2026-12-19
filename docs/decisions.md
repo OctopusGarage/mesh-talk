@@ -165,6 +165,11 @@ See [foreground phone notifications](post-office-federation.md#foreground-phone-
 
 ## Attribute recurring desktop work before tuning intervals
 
+Separate commit and release timing from whole database operations. Yield
+causal ordering only at resumable boundaries. Observe mailbox source and
+repair revisions together. Keep the longer speculative delay when another
+expired retry slot can be reclaimed without blocking current delivery.
+
 Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 and CPU stacks to distinguish repeated computation from disk activity.
 Both directions of authorized range sync share the same page builder.

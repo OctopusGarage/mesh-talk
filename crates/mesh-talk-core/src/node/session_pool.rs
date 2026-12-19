@@ -260,6 +260,11 @@ pub(super) enum HistoricalPacing {
     Speculative,
 }
 
+fn speculative_pause_active(failures: u32, at: Instant, now: Instant) -> bool {
+    let multiplier = 1u32 << failures.saturating_sub(1).min(2);
+    failures != 0 && now.saturating_duration_since(at) < HISTORICAL_REPAIR * multiplier
+}
+
 fn historical_probe_deferred(
     retries: &HistoricalAuthenticationRetries,
     route: &HistoricalRouteKey,
@@ -270,10 +275,7 @@ fn historical_probe_deferred(
     // cooldowns on a scan, admission miss, cancelled attempt or local pressure.
     retries
         .failure_history(route, generations)
-        .is_some_and(|(failures, at)| {
-            let multiplier = 1u32 << failures.saturating_sub(1).min(2);
-            now.saturating_duration_since(at) < HISTORICAL_REPAIR * multiplier
-        })
+        .is_some_and(|(failures, at)| speculative_pause_active(failures, at, now))
 }
 
 fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
@@ -606,7 +608,9 @@ impl SessionPool {
             .map_or(0, |(count, _)| count);
         let changed = prior_failures == 0 && retries.routes_changed(&route, &generations);
         let (token, evicted) = retries
-            .reserve(route, generations, now)
+            .reserve_preferring(route, generations, now, |count, at| {
+                speculative_pause_active(count, at, now)
+            })
             .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
         drop(retries);
         use crate::storage::work_summary::{Activity, activity};
@@ -2199,6 +2203,39 @@ mod tests {
             pool.historical_authentication(&key, 3, Speculative, now)
                 .is_ok(),
             "a real authenticated recovery clears earlier pacing"
+        );
+    }
+
+    #[test]
+    fn historical_churn_reclaims_expired_before_extended_probe_backoff() {
+        let pool = SessionPool::default();
+        let now = Instant::now();
+        let key = historical_key();
+        for at in [now, now + HISTORICAL_REPAIR] {
+            pool.historical_authentication(&key, 1, Speculative, at)
+                .unwrap()
+                .complete(false, at);
+        }
+        let mut other = key.clone();
+        for port in 1..=255 {
+            other.address.set_port(port);
+            let at = now + HISTORICAL_REPAIR + Duration::from_secs(1);
+            pool.historical_authentication(&other, 1, Speculative, at)
+                .unwrap()
+                .complete(false, at);
+        }
+        // All shared deadlines expired. Only the oldest still has a longer pause.
+        let at = now + HISTORICAL_REPAIR * 2 + Duration::from_secs(2);
+        other.address.set_port(256);
+        pool.historical_authentication(&other, 1, Speculative, at)
+            .unwrap()
+            .complete(false, at);
+        assert!(pool.historical_probe_deferred(&key, 1, at));
+        assert!(!pool.historical_probe_deferred(&key, 2, at));
+        assert!(!pool.historical_probe_deferred(&key, 1, now + HISTORICAL_REPAIR * 3));
+        assert!(
+            pool.historical_authentication(&key, 1, HistoricalPacing::Standard, at)
+                .is_ok()
         );
     }
 

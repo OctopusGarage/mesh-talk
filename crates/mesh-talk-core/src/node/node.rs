@@ -2222,6 +2222,10 @@ impl Node {
                 independent_profile,
             )?
         {
+            drop(log);
+            drop(delivery);
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::ProfileReused);
             return Ok(existing);
         }
         // Sealing is new-publication work, after exact retained provenance misses.
@@ -2278,6 +2282,10 @@ impl Node {
         if let Some((key, _, _)) = publication {
             log.append_profile_publication(event, &key)
                 .map_err(NodeError::Log)?;
+            drop(log);
+            drop(delivery);
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::ProfileAppended);
         } else if is_file_chunk {
             log.append_file_chunk(event)?;
         } else {

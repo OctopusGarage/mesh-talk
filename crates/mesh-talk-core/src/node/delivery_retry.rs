@@ -151,6 +151,17 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
     /// Reserve before spawning cancellable work. Unexpired hints cannot be
     /// displaced by inventory churn; callers defer admission when full.
     pub(super) fn reserve(&mut self, key: K, routes: R, now: Instant) -> Option<(u64, Option<K>)> {
+        self.reserve_preferring(key, routes, now, |_, _| false)
+    }
+
+    /// Prefer keeping advisory streaks only among otherwise reclaimable slots.
+    pub(super) fn reserve_preferring(
+        &mut self,
+        key: K,
+        routes: R,
+        now: Instant,
+        keep: impl Fn(u32, Instant) -> bool,
+    ) -> Option<(u64, Option<K>)> {
         if !self.ready(&key, &routes, now) {
             return None;
         }
@@ -160,7 +171,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
                 .entries
                 .iter()
                 .filter(|(_, entry)| entry.reservation.is_none() && entry.next <= now)
-                .min_by_key(|(_, entry)| entry.touched)
+                .min_by_key(|(_, entry)| (keep(entry.failures, entry.last_failure), entry.touched))
                 .map(|(key, _)| key.clone())?;
             self.entries.remove(&oldest);
             evicted = Some(oldest);

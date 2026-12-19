@@ -1453,6 +1453,10 @@ wake. Separately exercise the alternate route with a stalled first choice.
 Keep the last completed remote failure separate from reservation deadlines.
 Test that repeated scans, local pressure and cancellation cannot slide a longer
 speculative delay or impose it on protected receive work.
+When a shared retry floor and a longer advisory pause coexist, fill the
+inventory with mixed ages. Verify that reclaiming an expired slot preserves
+longer active pauses when possible, as in
+`historical_churn_reclaims_expired_before_extended_probe_backoff`.
 Settled maintenance needs an explicit outcome, distinct from unfinished pages,
 blocked dependencies and failed cleanup. Subscribe before the first pass and
 retire only observations captured before admitted work; changes during that work

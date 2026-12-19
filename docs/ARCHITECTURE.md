@@ -3142,6 +3142,20 @@ the top three by each of pages and elapsed time include a Rust basename
 and line number. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
 
+The SQL timer ends after connection release and any synchronous source
+notification. A long total alone cannot establish lock duration. The sparse
+window maxima `commit_max_us` and `release_max_us` cover successful transaction
+commit and the interval from just before unlocking through notification,
+respectively. They may describe different operations. Never subtract maxima.
+`profile_reused` and `profile_appended` count successful local publication
+lookups and new appends per device and payload. `group_dial_busy` counts
+local admission deferrals included in group transport failures.
+`rejection_paused` counts skipped duplicate retries and `rejection_repeated`
+counts unchanged rejections that renew an extended pause. `group_complete_zero`
+counts complete zero-apply rounds without rejection within `group_empty`.
+`group_probe_retry` counts closed probes selected for fresh retry within
+transport failures. None of these counts identifies individual messages.
+
 For watched mailbox drains, `drain_yielded` counts the 15-second fairness
 limit reached with continuing progress and no prior batch error. It cannot
 admit a quiet watch. `drain_success` counts completed passes. `drain_failed`

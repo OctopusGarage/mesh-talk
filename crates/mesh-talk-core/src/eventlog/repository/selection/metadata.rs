@@ -105,6 +105,32 @@ impl EventRepository {
         let (destructive, classified): (i64, i64) = c.prepare_cached(
             "SELECT coalesce((SELECT revision FROM participant_destructive_revisions WHERE domain=CAST(?1 AS BLOB)),0),coalesce((SELECT counter FROM participant_semantic_compaction_revisions WHERE domain=CAST(?1 AS BLOB)),0)",
         )?.query_row([self.domain.0.as_slice()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Self::check_compaction_revisions(destructive, classified)
+    }
+
+    /// A pending mailbox retry depends on both revisions at the same snapshot.
+    pub(crate) fn mailbox_revisions(&self) -> Result<(i64, i64), LogError> {
+        self.database.read(|c| {
+            let (raw, classified, source): (i64, i64, i64) = c
+                .prepare_cached(
+                    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
+                 FROM event_domains e
+                 LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+                 LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
+                 WHERE e.domain=CAST(?1 AS BLOB)",
+                )?
+                .query_row([self.domain.0.as_slice()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+            let (raw, classified) = Self::check_compaction_revisions(raw, classified)?;
+            Ok((raw - classified, nonnegative(source)?))
+        })
+    }
+
+    fn check_compaction_revisions(
+        destructive: i64,
+        classified: i64,
+    ) -> Result<(i64, i64), LogError> {
         nonnegative(destructive)?;
         nonnegative(classified)?;
         if classified > destructive {
@@ -529,11 +555,21 @@ mod tests {
         let identity = DeviceIdentity::generate();
         let first = event(&identity, 1, vec![], 1, EventKind::Message);
         let repair = repository.receive_repair_revision().unwrap();
+        let check_binding = || {
+            let expected = (
+                repository.receive_repair_revision().unwrap(),
+                repository.source_revision().unwrap(),
+            );
+            assert_eq!(repository.mailbox_revisions().unwrap(), expected);
+        };
+        check_binding();
         repository.append(&first).unwrap();
+        check_binding();
         assert_eq!(repository.receive_repair_revision().unwrap(), repair);
         repository
             .drop_conversation(&first.conversation_id)
             .unwrap();
+        check_binding();
         let erased = repository.receive_repair_revision().unwrap();
         assert!(
             erased > repair,
@@ -755,6 +791,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
+            assert!(repository.mailbox_revisions().is_err());
             assert!(
                 repository
                     .database
@@ -794,6 +831,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
+            assert!(repository.mailbox_revisions().is_err());
             assert!(
                 repository
                     .database

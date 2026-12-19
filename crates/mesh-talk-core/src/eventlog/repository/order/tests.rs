@@ -53,6 +53,29 @@ fn ids(repo: &EventRepository, conv: &ConversationId, kind: CausalOrder) -> Vec<
     }
 }
 #[test]
+fn elapsed_order_slice_commits_progress_and_resumes_without_partial_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let a = event(&identity, 1, vec![], 100, EventKind::Message);
+    let b = event(&identity, 2, vec![a.id], 1, EventKind::Message);
+    let conv = a.conversation_id;
+    for e in [&a, &b] {
+        repo.append(e).unwrap();
+    }
+    let kind = CausalOrder::Logical;
+    let step = repo
+        .database
+        .transaction(|c| repo.order_step_on(c, &conv, kind, OrderWorkBudget::default(), || true))
+        .unwrap();
+    assert_eq!(step.seeded, 1);
+    assert_eq!(step.readiness, OrderReadiness::Pending);
+    assert!(repo.order_generation(&conv, kind).unwrap().is_none());
+    finish(&repo, &conv, kind);
+    assert_eq!(ids(&repo, &conv, kind), vec![a.id, b.id]);
+}
+
+#[test]
 fn exact_causal_generations_match_kahn_with_inverted_clocks_and_safe_tail() {
     let dir = tempfile::tempdir().unwrap();
     let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
@@ -1559,6 +1582,13 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     ready(first.job);
     repo.history_finish_inputs(&conv, first.job, stable_history_inputs(), [1, 0, 0], 0)
         .unwrap();
+
+    let commits = db.successful_write_commits();
+    let epoch = db.source_epoch();
+    repo.history_finish_inputs(&conv, first.job, stable_history_inputs(), [1, 0, 0], 0)
+        .unwrap();
+    assert_eq!(db.successful_write_commits(), commits);
+    assert_eq!(db.source_epoch(), epoch);
 
     let (append, prefix) = repo
         .history_append_generation(&conv, b"two", stable_history_inputs(), 0, None, None)

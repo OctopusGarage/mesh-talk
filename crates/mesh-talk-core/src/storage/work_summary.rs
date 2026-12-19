@@ -83,6 +83,8 @@ struct Window {
     started: Instant,
     sites: HashMap<Site, Cost>,
     total: Cost,
+    longest_commit_us: u64,
+    longest_release_us: u64,
     overflow: u64,
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
@@ -93,6 +95,8 @@ impl Window {
             started,
             sites: Default::default(),
             total: Default::default(),
+            longest_commit_us: 0,
+            longest_release_us: 0,
             overflow: 0,
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
@@ -203,6 +207,36 @@ impl fmt::Display for Summary {
                 write!(f, " historical_{label}={count}")?;
             }
         }
+        for (label, count) in [
+            ("commit_max_us", w.longest_commit_us),
+            ("release_max_us", w.longest_release_us),
+            ("profile_reused", w.work[Activity::ProfileReused as usize]),
+            (
+                "profile_appended",
+                w.work[Activity::ProfileAppended as usize],
+            ),
+            ("group_dial_busy", w.work[Activity::GroupDialBusy as usize]),
+            (
+                "rejection_paused",
+                w.work[Activity::RejectionPaused as usize],
+            ),
+            (
+                "rejection_repeated",
+                w.work[Activity::RejectionRepeated as usize],
+            ),
+            (
+                "group_complete_zero",
+                w.work[Activity::GroupCompleteZero as usize],
+            ),
+            (
+                "group_probe_retry",
+                w.work[Activity::GroupProbeRetry as usize],
+            ),
+        ] {
+            if count != 0 {
+                write!(f, " {label}={count}")?;
+            }
+        }
         let mut sites: Vec<_> = w.sites.iter().collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
@@ -282,8 +316,15 @@ pub(crate) enum Activity {
     HistoricalScheduled,
     HistoricalConnect,
     HistoricalSuccess,
+    ProfileReused,
+    ProfileAppended,
+    GroupDialBusy,
+    RejectionPaused,
+    RejectionRepeated,
+    GroupCompleteZero,
+    GroupProbeRetry,
 }
-const ACTIVITY_COUNT: usize = Activity::HistoricalSuccess as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::GroupProbeRetry as usize + 1;
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -314,10 +355,29 @@ impl Measurement {
             start: Instant::now(),
         })
     }
-    pub(super) fn finish(self, rows: u64, pages: Option<u64>) {
-        let us = self.start.elapsed().as_micros().min(u64::MAX as u128) as u64;
+    pub(super) fn finish(
+        self,
+        rows: u64,
+        pages: Option<u64>,
+        commit: Option<Duration>,
+        release: Instant,
+    ) {
+        let end = Instant::now();
+        let us = end
+            .duration_since(self.start)
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
         if let Some(collector) = COLLECTOR.get() {
-            collector.update(|w| w.record(self.site, rows, pages, us));
+            let release_us = end
+                .duration_since(release)
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
+            let commit_us = commit.unwrap_or_default().as_micros().min(u64::MAX as u128) as u64;
+            collector.update(|w| {
+                w.longest_commit_us = w.longest_commit_us.max(commit_us);
+                w.longest_release_us = w.longest_release_us.max(release_us);
+                w.record(self.site, rows, pages, us);
+            });
         }
     }
 }
@@ -354,7 +414,12 @@ mod tests {
         w.work[Activity::HistoricalSpecFailed as usize] = 2;
         w.work[Activity::HistoricalEvicted as usize] = 6;
         w.work[Activity::HistoricalScheduled as usize] = 3;
+        w.longest_commit_us = 1234;
+        w.longest_release_us = 4321;
+        w.work[Activity::GroupCompleteZero as usize] = 7;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
+        assert!(!text.contains("group_probe_retry="));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));

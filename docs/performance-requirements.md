@@ -732,6 +732,17 @@ reply. Reuse exact verified grants. Never poll for carriers. Inspect idle
 CPU and retained memory separately on native platforms before claiming the
 desktop budgets.
 
+### Causal order work under contention
+
+On startup, catch-up and active history reads, the order engine checks a
+10 ms slice between charged units alongside its item and byte limits. It
+must make progress before yielding and keep unpublished ranks private.
+One SQLite statement, commit or OS stall can exceed the slice. Verify
+resumption with `elapsed_order_slice_commits_progress_and_resumes_without_partial_publication`.
+On return to idle, repeating identical history input metadata must produce
+zero changed rows and no source wake. Measure actual latency and disk I/O
+separately on a populated profile.
+
 ## Design and review rules
 
 1. **Trigger work from meaning.** Prefer committed changes, scoped invalidations,
