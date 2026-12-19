@@ -52,6 +52,16 @@ pub fn custody_text(account: &str, mailbox: &str, id: &str, cursor: &str, expire
     .join("\n")
 }
 
+/// After authorization, reuse the account's receipt for this event only
+/// while it is live. A replay neither extends custody nor consumes quota.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn reuse_public_receipt(now_ms: i64, expires_ms: i64) -> bool {
+    expires_ms > now_ms
+}
+
 /// Decide admission of new public custody from the account's retained usage.
 /// The host owns expiry, duplicate receipt lookup and the write transaction.
 #[cfg_attr(
@@ -203,6 +213,14 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn public_receipt_expires_at_the_deadline() {
+        let deadline = 1_800_000_000_000;
+        assert!(super::reuse_public_receipt(deadline - 1, deadline));
+        assert!(!super::reuse_public_receipt(deadline, deadline));
+        assert!(!super::reuse_public_receipt(deadline + 1, deadline));
+    }
 
     #[test]
     fn phone_route_renews_only_after_a_full_hour_and_readmits_at_expiry() {

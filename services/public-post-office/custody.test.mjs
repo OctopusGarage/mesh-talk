@@ -28,6 +28,13 @@ import {
   text,
 } from "../../packages/web-protocol/envelope.js";
 
+test("WASM receipt reuse ends at the exact custody deadline", () => {
+  const expiry = 1_800_000_000_000;
+  assert.equal(checks.reusePublicReceipt(expiry - 1, expiry), true);
+  assert.equal(checks.reusePublicReceipt(expiry, expiry), false);
+  assert.equal(checks.reusePublicReceipt(expiry + 1, expiry), false);
+});
+
 test("WASM phone route decisions preserve exact millisecond boundaries", () => {
   const start = 1_800_000_000_000;
   const expiry = start + 7 * 86_400_000;

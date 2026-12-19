@@ -72,6 +72,12 @@ wire fixtures. Verify the Rust binding against those fixtures before changing
 the build default. Host code retains key access, nonce consumption, revocation
 and the storage transaction. See [the browser and office build checks](shared-client-office-architecture.md#building-and-testing-the-browser).
 
+## Reuse live custody receipts before quota checks
+
+Both office hosts apply the same Rust expiry check after authorization.
+A retry at capacity can recover its original receipt. Physical cleanup
+timing cannot extend that receipt. See [public custody boundaries](shared-client-office-architecture.md#public-custody-boundaries).
+
 ## Separate foreground phone subscriptions from submission ownership
 
 Keep approved routes warm and coalesce mailbox hints at the existing

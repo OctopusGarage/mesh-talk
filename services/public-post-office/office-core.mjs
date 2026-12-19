@@ -1031,8 +1031,9 @@ export function accountClass(Base, checks) {
             this.leases.set(b.mailbox, packet);
           return [200, packet.result ?? {}];
         }
-        sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+        const custodyNow = Date.now();
         if (!wire) {
+          sql.exec("DELETE FROM mail WHERE expires<=?", custodyNow);
           // Cancel a pending alert only when the authenticated reader already
           // advanced through the last committed event.
           sql.exec(
@@ -1069,10 +1070,11 @@ export function accountClass(Base, checks) {
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
-        if (existing) {
+        if (existing && checks.reusePublicReceipt(custodyNow, existing.expires)) {
           publishRoute?.();
           return [200, { id, ...existing }];
         }
+        sql.exec("DELETE FROM mail WHERE expires<=?", custodyNow);
         const usage = sql
           .exec(
             "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
@@ -1086,7 +1088,7 @@ export function accountClass(Base, checks) {
             b.mailbox,
             id,
             wire,
-            Date.now() + checks.retentionMs,
+            custodyNow + checks.retentionMs,
           )
           .one();
         publishRoute?.();

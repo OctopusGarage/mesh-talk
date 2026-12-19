@@ -210,4 +210,8 @@ Public custody is account-scoped. Verify that an unrelated account cannot
 read the same mailbox or consume its quota. A successful deposit returns a
 signed receipt after commit. An over-budget deposit returns no receipt.
 Repeating an admitted event returns the original receipt until it expires.
+After authorization, both hosts use the shared Rust receipt check before
+counting retained mail. At the exact expiry time, even a row awaiting cleanup
+requires fresh admission and a new cursor. A live replay keeps its original
+deadline and schedules no new alert.
 The current schema keeps the cursor high water after expiry and restart.

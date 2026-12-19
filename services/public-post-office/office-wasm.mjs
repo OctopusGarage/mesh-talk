@@ -9,6 +9,7 @@ export function officeVerifier(binding, module) {
     typeof binding.custody_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
+    typeof binding.reuse_public_receipt !== "function" ||
     typeof binding.public_custody_allows !== "function" ||
     typeof binding.phone_route !== "function" ||
     typeof binding.public_retention_ms !== "function" ||
@@ -44,6 +45,9 @@ export function officeVerifier(binding, module) {
     mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
     mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,
+    reusePublicReceipt(now, expiry) {
+      return binding.reuse_public_receipt(BigInt(now), BigInt(expiry));
+    },
     publicCustodyAllows(rows, bytes, incomingBytes) {
       return (
         [rows, bytes, incomingBytes].every(

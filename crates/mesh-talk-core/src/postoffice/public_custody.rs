@@ -7,7 +7,9 @@ pub mod restore;
 pub mod routes;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
-use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
+use mesh_talk_protocol::mailbox::browser::{
+    public_custody_allows, reuse_public_receipt, verify_envelope,
+};
 use routes::Access;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
@@ -108,13 +110,15 @@ impl PublicCustody {
                 let existing = db
                     .prepare_cached(
                         "SELECT cursor,expires FROM public_custody_mail
-                 WHERE account=?1 AND id=?2 AND expires>?3",
+                 WHERE account=?1 AND id=?2",
                     )?
-                    .query_row(params![account.as_slice(), id, now], |row| {
+                    .query_row(params![account.as_slice(), id], |row| {
                         Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
                     })
                     .optional()?;
-                if let Some((cursor, expires)) = existing {
+                if let Some((cursor, expires)) =
+                    existing.filter(|&(_, expiry)| reuse_public_receipt(now, expiry))
+                {
                     return Ok((cursor, expires, false, route, false));
                 }
                 let (rows, bytes): (u32, u32) = db
@@ -467,5 +471,23 @@ mod tests {
             public.watch_cursors(&second, &[*box_id]).unwrap(),
             [Some(1)]
         );
+
+        // Replay the same ID before maintenance reclaims its expired row.
+        public
+            .profile
+            .database()
+            .transaction(|db| {
+                db.execute(
+                    "UPDATE public_custody_mail SET expires=1 WHERE account=?1 AND cursor=257",
+                    [first.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let (next, deadline, _) = public
+            .deposit(&first, box_id, &overflow, Access::Scoped)
+            .unwrap();
+        assert_eq!(next, 258);
+        assert!(deadline > 1);
     }
 }
