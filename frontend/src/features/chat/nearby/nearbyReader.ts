@@ -4,6 +4,7 @@ export function createNearbyReader(
   refresh: (device: string) => Promise<void>,
   current: () => boolean,
   onError: (error: unknown) => void,
+  onPeerError = onError,
 ) {
   let known = new Set<string>();
   let pending: Promise<void> | undefined;
@@ -21,14 +22,17 @@ export function createNearbyReader(
         if (!current()) return;
         try {
           await refresh(device);
-          // Show early results without taking another network reader slot.
-          completed++;
-          if (completed % 4 === 0 && completed < wanted.length && current())
-            await snapshot();
         } catch (error) {
           known.delete(device);
-          if (current()) onError(error);
+          if (current()) onPeerError(error);
+          continue;
         }
+        // Show early results without taking another network reader slot.
+        completed++;
+        if (completed % 4 === 0 && completed < wanted.length && current())
+          await snapshot().catch((error) => {
+            if (current()) onError(error);
+          });
       }
       if (wanted.length && current()) await snapshot();
       all = fullRefreshRequested;

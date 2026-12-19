@@ -227,6 +227,8 @@
     "photoPost": "图片帖",
     "untitled": "无标题帖子",
     "unavailable": "暂时无法连接作者",
+    "postUnavailable": "暂时无法获取这篇帖子的内容。",
+    "partialRefresh": "部分来源未能刷新",
     "unavailableHint": "请在允许共享的网络中重新连接作者后再试。",
     "actionFailed": "操作未完成",
     "useVersion": "使用此版本",

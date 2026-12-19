@@ -227,6 +227,8 @@
     "photoPost": "사진 게시물",
     "untitled": "제목 없는 게시물",
     "unavailable": "작성자에게 연결할 수 없습니다",
+    "postUnavailable": "지금은 이 게시물을 불러올 수 없습니다.",
+    "partialRefresh": "일부 출처를 새로 고치지 못했습니다",
     "unavailableHint": "허용된 네트워크에서 작성자와 연결된 후 다시 시도하세요.",
     "actionFailed": "작업을 완료할 수 없습니다",
     "useVersion": "이 버전 사용",

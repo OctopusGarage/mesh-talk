@@ -227,6 +227,8 @@
     "photoPost": "画像の投稿",
     "untitled": "無題の投稿",
     "unavailable": "投稿者に接続できません",
+    "postUnavailable": "現在この投稿を取得できません。",
+    "partialRefresh": "一部の提供元を更新できませんでした",
     "unavailableHint": "許可されたネットワークで投稿者に接続できるときに再試行してください。",
     "actionFailed": "操作を完了できませんでした",
     "useVersion": "このバージョンを使う",

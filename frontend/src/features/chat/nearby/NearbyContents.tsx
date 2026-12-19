@@ -46,6 +46,7 @@ import {
   titledText,
   splitPostTitle,
   unavailableAuthor,
+  unavailablePost,
 } from "./postPresentation";
 import { ForumBody } from "./ForumBody";
 import {
@@ -98,6 +99,8 @@ export default function NearbyContents({
   const [board, setBoard] = useState<NearbyBoard | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [partialRefresh, setPartialRefresh] = useState(false);
+  const [failedRead, setFailedRead] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const resumeOffset = useRef(0);
   const [offset, setOffset] = useState(0);
@@ -139,6 +142,8 @@ export default function NearbyContents({
   useLayoutEffect(() => {
     // Activity retains state across visits. Recheck visibility before showing cached text.
     setBoard(null);
+    setFailedRead(null);
+    setPartialRefresh(false);
     setRetained(undefined);
     setDeleting(null);
     setDiscard(false);
@@ -197,7 +202,7 @@ export default function NearbyContents({
       direction?: number,
       transition?: { query: typeof browsing.current; commit: () => void },
     ) => Promise<string[]>;
-    refresh: (all: boolean) => Promise<void>;
+    refresh: (all: boolean, manual?: boolean) => Promise<void>;
     page: (device: string, before: number) => Promise<void>;
   } | null>(null);
   const running = useRef(false);
@@ -402,14 +407,28 @@ export default function NearbyContents({
       const { next } = await api.refresh(device, before);
       if (current()) setPages((previous) => ({ ...previous, [device]: next }));
     };
-    const reader = createNearbyReader(snapshot, page, current, (e) =>
-      setError(errorMessage(e)),
+    let missedSource = false;
+    const reader = createNearbyReader(
+      snapshot,
+      page,
+      current,
+      (e) => setError(errorMessage(e)),
+      (e) => {
+        const message = errorMessage(e);
+        if (unavailableAuthor(message)) missedSource = true;
+        else setError(message);
+      },
     );
-    const refresh = async (all: boolean) => {
+    const refresh = async (all: boolean, manual = false) => {
       if (!current()) return;
+      if (manual) setFailedRead(null);
+      setPartialRefresh(false);
       setRefreshing(true);
       await reader.run(all);
-      if (current()) setRefreshing(false);
+      if (!current()) return;
+      if (manual) setPartialRefresh(missedSource);
+      missedSource = false;
+      setRefreshing(false);
     };
     view.current = { api, current, snapshot, refresh, page };
     void refresh(true);
@@ -512,7 +531,15 @@ export default function NearbyContents({
     });
   const openPost = (post: NearbyPost) =>
     act(async (context) => {
-      const result = await context.api.read(post.device, post.id, post.author);
+      setFailedRead(null);
+      const result = await context.api
+        .read(post.device, post.id, post.author)
+        .catch((e: unknown) => {
+          if (!unavailablePost(errorMessage(e))) throw e;
+          if (context.current()) setFailedRead(post.author + ":" + post.id);
+          return null;
+        });
+      if (!result) return;
       if (!context.current()) return;
       setRead((previous) => {
         const next = new Map(previous);
@@ -689,7 +716,12 @@ export default function NearbyContents({
     setFetching(true);
     void c.api
       .read(candidate.device, candidate.id, candidate.author)
-      .then(() => (c.current() ? c.snapshot() : undefined))
+      .then(
+        () => (c.current() ? c.snapshot() : undefined),
+        (e) => {
+          if (!unavailablePost(errorMessage(e))) throw e;
+        },
+      )
       .catch((e) => {
         if (c.current()) setError(errorMessage(e));
       })
@@ -946,7 +978,8 @@ export default function NearbyContents({
               disabled={refreshing}
               onClick={() => {
                 setError("");
-                if (view.current?.current()) void view.current.refresh(true);
+                if (view.current?.current())
+                  void view.current.refresh(true, true);
                 else onRetry();
               }}
             >
@@ -1439,7 +1472,7 @@ export default function NearbyContents({
                 disabled={refreshing || busy}
                 onClick={() => {
                   setError("");
-                  void view.current?.refresh(true);
+                  void view.current?.refresh(true, true);
                 }}
               >
                 <RefreshCw size={16} />
@@ -1459,7 +1492,8 @@ export default function NearbyContents({
                 <Bookmark size={16} />
                 {t("nearby.saved")}
               </Button>
-              {(visible.length > 0 ||
+              {(partialRefresh ||
+                visible.length > 0 ||
                 query ||
                 filter !== "all" ||
                 author ||
@@ -1470,9 +1504,11 @@ export default function NearbyContents({
                 >
                   {refreshing
                     ? t("workspace.sync")
-                    : board?.peers.length
-                      ? t("workspace.sources", { count: board.peers.length })
-                      : t("workspace.wait")}
+                    : partialRefresh
+                      ? t("nearby.partialRefresh")
+                      : board?.peers.length
+                        ? t("workspace.sources", { count: board.peers.length })
+                        : t("workspace.wait")}
                 </span>
               )}
               <details
@@ -1669,6 +1705,7 @@ export default function NearbyContents({
               <ForumPostList
                 posts={visible}
                 selected={selected?.post}
+                failedRead={failedRead}
                 busy={busy}
                 date={date}
                 authorName={authorName}

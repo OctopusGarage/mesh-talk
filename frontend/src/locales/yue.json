@@ -227,6 +227,8 @@
     "photoPost": "圖片帖",
     "untitled": "無標題帖文",
     "unavailable": "暫時連唔到作者",
+    "postUnavailable": "暫時攞唔到呢篇帖文嘅內容。",
+    "partialRefresh": "部分來源更新唔到",
     "unavailableHint": "等作者喺允許分享嘅網絡上線之後再試。",
     "actionFailed": "操作未完成",
     "useVersion": "使用呢個版本",

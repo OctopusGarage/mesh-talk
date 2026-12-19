@@ -227,6 +227,8 @@
     "photoPost": "圖片貼文",
     "untitled": "無標題貼文",
     "unavailable": "暫時無法連線至作者",
+    "postUnavailable": "暫時無法取得這篇貼文的內容。",
+    "partialRefresh": "部分來源未能重新整理",
     "unavailableHint": "請在允許分享的網路重新連線至作者後再試。",
     "actionFailed": "操作未完成",
     "useVersion": "使用此版本",

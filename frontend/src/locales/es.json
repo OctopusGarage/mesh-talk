@@ -227,6 +227,8 @@
     "photoPost": "Publicación con foto",
     "untitled": "Publicación sin título",
     "unavailable": "Autor no disponible",
+    "postUnavailable": "Esta publicación no está disponible temporalmente.",
+    "partialRefresh": "No se pudieron actualizar algunas fuentes",
     "unavailableHint": "Inténtalo cuando el autor esté disponible en una red permitida.",
     "actionFailed": "No se pudo completar la acción",
     "useVersion": "Usar esta versión",

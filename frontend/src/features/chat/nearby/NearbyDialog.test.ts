@@ -563,19 +563,85 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
   expect(document.body.textContent).toContain("No saved posts yet.");
 });
 
-it("explains an unavailable author and lets the reader dismiss the notice", async () => {
+const unavailable = {
+  kind: "authorization",
+  message:
+    "authorization: Nearby author is unavailable or this connection is ineligible",
+};
+
+it("keeps discovery quiet, reports manual misses and recovers on refresh", async () => {
+  board.peers = ["offline", post.device];
+  let offline = true;
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd !== "nearby_refresh") return base(cmd, args, opt);
+    if (offline && (args as { device: string }).device === "offline")
+      return Promise.reject(unavailable);
+    return Promise.resolve({ next: null });
+  });
+  await click("Forum");
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_refresh",
+    expect.objectContaining({ device: post.device }),
+  );
+  const partial = "Some sources couldn’t be refreshed";
+  expect(document.body.textContent).not.toContain(partial);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await click("Refresh");
+  expect(document.body.textContent).toContain(partial);
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  offline = false;
+  await click("Refresh");
+  expect(document.body.textContent).not.toContain(partial);
+  await click(post.preview);
+  expect(document.body.textContent).toContain("Last verified copy");
+});
+
+it.each([
+  unavailable,
+  { kind: "invalid-input", message: "invalid input: Post body unavailable" },
+])("offers retry on the affected row for $kind", async (failure) => {
+  board.posts = [{ ...post, cached: false }];
   read = async () => {
-    throw new Error(
-      "authorization: Nearby author is unavailable or this connection is ineligible",
-    );
+    throw failure;
   };
   await click("Forum");
   await click(post.preview);
-  const alert = document.querySelector('[role="alert"]')!;
-  expect(alert.textContent).toContain("Author unavailable");
-  expect(alert.textContent).not.toContain("authorization:");
-  await act(async () => alert.querySelector("button")!.click());
   expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(button("Retry").closest("li")?.textContent).toContain(post.preview);
+  expect(invoke).not.toHaveBeenCalledWith("nearby_personal", expect.anything());
+  read = async () => ({ body: "Recovered post", revision: 2 });
+  await click("Retry");
+  expect(document.body.textContent).toContain("Recovered post");
+  expect(document.body.textContent).not.toContain("temporarily unavailable");
+});
+
+it("suppresses unavailable prefetches but reports unexpected read errors", async () => {
+  board.peers = [post.device];
+  board.posts = [{ ...post, cached: false }];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  read = async () => {
+    throw unavailable;
+  };
+  await click("Forum");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  expect(invoke).toHaveBeenCalledWith("nearby_read", expect.anything());
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.body.textContent).not.toContain("temporarily unavailable");
+  read = async () => {
+    throw new Error("Database error");
+  };
+  await click(post.preview);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "Database error",
+  );
 });
 
 async function setText(

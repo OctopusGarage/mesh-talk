@@ -20,6 +20,7 @@ function tags(preview: string) {
 export function ForumPostList({
   posts,
   selected,
+  failedRead,
   busy,
   date,
   authorName,
@@ -29,6 +30,7 @@ export function ForumPostList({
 }: {
   posts: NearbyPost[];
   selected?: NearbyPost;
+  failedRead: string | null;
   busy: boolean;
   date: Intl.DateTimeFormat;
   authorName: (post: NearbyPost) => string;
@@ -96,6 +98,19 @@ export function ForumPostList({
             >
               <Bookmark />
             </Button>
+          )}
+          {failedRead === p.author + ":" + p.id && (
+            <div className="flex w-full flex-wrap items-center gap-2 pb-2 ps-12 text-sm text-muted-foreground">
+              <span role="status">{t("nearby.postUnavailable")}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => onRead(p)}
+              >
+                {t("common.retry")}
+              </Button>
+            </div>
           )}
           {tags(p.preview).length > 0 && (
             <div className="flex w-full flex-wrap gap-2 pb-3 ps-12">

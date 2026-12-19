@@ -227,6 +227,8 @@
     "photoPost": "Photo post",
     "untitled": "Untitled post",
     "unavailable": "Author unavailable",
+    "postUnavailable": "This post is temporarily unavailable.",
+    "partialRefresh": "Some sources couldn’t be refreshed",
     "unavailableHint": "Try again when the author is reachable on a permitted network.",
     "actionFailed": "Couldn’t complete this action",
     "useVersion": "Use this version",
