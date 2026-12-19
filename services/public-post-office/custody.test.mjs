@@ -585,7 +585,7 @@ test("custody survives process replacement, retries and account revocation", asy
       return { payload, signature };
     }
     let authenticator, sourceId;
-    async function checkNativeRestore(file) {
+    async function checkNativeRestore(file, withAlert, deniedAlerts) {
       const { spawn } = await import("node:child_process");
       const { createServer } = await import("node:net");
       const binary = process.env.MESH_TALK_NODE;
@@ -598,14 +598,28 @@ test("custody survives process replacement, retries and account revocation", asy
       await writeFile(grants, JSON.stringify([
         { role: "revocation-source", account, key: owner },
       ]));
-      const restore = (input, provision, target = account) =>
+      const restore = (input, provision, target = account, pushKey) =>
         promisify(execFile)(binary, [
           "office-snapshot", input, "--account", target, "--office-key", owner,
           "--origin", settings.PWA_ORIGIN, "--restore-keystore", keystore,
           "--password-file", password,
           ...(provision ? ["--provision-signing-key-file", key] : []),
+          ...(pushKey ? ["--push-key", pushKey] : []),
         ], { timeout: 15000 });
-      await assert.rejects(restore(archived, true), /unsupported native account state/);
+      const badAlert = pathJoin(from, "invalid-alert.snapshot");
+      const noProvider = await signSnapshot({ ...withAlert, pushKey: null });
+      await writeFile(badAlert, JSON.stringify(noProvider), { mode: 0o600 });
+      await assert.rejects(restore(badAlert, true), /unsupported native account state/);
+      for (const invalid of deniedAlerts) {
+        await writeFile(badAlert, JSON.stringify(invalid));
+        const refused = /invalid or incompatible public office snapshot|unsupported native account state/;
+        await assert.rejects(promisify(execFile)(binary, [
+          "office-snapshot", badAlert, "--account", account, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--push-key", pubKey,
+        ], { timeout: 15000 }), refused);
+        await assert.rejects(restore(badAlert, true, account, pubKey), refused);
+        await assert.rejects(stat(pathJoin(from, "native")), { code: "ENOENT" });
+      }
       if (authenticator) {
         const rejectCredential = async (change) => {
           const source = JSON.parse(JSON.parse(await readFile(file, "utf8")).payload);
@@ -1059,12 +1073,14 @@ test("custody survives process replacement, retries and account revocation", asy
         pub, contacts, subscription, "ab".repeat(16), Date.now() + 86400000, 1, "fixture-revision",
       ]);
       await startProvider(true, "alert-policy", true);
+      const deniedAlerts = [];
       for (const change of [
         (s) => { s.alerts[0][1] = mailbox; },
         (s) => { s.alerts[0][0] = revoked; },
         (s) => { s.alerts[0][2] = "{}"; },
         (s) => { s.alerts[0][4] = 0; },
         (s) => { s.alerts[0][5] = 5; },
+        (s) => { s.alerts[0][6] = ""; },
         (s) => { s.grants = s.bridges; },
         (s) => { s.account_access = [[1]]; s.alerts[0][0] = inventoryId; },
         (s) => {
@@ -1075,7 +1091,9 @@ test("custody survives process replacement, retries and account revocation", asy
       ]) {
         const invalid = structuredClone(withAlert);
         change(invalid.state);
-        assert.equal((await rpc("import", await signSnapshot(invalid))).status, 409);
+        const signedInvalid = await signSnapshot(invalid);
+        deniedAlerts.push(signedInvalid);
+        assert.equal((await rpc("import", signedInvalid)).status, 409);
       }
       const signedAlert = await signSnapshot(withAlert);
       assert.equal((await rpc("import", signedAlert)).status, 200);
@@ -1119,7 +1137,7 @@ test("custody survives process replacement, retries and account revocation", asy
           sourceFile = pathJoin(from, "worker-credential.snapshot");
           await writeFile(sourceFile, JSON.stringify(output), { mode: 0o600 });
         }
-        await checkNativeRestore(sourceFile);
+        await checkNativeRestore(sourceFile, withAlert, deniedAlerts);
       }
 
       await startProvider(true);

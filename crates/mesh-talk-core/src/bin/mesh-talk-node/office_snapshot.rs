@@ -315,12 +315,9 @@ fn provision_identity(
     Ok(identity)
 }
 
-fn restore(
-    snapshot: AccountSnapshot,
-    keystore: &std::path::Path,
-    password_file: &std::path::Path,
-    provision: Option<&std::path::Path>,
-) -> std::io::Result<()> {
+// Verification and restore must reject the same source rows before creating
+// a profile. An operator can then retry with a corrected snapshot in place.
+fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io::Result<()> {
     let state = snapshot.state;
     if (snapshot.push_key.is_none() && !state.alerts.is_empty())
         || state.alerts.len() > mobile_record_limit() as usize
@@ -416,7 +413,14 @@ fn restore(
         } else {
             Some(due.as_i64().ok_or_else(invalid)?)
         };
-        let revision = revision.as_str().ok_or_else(invalid)?.to_owned();
+        if due.is_some_and(|time| !(1..=MAX_CURSOR as i64).contains(&time) || attempts > 4) {
+            return Err(invalid());
+        }
+        let revision = revision
+            .as_str()
+            .filter(|value| (1..=64).contains(&value.len()))
+            .ok_or_else(invalid)?
+            .to_owned();
         alerts.push(RetainedAlert {
             device,
             mailbox,
@@ -472,6 +476,28 @@ fn restore(
             })
         })
         .collect::<std::io::Result<Vec<_>>>()?;
+    if policy.disabled
+        && (policy.account_access
+            || !policy.account_bridges.is_empty()
+            || !policy.revoked.is_empty()
+            || !policy.grants.is_empty()
+            || !policy.bridges.is_empty()
+            || !policy.paired_access.is_empty()
+            || !directory.is_empty()
+            || !routes.is_empty())
+        || directory
+            .iter()
+            .any(|row| policy.revoked.contains(&row.device))
+        || serde_json::to_vec(&policy).map_err(|_| invalid())?.len() > 128 * 1024
+    {
+        return Err(invalid());
+    }
+    let (Some(keystore), Some(password_file)) =
+        (&expected.restore_keystore, &expected.password_file)
+    else {
+        return Ok(());
+    };
+    let provision = expected.provision_signing_key_file.as_deref();
     let password = Zeroizing::new(super::read_password_file(password_file)?);
     let root = keystore.parent().ok_or_else(invalid)?;
     let initial = if let Some(path) = provision {
@@ -549,13 +575,8 @@ pub(super) fn run_cli(args: impl Iterator<Item = OsString>) -> std::io::Result<(
         return Err(invalid());
     }
     let (mut summary, snapshot) = verify_snapshot(&bytes, &expected)?;
-    if let (Some(path), Some(password)) = (&expected.restore_keystore, &expected.password_file) {
-        restore(
-            snapshot,
-            path,
-            password,
-            expected.provision_signing_key_file.as_deref(),
-        )?;
+    validate_and_restore(snapshot, &expected)?;
+    if expected.restore_keystore.is_some() {
         summary["restored"] = Value::Bool(true);
     }
     println!("{summary}");

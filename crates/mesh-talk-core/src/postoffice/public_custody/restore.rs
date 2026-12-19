@@ -249,7 +249,6 @@ mod tests {
         postoffice::opaque::RelayMailbox,
         storage::profile::ProfileStorageLease,
     };
-    use mesh_talk_protocol::mailbox::browser::mobile_record_limit;
 
     #[test]
     fn failed_import_rolls_back_policy_and_mail_and_preserves_deleted_tail() {
