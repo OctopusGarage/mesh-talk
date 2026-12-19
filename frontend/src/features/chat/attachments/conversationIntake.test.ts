@@ -602,6 +602,42 @@ it("guides Mac screen access without recapturing or opening settings automatical
   }
 });
 
+it("retries hidden capture only on explicit confirmation after access returns", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const ua = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Macintosh");
+  try {
+    native.invoke
+      .mockClear()
+      .mockRejectedValueOnce(Error("screen-recording-permission"))
+      .mockResolvedValue([]);
+    await act(async () => {
+      await composer.onScreenshot!(true);
+    });
+    native.invoke.mockResolvedValue(["screen"]);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    const captures = () =>
+      native.invoke.mock.calls.filter(
+        ([command]) => command === "capture_screen",
+      );
+    expect(captures()).toHaveLength(1);
+    const retry = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((button) => button.textContent === i18n.t("screenshot.now"));
+    native.invoke.mockResolvedValue([]);
+    await act(async () => retry!.click());
+    expect(captures()).toHaveLength(2);
+    expect(captures()[1][1]).toEqual({ hideWindow: true });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    ua.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("preserves capture cancellation and permission-specific errors", async () => {
   native.invoke.mockResolvedValue([]);
   await act(async () => {

@@ -7,7 +7,9 @@ verification when they affect future work.
 
 Read system permissions on demand and on return to the visible permission
 view. Only a packaged Mac app offers a bundle drag for Screen Recording
-and Accessibility. Opening settings or completing a drag grants nothing.
+and Accessibility. Arm the same guide before native prompts and on explicit
+settings navigation. Track only the foreground Settings window geometry,
+with no additional permission request. Opening settings or completing a drag grants nothing.
 Keep media capture, linked-device approval and input authorization separate.
 See [platform permissions](../specifications/platform_permissions.md).
 

@@ -70,6 +70,7 @@ export function useAttachmentIntake(
   const capturing = useRef(false);
   const captureGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
+  const retryHidden = useRef(false);
   const [permissionNeeded, setPermissionNeeded] = useState(false);
   const [screenshotAvailable, setScreenshotAvailable] = useState(false);
   const [screenshot, setScreenshot] = useState<{
@@ -495,6 +496,7 @@ export function useAttachmentIntake(
       if (!current() || request !== captureGeneration.current) return;
       const message = errorMessage(error);
       if (message.includes("screen-recording-permission") && isMacOverlay()) {
+        retryHidden.current = hideWindow;
         setPermissionNeeded(true);
         return;
       }
@@ -811,6 +813,10 @@ export function useAttachmentIntake(
     screenshotAvailable,
     permissionNeeded,
     dismissPermission: () => setPermissionNeeded(false),
+    retryScreenshot: () => {
+      setPermissionNeeded(false);
+      void captureScreenshot(retryHidden.current);
+    },
     screenshotBytes: screenshot?.current() ? screenshot.bytes : null,
     attachFile: (mode?: AttachmentTransferMode) => pick("file", mode),
     attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),

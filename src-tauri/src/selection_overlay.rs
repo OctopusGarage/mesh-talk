@@ -141,6 +141,8 @@ pub async fn open_selection_overlay_settings<R: Runtime>(
 ) -> CommandResult<()> {
     let url = permission_settings_url()
         .ok_or_else(|| CommandError::Internal("Open system privacy settings manually".into()))?;
+    #[cfg(target_os = "macos")]
+    crate::permissions::prepare_native_guide(true);
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|error| CommandError::Internal(format!("Cannot open system settings: {error}")))?;
@@ -378,6 +380,9 @@ end run
         _app: &tauri::AppHandle<R>,
         request: bool,
     ) -> PermissionStatus {
+        if request {
+            crate::permissions::prepare_native_guide(true);
+        }
         let output = std::process::Command::new("osascript")
             .arg("-e")
             .arg(SNAPSHOT_SCRIPT)

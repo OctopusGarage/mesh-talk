@@ -301,6 +301,14 @@ async fn capture_screen_owned<R: tauri::Runtime>(
         .map_err(|e| CommandError::Internal(format!("cannot query screenshot display: {e}")))?
         .ok_or_else(|| CommandError::Internal("screenshot display unavailable".into()))?;
 
+    // A native permission prompt may activate Settings. Do not hide and then
+    // refocus the chat over it when no pixels can be acquired.
+    #[cfg(target_os = "macos")]
+    {
+        authority.ensure_current()?;
+        ensure_screen_access(authority.clone()).await?;
+    }
+
     let hide = set_capture_window_hidden(&app, &authority, window.clone(), true);
     let restore = set_capture_window_hidden(&app, &authority, window, false);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -432,21 +440,32 @@ mod screen_recording {
 const SCREEN_PERMISSION_ERR: &str = "screen-recording-permission";
 
 #[cfg(target_os = "macos")]
-async fn capture_png(monitor: tauri::Monitor) -> Result<Vec<u8>, CommandError> {
+async fn ensure_screen_access(
+    authority: crate::screenshot_shortcuts::CaptureAuthority,
+) -> Result<(), CommandError> {
     // Without the Screen Recording permission, screencapture would just grab the desktop
     // wallpaper. Verify first; if missing, prompt/register the app and bail with a clear
     // signal so the UI tells the user to grant it (and restart) — not a desktop screenshot.
-    let authorized = tokio::task::spawn_blocking(|| {
+    let probe = tokio::task::spawn_blocking(move || {
         if screen_recording::has_access() {
-            true
-        } else {
-            screen_recording::request_access();
-            false
+            return Ok(());
         }
-    })
-    .await
-    .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?;
-    if !authorized {
+        authority.with_current(|| crate::permissions::prepare_native_guide(false))?;
+        screen_recording::request_access();
+        Err(CommandError::Internal(SCREEN_PERMISSION_ERR.into()))
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(20), probe)
+        .await
+        .map_err(|_| CommandError::Internal(SCREEN_PERMISSION_ERR.into()))?
+        .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_png(monitor: tauri::Monitor) -> Result<Vec<u8>, CommandError> {
+    if !tokio::task::spawn_blocking(screen_recording::has_access)
+        .await
+        .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?
+    {
         return Err(CommandError::Internal(SCREEN_PERMISSION_ERR.into()));
     }
     // Tauri monitor positions and sizes are physical; screencapture regions use logical coordinates.

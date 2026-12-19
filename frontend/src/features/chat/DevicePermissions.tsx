@@ -177,7 +177,13 @@ export function DevicePermissions({
   ) : null;
 }
 
-export function ScreenPermissionDialog({ close }: { close: () => void }) {
+export function ScreenPermissionDialog({
+  close,
+  retry,
+}: {
+  close: () => void;
+  retry: () => void;
+}) {
   const { t } = useTranslation();
   const { allowed, recheck } = usePermissions();
   const ready = allowed?.includes("screen");
@@ -189,16 +195,27 @@ export function ScreenPermissionDialog({ close }: { close: () => void }) {
       }}
     >
       <DialogContent className="max-w-sm">
-        <DialogTitle className="flex items-center gap-2">
-          <Monitor className="size-5" />
+        <DialogTitle className="flex flex-col items-center gap-3 text-center">
+          <span className="grid size-12 place-items-center rounded-2xl bg-primary/10 text-primary">
+            {ready ? (
+              <Check className="size-6" />
+            ) : (
+              <Monitor className="size-6" />
+            )}
+          </span>
           {t("permissions.screen")}
         </DialogTitle>
-        <DialogDescription role="status">
+        <DialogDescription role="status" className="text-center">
           {ready ? t("notificationPermission.granted") : t("permissions.help")}
         </DialogDescription>
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap justify-center gap-2">
           {ready ? (
-            <Button onClick={close}>{t("common.close")}</Button>
+            <>
+              <Button variant="ghost" onClick={close}>
+                {t("common.close")}
+              </Button>
+              <Button onClick={retry}>{t("screenshot.now")}</Button>
+            </>
           ) : (
             <>
               <Button variant="ghost" size="sm" onClick={recheck}>

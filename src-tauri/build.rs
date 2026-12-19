@@ -59,6 +59,7 @@ fn main() {
             "ImageIO",
             "AVFoundation",
             "Speech",
+            "QuartzCore",
             "ApplicationServices",
             "Carbon",
         ] {

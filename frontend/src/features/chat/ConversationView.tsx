@@ -1552,7 +1552,10 @@ export function ConversationView() {
         />
       )}
       {attachments.permissionNeeded && (
-        <ScreenPermissionDialog close={attachments.dismissPermission} />
+        <ScreenPermissionDialog
+          close={attachments.dismissPermission}
+          retry={attachments.retryScreenshot}
+        />
       )}
       {attachments.screenshotBytes && (
         <ScreenshotEditor

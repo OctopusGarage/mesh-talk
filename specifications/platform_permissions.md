@@ -69,9 +69,20 @@ installed Mesh Talk app in System Settings. If absent, drag the app icon
 from the floating guide or use the system add button. Restart only if
 prompted. A development binary outside an app bundle cannot offer the drag.
 
-The guide uses one nonactivating panel, dismissed on app switch, session
-change, sleep or after 90 seconds. While visible it checks only the selected
-capability every 1.5 seconds with at most one native probe in flight.
+The guide follows the foreground System Settings window using its process
+and bounds. The card sits below the detail pane when space permits, clamped
+to the visible display. Missing geometry falls back to the screen bottom
+without an arrow. The whole row starts a native file drag after two points
+of movement. A drop only changes instructions. Check screen capture,
+event posting and selection accessibility through their own native probes.
+Return to chat and explicitly retry capture with the original hide choice.
+
+A single guide owns a nonactivating card and a click-through arrow for up
+to 90 seconds. Switching away pauses tracking and checks. Returning to
+Mesh Talk, closing, locking, sleeping or changing sessions ends the guide.
+While Settings is active, sample geometry at most every 400 ms when still
+and up to 30 times per second with the mouse held. Check access every
+1.5 seconds and after dragging. Allow one outstanding query of each kind.
 No idle polling or persisted permission cache. Verify with a signed bundle on each supported macOS release, including
 cancelled drags, existing entries, removal and restart. Recheck remote
 approval independently after any interruption.

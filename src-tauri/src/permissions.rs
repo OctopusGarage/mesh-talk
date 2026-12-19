@@ -3,8 +3,22 @@ use crate::commands::CommandError;
 
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
+    fn mesh_prepare_permission_guide(kind: i32);
     fn mesh_permission_flags() -> u32;
     fn mesh_permission_guide(kind: i32, zh: bool);
+}
+
+// Native prompts can open System Settings without any webview callback.
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_native_guide(selection: bool) {
+    // SAFETY: only scalar arguments cross the boundary. AppKit is queued on main.
+    unsafe { mesh_prepare_permission_guide(if selection { 3 } else { 1 }) }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn dismiss_guide() {
+    // SAFETY: kind zero queues dismissal on the AppKit main thread.
+    unsafe { mesh_prepare_permission_guide(0) }
 }
 
 #[tauri::command]

@@ -1785,6 +1785,7 @@
       "paths": [
         "src-tauri/src/permissions.rs",
         "src-tauri/macos/PermissionGuide.m",
+        "scripts/diagnostics/permission-guide.test.mjs",
         "src-tauri/src/chat_commands/platform.rs",
         "src-tauri/src/chat_commands/linux_screenshot.rs",
         "src-tauri/src/window_visibility.rs",
@@ -1800,11 +1801,15 @@
           ]
         }
       ],
-      "node": ["scripts/diagnostics/background-command.test.mjs"],
+      "node": ["scripts/diagnostics/background-command.test.mjs", "scripts/diagnostics/permission-guide.test.mjs"],
       "capability": {
         "summary": "Capture through the Linux Screenshot portal or an optional native X11 helper into the shared screenshot editor.",
         "guide": "docs/help/topics/screenshots.md#platform-behavior",
         "invariants": [
+          {
+            "name": "Only an explicit permission request arms the Mac bundle guide. A drag never authorizes capture or input. Navigation and cancellation preserve the ability to retry.",
+            "reference": "specifications/platform_permissions.md#device-permissions"
+          },
           {
             "name": "Portal capture takes precedence; only native X11 windows without portal screen capability can use the helper; portal cancellation and errors never trigger fallback",
             "reference": "specifications/platform_permissions.md#screenshots"
@@ -1820,6 +1825,7 @@
         ]
       },
       "escalation": [
+        "Check both system prompts and in-app links with a signed Mac bundle, including monitor changes, drag cancellation, real drops and restart guidance.",
         "Run native Linux capture on XFCE/X11 without a Screenshot portal, including normal and hide-window capture, editor confirmation/cancel and window restoration. Also check portal cancellation and a native Wayland session; unit/helper tests alone do not certify native webview behavior."
       ]
     },
