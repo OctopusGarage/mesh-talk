@@ -40,7 +40,6 @@ export async function verifyNativeOffice({
   listen,
   grant,
   dir,
-  root,
   office,
   key,
   bridgeGrant,
@@ -53,7 +52,7 @@ export async function verifyNativeOffice({
   account,
   cert,
 }) {
-  const cli = join(root, "office-cli.mjs"),
+  const cli = join(import.meta.dirname, "pwa-bridge-fixture.mjs"),
     configFile = join(dir, "bridge.json");
   const grants = join(dir, "grants.json");
   const live = process.env.PWA_LIVE_OFFICE_OPERATOR

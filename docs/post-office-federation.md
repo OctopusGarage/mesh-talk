@@ -645,7 +645,8 @@ transport rule at each end (native grants file and authenticated public
 {"role":"account-bridge","account":"<account public key>","device":"<transport public key>"}
 ```
 
-Use `node office-cli.mjs watch account.json` with this private configuration.
+The [conformance fixture](../scripts/validation/pwa-bridge-fixture.mjs) reads
+this private configuration. The operator CLI supports only key generation.
 All keys are lowercase hex. Only include additional LAN targets that accept
 signed exclusions from this public office.
 
@@ -804,7 +805,7 @@ has an active route. It does not renew the route.
 For deployment, configure the [native mailbox connector](#connect-a-native-office-to-an-approved-public-mailbox).
 The following JSON belongs to the standalone development adapter. Its
 process initiates both HTTPS connections to the native and public offices.
-Set `"presence": true` in its configuration for directory exchange. Use the watch process below for a live conversation.
+Set `"presence": true` in its configuration for directory exchange. Only the test harness runs this watcher.
 The phone signs a 15-second expiry. Restart, expiry or revocation drops the
 volatile introduction. The bridge still transfers mail if presence fails.
 Create a separate key with `office-cli.mjs keygen`,
@@ -981,9 +982,8 @@ after verifying the sealed response against that version. Public offices limit p
 to four per device and 32 per account. Native offices share four phone slots
 with long polling. Background alerts require separate opt-in.
 
-For the standalone development adapter only, run one
-`node office-cli.mjs watch /path/to/bridge.json` process per configured
-mailbox. Use a dedicated bridge key. Both offices must support
+The conformance fixture exercises one watcher per configured mailbox
+with a dedicated bridge key. Both offices must support
 notifications. The public office accepts a single-use signed bridge proof
 over WSS and sends only a change hint for new mail or signed phone presence.
 A connection or reconnection also triggers catch-up. When the office
@@ -997,12 +997,10 @@ and four separate authenticated phone slots per listener), and coalesces
 store changes over 200 ms. Quiet renewals stay local. One writer combines
 pending changes, spaces rounds by at least 150 ms, admits at most 54 remote
 operations per rolling minute per process and retries connection
-failures with one to sixty seconds of backoff. Run the host independently
-of the paired desktop for offline access. Do not run a second writer on
-its cursor file.
+failures with one to sixty seconds of backoff. Never share a cursor file
+between writers.
 
-For a one-time transfer, run
-`node office-cli.mjs bridge /path/to/bridge.json`. Each round transfers up to
+The fixture also tests one-time transfers. Each round transfers up to
 32 envelopes in each direction, verifies the target custody receipt, and saves
 progress after each confirmed transfer. Lost responses retry the deterministic
 outer ID. The public office allows 256 envelopes or 4 MiB per account, with

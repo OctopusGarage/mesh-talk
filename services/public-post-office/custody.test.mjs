@@ -12,7 +12,7 @@ import {
   transfer,
   bridgeWork,
   watchSocket,
-} from "./office-cli.mjs";
+} from "../../scripts/validation/pwa-bridge-fixture.mjs";
 import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { Miniflare } from "miniflare";
@@ -101,6 +101,22 @@ test("office entry points build without the PWA source tree", async () => {
   });
   for (const file of Object.keys(metafile.inputs))
     assert.doesNotMatch(file.replaceAll("\\", "/"), /(?:^|\/)site\/pwa\//);
+});
+
+test("operator CLI only provisions keys and cannot launch a second writer", async (t) => {
+  const dir = await mkdtemp(pathJoin(tmpdir(), "office-key-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathJoin(dir, "key.json");
+  const run = (action) => promisify(execFile)(process.execPath,
+    [pathJoin(import.meta.dirname, "office-cli.mjs"), action, file]);
+  for (const action of ["watch", "bridge"])
+    await assert.rejects(run(action), /Usage: node office-cli.mjs keygen KEY_FILE/);
+  const { stdout } = await run("keygen");
+  const original = await readFile(file, "utf8");
+  assert.match(stdout.trim(), /^[0-9a-f]{64}$/);
+  assert.equal(JSON.parse(original).publicKey, stdout.trim());
+  await assert.rejects(run("keygen"), /EEXIST/);
+  assert.ok((await readFile(file, "utf8")) === original);
 });
 
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {

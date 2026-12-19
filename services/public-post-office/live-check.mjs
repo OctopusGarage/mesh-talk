@@ -9,7 +9,6 @@ import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { ConnectionProblem } from "../../packages/web-protocol/http.js";
-import { listen } from "./office-cli.mjs";
 import { checkOffice, mailRequest } from "../../packages/web-protocol/office-request.js";
 import {
   federatedMailbox,
@@ -63,6 +62,7 @@ async function observe(read) {
   }
 }
 export async function prepareLive(url, file) {
+  const { listen } = await import("../../scripts/validation/pwa-bridge-fixture.mjs");
   const config = JSON.parse(await readFile(file, "utf8"));
   const office = { url, key: config.office };
   const account = config.account.pub;
@@ -276,7 +276,7 @@ export async function prepareLive(url, file) {
                 "--input-type=module",
                 "-e",
                 `
-              import {bridgeSettings} from "./office-cli.mjs";
+              import {bridgeSettings} from "../../scripts/validation/pwa-bridge-fixture.mjs";
               import {mailRequest} from "../../packages/web-protocol/office-request.js";
               const {config:{local,account,mailbox},device}=await bridgeSettings(process.argv[1]);
               const result=await mailRequest(local,device,account,mailbox,"deposit",Buffer.from(process.argv[2],"hex"));

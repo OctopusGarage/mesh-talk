@@ -138,7 +138,9 @@ The bridge host owns one cancellation scope for inventory, mailbox
 transfers, subscriptions and retries. Wait for active work to settle before
 handing off cursor files. Unconfirmed progress stays at the last persisted
 cursor so the replacement can retry the original envelope. Apply the same
-ownership when embedding the bridge in the native office.
+ownership in the native connector, the sole deployed bridge writer. Keep
+the JavaScript watcher in the [test fixture](../scripts/validation/pwa-bridge-fixture.mjs).
+The operator CLI provisions keys only.
 See the [bridge handoff contract](post-office-federation.md#automatic-account-bridge).
 
 ## Share office signing inputs across runtimes

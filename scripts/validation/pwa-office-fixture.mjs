@@ -700,7 +700,6 @@ export async function verifyOffice(page, origin, tls, listen, native) {
         listen,
         grant,
         dir,
-        root,
         office,
         key,
         bridgeGrant,
