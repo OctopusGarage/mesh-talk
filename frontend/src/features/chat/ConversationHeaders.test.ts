@@ -4,6 +4,21 @@ import { beforeEach, expect, it, vi } from "vitest";
 import i18n, { setLanguage } from "@/lib/i18n";
 import { usePresence } from "@/store/presence";
 
+vi.mock("@/store/settings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/store/settings")>();
+  const { create } = await import("zustand");
+  const initial = actual.useSettings.getInitialState();
+  return {
+    ...actual,
+    useSettings: create<typeof initial>(() => ({
+      ...initial,
+      local: {
+        ...initial.local,
+        features: { ...initial.local.features, status: true },
+      },
+    })),
+  };
+});
 vi.mock("@/store/presence", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/store/presence")>();
   return {
