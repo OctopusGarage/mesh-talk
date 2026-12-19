@@ -779,6 +779,10 @@ separately on a populated profile.
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
    Count SQL statement executions separately from indexed key lookups.
+   Exact media lookups seek by namespace, file ID and filename using
+   `media_file_ids`. With 2,048 unrelated names, keep a miss below 100 SQLite
+   VM steps and a 32-row continuation below 1,000, with no sort under either
+   cold or skewed statistics. Filesystem validation still owns availability.
    A wrapper page of up to 16 keys needs at most one statement for uncached
    positions and none for a fully cached page. Preserve duplicate positions
    and publish no partial results after a malformed row. Within one

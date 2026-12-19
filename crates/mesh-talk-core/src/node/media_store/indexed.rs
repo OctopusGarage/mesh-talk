@@ -13,6 +13,13 @@ CREATE TABLE media_files(namespace INTEGER NOT NULL REFERENCES media_namespaces(
 CREATE INDEX media_file_ids ON media_files(namespace,file,name);
 CREATE INDEX media_legacy_files ON media_files(namespace,name) WHERE legacy=1;
 ";
+// With cold or skewed statistics SQLite can otherwise walk every filename
+// in the namespace to satisfy ORDER BY, even on a missing file ID.
+const EXACT_FILE_PAGE: &str = "SELECT name,file,legacy,partial,revision
+    FROM media_files INDEXED BY media_file_ids
+    WHERE namespace=CAST(?1 AS INTEGER) AND file=CAST(?2 AS BLOB)
+    AND name>coalesce(?3,'') ORDER BY name LIMIT 32";
+
 fn io(error: LogError) -> std::io::Error {
     std::io::Error::other(error)
 }
@@ -188,11 +195,7 @@ impl MediaIndex {
         self.profile
             .database()
             .read(|c| {
-                let mut query = c.prepare_cached(
-                    "SELECT name,file,legacy,partial,revision FROM media_files
-                 WHERE namespace=CAST(?1 AS INTEGER) AND file=CAST(?2 AS BLOB)
-                 AND name>coalesce(?3,'') ORDER BY name LIMIT 32",
-                )?;
+                let mut query = c.prepare_cached(EXACT_FILE_PAGE)?;
                 let mut rows =
                     query.query(params![self.namespace, file.as_bytes().as_slice(), after])?;
                 let mut page = Vec::new();
@@ -281,5 +284,46 @@ impl MediaIndex {
                 )?)
             })
             .map_err(io)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::StatementStatus;
+
+    #[test]
+    fn exact_file_page_seeks_past_unrelated_names_without_statistics() -> rusqlite::Result<()> {
+        let c = Connection::open_in_memory()?;
+        c.execute_batch(SCHEMA)?;
+        c.execute_batch(
+            "INSERT INTO media_namespaces VALUES(1,'test','test',1,1,2048,0,0,0,NULL);
+             WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2048)
+             INSERT INTO media_files SELECT 1,printf('%04d',n),zeroblob(32),0,0,1 FROM ids;",
+        )?;
+        let mut query = c.prepare_cached(EXACT_FILE_PAGE)?;
+        for analyze in [false, true] {
+            if analyze {
+                c.execute_batch("ANALYZE")?;
+            }
+            for after in [None, Some("0020")] {
+                let mut rows = query.query(params![1, &[7u8; 32], after])?;
+                assert!(rows.next()?.is_none());
+                drop(rows);
+                assert!(query.reset_status(StatementStatus::VmStep) < 100);
+                assert_eq!(query.reset_status(StatementStatus::Sort), 0);
+            }
+            let names = query
+                .query_map(params![1, &[0u8; 32], "2010"], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(names.len(), 32);
+            assert_eq!(names[0], "2011");
+            assert_eq!(names[31], "2042");
+            assert!(query.reset_status(StatementStatus::VmStep) < 1000);
+            assert_eq!(query.reset_status(StatementStatus::Sort), 0);
+        }
+        Ok(())
     }
 }

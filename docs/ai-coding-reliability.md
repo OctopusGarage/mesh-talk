@@ -2749,6 +2749,10 @@ alone does not prove compilation reuse. When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
+For ordered exact lookups, test a missing key and a continuation with cold
+and skewed statistics. A namespace-only range can scan every unrelated name
+without incrementing SQLite's full-scan counter. Bound VM steps and sorts as
+in `exact_file_page_seeks_past_unrelated_names_without_statistics`.
 
 An idempotent update can still allocate an entire collection before returning
 unchanged. Perform borrowed no-op, identity and capacity checks before copying;
