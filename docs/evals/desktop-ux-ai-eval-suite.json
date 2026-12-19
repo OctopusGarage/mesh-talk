@@ -1296,6 +1296,7 @@
         "Verify that disabling the preference stops observation and dismisses the floating action."
       ],
       "context_files": [
+        "frontend/src/features/chat/ExternalSelectionBridge.tsx",
         "frontend/src/features/chat/SelectionOverlayPermissionHelp.tsx",
         "frontend/src/features/chat/SelectionPanel.tsx",
         "src-tauri/macos/SelectionOverlay.m",
