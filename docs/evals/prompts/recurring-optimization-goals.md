@@ -6,6 +6,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | --- | --- |
 | [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
 | [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Idle load and spikes](#idle-load-and-spikes) | Weekly, after background work changes or when averages hide bursts |
 | [Runtime logs and reliability](#runtime-logs-and-reliability) | Weekly, after an upgrade, or when delivery, stability or idle activity changes |
 | [Desktop UI and UX polish](#desktop-ui-and-ux-polish) | Monthly, before a release, or after a change to a frequently used workflow |
 | [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
@@ -16,7 +17,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
-Both performance goals use the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste either goal block directly into a session with repository access.
+The performance goals share the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste one goal block directly into a session with repository access.
 
 ## Post-office performance
 
@@ -45,9 +46,32 @@ Set a goal to reduce Mesh Talk desktop CPU, wakeups and energy use while keeping
 
 See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
 
+## Idle load and spikes
+
+Use this goal when the app looks idle but resource use varies. Run it weekly
+or after a change to sync, storage, scheduling or rendering. Supply the branch,
+targets, time budget and last comparable evidence. The first run establishes
+a baseline. Each later run checks whether the previous improvement held.
+
+```text
+Set a goal to find out how much work Mesh Talk does while the user is inactive, what causes recurring bursts and whether the system returns to quiet operation. Reduce confirmed waste within the authorized scope. A passing average alone cannot establish smoothness.
+
+1. Read docs/performance-requirements.md and the "Performance investigation workflow" in docs/evals/prompts/recurring-optimization-goals.md. Select the desktop or post-office goal there for the deployed workload, duration and checks. Record the actual running build and recover the last comparable trace. Before sampling, fix the workload, warmup, observation window, sampling interval and spike threshold per resource. State the threshold source. If none exists, use a matched baseline's P95 as an exploratory marker and keep its numeric value fixed for comparisons. Keep these markers separate from acceptance limits.
+
+2. Capture a continuous low-overhead timeline without profilers. Aim for one-second counter deltas, record actual elapsed time and gaps, and retain the longer budget windows. Separate startup, catch-up, visible focused, visible unfocused, hidden and converged headless operation where applicable. Include a controlled send or reconnect and trace recovery through the last required commit and the next full quiet window. Preserve failed retries and report failure to settle. Split on build, process family or state changes. Flag competing host work, sleep and sampling overhead.
+
+3. Measure CPU as a percentage of one logical core for the whole app family and each process. Align wakeups/s, physical reads and writes/s, business commits, network bytes/s, dials, connection occupancy, queue depth, retries and useful completions. Include GPU and energy where available. Track settled memory median, peak and growth across repeated cycles. Mark missing counters explicitly. For CPU and other bursty rates report sample count, elapsed-time mean, standard deviation, P50/P95/P99 and maximum. Count consecutive above-threshold intervals as one burst. Break at gaps and phase boundaries. Report bursts per observed minute, time above threshold, longest duration, spacing and share of total CPU seconds or bytes in bursts. Show a time plot with phase changes and the worst burst alongside a quiet interval.
+
+4. Explain the largest and most frequent bursts separately. Compare what woke, what waited, what ran and what changed. For example, identify TCP slot holders and waiters by operation, then check whether group repair, file custody or mailbox sync actually advanced. Match SQL preparation, page scans, commits and checkpoints to I/O. A timeout near a peak is a lead. Confirm causality with on-CPU samples and a controlled replay that varies one trigger. Use the shared tool guide as relevant: samply and cargo-flamegraph for hot paths, DHAT for allocation churn, tokio-console for wakes and stalls, Criterion for a function and hyperfine for a finite end-to-end operation. Keep diagnostic runs separate from acceptance.
+
+5. Rank repeatable waste by total cost, worst pause and impact on delivery. For a confirmed cause, reproduce it in a focused regression, fix one owner at a time and repeat matched runs with instrumentation off. Verify unchanged input, useful progress on new input, failure, cancellation, reconnect and interactive send/receive under contention. Check that savings persist across retry cycles without shifting work to another process, resource or later phase. If no waste is confirmed, retain the baseline and specify the next discriminating measurement.
+
+6. Return one row per target, phase and metric with budget and source, baseline, candidate, change and evidence. Give separate verdicts for compliance (pass, fail or insufficient evidence), smoothness relative to matched runs and recovery time. Report run-to-run variation and unresolved peaks. Never extrapolate hourly writes from a shorter run or infer whole-app gains from a microbenchmark. Leave the shared handoff with redacted evidence, the fixed thresholds and the next repeat trigger.
+```
+
 ## Performance investigation workflow
 
-Use this workflow with either performance goal. Keep the workload and the
+Use this workflow with any performance goal. Keep the workload and the
 [measurement criteria](../../performance-requirements.md#qualifying-a-measurement)
 fixed across builds. Use the current branch when none is specified.
 Deploy only to authorized targets.
