@@ -10,7 +10,11 @@ source pointer. Never restore the main window or route external text through
 the chat composer. Opening the panel or changing the service or target
 requests one translation using the displayed service, including Google or AI.
 Selection gestures, typing and settings refreshes never trigger uploads.
-Handle Select All from keyboard and active-app menu events. Prefer the last selected character for keyboard actions. A field-wide
+Handle Select All from keyboard and active-app menu events. A Command-assisted
+selection change or late key release requires a verified full range. Retry an
+empty explicit selection once. Passive drag reads never block newer gestures.
+History selections belong to the active conversation and offer copy only.
+Prefer the last selected character for keyboard actions. A field-wide
 rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.
 The Rust translation preferences store the last selection service separately
 from chat policy per device profile. Use the active Mesh Talk popover colors.

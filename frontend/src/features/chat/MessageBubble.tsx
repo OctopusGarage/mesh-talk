@@ -1469,7 +1469,13 @@ export function MessageBubble({
                     ref={translation.ref}
                     className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
                   >
-                    {renderWithMentions(displayedText, { ownBubble: mine })}
+                    <span
+                      data-selection-source={
+                        !hidden && !m.protection && !m.recalled ? "" : undefined
+                      }
+                    >
+                      {renderWithMentions(displayedText, { ownBubble: mine })}
+                    </span>
                     {comparison.dialog && (
                       <CompareDialog
                         message={translation.ref}

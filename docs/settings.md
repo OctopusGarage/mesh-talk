@@ -674,6 +674,10 @@ With Google or an AI profile, these actions send the source to that service.
 Editing the source alone does not upload it. Press **Translate** to retry
 or translate edited text. No selection changes chat defaults.
 
+In chat history, drag inside a single visible, unprotected text message and click
+the Mesh Talk icon to translate. The result can be copied. Only editable inputs
+support replacement. Scrolling dismisses the history icon.
+
 On macOS, Integrations controls the cross-app button.
 While signed in and unlocked, drag, double-click, press **Command-A** or
 extend a selection with Shift and arrows. Menu **Select All** also works

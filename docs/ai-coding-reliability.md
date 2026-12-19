@@ -3091,6 +3091,9 @@ to a helper panel. Revalidate the source and selection before dispatch, reject
 stale replacements and retain a manual copy path. Check actual panel bounds
 against the editor after resizing. Test short text in a wide field, a scrolled
 end marker and a provider returning editor bounds for a single character.
+Exercise delayed selection publication, shortcut delivery through the menu,
+and cancellation during a passive read. Reserve clipboard exclusion for explicit
+actions. A delayed observation must not suppress a newer user gesture.
 Do not treat the editor's trailing edge as the text endpoint. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
 exercise cancellation and stale results. Native acceptance also requires a
 real external editor, denied access and confirmation of the resulting text.

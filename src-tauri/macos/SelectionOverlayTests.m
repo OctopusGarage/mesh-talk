@@ -2,6 +2,18 @@
 static bool trusted = true;
 #define AXIsProcessTrusted() trusted
 #define AXIsProcessTrustedWithOptions(...) false
+#import <AppKit/AppKit.h>
+static int reads;
+static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *value) {
+    if (CFEqual(key,kAXFocusedUIElementAttribute)) *value=CFRetain(obj);
+    else if (CFEqual(key,kAXSelectedTextRangeAttribute)) {
+        CFRange selection=CFRangeMake(0,++reads==1?0:5);
+        *value=AXValueCreate(kAXValueCFRangeType,&selection);
+    } else if (CFEqual(key,kAXNumberOfCharactersAttribute)) *value=CFBridgingRetain(@5);
+    else return kAXErrorNoValue;
+    return kAXErrorSuccess;
+}
+#define AXUIElementCopyAttributeValue fixtureAttribute
 #import "SelectionOverlay.m"
 static int guides;
 bool mesh_open_accessibility_guide(void) { guides++; return true; }
@@ -28,6 +40,11 @@ void mesh_selection_translate(uint64_t request, const char *value, const char *t
 - (BOOL)isTerminated {return NO;}
 - (pid_t)processIdentifier {return getpid();}
 - (NSString *)bundleIdentifier {return @"com.tencent.xinWeChat";}
+@end
+@interface DelayedEditor : OpaqueEditor
+@end
+@implementation DelayedEditor
+- (NSString *)bundleIdentifier {return @"fixture.editor";}
 @end
 static int offers;
 @interface HiddenBubble : NSPanel
@@ -73,6 +90,10 @@ int main(void) {
         assert(!selectAllKey(key(@"a",NSEventModifierFlagCommand | NSEventModifierFlagShift)));
         assert(!selectAllKey(key(@"z",NSEventModifierFlagCommand)));
     }
+    observe([NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint
+        modifierFlags:0 timestamp:42 windowNumber:0 context:nil characters:@""
+        charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55]);
+    assert(recentCommand(42.1) && !recentCommand(41.9) && !recentCommand(42.4));
     assert(selectAllItem(@"全选",nil,nil) && selectAllItem(@"Select All",nil,nil));
     assert(selectAllItem(nil,@"A",@0) && !selectAllItem(@"Copy",@"C",@0));
     assert(!selectAllItem(nil,@"A",@1));
@@ -118,6 +139,22 @@ int main(void) {
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(offers==1 && NSEqualPoints(anchor,lastEditorPoint));
     assert(!requests && !replacements && !original);
+    dismiss();
+    reads=0;
+    source=(NSRunningApplication *)[DelayedEditor new];
+    offerSelectAll(nil,YES);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (offers<2 && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(offers==2 && reads==2);
+    dismiss();
+    source=(NSRunningApplication *)[DelayedEditor new];
+    offerSelectAll(nil,NO);
+    offerSelectAll(nil,NO);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (offers<3 && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(offers==3 && reads==3 && !requests && !replacements);
     dismiss();
     trusted=false;
     original=@"old selection";

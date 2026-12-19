@@ -430,3 +430,60 @@ it("auto-translates once on opening, changing service or target, and ignores pro
     call.mockRestore();
   }
 });
+
+it("offers copy-only translation for a drag inside one visible history message", async () => {
+  const { HistorySelectionAction } = await import("./SelectionPanel");
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.mocked(invoke).mockReset().mockResolvedValue([0, "translated"]);
+  await act(async () =>
+    root.render(
+      createElement(HistorySelectionAction, {
+        surface: { current: container },
+      }),
+    ),
+  );
+  const message = document.createElement("span");
+  message.textContent = "hello world";
+  container.append(message);
+  const range = document.createRange();
+  range.setStart(message.firstChild!, 0);
+  range.setEnd(message.firstChild!, 5);
+  range.getClientRects = () =>
+    [message.getBoundingClientRect()] as unknown as DOMRectList;
+  const select = async () =>
+    act(async () => {
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+      message.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+  const icon = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="history-selection-action"]',
+    );
+  await select();
+  expect(icon()).toBeNull();
+  message.dataset.selectionSource = "";
+  await select();
+  expect(icon()).not.toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  await act(async () => {
+    container.dispatchEvent(new Event("scroll"));
+  });
+  expect(icon()).toBeNull();
+  await select();
+  await act(async () => {
+    window.getSelection()!.removeAllRanges();
+    icon()!.click();
+  });
+  expect(icon()).toBeNull();
+  expect(invoke).not.toHaveBeenCalled();
+  await select();
+  await act(async () => icon()!.click());
+  const panel = document.querySelector(
+    '[data-testid="composer-selection-panel"]',
+  )!;
+  expect(panel.querySelector("textarea")!.value).toBe("hello");
+  expect(panel.textContent).not.toMatch(/Replace|替换/);
+  expect(panel.textContent).toMatch(/Copy|复制/);
+  expect(message.textContent).toBe("hello world");
+});

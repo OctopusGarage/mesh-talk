@@ -74,6 +74,7 @@ import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
 import { needsCustomWindowControls } from "@/lib/platform";
 import { ConversationReceptionStatus } from "./ReceptionStatus";
+import { HistorySelectionAction } from "./SelectionPanel";
 import { Composer } from "./Composer";
 import { useDrafts } from "@/store/drafts";
 import {
@@ -212,6 +213,7 @@ export function ConversationView() {
     },
     [conversationScope],
   );
+  const historySurface = useRef<HTMLDivElement>(null);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const [recallDialog, setRecallDialog] = useState<string | null>(null);
   const [selection, selectExpiry] = useState<{
@@ -897,7 +899,16 @@ export function ConversationView() {
         }}
       />
 
-      <div className="conversation-log-surface relative flex-1 overflow-hidden">
+      <div
+        ref={historySurface}
+        className="conversation-log-surface relative flex-1 overflow-hidden"
+      >
+        {messages.length > 0 && !collection.selecting && (
+          <HistorySelectionAction
+            key={exactContext ? `${key}:search:${searchTarget?.request}` : key}
+            surface={historySurface}
+          />
+        )}
         {!loading && historyError && messages.length === 0 && (
           <div
             role="alert"

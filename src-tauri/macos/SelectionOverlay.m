@@ -691,11 +691,11 @@ static void offer(NSPoint point) {
     uint64_t ticket = generation;
     later(90, ^{
         if (!current(ticket) || busy) return;
-        busy = YES;
+        // Passive AX reads can be superseded by Command-A. Only clipboard
+        // operations need exclusive access.
         inspect(ticket, ^(NSString *text, id focus, id window, id range) {
             (void)focus; (void)window; (void)range;
-            busy = NO;
-            if (current(ticket) && text.length && text.length <= 8000) showBubble(point,YES);
+            if (current(ticket) && !busy && !bubble.visible && !assistant.visible && text.length && text.length <= 8000) showBubble(point,YES);
         });
     });
 }
@@ -707,11 +707,21 @@ static uint64_t observerGeneration;
 static NSPoint lastEditorPoint;
 static pid_t lastEditorPID;
 
+static BOOL commandSelection(NSEventModifierFlags flags) {
+    return (flags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
+        NSEventModifierFlagOption | NSEventModifierFlagControl)) == NSEventModifierFlagCommand;
+}
+
+// macOS can route the key-down to the menu and deliver A-up only after
+// Command has been released. A bare A-up may only request a full-range check.
+static NSTimeInterval commandReleased = -1;
+static BOOL recentCommand(NSTimeInterval now) {
+    return now >= commandReleased && now - commandReleased <= 0.30;
+}
+
 static BOOL selectAllKey(NSEvent *event) {
     if (event.type != NSEventTypeKeyDown && event.type != NSEventTypeKeyUp) return NO;
-    NSUInteger modifiers = event.modifierFlags & (NSEventModifierFlagCommand |
-        NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
-    if (modifiers != NSEventModifierFlagCommand) return NO;
+    if (!commandSelection(event.modifierFlags)) return NO;
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;
     return [key isEqual:@"a"] || (event.keyCode == 0 && !key.length);
 }
@@ -779,13 +789,20 @@ static BOOL fullRange(CFRange selected, id length) {
         selected.length == [length integerValue];
 }
 
-static void offerSelectAll(id menuItem, BOOL shortcutUsed) {
+// Coalesce duplicate selection notifications for the same gesture. An explicit
+// shortcut or menu action can still supersede a range-only observation.
+static uint64_t pendingRangeTicket = UINT64_MAX;
+static void probeSelectAll(id menuItem, BOOL shortcutUsed, BOOL retry) {
     uint64_t ticket = generation;
     pid_t pid = source.processIdentifier;
+    BOOL rangeOnly = !menuItem && !shortcutUsed;
+    if (rangeOnly && pendingRangeTicket == ticket) return;
+    if (rangeOnly) pendingRangeTicket = ticket;
     BOOL wechat = [source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"];
     NSPoint fallback = lastEditorPID == pid ? lastEditorPoint : NSEvent.mouseLocation;
-    later(90, ^{
-        if (!current(ticket) || assistant.visible || busy) return;
+    later(retry ? 90 : 160, ^{
+        if (rangeOnly && pendingRangeTicket == ticket) pendingRangeTicket = UINT64_MAX;
+        if (!current(ticket) || assistant.visible || busy || bubble.visible) return;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
             id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
             AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app,0.2);
@@ -799,12 +816,21 @@ static void offerSelectAll(id menuItem, BOOL shortcutUsed) {
             id range = attr(focus,@"AXSelectedTextRange");
             CFRange selected = {0,0};
             BOOL hasRange = readAXValue(range,kAXValueCFRangeType,&selected);
-            // A menu close alone is ambiguous. Require a complete, nonempty range.
-            if (!shortcutUsed && !menuItem && (!hasRange || !fullRange(selected,attr(focus,@"AXNumberOfCharacters")))) return;
+            // A selection change or menu close alone needs a verified full range.
+            if (rangeOnly && (!hasRange || !fullRange(selected,attr(focus,@"AXNumberOfCharacters")))) return;
             if (hasRange && selected.length > 8000) return;
             if (!wechat && (!hasRange || selected.length <= 0)) {
                 id text = attr(focus,@"AXSelectedText");
-                if (![text isKindOfClass:NSString.class] || ![text length] || [text length] > 8000) return;
+                if (![text isKindOfClass:NSString.class] || ![text length]) {
+                    // Some editors commit the selection after handling the command.
+                    // The menu action was already verified. Never retry a stale gesture.
+                    if (retry) dispatch_async(dispatch_get_main_queue(), ^{
+                        if (current(ticket) && !busy && !assistant.visible && !bubble.visible)
+                            probeSelectAll(nil,YES,NO);
+                    });
+                    return;
+                }
+                if ([text length] > 8000) return;
             }
             CGRect glyph = CGRectZero;
             if (hasRange && selected.location >= 0 && selected.length > 0 &&
@@ -827,8 +853,15 @@ static void offerSelectAll(id menuItem, BOOL shortcutUsed) {
     });
 }
 
+static void offerSelectAll(id menuItem, BOOL shortcutUsed) {
+    probeSelectAll(menuItem,shortcutUsed,YES);
+}
+
 static void menuSelection(AXObserverRef observer, AXUIElementRef element, CFStringRef name, void *context) {
     (void)context;
+    // Ignore typing and pointer selection without querying the editor.
+    if (CFEqual(name,kAXSelectedTextChangedNotification) &&
+        (dragging || (!commandSelection(NSEvent.modifierFlags) && !recentCommand(NSProcessInfo.processInfo.systemUptime)))) return;
     if ((__bridge id)observer != menuObserver || busy || assistant.visible || bubble.visible ||
         !mesh_selection_unlocked()) return;
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -845,6 +878,7 @@ static void watchMenus(NSRunningApplication *app) {
         menuObserver = nil;
     }
     lastEditorPID = 0;
+    commandReleased = -1;
     pid_t pid = app.processIdentifier;
     if (!app || pid == getpid() || !AXIsProcessTrusted() || !mesh_selection_unlocked()) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
@@ -855,6 +889,7 @@ static void watchMenus(NSRunningApplication *app) {
         AXUIElementSetMessagingTimeout(target,0.2);
         AXObserverAddNotification(ref,target,kAXMenuItemSelectedNotification,NULL);
         AXObserverAddNotification(ref,target,kAXMenuClosedNotification,NULL);
+        AXObserverAddNotification(ref,target,kAXSelectedTextChangedNotification,NULL);
         CFRelease(target);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ticket != observerGeneration || !app.active || !mesh_selection_unlocked()) return;
@@ -865,6 +900,11 @@ static void watchMenus(NSRunningApplication *app) {
 }
 
 static void observe(NSEvent *event) {
+    if (event.type == NSEventTypeFlagsChanged) {
+        if (event.keyCode == 54 || event.keyCode == 55)
+            commandReleased = (event.modifierFlags & NSEventModifierFlagCommand) ? -1 : event.timestamp;
+        return;
+    }
     if (assistant.visible && NSPointInRect(NSEvent.mouseLocation,assistant.frame) &&
         (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeScrollWheel)) return;
     if (busy && event.type == NSEventTypeKeyDown &&
@@ -879,6 +919,16 @@ static void observe(NSEvent *event) {
         return;
     }
     BOOL selectAll = selectAllKey(event);
+    if (!selectAll && event.type == NSEventTypeKeyUp && event.keyCode == 0 &&
+        recentCommand(event.timestamp) && !assistant.visible && !bubble.visible &&
+        !busy && mesh_selection_unlocked()) {
+        NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+        if (app && app.processIdentifier != getpid()) {
+            source = app;
+            offerSelectAll(nil,NO);
+        }
+        return;
+    }
     if (event.type == NSEventTypeKeyUp && !selectAll && !(event.keyCode >= 123 && event.keyCode <= 126)) return;
     if (selectAll && (event.isARepeat || (event.type == NSEventTypeKeyUp && bubble.visible))) return;
     if (event.type == NSEventTypeRightMouseDown) {
@@ -952,7 +1002,7 @@ void mesh_selection_monitor(bool enable, const char *options) {
         }];
     monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown |
         NSEventMaskLeftMouseUp | NSEventMaskRightMouseDown | NSEventMaskKeyDown |
-        NSEventMaskKeyUp | NSEventMaskScrollWheel handler:^(NSEvent *event) {
+        NSEventMaskKeyUp | NSEventMaskFlagsChanged | NSEventMaskScrollWheel handler:^(NSEvent *event) {
             observe(event);
         }];
 }

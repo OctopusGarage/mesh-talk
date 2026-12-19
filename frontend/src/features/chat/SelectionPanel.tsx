@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Logo } from "@/components/Logo";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/store/auth";
@@ -24,7 +25,7 @@ export function SelectionPanel({
   anchor?: HTMLElement | null;
   initial: string;
   close: () => void;
-  apply: (text: string) => Promise<void>;
+  apply?: (text: string) => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
@@ -348,28 +349,161 @@ export function SelectionPanel({
           >
             {t("common.copy")}
           </button>
-          <button
-            className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
-            disabled={
-              stale ||
-              !output.trim() ||
-              output === initial ||
-              pending ||
-              applying
-            }
-            onClick={() => {
-              setApplying(true);
-              void apply(output).then(close, () => {
-                setStatus(-1);
-                setApplying(false);
-              });
-            }}
-          >
-            {zh ? "翻译并替换" : "Translate & Replace"}
-          </button>
+          {apply && (
+            <button
+              className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
+              disabled={
+                stale ||
+                !output.trim() ||
+                output === initial ||
+                pending ||
+                applying
+              }
+              onClick={() => {
+                setApplying(true);
+                void apply(output).then(close, () => {
+                  setStatus(-1);
+                  setApplying(false);
+                });
+              }}
+            >
+              {zh ? "翻译并替换" : "Translate & Replace"}
+            </button>
+          )}
         </div>
       )}
     </div>,
+    document.body,
+  );
+}
+
+// One listener per conversation, independent of the number of virtual rows.
+export function HistorySelectionAction({
+  surface,
+}: {
+  surface: React.RefObject<HTMLElement | null>;
+}) {
+  const { t } = useTranslation();
+  const [selection, setSelection] = useState<{
+    text: string;
+    left: number;
+    top: number;
+    range: Range;
+    owner: Element;
+  }>();
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const root = surface.current;
+    if (!root || open) return;
+    const clear = () => setSelection(undefined);
+    const update = () => {
+      const current = window.getSelection();
+      if (!current || current.isCollapsed || current.rangeCount !== 1)
+        return clear();
+      const range = current.getRangeAt(0);
+      const start = range.startContainer;
+      const owner = (
+        start instanceof Element ? start : start.parentElement
+      )?.closest("[data-selection-source]");
+      if (
+        !owner ||
+        !root.contains(owner) ||
+        !owner.contains(range.endContainer)
+      )
+        return clear();
+      const text = range.toString();
+      if (!text.trim() || text.length > 8000) return clear();
+      const rects = range.getClientRects();
+      const rect = rects[rects.length - 1];
+      if (!rect) return clear();
+      setSelection({
+        text,
+        range: range.cloneRange(),
+        owner,
+        left: Math.max(6, Math.min(rect.right - 24, window.innerWidth - 38)),
+        top: Math.max(
+          6,
+          Math.min(
+            rect.top >= 44 ? rect.top - 38 : rect.bottom + 6,
+            window.innerHeight - 38,
+          ),
+        ),
+      });
+    };
+    const outside = (e: Event) => {
+      if (!button.current?.contains(e.target as Node)) clear();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clear();
+    };
+    const changed = () => {
+      const current = window.getSelection();
+      if (!current || current.isCollapsed) clear();
+    };
+    document.addEventListener("selectionchange", changed);
+    root.addEventListener("mouseup", update);
+    document.addEventListener("keyup", escape);
+    document.addEventListener("pointerdown", outside, true);
+    root.addEventListener("scroll", clear, true);
+    window.addEventListener("resize", clear);
+    return () => {
+      document.removeEventListener("selectionchange", changed);
+      root.removeEventListener("mouseup", update);
+      document.removeEventListener("keyup", escape);
+      document.removeEventListener("pointerdown", outside, true);
+      root.removeEventListener("scroll", clear, true);
+      window.removeEventListener("resize", clear);
+    };
+  }, [surface, open]);
+  if (!selection) return null;
+  return createPortal(
+    <>
+      <button
+        type="button"
+        ref={button}
+        data-testid="history-selection-action"
+        aria-label={t("smartAssistant.ariaAction")}
+        className="fixed z-[105] grid h-8 w-8 place-items-center rounded-full border bg-popover shadow-elevation hover:bg-accent"
+        style={{
+          left: selection.left,
+          top: selection.top,
+          visibility: open ? "hidden" : "visible",
+        }}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          const { owner, range, text } = selection;
+          const current = window.getSelection();
+          const active =
+            current?.rangeCount === 1 ? current.getRangeAt(0) : null;
+          if (
+            !active ||
+            active.startContainer !== range.startContainer ||
+            active.startOffset !== range.startOffset ||
+            active.endContainer !== range.endContainer ||
+            active.endOffset !== range.endOffset ||
+            !surface.current?.contains(owner) ||
+            !owner.hasAttribute("data-selection-source") ||
+            !owner.contains(range.commonAncestorContainer) ||
+            range.toString() !== text
+          )
+            return setSelection(undefined);
+          setOpen(true);
+        }}
+      >
+        <Logo size={24} />
+      </button>
+      {open && (
+        <SelectionPanel
+          anchor={button.current}
+          initial={selection.text}
+          close={() => {
+            setOpen(false);
+            setSelection(undefined);
+          }}
+        />
+      )}
+    </>,
     document.body,
   );
 }
