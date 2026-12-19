@@ -253,7 +253,7 @@ pub fn start_selection_overlay_monitor<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{CommandError, CommandResult, PermissionStatus, SelectionOverlayPayload};
-    use tokio::process::Command;
+    use crate::background_command::command;
 
     const DELIMITER: char = '\u{1f}';
     const SNAPSHOT_SCRIPT: &str = r#"
@@ -345,7 +345,7 @@ end run
     }
 
     pub(super) async fn snapshot() -> Result<Option<SelectionOverlayPayload>, String> {
-        let output = Command::new("osascript")
+        let output = command("osascript")
             .arg("-e")
             .arg(SNAPSHOT_SCRIPT)
             .output()
@@ -358,7 +358,7 @@ end run
     }
 
     pub(super) async fn apply_text(text: String) -> CommandResult<()> {
-        let output = Command::new("osascript")
+        let output = command("osascript")
             .arg("-e")
             .arg(APPLY_SCRIPT)
             .arg(text)
