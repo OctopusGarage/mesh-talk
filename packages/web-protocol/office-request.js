@@ -1,4 +1,10 @@
-import { officeRequestText, custodyText, digest } from "./envelope.js";
+import {
+  officeRequestText,
+  custodyText,
+  digest,
+  mailPageFits,
+  receiptIsLive,
+} from "./envelope.js";
 import { ConnectionProblem, contact, identityReply } from "./http.js";
 // Every operation is explicitly directed to the selected post office.
 import { hex, unhex, utf8, verify } from "./wire.js";
@@ -280,7 +286,7 @@ export async function mailRequest(
   if (
     action === "read" &&
     (!Array.isArray(result.items) ||
-      result.items.length > 8 ||
+      !(await mailPageFits(result.items)) ||
       typeof result.more !== "boolean" ||
       (result.more && !result.items.length))
   ) {
@@ -292,7 +298,7 @@ export async function mailRequest(
       !Number.isSafeInteger(result.cursor) ||
       result.cursor <= 0 ||
       !Number.isSafeInteger(result.expires) ||
-      result.expires <= Date.now() ||
+      result.expires <= 0 ||
       !(await verify(
         unhex(office.key, 32),
         unhex(result.signature, 64),
@@ -305,7 +311,8 @@ export async function mailRequest(
             result.expires,
           ),
         ),
-      ))
+      )) ||
+      !(await receiptIsLive(Date.now(), result.expires))
     )
       throw Error("Invalid post-office custody receipt");
   }

@@ -78,6 +78,24 @@ try {
       }
     }
     for (const verifier of [js, wasm]) {
+      const expiry = 1_900_000_000_123;
+      if (
+        !(await verifier.receiptIsLive(expiry - 1, expiry)) ||
+        (await verifier.receiptIsLive(expiry, expiry))
+      )
+        throw Error("Invalid receipt expiry boundary");
+      const half = { event: "ab".repeat(32768) };
+      for (const [items, expected] of [
+        [[half, half], true],
+        [[half, half, { event: "00" }], false],
+        [Array(8).fill({ event: "00" }), true],
+        [Array(9).fill({ event: "00" }), false],
+        [[{ event: "a" }], false],
+        [[null], false],
+      ]) {
+        if ((await verifier.mailPageFits(items)) !== expected)
+          throw Error("Invalid mailbox page budget");
+      }
       const request = await verifier.officeRequestText(
         "read",
         "A",

@@ -6,6 +6,9 @@ import init, {
   verify_certificate,
   office_request_text,
   custody_text,
+  reuse_public_receipt,
+  browser_mail_page_max_rows,
+  browser_mail_page_allows,
 } from "./mesh_talk_protocol.js";
 
 let ready;
@@ -45,4 +48,23 @@ export async function verifyEnvelope(data, mailbox) {
     return false;
   await initialized();
   return verify_envelope(data, bytes(mailbox, 32));
+}
+
+export async function receiptIsLive(now, expires) {
+  await initialized();
+  return reuse_public_receipt(BigInt(now), BigInt(expires));
+}
+
+export async function mailPageFits(items) {
+  await initialized();
+  if (items.length > browser_mail_page_max_rows()) return false;
+  let bytes = 0;
+  for (const [index, item] of items.entries()) {
+    const wire = item?.event;
+    if (typeof wire !== "string" || wire.length % 2) return false;
+    const size = wire.length / 2;
+    if (!browser_mail_page_allows(index, bytes, size)) return false;
+    bytes += size;
+  }
+  return true;
 }

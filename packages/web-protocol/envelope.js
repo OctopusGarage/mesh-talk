@@ -71,3 +71,18 @@ export async function verifyEnvelope(data, mailbox) {
     data.subarray(size - 64),
   );
 }
+
+// Independent reference for the Node and browser conformance fixtures.
+export function receiptIsLive(now, expires) {
+  return expires > now;
+}
+
+export function mailPageFits(items) {
+  return (
+    items.length <= 8 &&
+    items.every(
+      (item) => typeof item?.event === "string" && item.event.length % 2 === 0,
+    ) &&
+    items.reduce((sum, item) => sum + item.event.length, 0) <= 2 * 64 * 1024
+  );
+}

@@ -207,7 +207,8 @@ Packing thresholds and installed-device resource checks still apply.
 
 The native LAN and public profiles and the Worker use one signed page read.
 The shared Rust page budget caps the reply at eight envelopes and 64 KiB of
-wire bytes. Advance from the last successfully committed item. The page's
+wire bytes. The PWA checks the full page budget before processing any
+item. Advance from the last successfully committed item. The page's
 `more` field reports additional available mail and grants no cursor progress.
 
 Public custody is account-scoped. Verify that an unrelated account cannot
@@ -217,5 +218,6 @@ Repeating an admitted event returns the original receipt until it expires.
 After authorization, both hosts use the shared Rust receipt check before
 counting retained mail. At the exact expiry time, even a row awaiting cleanup
 requires fresh admission and a new cursor. A live replay keeps its original
-deadline and schedules no new alert.
+deadline and schedules no new alert. The PWA and native outbound connector
+check expiry after verifying the signed receipt, before advancing delivery state.
 The current schema keeps the cursor high water after expiry and restart.

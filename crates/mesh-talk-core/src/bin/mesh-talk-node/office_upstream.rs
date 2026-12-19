@@ -19,7 +19,7 @@ use mesh_talk_protocol::mailbox::{
     RelayMailbox,
     browser::{
         browser_mail_page_allows, browser_mail_page_max_rows, custody_text, office_request_text,
-        verify_envelope,
+        reuse_public_receipt, verify_envelope,
     },
 };
 use rand_core::{OsRng, RngCore};
@@ -676,13 +676,9 @@ impl OfficeUpstream {
             .as_i64()
             .filter(|value| (1..=MAX_CURSOR).contains(value))
             .ok_or(invalid("invalid custody cursor"))?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_millis();
         let expires = receipt["expires"]
-            .as_u64()
-            .filter(|value| u128::from(*value) > now && *value <= MAX_CURSOR as u64)
+            .as_i64()
+            .filter(|value| (1..=MAX_CURSOR).contains(value))
             .ok_or(invalid("invalid custody expiry"))?;
         let signature = receipt["signature"]
             .as_str()
@@ -698,6 +694,13 @@ impl OfficeUpstream {
             || !DeviceIdentity::verify(&self.remote.key, signed.as_bytes(), &fixed_hex(signature)?)
         {
             return Err(invalid("invalid upstream custody receipt"));
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_millis();
+        if !reuse_public_receipt(i64::try_from(now).map_err(io::Error::other)?, expires) {
+            return Err(invalid("invalid custody expiry"));
         }
         Ok(())
     }
