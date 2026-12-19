@@ -469,13 +469,13 @@ fn restore(
     let root = keystore.parent().ok_or_else(invalid)?;
     let initial = if let Some(path) = provision {
         let identity = provision_identity(path, decode(&snapshot.identity)?)?;
-        let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            std::fs::DirBuilder::new().mode(0o700).create(root)?;
         }
-        builder.create(root)?;
+        #[cfg(not(unix))]
+        std::fs::create_dir(root)?;
         Some(identity)
     } else {
         None
