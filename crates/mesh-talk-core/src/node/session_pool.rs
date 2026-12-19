@@ -267,17 +267,39 @@ fn speculative_pause_active(failures: u32, at: Instant, now: Instant) -> bool {
     failures != 0 && now.saturating_duration_since(at) < HISTORICAL_REPAIR * multiplier
 }
 
-fn historical_probe_deferred(
+pub(super) enum HistoricalPause {
+    Shared,
+    Extended,
+}
+
+impl HistoricalPause {
+    pub(super) fn transport(self) -> TransportError {
+        if matches!(self, Self::Extended) {
+            crate::storage::work_summary::activity(
+                crate::storage::work_summary::Activity::HistoricalBackoff,
+            );
+        }
+        DialFailure::HistoricalCooldown.transport()
+    }
+}
+
+fn historical_probe_pause(
     retries: &HistoricalAuthenticationRetries,
     route: &HistoricalRouteKey,
     generations: &(u64, u64),
     now: Instant,
-) -> bool {
+) -> Option<HistoricalPause> {
     // Count actual failures only, anchored at completion. Do not extend
     // cooldowns on a scan, admission miss, cancelled attempt or local pressure.
-    retries
-        .failure_history(route, generations)
-        .is_some_and(|(failures, at)| speculative_pause_active(failures, at, now))
+    let (failures, at) = retries.failure_history(route, generations)?;
+    if !speculative_pause_active(failures, at, now) {
+        return None;
+    }
+    Some(if retries.remaining(route, generations, now).is_some() {
+        HistoricalPause::Shared
+    } else {
+        HistoricalPause::Extended
+    })
 }
 
 fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
@@ -574,8 +596,17 @@ impl SessionPool {
         network: u64,
         now: Instant,
     ) -> bool {
+        self.historical_probe_pause(key, network, now).is_some()
+    }
+
+    pub(super) fn historical_probe_pause(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> Option<HistoricalPause> {
         let retries = self.historical_authentication_retries.lock().unwrap();
-        historical_probe_deferred(
+        historical_probe_pause(
             &retries,
             &historical_route_key(key),
             &(key.generation, network),
@@ -594,16 +625,10 @@ impl SessionPool {
         let generations = (key.generation, network);
         let mut retries = self.historical_authentication_retries.lock().unwrap();
         if pacing == HistoricalPacing::Speculative
-            && historical_probe_deferred(&retries, &route, &generations, now)
+            && let Some(pause) = historical_probe_pause(&retries, &route, &generations, now)
         {
-            let extended = retries.remaining(&route, &generations, now).is_none();
             drop(retries);
-            if extended {
-                crate::storage::work_summary::activity(
-                    crate::storage::work_summary::Activity::HistoricalBackoff,
-                );
-            }
-            return Err(DialFailure::HistoricalCooldown.transport());
+            return Err(pause.transport());
         }
         let prior_failures = retries
             .failure_history(&route, &generations)

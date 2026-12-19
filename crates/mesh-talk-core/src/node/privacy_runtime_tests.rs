@@ -128,6 +128,17 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
             .is_err()
     );
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    // Another caller may already own endpoint admission during cooldown.
+    // Speculative work still owes the longer cooldown and must not queue.
+    let held = alice
+        .sessions
+        .authentication_admission(key.clone())
+        .await
+        .unwrap();
+    let cooled = futures_util::FutureExt::now_or_never(alice.privacy_dial(address, &expected))
+        .expect("a cooled historical route must not queue behind another authentication");
+    assert!(matches!(cooled, Err(ref error) if super::session_pool::local_capacity_busy(error)));
+    drop(held);
     // An uncontended single candidate with a known cooldown has no
     // alternate route to race. Its first poll must not wait on a timer.
     tokio::task::yield_now().await;

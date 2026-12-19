@@ -1799,6 +1799,17 @@ impl Node {
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
         let peer_account = announce.as_ref().and_then(Announce::account_id);
+        use super::session_pool::{
+            AuthenticationAdmission, AuthenticationPriority, HistoricalPacing,
+        };
+        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
+            && priority == AuthenticationPriority::Ordinary
+            && matches!(admission, AuthenticationAdmission::Backpressure)
+        {
+            HistoricalPacing::Speculative
+        } else {
+            HistoricalPacing::Standard
+        };
         let waiting_for_socket = super::session_pool::DialGauge::default();
         let attempt = |candidate| {
             let waiting_for_socket = &waiting_for_socket;
@@ -1807,11 +1818,22 @@ impl Node {
             let transitions = transitions.as_slice();
             async move {
                 let result = async {
+                    let authentication_key = self.peer_endpoint_key(candidate, expected);
+                    // A cooled alternate must not queue behind a protected dial.
+                    // This hint can only decline work. Recheck after admission.
+                    if pacing == HistoricalPacing::Speculative {
+                        let now = std::time::Instant::now();
+                        let network = *self.network_changes.borrow();
+                        if let Some(pause) = self.sessions.historical_probe_pause(&authentication_key, network, now)
+                            && self.historical_route_candidate(candidate, expected, now)
+                        {
+                            return Err(pause.transport());
+                        }
+                    }
                     #[cfg(test)]
                     self.trace_account_client(expected, || {
                         "dial_authentication_admission_wait".into()
                     });
-                    let authentication_key = self.peer_endpoint_key(candidate, expected);
                     let _authentication = match (admission, priority) {
                         (super::session_pool::AuthenticationAdmission::PhoneSubmit | super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
                             self.sessions.authentication_admission_with_policy(
@@ -1844,15 +1866,6 @@ impl Node {
                         !interactive && self.historical_route_candidate(candidate, expected, now)
                     };
                     let mut historical_attempt = if historical {
-                        use super::session_pool::{AuthenticationAdmission, AuthenticationPriority, HistoricalPacing};
-                        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
-                            && priority == AuthenticationPriority::Ordinary
-                            && matches!(admission, AuthenticationAdmission::Backpressure)
-                        {
-                            HistoricalPacing::Speculative
-                        } else {
-                            HistoricalPacing::Standard
-                        };
                         Some(self.sessions.historical_authentication(&authentication_key,
                             *self.network_changes.borrow(), pacing, std::time::Instant::now())?)
                     } else { None };

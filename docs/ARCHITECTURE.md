@@ -3162,6 +3162,10 @@ admit a quiet watch. `drain_success` counts completed passes. `drain_failed`
 includes local admission deferrals and earlier batch errors, so it cannot
 establish remote fault. `drain_timeout` counts stalled attempts and can overlap
 failures. Counts are observations per window, not a partition of starts.
+Sparse `drain_timeout_dial`, `drain_timeout_history` and `drain_timeout_exchange`
+locate stalls before an authenticated channel is available, during sibling
+history, or during a mailbox exchange. They include local waits in that phase.
+The stage and total are best-effort observations and can straddle a window.
 The desktop appends nonzero `drain_` counters for gate deferrals, membership
 lookup failures, no progress, transport, store, protocol, unavailable resources,
 local capacity pressure and stale views. The last three use the relay retry

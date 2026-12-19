@@ -181,6 +181,9 @@ impl fmt::Display for Summary {
             (Activity::Explicit, "restart"),
             (Activity::WatchError, "watch_error"),
             (Activity::WatchDelta, "delta"),
+            (Activity::TimeoutDial, "timeout_dial"),
+            (Activity::TimeoutHistory, "timeout_history"),
+            (Activity::TimeoutExchange, "timeout_exchange"),
         ] {
             let count = w.work[event as usize];
             if count != 0 {
@@ -303,6 +306,9 @@ pub(crate) enum Activity {
     Explicit,
     WatchError,
     WatchDelta,
+    TimeoutDial,
+    TimeoutHistory,
+    TimeoutExchange,
     HistoricalSkip,
     HistoricalBackoff,
     HistoricalSpecFailed,
@@ -410,6 +416,8 @@ mod tests {
         w.work[Activity::Capacity as usize] = 3;
         w.work[Activity::Stale as usize] = 4;
         w.work[Activity::WatchError as usize] = 5;
+        w.work[Activity::TimeoutDial as usize] = 3;
+        w.work[Activity::TimeoutHistory as usize] = 2;
         w.work[Activity::HistoricalSkip as usize] = 7;
         w.work[Activity::HistoricalSpecFailed as usize] = 2;
         w.work[Activity::HistoricalEvicted as usize] = 6;
@@ -423,6 +431,8 @@ mod tests {
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
+        assert!(text.contains("drain_timeout_dial=3 drain_timeout_history=2"));
+        assert!(!text.contains("drain_timeout_exchange="));
         assert!(!text.contains("drain_transport="));
         assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));
         assert!(text.contains("historical_evicted=6 historical_scheduled_failed=3"));

@@ -1450,7 +1450,10 @@ route changes away and back. Bound retained reservations without evicting active
 or unexpired entries to admit new work. Start failure backoff from completion,
 and distinguish a successful clean protocol step from an unchanged phase name.
 For an immediate decision with no alternate work, test the first poll under
-uncontended admission. A generous wall-clock timeout can hide an extra timer
+uncontended admission. Also hold the exact endpoint gate when a cooldown
+already determines the outcome. A speculative dial must defer on its first
+poll without delaying a policy writer or a viable alternate. Recheck after
+any actual wait. A generous wall-clock timeout can hide an extra timer
 wake. Separately exercise the alternate route with a stalled first choice.
 Keep the last completed remote failure separate from reservation deadlines.
 Test that repeated scans, local pressure and cancellation cannot slide a longer

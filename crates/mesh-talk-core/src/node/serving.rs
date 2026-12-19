@@ -4125,7 +4125,19 @@ impl Node {
             let reason = match &result {
                 Ok(Ok(())) => None,
                 Ok(Err(error)) => Some(super::work_observation::reason::drain_error(error)),
-                Err(DrainExpiry::Stalled) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
+                Err(DrainExpiry::Stalled) => {
+                    use crate::storage::work_summary::{Activity, activity};
+                    // The dial publishes a channel only after authentication.
+                    // Inspect it before the failure path discards the stream.
+                    activity(if channel.is_none() {
+                        Activity::TimeoutDial
+                    } else if peer.history_only {
+                        Activity::TimeoutHistory
+                    } else {
+                        Activity::TimeoutExchange
+                    });
+                    Some(super::work_observation::reason::DRAIN_TIMEOUT)
+                }
                 Err(DrainExpiry::Yield) => {
                     // Our fairness cap expired with live progress. Discard the
                     // partial stream without cooling down unrelated relay sends.

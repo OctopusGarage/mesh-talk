@@ -3889,7 +3889,11 @@ and may be reclaimed after the shared five-minute floor. When full, first
 reclaim a slot whose speculative pause has also expired. Active reservations
 and the shared floor stay protected. A periodic scan skips
 a device before launch only when every candidate is historical and deferred.
-Admission checks again under the retry lock. Forced probes, receive, delivery
+Each speculative candidate also checks for a matching pause and confirms
+the route is still historical before joining the endpoint authentication queue.
+This early rejection never grants admission or starts a new delay. After a
+wait, recheck freshness and pacing under the existing admission rules.
+Forced probes, receive, delivery
 and control paths keep their existing policies. With no new evidence, repeated
 failures can therefore delay a speculative retry by up to 15 extra minutes.
 Fresh evidence still interrupts that sparse recovery interval. Reservations, local capacity and cancellation do not learn

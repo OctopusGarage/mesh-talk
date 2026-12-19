@@ -992,7 +992,7 @@ separately on a populated profile.
    across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
    Poll the first candidate without waiting for a race tick. Check the
-   first poll of an uncontended cooled route in
+   first poll of a cooled route with both free and occupied endpoint admission in
    `historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers`.
    Keep the real fallback and cancellation cases for stalled handshakes.
    Reuse bounded endpoint history across producers. Skip fully cooled speculative
