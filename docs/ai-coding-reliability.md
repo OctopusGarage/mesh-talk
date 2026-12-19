@@ -4160,6 +4160,14 @@ a consumer before its generated inputs exist. The [source build owner](../specif
 and `standards-wiring.test.mjs` cover dependency preparation and local CLI dispatch;
 real development launch and package generation remain separate acceptance evidence.
 
+On macOS, run [native updater tests](../src-tauri/src/updates/native.rs) through
+the physical executable path. When a checkout shares a symlinked Cargo target,
+set `CARGO_TARGET_DIR="$(realpath target)"` for the validation command. Tauri
+rejects symlinked executable paths during installer preparation, before signature
+verification. Keep that protection enabled. Check
+`signed_updates_reject_tampering_relabelled_versions_and_untrusted_keys` and
+`updates::native::native_https_tests::` with the same binary and target directory.
+
 For native installation, verify the final user-facing launcher entry, bundle
 identity and icon after replacement; a directly launched binary can hide stale
 shortcuts or duplicate legacy identities. Structural signature validity also
