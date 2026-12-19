@@ -1280,6 +1280,24 @@
           "messageFavorites"
         ]
       }
+    },
+    {
+      "id": "MT-UX-070",
+      "name": "Enable and dismiss cross-app selection actions",
+      "subject_file": "frontend/src/features/chat/settings/SmartAssistantSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Enable selection actions, deny access, return from system settings and retry. Select text in another app, inspect the floating action and turn the feature off.",
+      "rubric": [
+        "Distinguish the feature preference from system permission and show a recovery path if opening settings fails.",
+        "Give the floating action an accessible name and require explicit activation before acting on selected text.",
+        "Verify that disabling the preference stops observation and dismisses the floating action."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/SelectionOverlayPermissionHelp.tsx",
+        "frontend/src/features/chat/SelectionOverlayWindow.tsx",
+        "frontend/src/lib/externalSelection.ts",
+        "src-tauri/src/selection_overlay.rs"
+      ]
     }
   ]
 }
