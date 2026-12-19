@@ -1,6 +1,7 @@
 //! One volatile receive permit per foreground socket. The office relays
 //! sealed frames only to a reciprocal, still-authorized visit.
 use super::*;
+use mesh_talk_protocol::mailbox::browser::{live_sealed_allowed, live_visit_allowed};
 use tokio::sync::mpsc::Sender;
 
 struct Permit {
@@ -24,15 +25,6 @@ impl Rendezvous {
     }
 }
 
-fn key(packet: &Value, name: &str) -> Result<String, Error> {
-    let value = field(packet, name)?;
-    decode::<32>(value)?;
-    if value.bytes().any(|v| v.is_ascii_uppercase()) {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-    Ok(value.to_owned())
-}
-
 impl Office {
     pub(super) fn forward_live(
         &self,
@@ -45,8 +37,8 @@ impl Office {
             return Err(StatusCode::BAD_REQUEST);
         }
         let packet: Value = serde_json::from_str(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let peer = key(&packet, "peer")?;
-        let visit = key(&packet, "visit")?;
+        let peer = field(&packet, "peer")?;
+        let visit = field(&packet, "visit")?;
         let expires = packet["expires"].as_u64().ok_or(StatusCode::BAD_REQUEST)?;
         let _authority = self.denial_writer.lock().expect("denial writer");
         if sender.is_closed()
@@ -60,9 +52,7 @@ impl Office {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        if peer == scope.device
-            || expires <= now
-            || expires > now + 20_000
+        if !live_visit_allowed(&scope.device, peer, visit, now, expires)
             || packet.as_object().is_none_or(|obj| obj.len() != 4)
         {
             return Err(StatusCode::BAD_REQUEST);
@@ -101,8 +91,8 @@ impl Office {
             });
             active.push(Permit {
                 scope,
-                peer,
-                visit,
+                peer: peer.to_owned(),
+                visit: visit.to_owned(),
                 expires,
                 invitation,
                 sender,
@@ -110,13 +100,7 @@ impl Office {
             return Ok(Json(response));
         }
         let sealed = field(&packet, "sealed")?;
-        if sealed.is_empty()
-            || sealed.len() > 96 * 1024
-            || !sealed.len().is_multiple_of(2)
-            || !sealed
-                .bytes()
-                .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase())
-        {
+        if !live_sealed_allowed(sealed) {
             return Err(StatusCode::BAD_REQUEST);
         }
         let index = active

@@ -208,6 +208,71 @@ pub fn ceremony_allows(active: u32, replacing: bool) -> bool {
     replacing || active < 256
 }
 
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresenceUpdate {
+    Reject,
+    Full,
+    Keep,
+    Replace,
+}
+
+/// Signed presence deadlines are whole Unix seconds. Count only live slots.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn presence_update(
+    now: u64,
+    expires: u64,
+    current: Option<u64>,
+    active: u32,
+) -> PresenceUpdate {
+    if expires <= now || expires - now > 15 {
+        return PresenceUpdate::Reject;
+    }
+    match current {
+        None if active >= 256 => PresenceUpdate::Full,
+        Some(end) if end > expires => PresenceUpdate::Keep,
+        _ => PresenceUpdate::Replace,
+    }
+}
+
+fn lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+/// A live visit uses milliseconds and may only target another device.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn live_visit_allowed(device: &str, peer: &str, visit: &str, now: u64, expires: u64) -> bool {
+    peer != device
+        && peer.len() == 64
+        && visit.len() == 64
+        && lower_hex(peer)
+        && lower_hex(visit)
+        && expires > now
+        && expires - now <= 20_000
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn live_sealed_allowed(sealed: &str) -> bool {
+    !sealed.is_empty()
+        && sealed.len() <= 96 * 1024
+        && sealed.len().is_multiple_of(2)
+        && lower_hex(sealed)
+}
+
 /// A gone endpoint retires the subscription (None). Zero finishes this
 /// alert. A positive delay schedules the next attempt in milliseconds.
 #[cfg_attr(
@@ -390,6 +455,32 @@ mod tests {
         assert!(super::reuse_public_receipt(deadline - 1, deadline));
         assert!(!super::reuse_public_receipt(deadline, deadline));
         assert!(!super::reuse_public_receipt(deadline + 1, deadline));
+    }
+
+    #[test]
+    fn presence_and_live_limits_use_distinct_clocks_and_keep_newer_leases() {
+        use super::{PresenceUpdate::*, live_sealed_allowed, live_visit_allowed, presence_update};
+        assert_eq!(presence_update(10, 10, None, 0), Reject);
+        assert_eq!(presence_update(10, 26, None, 0), Reject);
+        assert_eq!(presence_update(10, 25, None, 256), Full);
+        assert_eq!(presence_update(10, 24, Some(25), 256), Keep);
+        assert_eq!(presence_update(10, 25, Some(25), 256), Replace);
+        let peer = "a".repeat(64);
+        let visit = "0".repeat(64);
+        assert!(live_visit_allowed(&visit, &peer, &visit, 1, 20001));
+        assert!(!live_visit_allowed(&visit, &peer, &visit, 1, 20002));
+        assert!(!live_visit_allowed(&peer, &peer, &visit, 1, 10));
+        assert!(!live_visit_allowed(
+            &visit,
+            &peer.to_uppercase(),
+            &visit,
+            1,
+            10
+        ));
+        assert!(live_sealed_allowed(&"af".repeat(48 * 1024)));
+        for invalid in ["", "f", "FF", "0g", &"af".repeat(48 * 1024 + 1)] {
+            assert!(!live_sealed_allowed(invalid));
+        }
     }
 
     #[test]

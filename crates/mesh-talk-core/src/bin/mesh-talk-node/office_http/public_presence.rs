@@ -1,6 +1,7 @@
 //! Short-lived rendezvous packets stay in memory. Only phone activity may
 //! extend the durable account inventory, independently of the LAN directory.
 use super::*;
+use mesh_talk_protocol::mailbox::browser::{PresenceUpdate, presence_update};
 
 pub(super) struct Packet {
     device: String,
@@ -60,8 +61,6 @@ impl Office {
         if lease["account"] != scope.account
             || lease["mailbox"] != scope.mailbox
             || lease["device"] != scope.device
-            || expires <= now
-            || expires > now + 15
             || !DeviceIdentity::verify(
                 &decode(&scope.device)?,
                 format!("mesh-talk-office-presence-v1\n{signed}").as_bytes(),
@@ -71,8 +70,16 @@ impl Office {
             return Err(StatusCode::FORBIDDEN);
         }
         let current = leases.get(&key);
-        if current.is_none() && leases.len() >= 256 {
-            return Err(StatusCode::TOO_MANY_REQUESTS);
+        let update = presence_update(
+            now,
+            expires,
+            current.map(|v| v.expires),
+            leases.len() as u32,
+        );
+        match update {
+            PresenceUpdate::Reject => return Err(StatusCode::FORBIDDEN),
+            PresenceUpdate::Full => return Err(StatusCode::TOO_MANY_REQUESTS),
+            PresenceUpdate::Keep | PresenceUpdate::Replace => {}
         }
         let account_route = self.accounts.admits(scope);
         let discovered = if account_route {
@@ -86,7 +93,7 @@ impl Office {
             .filter(|v| v.device == scope.device)
             .and_then(|v| v.result.clone())
             .filter(|v| v["expires"].as_u64().is_some_and(|end| end > now));
-        if current.is_none_or(|v| v.expires <= expires) {
+        if update == PresenceUpdate::Replace {
             leases.insert(
                 key,
                 Packet {

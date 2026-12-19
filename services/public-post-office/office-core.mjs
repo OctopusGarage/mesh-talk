@@ -425,13 +425,8 @@ export function accountClass(Base, checks) {
         return [400, {}];
       }
       if (
-        !validId(frame?.peer) ||
-        !validId(frame.visit) ||
-        Object.keys(frame).length !== 4 ||
-        frame.peer === device ||
-        !Number.isSafeInteger(frame.expires) ||
-        frame.expires <= now ||
-        frame.expires > now + 20000
+        !checks.liveVisitAllowed(device, frame, now) ||
+        Object.keys(frame).length !== 4
       )
         return [400, {}];
       if ([true, "offer", "answer"].includes(frame.listen) && frame.sealed === undefined) {
@@ -479,9 +474,7 @@ export function accountClass(Base, checks) {
       if (
         frame.listen !== undefined ||
         typeof frame.sealed !== "string" ||
-        frame.sealed.length > 96 * 1024 ||
-        frame.sealed.length % 2 ||
-        !/^[0-9a-f]+$/.test(frame.sealed)
+        !checks.liveSealedAllowed(frame.sealed)
       )
         return [400, {}];
       for (const target of this.ctx.getWebSockets("device/" + frame.peer)) {
@@ -780,9 +773,7 @@ export function accountClass(Base, checks) {
               lease.account !== b.account ||
               lease.device !== b.device ||
               lease.mailbox !== b.mailbox ||
-              !Number.isSafeInteger(lease.expires) ||
-              lease.expires * 1000 <= now ||
-              lease.expires * 1000 > now + 15000 ||
+              checks.presenceUpdate(now, lease.expires, undefined, 0) === "Reject" ||
               !(await verify(
                 bytes(b.device, 32),
                 bytes(packet.signature, 64),
@@ -1007,7 +998,7 @@ export function accountClass(Base, checks) {
               .toArray().length > 0;
           if (bridge !== (action === "presence-bridge")) return [403, {}];
           for (const [id, v] of this.leases)
-            if (v.expires * 1000 <= Date.now()) this.leases.delete(id);
+            if (v.expires * 1000 <= custodyNow) this.leases.delete(id);
           const current = this.leases.get(b.mailbox);
           if (bridge) {
             if (!current) return [200, {}];
@@ -1018,15 +1009,18 @@ export function accountClass(Base, checks) {
               current.result = packet.result;
             return [200, { packet: current.packet }];
           }
-          if (packet.expires * 1000 <= Date.now()) return [403, {}];
+          const update = checks.presenceUpdate(
+            custodyNow, packet.expires, current?.expires, this.leases.size,
+          );
+          if (update === "Reject") return [403, {}];
+          if (update === "Full") return [429, {}];
           if (
             current?.device === packet.device &&
-            current.result?.expires * 1000 > Date.now()
+            current.result?.expires * 1000 > custodyNow
           )
             packet.result = current.result;
-          if (!current && this.leases.size >= maximumRows) return [429, {}];
           publishRoute?.();
-          if (!current || current.expires <= packet.expires)
+          if (update === "Replace")
             this.leases.set(b.mailbox, packet);
           return [200, packet.result ?? {}];
         }

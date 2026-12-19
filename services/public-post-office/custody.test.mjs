@@ -50,6 +50,22 @@ test("WASM checks the current writer and admits a new alert only for a fresh sco
   }
 });
 
+test("WASM visits use milliseconds and leases use seconds even at capacity", () => {
+  const now = 10999;
+  assert.equal(checks.presenceUpdate(now, 10, undefined, 0), "Reject");
+  assert.equal(checks.presenceUpdate(now, 26, undefined, 0), "Reject");
+  assert.equal(checks.presenceUpdate(now, 25, undefined, 256), "Full");
+  assert.equal(checks.presenceUpdate(now, 24, 25, 256), "Keep");
+  assert.equal(checks.presenceUpdate(now, 25, 25, 256), "Replace");
+  const device = "a".repeat(64);
+  const frame = { peer: "b".repeat(64), visit: "c".repeat(64), expires: now + 20000 };
+  assert.ok(checks.liveVisitAllowed(device, frame, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, expires: now + 20001 }, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, peer: device }, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, visit: 42 }, now));
+  assert.ok(!checks.liveSealedAllowed("fF"));
+});
+
 test("WASM phone route decisions preserve exact millisecond boundaries", () => {
   const start = 1_800_000_000_000;
   const expiry = start + 7 * 86_400_000;

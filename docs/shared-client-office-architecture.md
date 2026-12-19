@@ -60,7 +60,9 @@ after a session, account, permission or writer generation changes. The embedded 
 
 Choose one host for each public office. Both hosts serve the same signed
 mailbox protocol. They share request verification, certificate and envelope
-checks, custody admission and receipt reuse through `mesh-talk-protocol`.
+checks, writer roles, custody admission, receipt reuse, notification eligibility,
+mobile proof steps, route capacity, presence leases and live visit validation
+through `mesh-talk-protocol`.
 The host implementations own different network and storage code.
 
 | Deployment | Entry point and network | Durable state and background work |

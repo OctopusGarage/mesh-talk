@@ -13,6 +13,9 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_deposit !== "function" ||
     typeof binding.public_writer !== "function" ||
+    typeof binding.presence_update !== "function" ||
+    typeof binding.live_visit_allowed !== "function" ||
+    typeof binding.live_sealed_allowed !== "function" ||
     typeof binding.mobile_step !== "function" ||
     typeof binding.ceremony_allows !== "function" ||
     typeof binding.ceremony_lifetime_ms !== "function" ||
@@ -39,6 +42,20 @@ export function officeVerifier(binding, module) {
     },
     retentionMs: binding.public_retention_ms(),
     alertRetryMs: binding.alert_retry_ms,
+    presenceUpdate(now, expiry, current, active) {
+      if (!Number.isSafeInteger(expiry) || expiry < 0 || !uint32(active)) return "Reject";
+      const update = binding.presence_update(
+        BigInt(Math.floor(now / 1000)), BigInt(expiry),
+        current == null ? undefined : BigInt(current), active,
+      );
+      return binding.PresenceUpdate[update];
+    },
+    liveVisitAllowed(device, frame, now) {
+      return typeof frame?.peer === "string" && typeof frame.visit === "string" &&
+        Number.isSafeInteger(frame.expires) && frame.expires >= 0 &&
+        binding.live_visit_allowed(device, frame.peer, frame.visit, BigInt(now), BigInt(frame.expires));
+    },
+    liveSealedAllowed: binding.live_sealed_allowed,
     mobileStep(op, registered, push, response) {
       if (typeof op !== "string") return "BadRequest";
       return binding.MobileStep[binding.mobile_step(op, registered, push, response)];

@@ -1337,7 +1337,13 @@ bridges and their route deadlines. For credentials and pending alerts,
 verify the original origin, authenticator and VAPID configuration during
 [restore](#restore-a-public-account-into-a-stopped-native-relay).
 
-A native public phone socket can register one receive permit for up to
+Both public hosts apply the same Rust presence lease and visit rules.
+A signed presence lease uses Unix seconds and may lead the office clock by
+at most 15 seconds. A shorter lease cannot replace a newer one. Updating
+an existing lease needs no additional slot. Live visit deadlines use Unix
+milliseconds and expire independently of presence.
+
+A public phone socket can register one receive permit for up to
 20 seconds. Bind it to both devices, the account, mailbox and visit.
 The public office consumes the permit before attempting to forward one
 sealed frame of up to 48 KiB. A busy or retired socket cannot turn that
