@@ -189,7 +189,13 @@ test("personal chat collapses independently, keeps a shortcut and retries a fail
     const arrow = await direct.locator("svg").boundingBox();
     expect(title!.height).toBeLessThan(20);
     expect(arrow!.x - (title!.x + title!.width)).toBeLessThanOrEqual(8);
-    expect((await toggle.boundingBox())!.x + 32).toBeLessThanOrEqual(230);
+    const sidebar = await page.getByTestId("sidebar").boundingBox();
+    const button = await toggle.boundingBox();
+    expect(sidebar!.width).toBe(230);
+    expect(button!.x).toBeGreaterThanOrEqual(sidebar!.x);
+    expect(button!.x + Math.max(32, button!.width)).toBeLessThanOrEqual(
+      sidebar!.x + sidebar!.width,
+    );
     await expect(direct).toHaveAccessibleName("Direct messages");
   };
   await checkHeading();

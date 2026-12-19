@@ -3405,6 +3405,13 @@ a full-page accessibility snapshot on each missing match. The
 players in the reel, requires exactly one with the expected source, then checks
 playback and visibility after rapid seeks and a switch.
 
+When navigation changes, review every platform and font reference in the
+[shell matrix](../frontend/e2e/ui-visual-regression.spec.ts), including themes
+that still pass the pixel threshold. Assert the expected navigation mode and
+full visibility of the Drive shortcut and composer before comparing pixels.
+Fix the fixture clock for timestamped sends and verify keyboard retry after
+the screenshot. Keep the comparison thresholds unchanged.
+
 For compact localized controls, page overflow alone misses words split inside
 a button. Check the rendered text range against its button at desktop and
 narrow widths with enlarged text. The [tour language checks](../frontend/e2e/site-language.spec.ts)

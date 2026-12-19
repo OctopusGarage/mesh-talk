@@ -105,6 +105,8 @@ test("empty conversation keeps the composer in view", async ({ page }) => {
 
 test("failed send keeps retry visible beside the message", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
+  // Keep the sidebar preview and failed bubble on the same stable clock.
+  await page.clock.setFixedTime(new Date("2026-01-16T03:00:00Z"));
   await enterChat(page);
   await openBobDm(page);
   await page.evaluate(() => {
@@ -165,6 +167,17 @@ for (const viewport of VIEWPORTS) {
 
         const shell = page.getByTestId("chat-shell");
         await expect(shell).toBeVisible();
+        const rail = shell.getByTestId("sidebar-shortcuts");
+        await expect(rail).toHaveAttribute(
+          "data-navigation",
+          viewport.width === 760 ? "icons" : "labels",
+        );
+        await expect(
+          rail.getByRole("button", { name: "My drive", exact: true }),
+        ).toBeInViewport({ ratio: 1 });
+        await expect(shell.getByTestId("composer-input")).toBeInViewport({
+          ratio: 1,
+        });
         const name = snapshotName(
           "chat-shell",
           theme,
