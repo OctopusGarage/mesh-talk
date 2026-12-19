@@ -9,6 +9,45 @@ use std::{
 use tokio::{net::TcpListener, sync::mpsc};
 const DEADLINE: Duration = Duration::from_secs(3);
 
+#[tokio::test(start_paused = true)]
+async fn private_probe_connect_stall_finishes_before_round_cancellation() {
+    let round = crate::node::transport::HANDSHAKE_TIMEOUT;
+    let started = tokio::time::Instant::now();
+    let stalled =
+        DialPurpose::ScheduledProbe.connect(true, std::future::pending::<io::Result<()>>());
+    let error = tokio::time::timeout(round, stalled)
+        .await
+        .expect("a stalled connect must reach endpoint failure accounting")
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(started.elapsed(), Duration::from_secs(8));
+    for (purpose, historical) in [
+        (DialPurpose::ScheduledProbe, false),
+        (DialPurpose::ForcedProbe, true),
+        (DialPurpose::Ordinary, true),
+    ] {
+        purpose
+            .connect(historical, async {
+                tokio::time::sleep(Duration::from_secs(9)).await;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    // Once TCP connects, the handshake still has its enclosing adaptive budget.
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout(round, async {
+        DialPurpose::ScheduledProbe
+            .connect(true, async { Ok(()) })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_secs(9)).await;
+    })
+    .await
+    .unwrap();
+    assert_eq!(started.elapsed(), Duration::from_secs(9));
+}
+
 #[test]
 fn preferred_route_hints_bound_churn_and_retain_recent_successes() {
     let dir = tempfile::tempdir().unwrap();

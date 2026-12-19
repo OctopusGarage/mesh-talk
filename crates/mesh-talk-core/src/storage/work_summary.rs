@@ -203,6 +203,7 @@ impl fmt::Display for Summary {
             (Activity::HistoricalMature, "mature_failed"),
             (Activity::HistoricalScheduled, "scheduled_failed"),
             (Activity::HistoricalConnect, "connect_failed"),
+            (Activity::HistoricalConnectExpired, "connect_expired"),
             (Activity::HistoricalSuccess, "success"),
         ] {
             let count = w.work[event as usize];
@@ -321,6 +322,7 @@ pub(crate) enum Activity {
     HistoricalMature,
     HistoricalScheduled,
     HistoricalConnect,
+    HistoricalConnectExpired,
     HistoricalSuccess,
     ProfileReused,
     ProfileAppended,
@@ -422,6 +424,7 @@ mod tests {
         w.work[Activity::HistoricalSpecFailed as usize] = 2;
         w.work[Activity::HistoricalEvicted as usize] = 6;
         w.work[Activity::HistoricalScheduled as usize] = 3;
+        w.work[Activity::HistoricalConnectExpired as usize] = 4;
         w.longest_commit_us = 1234;
         w.longest_release_us = 4321;
         w.work[Activity::GroupCompleteZero as usize] = 7;
@@ -436,6 +439,7 @@ mod tests {
         assert!(!text.contains("drain_transport="));
         assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));
         assert!(text.contains("historical_evicted=6 historical_scheduled_failed=3"));
+        assert!(text.contains("historical_connect_expired=4"));
         assert!(!text.contains("historical_success="));
         assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
         assert!(text.contains("overflow=1") && !text.contains("private"));

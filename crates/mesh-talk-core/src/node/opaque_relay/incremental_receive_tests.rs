@@ -2792,6 +2792,11 @@ async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
 
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
+    retained_prefix_exchange(true).await;
+    retained_prefix_exchange(false).await;
+}
+
+async fn retained_prefix_exchange(new_tail: bool) {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
@@ -2823,7 +2828,7 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
     let mut previous = None;
     let mut hints = Vec::new();
-    for sequence in 1..=33 {
+    for sequence in 1..=if new_tail { 33 } else { 2 } {
         let event = Event::new(
             &remote,
             conversation,
@@ -2849,6 +2854,35 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
         .remember(mailbox.id(), &hints);
     let before = office.state.body_read_counts();
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
+    if !new_tail {
+        // A whole page can advance through retained hints, without a body GET.
+        // Repeating the same drain with an empty delta must not renew it.
+        for changed in [true, false] {
+            let (mut channel, task) = connect(&node, &relay, office.clone()).await;
+            let budget = DrainBudget::new(std::time::Duration::from_secs(30));
+            let initial = *budget.idle.lock().unwrap();
+            node.opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &remote.public(),
+                None,
+                RelayMailbox::federated(&node.identity, &remote.public()).unwrap(),
+                None,
+                MailboxIntent::Duplex,
+                RoundObservation::Drain(&budget),
+            )
+            .await
+            .unwrap();
+            drop(channel);
+            join(task).await;
+            assert_eq!(
+                *budget.idle.lock().unwrap() > initial,
+                changed,
+                "only a verified nonempty retained prefix renews the idle deadline"
+            );
+        }
+        assert_eq!(office.state.body_read_counts(), before);
+        return;
+    }
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     let after = office.state.body_read_counts();

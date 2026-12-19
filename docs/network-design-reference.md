@@ -3378,12 +3378,15 @@ connection batch. The last batch stops at the captured count. Record the next
 turn before awaiting each scope so cancellation leaves a fair restart point.
 An incomplete pass never admits a quiet watch.
 
-Background duplex receive has five seconds to make progress, including dial.
-Only a successfully processed, non-deferred incoming page entry renews that
-deadline. Negotiation, retries and empty pages do not. Both mailbox forms
-share a fifteen-second turn cap. Expiry during progress drops the stream
-without penalizing relay health. Five seconds of inactivity still counts as a
-stall. Foreground pulls and sibling-only history retain their five-second limit.
+The receive idle allowance includes dial and follows the relay estimate
+clamped to 5–30 seconds (five on cold LAN, fifteen on cold routed links).
+Only a successfully processed, non-deferred incoming page entry in background
+duplex receive renews it. Report a verified retained prefix and an individual
+entry at processing time, before another request can suspend the turn.
+Negotiation, retries and empty pages do not renew it. Both mailbox forms
+share a cap of three allowances, at most sixty seconds. Expiry during progress
+drops the stream without penalizing relay health. Foreground pulls and
+sibling-only history cannot renew the idle allowance.
 
 Notification sockets have a separate four-socket outgoing budget per participant,
 including raced routes, alongside the 32 ordinary TCP slots. Relays
@@ -3996,7 +3999,13 @@ endpoints still require their own channel; account/role and policy checks remain
 Authentication and completed exchange durations are tracked separately per device
 and endpoint, with at most 256 estimates. Smoothed duration and variation determine
 authentication deadlines between three and twenty seconds. Cold routes start at
-ten seconds; actual timeouts also back off routes that have never succeeded. The
+ten seconds; actual timeouts also back off routes that have never succeeded.
+Within a scheduled historical probe, TCP establishment alone has an additional
+eight-second limit so a silent address can enter endpoint pacing before the
+ten-second round ends. A late start can still be cancelled by the round.
+This shorter limit never raises the adaptive authentication estimate, applies
+to no other caller and ends on connect. A slow network that needs longer to
+establish TCP can still recover via fresh discovery or a forced probe. The
 Node's incoming authentication ceiling is twenty seconds so a slower learned
 outgoing attempt can finish. Successful authenticated exchanges determine a
 separate fifteen-to-sixty-second control budget, including multiple round trips.

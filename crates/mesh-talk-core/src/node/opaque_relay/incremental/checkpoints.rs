@@ -1295,7 +1295,12 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(10), async {
                 while progress.uploaded().len() < 3 {
                     let done = node
-                        .advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+                        .advance_incremental_mailbox(
+                            &mut channel,
+                            &mut progress,
+                            &|| true,
+                            RoundObservation::None,
+                        )
                         .await
                         .unwrap();
                     assert!(done == Some(false) || progress.uploaded().len() == 3);
@@ -1554,9 +1559,14 @@ mod tests {
             );
             let (mut channel, task) = connection(&node, office.clone(), &relay).await;
             assert_eq!(
-                node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true,)
-                    .await
-                    .unwrap(),
+                node.advance_incremental_mailbox(
+                    &mut channel,
+                    &mut progress,
+                    &|| true,
+                    RoundObservation::None
+                )
+                .await
+                .unwrap(),
                 Some(false)
             );
             assert!(state(&progress).receipt == receipt);
@@ -1564,9 +1574,14 @@ mod tests {
                 task.abort();
                 assert!(task.await.unwrap_err().is_cancelled());
                 assert!(
-                    node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
-                        .await
-                        .is_err()
+                    node.advance_incremental_mailbox(
+                        &mut channel,
+                        &mut progress,
+                        &|| true,
+                        RoundObservation::None
+                    )
+                    .await
+                    .is_err()
                 );
             } else {
                 node.save_mailbox_receipt(&mut progress).unwrap();
@@ -1796,9 +1811,14 @@ mod tests {
         );
         let (mut channel, task) = connection(&node, office.clone(), &relay).await;
         assert_eq!(
-            node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
-                .await
-                .unwrap(),
+            node.advance_incremental_mailbox(
+                &mut channel,
+                &mut progress,
+                &|| true,
+                RoundObservation::None
+            )
+            .await
+            .unwrap(),
             Some(false)
         );
         // This fixture completes a synthetic attempt without a child GET;
@@ -1935,7 +1955,12 @@ mod tests {
         );
         let (mut channel, task) = connection(&node, office, &relay).await;
         let result = node
-            .advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+            .advance_incremental_mailbox(
+                &mut channel,
+                &mut progress,
+                &|| true,
+                RoundObservation::None,
+            )
             .await;
         *node.account_client_test_hook.lock().unwrap() = None;
         let retained = node
@@ -2069,9 +2094,14 @@ mod tests {
             );
             let (mut channel, task) = connection(&node, office.clone(), &relay).await;
             assert_eq!(
-                node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true,)
-                    .await
-                    .unwrap(),
+                node.advance_incremental_mailbox(
+                    &mut channel,
+                    &mut progress,
+                    &|| true,
+                    RoundObservation::None
+                )
+                .await
+                .unwrap(),
                 Some(false)
             );
             let repair = state(&progress).receipt.repair.as_ref().unwrap();
@@ -2154,7 +2184,12 @@ mod tests {
         );
         let (mut channel, task) = connection(&node, office, &relay).await;
         let result = node
-            .advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+            .advance_incremental_mailbox(
+                &mut channel,
+                &mut progress,
+                &|| true,
+                RoundObservation::None,
+            )
             .await;
         *node.account_client_test_hook.lock().unwrap() = None;
         let owner = node

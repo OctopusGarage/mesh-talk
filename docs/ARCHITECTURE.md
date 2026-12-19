@@ -3126,7 +3126,8 @@ precede cancellation. `reset` and `network` count pool clears by cause, includin
 empty clears. On completed failures, `second_failed` and `mature_failed` mean
 one or at least two prior failures retained at admission. `scheduled_failed`
 counts periodic private probes and `connect_failed` counts failures before a
-successful TCP connection. These dimensions overlap. A missing prior failure
+successful TCP connection. `connect_expired` counts expiry of the shorter
+TCP establishment limit on scheduled historical probes. These dimensions overlap. A missing prior failure
 can reflect an evicted record. It does not establish a new peer.
 The host window covers only the desktop process. CPU percent uses one core.
 OS disk and I/O byte deltas remain separate and unavailable or reset counters

@@ -474,7 +474,10 @@ require a new baseline on local or membership changes. Exercise both mailbox
 forms, replacement stores and the highest mask bit in
 `watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
 Separate an idle deadline from a fairness cap when validated work can span
-multiple exchanges. Exercise both with `drain_budget_tests`.
+multiple exchanges. Report accepted progress at its owner before any later
+await, including when a batch replaces individual reads. Exercise both
+deadlines with `drain_budget_tests` and contrast an entirely retained page
+with an empty delta in `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
 
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A

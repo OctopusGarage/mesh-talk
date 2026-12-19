@@ -118,7 +118,9 @@ rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
 seconds on LAN or 15 elsewhere without a sample. Admitted progress renews
 only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
-rotation. The paused-clock `drain_budget_tests` exercise stall and yield.
+rotation. A verified nonempty retained prefix counts immediately, as does
+an individual non-deferred entry. Empty deltas and pending retries never count.
+The paused-clock `drain_budget_tests` exercise stall and yield.
 
 Reuse the roster's eight-route bound for participant continuity. Check
 `online_retry_edges_` with 31 directory registrations separated by simulated
@@ -997,6 +999,9 @@ separately on a populated profile.
    Keep the real fallback and cancellation cases for stalled handshakes.
    Reuse bounded endpoint history across producers. Skip fully cooled speculative
    work before launch and recheck at admission without a per-route timer.
+   Test a stalled scheduled historical TCP connect against its eight-second
+   limit within the ten-second round. Preserve the handshake budget on connect,
+   and leave fresh, forced and ordinary dials outside this shorter limit.
    Exercise 5/10/20-minute pacing, cancellation, receive admission after the
    shared floor and immediate recovery on fresh discovery. Compare completed
    attempts and CPU over multiple intervals. A skipped scan is not a saved dial.

@@ -308,7 +308,6 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     assembled: std::collections::VecDeque<(EventId, Event)>,
     wrapper_ids: HashMap<EventId, EventId>,
     wrappers: Mutex<WrapperCache>,
-    admitted_incoming: bool,
     incremental: incremental::Mode,
     uninvited_channels: super::privacy_sync::UninvitedChannelStaging,
 }
@@ -349,7 +348,6 @@ impl OpaqueMailboxProgress {
             assembled: Default::default(),
             wrapper_ids: HashMap::new(),
             wrappers: Mutex::new(WrapperCache::default()),
-            admitted_incoming: false,
             incremental: incremental::Mode::default(),
             uninvited_channels: super::privacy_sync::UninvitedChannelStaging::new(relay),
         }
@@ -898,12 +896,9 @@ impl Node {
             ),
         };
         loop {
-            let done = self.advance_opaque_mailbox(channel, &mut progress).await?;
-            if let RoundObservation::Drain(budget) = observe
-                && std::mem::take(&mut progress.admitted_incoming)
-            {
-                budget.admitted();
-            }
+            let done = self
+                .advance_opaque_mailbox_observing(channel, &mut progress, &|| true, observe)
+                .await?;
             if done {
                 break;
             }
@@ -1015,6 +1010,7 @@ impl Node {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::node) async fn advance_opaque_mailbox<IO>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -1037,13 +1033,34 @@ impl Node {
         IO: AsyncRead + AsyncWrite + Unpin + Send,
         F: Fn() -> bool + Sync,
     {
+        self.advance_opaque_mailbox_observing(
+            channel,
+            progress,
+            authorize_upload,
+            RoundObservation::None,
+        )
+        .await
+    }
+
+    async fn advance_opaque_mailbox_observing<IO, F>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        progress: &mut OpaqueMailboxProgress,
+        authorize_upload: &F,
+        observe: RoundObservation<'_>,
+    ) -> Result<bool, super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+        F: Fn() -> bool + Sync,
+    {
         if channel.peer_identity() != &progress.relay {
             return Err(super::session::SessionError::UnexpectedMessage);
         }
         // Keep the incremental exchange state out of every enclosing
         // send, receive and recovery future. Cancellation stays caller-owned.
         if let Some(complete) =
-            Box::pin(self.advance_incremental_mailbox(channel, progress, authorize_upload)).await?
+            Box::pin(self.advance_incremental_mailbox(channel, progress, authorize_upload, observe))
+                .await?
         {
             return Ok(complete);
         }

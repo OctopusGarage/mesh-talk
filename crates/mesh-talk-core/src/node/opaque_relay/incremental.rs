@@ -2414,6 +2414,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         p: &mut OpaqueMailboxProgress,
         current: &F,
+        observe: RoundObservation<'_>,
     ) -> Result<Option<bool>, session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin,
@@ -2618,10 +2619,23 @@ impl Node {
             }
         }
         if p.intent == MailboxIntent::Duplex {
+            // Account for verified entries before a subsequent GET, repair or
+            // control exchange can suspend this step. Neither retries nor an
+            // empty page can extend the idle deadline.
+            let before = state(p).incoming.len();
             self.advance_retained_mailbox_prefix(p)?;
+            if let RoundObservation::Drain(budget) = observe
+                && state(p).incoming.len() < before
+            {
+                budget.admitted();
+            }
             if let Some(id) = state(p).incoming.front().copied() {
                 self.incremental_receive_one(channel, p, id, false).await?;
-                p.admitted_incoming = !p.deferred_events.contains(&id);
+                if let RoundObservation::Drain(budget) = observe
+                    && !p.deferred_events.contains(&id)
+                {
+                    budget.admitted();
+                }
                 state_mut(p).incoming.pop_front();
             }
             if state(p).incoming.is_empty() && state(p).page.is_some() {

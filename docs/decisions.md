@@ -269,7 +269,9 @@ A window hidden to tray keeps its runtime.
 
 An ordinary cached-address probe needs headroom in both TCP budgets. Local
 capacity deferral preserves the remote failure history and does not evict
-a warm session. Keep [route qualification](network-design-reference.md) and
+a warm session. Bound scheduled historical TCP establishment inside the round
+so silent addresses can enter retry pacing without treating cancellation as a
+failure. Keep [route qualification](network-design-reference.md) and
 the existing retry scheduler authoritative.
 
 ## Bound background mailbox turns by progress and elapsed time

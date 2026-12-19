@@ -123,6 +123,26 @@ enum DialPurpose<'a> {
     Forum { serving: bool },
 }
 
+impl DialPurpose<'_> {
+    async fn connect<T>(
+        self,
+        historical: bool,
+        connect: impl std::future::Future<Output = io::Result<T>>,
+    ) -> io::Result<T> {
+        if !historical || self != Self::ScheduledProbe {
+            return connect.await;
+        }
+        // Leave room for the endpoint to finish before the ten-second round
+        // cancels its children. Only time spent actually connecting counts.
+        let limit = super::transport::HANDSHAKE_TIMEOUT * 4 / 5;
+        tokio::time::timeout(limit, connect).await.map_err(|_| {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::HistoricalConnectExpired);
+            io::Error::from(io::ErrorKind::TimedOut)
+        })?
+    }
+}
+
 impl Node {
     pub(super) fn profile_policy_wake(&self) -> ProfilePolicyWake<'_> {
         ProfilePolicyWake {
@@ -1914,7 +1934,7 @@ impl Node {
                             }
                             let stream = {
                                 let _connecting = (!watch).then(|| self.sessions.connecting());
-                                TcpStream::connect(candidate).await?
+                                purpose.connect(historical, TcpStream::connect(candidate)).await?
                             };
                             tcp_connected = true;
                             let connected = std::time::Instant::now();
