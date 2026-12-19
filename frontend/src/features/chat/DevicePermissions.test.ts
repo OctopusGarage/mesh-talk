@@ -4,7 +4,14 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { LaunchAtLogin } from "./settings/primitives";
 import type { SettingsController } from "./settings/useSettingsController";
-import { DevicePermissions } from "./DevicePermissions";
+import { useNotificationPermission } from "@/lib/notify";
+import { useSelectionOverlayPermission } from "@/lib/selectionOverlayPermission";
+import { SelectionOverlayPermissionHelp } from "./SelectionOverlayPermissionHelp";
+import {
+  DevicePermissions,
+  PermissionLink,
+  ScreenPermissionDialog,
+} from "./DevicePermissions";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/platform", () => ({
@@ -163,5 +170,177 @@ it("uses the login-item owner and reports failures on the permissions page", asy
   expect(
     host.querySelector<HTMLButtonElement>("#permission-login")!.disabled,
   ).toBe(true);
+  await act(async () => root.unmount());
+});
+
+it("shares inline reads, requests only on click and drops results after closing", async () => {
+  const root = createRoot(
+    document.body.appendChild(document.createElement("div")),
+  );
+  const host = document.body.lastElementChild!;
+  const links = createElement(
+    "div",
+    null,
+    createElement(PermissionLink, { target: "microphone" }),
+    createElement(PermissionLink, { target: "camera" }),
+  );
+  invoke
+    .mockReset()
+    .mockResolvedValueOnce({ microphone: "prompt", camera: "denied" });
+  await act(async () => root.render(links));
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async () => host.querySelector("button")!.click());
+  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+    target: "microphone",
+    request: true,
+    zh: true,
+  });
+  invoke.mockResolvedValueOnce({ microphone: "granted", camera: "restricted" });
+  await act(async () => events.changed());
+  expect(host.querySelectorAll("button")).toHaveLength(0);
+  expect(host.textContent).toContain("permissions.restricted");
+  expect(host.textContent).toContain("notificationPermission.granted");
+  await act(async () => root.render(null));
+  invoke.mockResolvedValueOnce({ microphone: "denied", camera: "denied" });
+  await act(async () => root.render(links));
+  expect(host.querySelectorAll("button")).toHaveLength(2);
+  expect(invoke).toHaveBeenCalledTimes(4);
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+it("includes notifications in review without requesting them on skip", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const previous = useNotificationPermission.getState();
+  useNotificationPermission.setState({
+    permission: {
+      status: "prompt",
+      platform: "macos",
+      can_open_settings: true,
+    },
+  });
+  invoke.mockReset().mockResolvedValueOnce({ camera: "denied" });
+  await act(async () => root.render(createElement(DevicePermissions)));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-review]")!.click(),
+  );
+  expect(document.activeElement?.id).toBe("permission-camera");
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((b) => b.textContent?.includes("permissions.skip"))!
+      .click(),
+  );
+  expect(document.activeElement?.id).toBe("permission-notifications");
+  expect(invoke).toHaveBeenCalledTimes(1);
+  await act(async () => root.unmount());
+  useNotificationPermission.setState(previous);
+  host.remove();
+});
+
+it("opens the selection guide once and replaces the action after grant", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const previous = useSelectionOverlayPermission.getState();
+  const permission = {
+    status: "denied",
+    platform: "macos",
+    can_open_settings: true,
+    can_drag: true,
+  } as const;
+  useSelectionOverlayPermission.setState({ permission });
+  invoke.mockReset().mockResolvedValue(undefined);
+  await act(async () =>
+    root.render(createElement(SelectionOverlayPermissionHelp)),
+  );
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(host.textContent).toContain("permissions.dragGuide");
+  await act(async () => {
+    const button = host.querySelector("button")!;
+    button.click();
+    button.click();
+  });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("open_selection_overlay_settings");
+  await act(async () =>
+    useSelectionOverlayPermission.setState({
+      permission: { ...permission, status: "granted" },
+    }),
+  );
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.textContent).toContain("smartAssistant.permissionReady");
+  await act(async () => root.unmount());
+  useSelectionOverlayPermission.setState(previous);
+});
+
+it("offers the native drag guide only on supported ungranted rows and inline actions", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const snapshot = {
+    screen: "unconfirmed",
+    input: "unconfirmed",
+    accessibility: "granted",
+    camera: "denied",
+  };
+  invoke.mockReset().mockResolvedValueOnce({
+    ...snapshot,
+    drag_targets: ["screen", "input", "accessibility"],
+  });
+  await act(async () =>
+    root.render(
+      createElement(
+        "div",
+        null,
+        createElement(DevicePermissions),
+        createElement(PermissionLink, { target: "screen" }),
+      ),
+    ),
+  );
+  const action = (target: string) =>
+    host.querySelector("#permission-" + target)?.textContent;
+  expect(action("screen")).toContain("permissions.dragGuide");
+  expect(action("input")).toContain("permissions.dragGuide");
+  expect(action("accessibility")).toContain("permissions.manage");
+  expect(action("camera")).not.toContain("permissions.dragGuide");
+  expect(host.textContent?.match(/permissions\.dragGuide/g)).toHaveLength(3);
+  invoke.mockResolvedValueOnce(snapshot);
+  await act(async () => events.changed());
+  expect(host.textContent).not.toContain("permissions.dragGuide");
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await act(async () => root.unmount());
+});
+
+it("offers drag guidance for capture and waits for a separate retry after grant", async () => {
+  const root = createRoot(document.createElement("div"));
+  const retry = vi.fn();
+  invoke
+    .mockReset()
+    .mockResolvedValueOnce({ screen: "unconfirmed", drag_targets: ["screen"] });
+  await act(async () =>
+    root.render(
+      createElement(ScreenPermissionDialog, { close: vi.fn(), retry }),
+    ),
+  );
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("permissions.dragHint");
+  const guide = Array.from(dialog.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes("permissions.dragGuide"),
+  )!;
+  await act(async () => guide.click());
+  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+    target: "screen",
+    zh: true,
+  });
+  invoke.mockResolvedValueOnce({ screen: "granted", drag_targets: ["screen"] });
+  await act(async () => events.changed());
+  expect(dialog.textContent).not.toContain("permissions.dragGuide");
+  expect(retry).not.toHaveBeenCalled();
+  await act(async () =>
+    Array.from(dialog.querySelectorAll("button"))
+      .find((b) => b.textContent?.includes("screenshot.now"))!
+      .click(),
+  );
+  expect(retry).toHaveBeenCalledOnce();
   await act(async () => root.unmount());
 });

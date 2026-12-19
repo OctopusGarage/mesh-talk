@@ -330,8 +330,10 @@ The notification switch saves the signed-in account's shared preference;
 it does not override operating-system authorization. While enabled, its row shows
 current system permission separately. Turning the switch on checks permission and
 requests access only when the OS has not recorded a decision. Existing denials
-show **Open system settings**, manual instructions and **Check again**. Opening
-settings always requires a click; failures retain the manual recovery path.
+show **Open system settings**. Expand **More options** for manual instructions
+and **Check again**. If opening settings fails, instructions appear immediately.
+On macOS, **Settings → Permissions** also includes notifications in the review.
+Skipping a step moves focus without requesting access.
 
 Permission is observed when notifications are enabled, when opening their settings
 page and on window focus/visibility restoration while that page is open. Concurrent observations share pending work but settled results are never

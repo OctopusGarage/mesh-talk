@@ -2326,6 +2326,9 @@
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
   "permissions": {
+    "dragGuide": "Open drag guide",
+    "dragHint": "Drag Mesh Talk into the list, or turn it on if already listed.",
+    "more": "More options",
     "remoteInput": "Remote input",
     "review": "Review permissions",
     "next": "Next",

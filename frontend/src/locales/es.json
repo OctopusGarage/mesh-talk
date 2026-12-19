@@ -2326,6 +2326,9 @@
     "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador."
   },
   "permissions": {
+    "dragGuide": "Guía de arrastre",
+    "dragHint": "Arrastra Mesh Talk a la lista o actívalo si ya aparece.",
+    "more": "Más opciones",
     "remoteInput": "Entrada remota",
     "review": "Revisar permisos",
     "next": "Siguiente",

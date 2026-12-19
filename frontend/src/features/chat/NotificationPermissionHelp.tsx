@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BellOff, Check, ExternalLink } from "lucide-react";
+import { SettingsRow } from "./settings/primitives";
+import { Bell, Check, ExternalLink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { notifications } from "@/lib/api/notifications";
@@ -25,6 +26,11 @@ export function NotificationPermissionHelp({
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    setOpenFailed(false);
+    setOpened(false);
+    setAttempted(false);
+  }, [permission?.status]);
   const busy = checking || requesting || opening;
   const status = permission?.status;
   const allowed = status === "granted";
@@ -34,104 +40,153 @@ export function NotificationPermissionHelp({
       ? "notificationPermission.macFirstRequest"
       : `notificationPermission.instructions.${permission?.platform ?? "other"}`,
   );
+  const pending = useRef(false);
+  const canOpen = permission?.can_open_settings;
+  const prompt = status === "prompt" && !attempted;
+  const id = standalone ? "permission-notifications" : undefined;
+  async function open() {
+    if (pending.current || busy) return;
+    pending.current = true;
+    setOpening(true);
+    setOpenFailed(false);
+    setOpened(false);
+    try {
+      await notifications.openSettings();
+      if (active.current) setOpened(true);
+    } catch {
+      if (active.current) setOpenFailed(true);
+    } finally {
+      pending.current = false;
+      if (active.current) setOpening(false);
+    }
+  }
+  const recheck = (
+    <Button
+      id={!canOpen && !prompt ? id : undefined}
+      type="button"
+      size="sm"
+      variant="ghost"
+      disabled={busy}
+      onClick={() => void refresh()}
+    >
+      {t(
+        checking
+          ? "notificationPermission.checking"
+          : "notificationPermission.checkAgain",
+      )}
+    </Button>
+  );
+  const settings = canOpen && (
+    <Button
+      type="button"
+      size="sm"
+      id={!prompt ? id : undefined}
+      variant={allowed ? "ghost" : "outline"}
+      disabled={busy}
+      onClick={open}
+    >
+      {t(
+        allowed ? "permissions.manage" : "notificationPermission.openSettings",
+      )}
+      {!standalone && <ExternalLink aria-hidden />}
+    </Button>
+  );
+  const action =
+    prompt || requesting ? (
+      <Button
+        type="button"
+        size="sm"
+        id={id}
+        disabled={busy}
+        onClick={() => {
+          setAttempted(true);
+          void enable(() => active.current);
+        }}
+      >
+        {t(
+          requesting
+            ? "notificationPermission.requesting"
+            : "notificationPermission.allow",
+        )}
+      </Button>
+    ) : (
+      settings || recheck
+    );
+  const message = (
+    <span
+      role="status"
+      className={
+        allowed
+          ? "inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400"
+          : ""
+      }
+    >
+      {allowed && <Check aria-hidden className="size-3.5" />}
+      {title}
+    </span>
+  );
+  const recovery = openFailed && (
+    <p role="alert" className="text-destructive">
+      {t("notificationPermission.openFailed")}{" "}
+      {t("notificationPermission.instructions." + permission?.platform)}
+    </p>
+  );
+  if (standalone)
+    return (
+      <div data-testid="notification-permission">
+        <SettingsRow
+          id={id}
+          icon={<Bell className="size-4" />}
+          title={t("settings.notifications")}
+          desc={
+            <>
+              {message}
+              {!canOpen && status && !allowed && <p>{instructions}</p>}
+              {recovery}
+            </>
+          }
+          control={action}
+        />
+      </div>
+    );
   return (
     <div
       data-testid="notification-permission"
-      className="min-w-0 space-y-2 text-[12px] leading-5"
+      className="min-w-0 space-y-2 text-xs leading-5"
     >
-      <div role="status" aria-live="polite" className="flex items-start gap-2">
-        {allowed ? (
-          <Check
-            className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-            aria-hidden="true"
-          />
-        ) : (
-          <BellOff
-            className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-        )}
-        <div className="min-w-0">
-          <p className="font-medium text-foreground">{title}</p>
-          {!standalone && (
-            <p className="text-muted-foreground">
-              {t(
-                `notificationPermission.${allowed ? "allowedHint" : "settingsHint"}`,
-              )}
-            </p>
-          )}
-        </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {message}
+        {!allowed && status && action}
       </div>
-      {(!allowed || standalone) && status && (
-        <div className="space-y-2 pl-6">
-          {!allowed && <p className="text-muted-foreground">{instructions}</p>}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {status === "prompt" && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  setAttempted(true);
-                  void enable(() => active.current);
-                }}
-              >
-                {t(
-                  requesting
-                    ? "notificationPermission.requesting"
-                    : "notificationPermission.allow",
-                )}
-              </Button>
-            )}
-            {permission?.can_open_settings && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={opening}
-                onClick={async () => {
-                  setOpening(true);
-                  setOpenFailed(false);
-                  setOpened(false);
-                  try {
-                    await notifications.openSettings();
-                    setOpened(true);
-                  } catch {
-                    setOpenFailed(true);
-                  } finally {
-                    setOpening(false);
-                  }
-                }}
-              >
-                {t("notificationPermission.openSettings")}
-                <ExternalLink aria-hidden="true" />
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => void refresh()}
-            >
-              {t(
-                checking
-                  ? "notificationPermission.checking"
-                  : "notificationPermission.checkAgain",
+      {allowed ? (
+        <p>{t("notificationPermission.allowedHint")}</p>
+      ) : (
+        status && (
+          <>
+            {recovery}
+            {!openFailed &&
+              (!canOpen || (attempted && status === "prompt")) && (
+                <p>{instructions}</p>
               )}
-            </Button>
-          </div>
-          {opened && (
-            <p role="status" className="text-muted-foreground">
-              {t("notificationPermission.returnHint")}
-            </p>
-          )}
-          {openFailed && (
-            <p role="alert" className="text-destructive">
-              {t("notificationPermission.openFailed")} {instructions}
-            </p>
-          )}
-        </div>
+            {canOpen && (
+              <details>
+                <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+                  {t("permissions.more")}
+                </summary>
+                <div className="mt-1 space-y-1 text-muted-foreground">
+                  {!openFailed && !(attempted && status === "prompt") && (
+                    <p>{instructions}</p>
+                  )}
+                  {opened && <p>{t("notificationPermission.returnHint")}</p>}
+                  <div className="flex flex-wrap gap-1">
+                    {prompt && settings}
+                    {recheck}
+                  </div>
+                </div>
+              </details>
+            )}
+          </>
+        )
       )}
     </div>
   );

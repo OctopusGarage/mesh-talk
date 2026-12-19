@@ -210,6 +210,24 @@ static NSRect shiftedFrame(NSRect frame, NSRect area, NSPoint offset) {
 - (void)mouseUp:(NSEvent *)event { [NSCursor.arrowCursor set]; }
 @end
 
+// Use the same bundle check for the entry action and the actual drag source.
+static BOOL packagedApp(void) {
+    return [NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"];
+}
+static BOOL dragTarget(int kind) {
+    return kind == 1 || kind == 2 || kind == 3;
+}
+bool mesh_can_drag_permission(int kind) {
+    return dragTarget(kind) && packagedApp();
+}
+
+// Keep the grabbed point under the pointer when the row shrinks to a chip.
+static NSRect previewFrame(NSPoint start, NSPoint current, NSRect bounds) {
+    CGFloat x = (start.x - NSMinX(bounds)) / MAX(1, NSWidth(bounds));
+    CGFloat y = (start.y - NSMinY(bounds)) / MAX(1, NSHeight(bounds));
+    return NSMakeRect(current.x - 152*MIN(1,MAX(0,x)), current.y - 44*MIN(1,MAX(0,y)), 152, 44);
+}
+
 static BOOL shouldDrag(NSPoint start, NSPoint current) {
     return hypot(current.x-start.x, current.y-start.y) >= 2;
 }
@@ -313,7 +331,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
         return YES;
     }];
     NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:NSBundle.mainBundle.bundleURL];
-    [item setDraggingFrame:NSMakeRect(p.x-MAX(12,MIN(140,152*self.start.x/MAX(1,NSWidth(self.bounds)))),p.y-22,152,44) contents:preview];
+    [item setDraggingFrame:previewFrame(self.start,p,self.bounds) contents:preview];
     NSDraggingSession *session = [self beginDraggingSessionWithItems:@[item] event:event source:self];
     session.animatesToStartingPositionsOnCancelOrFail = !reduced();
 }
@@ -431,13 +449,13 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.repair.title = self.row.repairing ? @"…" : guideText(self.language,GuideRepair);
     self.row.hasRepair = self.repair && !self.repair.hidden;
     self.row.needsDisplay = YES;
-    GuideText key = self.manual ? GuideManual : self.resetDone ? GuideAgain : self.kind > 3 ? GuideAllow : self.dropped ? GuideRestart : GuideInstructions;
+    GuideText key = self.manual ? GuideManual : self.resetDone ? GuideAgain : !dragTarget(self.kind) ? GuideAllow : self.dropped ? GuideRestart : GuideInstructions;
     self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
     CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
     self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
     if (!self.manual && !self.resetDone && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
-        self.hint.stringValue = self.kind > 3 ? permissionName(self.language,self.kind) :
+        self.hint.stringValue = !dragTarget(self.kind) ? permissionName(self.language,self.kind) :
             guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
 - (void)finishRepair:(BOOL)success {
@@ -571,7 +589,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.row = [[MeshAppDrag alloc] initWithFrame:NSMakeRect(14,12,width-28,44)];
     self.row.autoresizingMask = NSViewWidthSizable;
     self.row.language = self.language;
-    self.row.switchOnly = self.kind > 3;
+    self.row.switchOnly = !dragTarget(self.kind);
     if (!self.row.switchOnly) {
         NSMenu *menu = [[NSMenu alloc] init];
         [menu addItemWithTitle:guideText(self.language,GuideFinder)
@@ -777,7 +795,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     [self follow];
     // Local Network has no read-only grant query. Never infer it from discovery.
     if (self.kind != 9) {
-        self.check = [NSTimer scheduledTimerWithTimeInterval:self.kind <= 3 ? .75 : 1.5 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
+        self.check = [NSTimer scheduledTimerWithTimeInterval:dragTarget(self.kind) ? .75 : 1.5 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
         [self probe];
     }
 }
@@ -785,7 +803,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 
 void mesh_permission_guide(int kind, bool zh) {
     [guide close];
-    if (kind < 1 || kind > 9 || ![NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"]) return;
+    if (kind < 1 || kind > 9 || !packagedApp()) return;
     guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];

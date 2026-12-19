@@ -77,6 +77,13 @@ photo access. Restricted access has no request action. Unknown access is
 not a denial. Screen capture, event posting and selection accessibility
 have separate native probes. Boolean probes do not distinguish denial from
 first use. Only packaged apps can offer the application bundle for dragging.
+The native guide reports supported targets with the permission snapshot.
+Show **Open drag guide** for missing Screen Recording, Accessibility and
+remote input access only when supported. The same rule applies to inline
+recovery, screenshots and cross-app selection. An absent capability falls
+back to ordinary settings navigation. The guide opens on click. Drag the
+native row inside System Settings, keeping the initial grab point under
+the pointer as the preview shrinks.
 
 The nonactivating guide follows the foreground System Settings process
 and uses window bounds to estimate the inside bottom of the detail pane.

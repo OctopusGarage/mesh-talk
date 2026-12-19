@@ -2326,6 +2326,9 @@
     "linkFailed": "링크를 열지 못했습니다. 다시 시도하거나 브라우저에서 온라인 설명서를 여세요."
   },
   "permissions": {
+    "dragGuide": "드래그 안내 열기",
+    "dragHint": "Mesh Talk을 목록에 끌어 놓거나 이미 목록에 있으면 켜세요.",
+    "more": "추가 옵션",
     "remoteInput": "원격 입력",
     "review": "권한 검토",
     "next": "다음",

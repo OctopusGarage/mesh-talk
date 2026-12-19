@@ -34,7 +34,11 @@ function matches(query: string, label: (key: string) => string) {
       if (
         category === "permissions" &&
         !isMacOverlay() &&
-        !["permission-camera", "permission-microphone"].includes(control)
+        ![
+          "permission-camera",
+          "permission-microphone",
+          "permission-notifications",
+        ].includes(control)
       )
         continue;
       if (control === "setting-chat-translation" && !hasDesktopHost()) continue;

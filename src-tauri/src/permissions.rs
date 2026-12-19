@@ -5,6 +5,7 @@ use crate::commands::CommandError;
 unsafe extern "C" {
     fn mesh_permission_language(language: *const std::ffi::c_char);
     fn mesh_prepare_permission_guide(kind: i32);
+    fn mesh_can_drag_permission(kind: i32) -> bool;
     fn mesh_permission_status(kind: i32) -> u32;
     fn mesh_request_permission(kind: i32) -> bool;
     fn mesh_set_permission_handler(changed: extern "C" fn(), notification: extern "C" fn() -> u32);
@@ -68,13 +69,32 @@ pub(crate) fn permission_guide_language<R: tauri::Runtime>(
     let _ = (window, language);
 }
 
+pub(crate) fn can_drag(target: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    return pane(target).is_some_and(|(_, kind)| {
+        // SAFETY: read-only bundle and pane check with a known scalar kind.
+        unsafe { mesh_can_drag_permission(kind) }
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target;
+        false
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct DevicePermissions {
+    #[serde(flatten)]
+    statuses: std::collections::BTreeMap<&'static str, &'static str>,
+    drag_targets: Vec<&'static str>,
+}
+
 #[tauri::command]
-pub(crate) async fn device_permissions()
--> Result<std::collections::BTreeMap<&'static str, &'static str>, CommandError> {
+pub(crate) async fn device_permissions() -> Result<DevicePermissions, CommandError> {
     #[cfg(target_os = "macos")]
     {
         tokio::task::spawn_blocking(|| {
-            [
+            let targets = [
                 "screen",
                 "accessibility",
                 "input",
@@ -82,23 +102,28 @@ pub(crate) async fn device_permissions()
                 "camera",
                 "speech",
                 "photos",
-            ]
-            .into_iter()
-            .filter_map(|name| pane(name).map(|(_, kind)| (name, kind)))
-            .map(|(name, kind)| {
-                // SAFETY: scalar, read-only queries with known device kinds.
-                let status = match unsafe { mesh_permission_status(kind) } {
-                    1 => "granted",
-                    2 => "prompt",
-                    3 => "denied",
-                    4 => "restricted",
-                    5 => "limited",
-                    6 => "unconfirmed",
-                    _ => "unknown",
-                };
-                (name, status)
-            })
-            .collect()
+            ];
+            let statuses = targets
+                .into_iter()
+                .filter_map(|name| pane(name).map(|(_, kind)| (name, kind)))
+                .map(|(name, kind)| {
+                    // SAFETY: scalar, read-only queries with known device kinds.
+                    let status = match unsafe { mesh_permission_status(kind) } {
+                        1 => "granted",
+                        2 => "prompt",
+                        3 => "denied",
+                        4 => "restricted",
+                        5 => "limited",
+                        6 => "unconfirmed",
+                        _ => "unknown",
+                    };
+                    (name, status)
+                })
+                .collect();
+            DevicePermissions {
+                statuses,
+                drag_targets: targets.into_iter().filter(|name| can_drag(name)).collect(),
+            }
         })
         .await
         .map_err(|_| CommandError::Internal("permission check failed".into()))
@@ -204,5 +229,23 @@ mod tests {
             Some("ms-settings:privacy-microphone")
         );
         assert_eq!(pane("file:///Applications"), None);
+        for name in [
+            "microphone",
+            "camera",
+            "speech",
+            "photos",
+            "network",
+            "unknown",
+        ] {
+            assert!(!can_drag(name));
+        }
+        let snapshot = DevicePermissions {
+            statuses: [("input", "unconfirmed"), ("accessibility", "granted")].into(),
+            drag_targets: vec!["screen", "accessibility", "input"],
+        };
+        let payload = serde_json::to_value(snapshot).unwrap();
+        assert_eq!(payload["input"], "unconfirmed");
+        assert_eq!(payload["accessibility"], "granted");
+        assert_eq!(payload["drag_targets"][2], "input");
     }
 }

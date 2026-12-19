@@ -17,6 +17,7 @@ pub struct SelectionOverlayPermission {
     status: PermissionStatus,
     platform: &'static str,
     can_open_settings: bool,
+    can_drag: bool,
 }
 
 fn permission_snapshot(status: PermissionStatus) -> SelectionOverlayPermission {
@@ -32,6 +33,7 @@ fn permission_snapshot(status: PermissionStatus) -> SelectionOverlayPermission {
             "other"
         },
         can_open_settings: permission_settings_url().is_some(),
+        can_drag: crate::permissions::can_drag("accessibility"),
     }
 }
 

@@ -1,3 +1,4 @@
+import { isMacOverlay } from "@/lib/platform";
 import { useEffect, useState } from "react";
 import { Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -17,11 +18,12 @@ export function SmartAssistantSettings({ saving }: { saving: boolean }) {
     isExternalSelectionEnabled(),
   );
 
+  const showPermission = selectionEnabled && isMacOverlay();
   useEffect(() => watchExternalSelectionEnabled(setSelectionEnabled), []);
   useEffect(() => {
-    if (!selectionEnabled) return;
+    if (!showPermission) return;
     return watchSelectionOverlayPermission();
-  }, [selectionEnabled]);
+  }, [showPermission]);
 
   return (
     <SettingsRow
@@ -31,14 +33,7 @@ export function SmartAssistantSettings({ saving }: { saving: boolean }) {
       desc={
         <div className="space-y-2">
           <p>{t("smartAssistant.description")}</p>
-          {selectionEnabled && (
-            <SelectionOverlayPermissionHelp
-              onGranted={() => {
-                if (!isExternalSelectionEnabled())
-                  setExternalSelectionEnabled(true);
-              }}
-            />
-          )}
+          {showPermission && <SelectionOverlayPermissionHelp />}
         </div>
       }
       control={

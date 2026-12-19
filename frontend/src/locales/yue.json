@@ -2326,6 +2326,9 @@
     "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。"
   },
   "permissions": {
+    "dragGuide": "開啟拖放指引",
+    "dragHint": "將 Mesh Talk 拖入列表，已有就撳開關。",
+    "more": "更多選項",
     "remoteInput": "遙距控制輸入",
     "review": "逐項檢查權限",
     "next": "下一項",

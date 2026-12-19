@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -50,8 +56,13 @@ static void recordRequest(int kind) {
 #define AXIsProcessTrusted() false
 #import "src-tauri/macos/PermissionGuide.m"
 #include <assert.h>
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc == 2) {
+            for (int k=0;k<=10;k++)
+                assert(mesh_can_drag_permission(k) == (k>=1 && k<=3));
+            return 0;
+        }
         NSRect left = NSMakeRect(-1600, -200, 1600, 1000);
         NSRect settings = NSMakeRect(-1400, 110, 800, 650);
         NSRect card = dockFrame(settings, left);
@@ -78,6 +89,16 @@ int main(void) {
         assert(NSMidX(dockFrame(NSZeroRect,left)) == NSMidX(left));
         assert(!shouldDrag(NSZeroPoint,NSMakePoint(1,1)));
         assert(shouldDrag(NSZeroPoint,NSMakePoint(0,2)));
+        for (int kind=0;kind<=10;kind++) {
+            assert(dragTarget(kind) == (kind>=1 && kind<=3));
+            assert(!mesh_can_drag_permission(kind)); // Standalone fixture, no .app.
+        }
+        NSRect row = NSMakeRect(0,0,380,44);
+        for (int x=0;x<=380;x+=20) for (int y=0;y<=44;y+=4) {
+            NSRect chip = previewFrame(NSMakePoint(x,y),NSMakePoint(100,120),row);
+            assert(fabs(NSMinX(chip) + x*152./380 - 100) < .001);
+            assert(NSMinY(chip) + y == 120);
+        }
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
@@ -154,6 +175,20 @@ int main(void) {
         },
       );
       execFileSync(bin);
+      // Repeat the capability probe inside a real bundle without starting AppKit.
+      const contents = join(dir, "Fixture.app", "Contents");
+      mkdirSync(join(contents, "MacOS"), { recursive: true });
+      writeFileSync(
+        join(contents, "Info.plist"),
+        `<plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>fixture</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleIdentifier</key><string>org.example.permission-fixture</string>
+        </dict></plist>`,
+      );
+      const bundled = join(contents, "MacOS", "fixture");
+      renameSync(bin, bundled);
+      execFileSync(bundled, ["--probe"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
