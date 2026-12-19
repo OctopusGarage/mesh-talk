@@ -15,6 +15,20 @@ type Lookup = {
   (id: string): HTMLElement;
 };
 
+const developmentHome =
+  "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/";
+const publicHome = "https://octopusgarage.github.io/mesh-talk/pwa/";
+
+// A build label never selects another office. Self-hosted installations
+// retain their own trust choices. Only the public verification key ships.
+export function hostedOffice(home: string) {
+  if (home !== developmentHome && home !== publicHome) return;
+  return {
+    url: "https://mesh-talk-public-post-office.kingson4wu.workers.dev",
+    key: "0293d9ff1c4e136a03663ca823e69f4537eca368763bf1629a38c60368de29ae",
+  };
+}
+
 // Only share the public directory. Never forward search parameters, a private
 // invitation fragment, contact data, or the current navigation state.
 export function installControls($: Lookup, t: Translate) {
@@ -27,10 +41,10 @@ export function installControls($: Lookup, t: Translate) {
   // Codes are public artwork. Never encode the current URL or a private fragment.
   const code = new Map([
     [
-      "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/",
+      developmentHome,
       "./install-dev.svg",
     ],
-    ["https://octopusgarage.github.io/mesh-talk/pwa/", "./install.svg"],
+    [publicHome, "./install.svg"],
   ]).get(home);
   if (code) {
     const image = $("install-qr").querySelector("img")!;

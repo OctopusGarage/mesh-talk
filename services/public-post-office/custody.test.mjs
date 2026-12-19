@@ -18,7 +18,8 @@ import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
-import { accountClass } from "./office-core.mjs";
+import { accountClass, office } from "./office-core.mjs";
+import { checkBrowserOrigin } from "./live-check.mjs";
 import { checks } from "./node-office-verifier.mjs";
 import {
   bytes,
@@ -211,6 +212,24 @@ test("office migration pauses expiry only for the selected account", async () =>
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("development PWA requires its exact origin on the production office", async () => {
+  const origin = "https://dev.example.org";
+  const host = "https://office.example.org";
+  const probe = (trusted) => (url, init) =>
+    office.fetch(new Request(url, init), { PWA_ORIGIN: trusted }, checks);
+  await checkBrowserOrigin(origin + "/mesh-talk/pwa/", host, probe(origin));
+  await assert.rejects(
+    checkBrowserOrigin(origin, host, probe("https://other.example.org")),
+    assert.AssertionError,
+  );
+  await assert.rejects(
+    checkBrowserOrigin(origin, host, (url, init) =>
+      probe(origin)(url, { ...init, headers: { ...init.headers, Origin: origin } }),
+    ),
+    assert.AssertionError,
+  );
 });
 
 test("custody survives process replacement, retries and account revocation", async () => {
@@ -1044,7 +1063,8 @@ test("custody survives process replacement, retries and account revocation", asy
           await startProvider(true, folder);
           const input = JSON.parse(await readFile(nativeArchive, "utf8"));
           assert.equal((await rpc("import", input)).status, 200);
-          await startProvider(false, folder);
+          // Enable the provider so the test reaches the passkey challenge.
+          await startProvider(false, folder, true);
           await authenticator.saveCounter();
           // The Worker verifies and advances the counter before reporting
           // that this mailbox has no alert subscription.

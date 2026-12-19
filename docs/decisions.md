@@ -1149,7 +1149,12 @@ devices can exercise updates, cached shells and persisted device keys. Use
 test accounts and configure each test gateway for the development origin.
 Complete browser, device and messaging acceptance before opening the
 integration PR. After review and merge, the existing main-branch Pages
-workflow publishes the production PWA. Device enrollment is origin-specific.
+workflow publishes the production PWA. The development site remains available
+across releases. Its extra features belong to the frontend. Both hosted shells
+use the same production office and signing identity. The deploy command checks
+the production signature, exact development origin and lookalike rejection. Device
+enrollment is origin-specific. Publishing Pages must preserve the development
+site, its access and existing enrollments.
 
 Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
 with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set

@@ -516,12 +516,18 @@ before adding a route. The probe does not advance the chat cursor.
    [Office envelope verifier](#office-envelope-verifier). The Worker uses a
    SQLite-backed Durable Object per admitted account. The static PWA and the
    Worker have separate deployment lifecycles.
-   For the Cloudflare development PWA, set `MESH_TALK_OFFICE_DEVELOPMENT=1`
-   when building or deploying. This selects `mesh-talk-public-post-office-dev`
-   for both the Worker and its Durable Object binding. Use a separate office
-   identity, administrator token, account allowlist and the development PWA’s
-   exact HTTPS origin in `PWA_ORIGIN`. Run `cf deploy --dry-run --secrets-file
-   /private/path/dev-bindings.json` before deploying with the same settings.
+   The development PWA connects directly to the production office. Keep
+   `PWA_ORIGIN` set to its stable origin
+   `https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev`. The hosted
+   shortcut verifies the pinned production identity and an authorized read
+   before adding a route. It grants no mailbox rights and never replaces a
+   queued delivery's pin. Self-hosted frontends choose their own offices.
+   The optional `MESH_TALK_OFFICE_DEVELOPMENT=1` Worker is a test fixture
+   with independent keys, accounts and storage. Neither shell depends on it.
+   The current endpoint binds one origin. Before enabling Pages, validate
+   multi-origin routing and passkey isolation on the same production service.
+   Never replace the development origin or use a wildcard. The command
+   `make pwa-dev-deploy` checks the production identity and origin policy.
 4. Run `node office-cli.mjs keygen /private/directory/office-key.json` on
    the operator host. Copy its printed Ed25519 public key to the phone through
    a trusted channel. Configure the Worker secrets or bindings below before

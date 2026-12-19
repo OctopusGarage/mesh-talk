@@ -18,6 +18,33 @@ import {
 } from "../../packages/web-protocol/mailbox.js";
 import { hex, unhex } from "../../packages/web-protocol/wire.js";
 
+// Anonymous preflights never create a grant or touch a mailbox.
+export async function checkBrowserOrigin(site, host, request = fetch) {
+  const { origin, protocol } = new URL(site);
+  assert.equal(protocol, "https:");
+  const url = new URL("/v1/identity", host);
+  assert.equal(url.protocol, "https:");
+  const probe = (source) =>
+    request(url, {
+      method: "OPTIONS",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        Origin: source,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "Content-Type",
+      },
+    });
+  const allowed = await probe(origin);
+  assert.equal(allowed.status, 204, host);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Origin"), origin, host);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Methods"), "POST", host);
+  assert.equal(allowed.headers.get("Access-Control-Allow-Headers")?.toLowerCase(), "content-type", host);
+  const denied = await probe(origin + ".invalid");
+  assert.equal(denied.status, 403, host);
+  assert.equal(denied.headers.has("Access-Control-Allow-Origin"), false, host);
+}
+
 // Repeat only a lost transport observation. A readable HTTP error, bad
 // signature or unexpected successful read must still fail the assertion.
 async function observe(read) {
@@ -297,6 +324,15 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  const live = await prepareLive(...process.argv.slice(2));
-  await live.check();
+  if (process.argv[2] === "--check-origin") {
+    const { hostedOffice } = await import(pathToFileURL(process.argv[4]).href);
+    const office = hostedOffice(process.argv[3]);
+    assert.ok(office, "Missing hosted office");
+    await checkBrowserOrigin(process.argv[3], office.url);
+    await observe(() => checkOffice(office));
+    console.log("Verified production office identity and exact PWA origin.");
+  } else {
+    const live = await prepareLive(...process.argv.slice(2));
+    await live.check();
+  }
 }

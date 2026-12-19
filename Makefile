@@ -36,6 +36,7 @@ pwa-dev-deploy:
 		done; \
 		if [ "$$verified" != yes ]; then echo "Failed to verify $$url$$name" >&2; exit 1; fi; \
 	done; \
+	NODE_USE_ENV_PROXY=1 node services/public-post-office/live-check.mjs --check-origin "$$url" "$$stage/assets/mesh-talk/pwa/install.js"; \
 	echo "Verified deployed PWA assets at $$url"
 
 build:

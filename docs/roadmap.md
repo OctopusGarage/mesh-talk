@@ -168,8 +168,8 @@ native binary for both peers. Physical mobile and desktop UI acceptance
 remains separate. The first milestone
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
-and [public office setup](post-office-federation.md). The development PWA and
-its public office have separate origins and identities. Use `make pwa-dev-deploy`
+and [public office setup](post-office-federation.md). The development PWA uses
+the same production office as the public shell. Use `make pwa-dev-deploy`
 for the Cloudflare development site. Its build labels the app **DEV** or **开发版**
 and the install manifest **Mesh Talk Dev**. Keep the existing development origin
 stable. Verify the installed Safari app in its default configuration before release.

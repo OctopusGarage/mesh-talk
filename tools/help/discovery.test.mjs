@@ -423,6 +423,12 @@ test("the PWA development label follows the build and changes its offline revisi
   assert.equal(original.name, "Mesh Talk");
   await buildPublicSite({ out, pwaDev: true, bindings });
   const dev = JSON.parse(await asset("manifest.webmanifest"));
+  const { hostedOffice } = await import(join(out, "pwa", "install.js"));
+  const office = hostedOffice("https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/");
+  assert.equal(office.url, "https://mesh-talk-public-post-office.kingson4wu.workers.dev");
+  assert.match(office.key, /^[a-f0-9]{64}$/);
+  assert.deepEqual(hostedOffice("https://octopusgarage.github.io/mesh-talk/pwa/"), office);
+  assert.equal(hostedOffice("https://self.example/mesh-talk/pwa/"), undefined);
   assert.equal(dev.id, original.id);
   assert.equal(dev.short_name, "Mesh Talk Dev");
   assert.match(

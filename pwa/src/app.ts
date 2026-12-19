@@ -2,7 +2,7 @@ import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
 import { prepareOfflineLaunch } from "./offline.js";
-import { installControls } from "./install.js";
+import { hostedOffice, installControls } from "./install.js";
 import { chatTools } from "./chat-tools.js";
 import { addressScope, routePanel, orderedOffices } from "./routes.js";
 import { scanCode } from "./scanner.js";
@@ -2322,7 +2322,16 @@ function renderHints(hints: Suggestion[] = []) {
   shownHints = JSON.stringify(hints);
   const container = $("office-options");
   container.replaceChildren();
-  for (const { root, ...hint } of hints) {
+  // Keep the hosted shortcut outside desktop discovery and automatic probes.
+  const shortcut = $("hosted-office");
+  shortcut.replaceChildren();
+  const hosted = hostedOffice(new URL("./", location.href).href);
+  const options: Suggestion[] =
+    hosted && !hints.some((hint) => hint.url === hosted.url && hint.key === hosted.key)
+      ? [hosted, ...hints]
+      : hints;
+  for (const option of options) {
+    const { root, ...hint } = option;
     const setup = document.createElement("div");
     setup.className = "connection-guide office-root";
     setup.hidden = true;
@@ -2425,7 +2434,7 @@ function renderHints(hints: Suggestion[] = []) {
       }
     };
     button.onclick = connect;
-    container.append(button, setup);
+    (option === hosted ? shortcut : container).append(button, setup);
     if (root)
       readRoot(root, hint.url)
         .then((ca) => {
