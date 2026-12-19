@@ -12,7 +12,10 @@ export const SETTINGS_GROUPS = [
     id: "experience",
     categories: ["general", "appearance", "notifications", "shortcuts"],
   },
-  { id: "privacyData", categories: ["privacy", "files", "history"] },
+  {
+    id: "privacyData",
+    categories: ["privacy", "permissions", "files", "history"],
+  },
   {
     id: "connectionExtensions",
     categories: ["connection", "delivery", "assistance", "integrations"],
@@ -60,6 +63,14 @@ export const SETTINGS_CONTROLS: Record<
     "setting-screenshot-capture": "screenshot.now",
     "setting-screenshot-hidden": "screenshot.hidden",
     "setting-screenshot-global": "screenshot.shortcuts.globalTitle",
+  },
+  permissions: {
+    "permission-screen": "permissions.screen",
+    "permission-accessibility": "permissions.input",
+    "permission-camera": "permissions.camera",
+    "permission-microphone": "permissions.microphone",
+    "permission-speech": "permissions.speech",
+    "permission-photos": "permissions.photos",
   },
   privacy: {
     "setting-privacy-level": "settings.privacyLevel",

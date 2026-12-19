@@ -5,6 +5,7 @@ import type { SettingsController } from "./useSettingsController";
 export type SettingsPageProps = {
   controller: SettingsController;
   onDraftChange: (draft: boolean) => void;
+  onPermissionDestination?: (control: string) => void;
   onAgentSettings: () => void;
   onNotifications: () => void;
 };
@@ -17,6 +18,8 @@ const loaders: Record<SettingsCategory, () => Promise<Page>> = {
     import("./ScreenshotShortcutSettings").then(
       (m) => m.ScreenshotShortcutSettings,
     ),
+  permissions: () =>
+    import("../DevicePermissions").then((m) => m.PermissionsPage),
   notifications: () =>
     import("./NotificationSettings").then((m) => m.NotificationSettings),
   connection: () =>

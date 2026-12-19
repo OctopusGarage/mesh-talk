@@ -566,6 +566,28 @@ main {
 #voice-state {
   line-height: 1.55;
 }
+#camera:has(#retry-scan:not([hidden])) :is(small, #camera-title) {
+  display: none;
+}
+:is(#camera-help, #voice-state, #alert-status)[data-access] {
+  border-radius: 16px;
+  padding: 14px 16px;
+  line-height: 1.55;
+  text-align: start;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+}
+:is(#camera-help, #voice-state, #alert-status)[data-access="blocked"] {
+  border-inline-start: 3px solid var(--accent);
+}
+#voice-state[data-access="ready"]::before {
+  content: "✓ ";
+  color: var(--accent);
+  font-weight: 700;
+}
+#voice-session:has(#voice-state[data-access="blocked"]) #voice-check {
+  color: var(--paper);
+  background: var(--accent);
+}
 #camera #retry-scan {
   margin-top: 10px;
 }

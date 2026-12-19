@@ -38,6 +38,7 @@ export function voiceSession(
   sheet.oncancel = end.onclick = close;
   button.onclick = () => {
     if (!route || route.socket.aborted) return;
+    delete state.dataset.access;
     sheet.querySelector("h2")!.textContent =
       route.peer.name + " · " + route.peer.device.slice(-8);
     state.textContent = t(
@@ -52,6 +53,7 @@ export function voiceSession(
 
   function microphoneFailure(error: unknown) {
     const name = error instanceof Error ? error.name : "";
+    state.dataset.access = name === "NotAllowedError" ? "blocked" : "unavailable";
     if (name === "NotAllowedError")
       return t(
         "Allow the microphone in site or system settings, then test again.",
@@ -89,6 +91,7 @@ export function voiceSession(
     };
     stop = cancel;
     check.hidden = start.hidden = wait.hidden = true;
+    delete state.dataset.access;
     state.textContent = t("Checking microphone…", "正在测试麦克风…");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -97,11 +100,13 @@ export function voiceSession(
         .some((track) => track.readyState === "live");
       stream.getTracks().forEach((track) => track.stop());
       if (!available) throw Error("No microphone");
-      if (stop === cancel)
+      if (stop === cancel) {
+        state.dataset.access = "ready";
         state.textContent = t(
           "Microphone available. Test finished.",
           "麦克风可用，测试已结束。",
         );
+      }
     } catch (error) {
       if (stop === cancel) state.textContent = microphoneFailure(error);
     } finally {
@@ -150,6 +155,7 @@ export function voiceSession(
     stop = finish;
     check.hidden = start.hidden = wait.hidden = true;
     end.textContent = t("Hang up", "挂断");
+    delete state.dataset.access;
     state.textContent = t("Connecting…", "正在连接…");
     function current() {
       return (
@@ -204,6 +210,7 @@ export function voiceSession(
           "已接通 · 麦克风已开启",
         );
       } catch (error) {
+        if (!current()) return finish();
         finish(
           !microphone
             ? microphoneFailure(error)

@@ -1394,6 +1394,7 @@
       "sourceHint": "Desactivar estas fuentes puede impedir recuperar mensajes, descargar archivos o conectar llamadas."
     },
     "categories": {
+      "permissions": "Permisos",
       "general": "Comportamiento de la app",
       "appearance": "Apariencia e idioma",
       "notifications": "Notificaciones y llamadas",
@@ -2325,6 +2326,17 @@
     "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador."
   },
   "permissions": {
+    "on": "Activado",
+    "disabled": "Desactivado",
+    "network": "Red local",
+    "networkHelp": "Para detectar dispositivos cercanos, permite Mesh Talk si aparece en la lista.",
+    "photos": "Fotos",
+    "enable": "Activar",
+    "manage": "Gestionar",
+    "prompt": "Sin solicitar",
+    "denied": "Desactivado en el sistema",
+    "restricted": "Restringido por el sistema",
+    "limited": "Acceso limitado",
     "linux": "Repite la prueba y permite el acceso cuando se solicite. Si no se solicita, revisa la privacidad del escritorio.",
     "title": "Permisos del dispositivo",
     "screen": "Grabación de pantalla",

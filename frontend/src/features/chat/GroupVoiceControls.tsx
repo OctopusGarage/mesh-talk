@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import {
   Users,
   Ellipsis,
@@ -291,6 +292,9 @@ export function GroupVoiceControls() {
           <span role="alert" className="min-w-0 break-words">
             {t(error)}
           </span>
+          {error === "voiceCapture.permission" && (
+            <PermissionLink target="microphone" />
+          )}
           <Button onClick={() => useGroupVoice.setState({ error: null })}>
             {t("groupVoice.dismiss")}
           </Button>

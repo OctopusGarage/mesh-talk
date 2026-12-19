@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import {
   speechLocale,
   prepareSpeech,
@@ -743,6 +744,9 @@ export function VoiceCaptureDialog({
               }}
             />
           )}
+        {!speech && error === "voiceCapture.permission" && (
+          <PermissionLink target="microphone" />
+        )}
         {(!speech || error !== "voiceCapture.permission") && error && (
           <p role="alert" className="mb-2 text-sm text-destructive">
             {t(error)}

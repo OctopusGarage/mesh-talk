@@ -16,6 +16,7 @@ it("provides one unique destination for every approved settings task", () => {
     "notifications",
     "shortcuts",
     "privacy",
+    "permissions",
     "files",
     "history",
     "connection",

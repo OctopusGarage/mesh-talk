@@ -1807,7 +1807,7 @@
         "guide": "docs/help/topics/screenshots.md#platform-behavior",
         "invariants": [
           {
-            "name": "Only an explicit permission request arms the Mac bundle guide. A drag never authorizes capture or input. Navigation and cancellation preserve the ability to retry.",
+            "name": "Only an explicit permission request arms the Mac guide. Screen and accessibility use bundle dragging. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
           {

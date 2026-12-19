@@ -76,6 +76,7 @@ for (const viewport of [
         connection: "#setting-discovery-scope",
         delivery: "#setting-post-office",
         assistance: "#setting-assistance-enabled",
+        permissions: '[data-testid="notification-permission"]',
         privacy: "#setting-privacy-level",
         integrations: "#setting-local-agent-access",
         files: '[data-testid="global-attachment-receive"]',

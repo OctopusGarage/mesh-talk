@@ -81,12 +81,26 @@ async fn observe<R: tauri::Runtime>(
 pub async fn open_notification_settings<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<(), CommandError> {
+    crate::app_lock::reject_if_locked(&app)?;
     let url = settings_url().ok_or_else(|| {
         CommandError::Internal("Open your desktop notification settings manually".into())
     })?;
     app.opener().open_url(url, None::<&str>).map_err(|error| {
         CommandError::Internal(format!("Cannot open notification settings: {error}"))
-    })
+    })?;
+    #[cfg(target_os = "macos")]
+    crate::permissions::guide_settings(8);
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn guide_status(app: &tauri::AppHandle) -> u32 {
+    match platform_permission(app, false) {
+        PermissionStatus::Granted => 1,
+        PermissionStatus::Limited => 5,
+        PermissionStatus::Unknown => 0,
+        _ => 3,
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -206,7 +220,7 @@ fn platform_permission<R: tauri::Runtime>(
             .unwrap_or(PermissionStatus::Unknown)
     };
     let status = read();
-    if !request || status != PermissionStatus::Prompt {
+    if !request || status != PermissionStatus::Prompt || crate::app_lock::app_locked(app) {
         return status;
     }
     let (sender, receiver) = mpsc::sync_channel(1);

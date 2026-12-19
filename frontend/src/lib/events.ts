@@ -128,3 +128,15 @@ export function subscribeNodeEvents(handlers: {
     for (const u of unlisteners) u.then((fn) => fn()).catch(() => {});
   };
 }
+
+// A native change invalidates the visible view. It never carries a grant.
+export function watchDevicePermissions(refresh: () => void) {
+  let current = true;
+  const subscription = listen("device-permissions-changed", () => {
+    if (current) refresh();
+  }).catch(() => undefined);
+  return () => {
+    current = false;
+    void subscription.then((stop) => stop?.());
+  };
+}

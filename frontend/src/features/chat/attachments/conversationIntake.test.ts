@@ -584,7 +584,7 @@ it("guides Mac screen access without recapturing or opening settings automatical
             command === "capture_screen" || command.includes("permission"),
         ),
     ).toEqual(["capture_screen", "device_permissions"]);
-    native.invoke.mockResolvedValue(["screen"]);
+    native.invoke.mockResolvedValue({ screen: "granted" });
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
@@ -615,7 +615,7 @@ it("retries hidden capture only on explicit confirmation after access returns", 
     await act(async () => {
       await composer.onScreenshot!(true);
     });
-    native.invoke.mockResolvedValue(["screen"]);
+    native.invoke.mockResolvedValue({ screen: "granted" });
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });

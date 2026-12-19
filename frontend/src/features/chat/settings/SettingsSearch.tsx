@@ -31,6 +31,12 @@ function matches(query: string, label: (key: string) => string) {
     const name = label("settings.categories." + category);
     if (includes(name)) results.push({ category, title: name });
     for (const [control, key] of Object.entries(SETTINGS_CONTROLS[category])) {
+      if (
+        category === "permissions" &&
+        !isMacOverlay() &&
+        !["permission-camera", "permission-microphone"].includes(control)
+      )
+        continue;
       if (control === "setting-chat-translation" && !hasDesktopHost()) continue;
       if (
         (control === "setting-startup-verification" ||

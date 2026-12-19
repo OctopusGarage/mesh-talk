@@ -9,6 +9,7 @@ export const settingsCategories = {
   connection: "Discovery & connections",
   delivery: "Messaging & delivery",
   assistance: "Network assistance",
+  permissions: "Permissions",
   privacy: "Privacy & security",
   integrations: "Agent access",
   files: "Files & downloads",

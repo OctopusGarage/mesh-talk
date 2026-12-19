@@ -11,6 +11,9 @@ and Accessibility. Arm the same guide before native prompts and on explicit
 settings navigation. Track only the foreground Settings window geometry,
 with no additional permission request. Opening settings or completing a drag grants nothing.
 Keep media capture, linked-device approval and input authorization separate.
+Use the Permissions category for machine access. Guide settings switches
+without a drag target for media, photos and notifications. Confirm each
+grant with its platform owner before notifying visible views to refresh.
 See [platform permissions](../specifications/platform_permissions.md).
 
 ## Build one PWA protocol layout

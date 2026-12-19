@@ -4,6 +4,7 @@ import {
   SlidersHorizontal,
   Palette,
   Bell,
+  KeyRound,
   Keyboard,
   ShieldCheck,
   FolderDown,
@@ -37,6 +38,7 @@ import { SettingsSearch } from "./settings/SettingsSearch";
 const icons = {
   general: SlidersHorizontal,
   appearance: Palette,
+  permissions: KeyRound,
   notifications: Bell,
   shortcuts: Keyboard,
   privacy: ShieldCheck,
@@ -349,7 +351,9 @@ export function SettingsDialog({
                   {t(
                     category === "appearance"
                       ? "settings.appearanceSyncHint"
-                      : category === "general" || category === "shortcuts"
+                      : category === "general" ||
+                          category === "permissions" ||
+                          category === "shortcuts"
                         ? "settings.scopeComputer"
                         : "settings.scopeAccount",
                   )}
@@ -388,6 +392,7 @@ export function SettingsDialog({
                 controller={controller}
                 onReady={focusRequestedControl}
                 onDraftChange={setPresetDraft}
+                onPermissionDestination={showControl}
                 onAgentSettings={() =>
                   showControl("setting-local-agent-access")
                 }

@@ -1394,6 +1394,7 @@
       "sourceHint": "關閉部分來源後，可能無法補齊記錄、完成下載或者接通電話。"
     },
     "categories": {
+      "permissions": "權限",
       "general": "應用行為",
       "appearance": "外觀同語言",
       "notifications": "通知同通話",
@@ -2325,6 +2326,17 @@
     "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。"
   },
   "permissions": {
+    "on": "開",
+    "disabled": "關閉",
+    "network": "本地網絡",
+    "networkHelp": "用嚟搵附近裝置。如果列表有 Mesh Talk，請開啟開關。",
+    "photos": "相片",
+    "enable": "啟用",
+    "manage": "管理",
+    "prompt": "未申請",
+    "denied": "系統設定已關閉",
+    "restricted": "受系統限制",
+    "limited": "有限存取",
     "linux": "重新測試裝置，喺桌面提示中允許存取。如果冇提示，請檢查桌面私隱設定。",
     "title": "裝置權限",
     "screen": "螢幕錄製",

@@ -27,6 +27,7 @@ test(
             "AppKit",
             "AVFoundation",
             "Speech",
+            "Photos",
             "ApplicationServices",
             "QuartzCore",
           ].flatMap((name) => ["-framework", name]),
@@ -41,7 +42,9 @@ int main(void) {
         NSRect settings = NSMakeRect(-1400, 110, 800, 650);
         NSRect card = dockFrame(settings, left);
         assert(NSContainsRect(left, card));
-        assert(NSMaxY(card) == NSMinY(settings)-6);
+        assert(NSMinY(card) == NSMinY(settings)+14);
+        assert(NSContainsRect(settings,card));
+        assert(NSWidth(dockFrame(NSMakeRect(-1400,0,650,550),left)) < NSWidth(card));
         assert(NSMidX(card) > NSMidX(settings));
         assert(NSContainsRect(left, dockFrame(NSMakeRect(-350,-200,600,500),left)));
         assert(NSMidX(dockFrame(NSZeroRect,left)) == NSMidX(left));
@@ -74,8 +77,19 @@ int main(void) {
         assert(follow.valid && follow.timeInterval < 0.034);
         [guide pause];
         assert(!follow.valid && !guide.track && !guide.check);
+        [guide showSuccess:NO];
+        assert(guide.ignoresMouseEvents && NSHeight(guide.frame)==40);
         [guide close];
         assert(!guide);
+        for (int kind=4; kind<=9; kind++) {
+            guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
+                styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                backing:NSBackingStoreBuffered defer:NO];
+            guide.kind = kind;
+            [guide build];
+            assert(guide.row.switchOnly && !guide.row.menu);
+            [guide close];
+        }
     }
 }
 `,

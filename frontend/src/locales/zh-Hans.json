@@ -1397,6 +1397,7 @@
       "sourceHint": "关闭部分来源后，可能无法补齐历史、完成下载或建立通话。"
     },
     "categories": {
+      "permissions": "权限",
       "general": "应用行为",
       "appearance": "外观与语言",
       "notifications": "通知与通话",
@@ -2325,6 +2326,17 @@
     "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。"
   },
   "permissions": {
+    "on": "开",
+    "disabled": "关闭",
+    "network": "本地网络",
+    "networkHelp": "用于发现附近设备。如列表中有 Mesh Talk，请打开对应开关。",
+    "photos": "照片",
+    "enable": "启用",
+    "manage": "管理",
+    "prompt": "尚未申请",
+    "denied": "系统设置中已关闭",
+    "restricted": "受系统限制",
+    "limited": "有限访问",
     "linux": "重新测试设备，在桌面弹窗中允许访问。若未出现弹窗，请检查桌面环境的隐私设置。",
     "title": "设备权限",
     "screen": "屏幕录制",

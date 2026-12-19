@@ -491,8 +491,10 @@ try {
     await page
       .context()
       .grantPermissions(["local-network-access", "microphone"], { origin });
+    assert.equal(await page.locator("#voice-state").getAttribute("data-access"), "blocked");
     await page.locator("#voice-check").click();
     await page.getByText(/Microphone available/).waitFor();
+    assert.equal(await page.locator("#voice-state").getAttribute("data-access"), "ready");
     assert.deepEqual(
       await page.evaluate(() => window.opened.map((t) => t.readyState)),
       ["ended"],

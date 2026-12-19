@@ -1,3 +1,4 @@
+import { watchDevicePermissions } from "./events";
 import { create } from "zustand";
 import {
   selectionOverlayPermission,
@@ -80,6 +81,10 @@ export function watchSelectionOverlayPermission() {
     void useSelectionOverlayPermission.getState().refresh();
   };
   const stop = startRecoveryRefresh(refresh, { intervalMs: null });
+  const unsubscribe = watchDevicePermissions(refresh);
   refresh();
-  return stop;
+  return () => {
+    unsubscribe();
+    stop();
+  };
 }

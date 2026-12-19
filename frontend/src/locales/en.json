@@ -1397,6 +1397,7 @@
       "sourceHint": "Turning off these sources can leave gaps in history, downloads or calls."
     },
     "categories": {
+      "permissions": "Permissions",
       "general": "App behavior",
       "appearance": "Appearance & language",
       "notifications": "Notifications & calls",
@@ -2325,6 +2326,17 @@
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
   "permissions": {
+    "on": "On",
+    "disabled": "Off",
+    "network": "Local network",
+    "networkHelp": "For nearby devices. If listed, allow Mesh Talk in Privacy & Security.",
+    "photos": "Photos",
+    "enable": "Enable",
+    "manage": "Manage",
+    "prompt": "Not requested",
+    "denied": "Off in system settings",
+    "restricted": "Restricted by the system",
+    "limited": "Limited access",
     "linux": "Retry the device test and allow access in the desktop prompt. If it doesn’t appear, check your desktop privacy settings.",
     "title": "Device permissions",
     "screen": "Screen Recording",

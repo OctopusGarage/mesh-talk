@@ -704,6 +704,7 @@ export function CallDialog() {
         }}
         unavailable={retryUnavailable}
         failureKind={failureKind}
+        video={retryTarget?.video ?? video}
         detail={error}
         onRetry={canRetry ? retry : undefined}
       />

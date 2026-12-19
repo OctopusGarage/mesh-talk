@@ -19,9 +19,9 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
         ?.getTracks()
         .forEach((track) => track.stop());
       video.srcObject = null;
-      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", hide);
-      dialog.querySelector("button")!.onclick = dialog.oncancel = null;
+      dialog.querySelector<HTMLButtonElement>("#stop-scan")!.onclick = dialog.oncancel = null;
       retry.onclick = null;
       retry.hidden = hint.hidden = true;
       finder.hidden = false;
@@ -29,16 +29,21 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
       if (failure) reject(Error(failure));
       else resolve(code);
     }
+    // Keep only the permission recovery sheet when switching to Settings.
+    // A pending or live camera still belongs to the visible page.
     const hide = () => stop();
+    function visibility() {
+      if (document.hidden && retry.hidden) stop();
+    }
     const failed = () =>
       stop(
         null,
         t("Could not start the scanner. Try again.", "无法启动扫码，请重试。"),
       );
     dialog.oncancel = hide;
-    dialog.querySelector("button")!.onclick = hide;
+    dialog.querySelector<HTMLButtonElement>("#stop-scan")!.onclick = hide;
     dialog.showModal();
-    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", hide);
     async function start() {
       let stream: MediaStream;
@@ -55,6 +60,7 @@ export function scanCode(dialog: HTMLDialogElement, t: Translate) {
         const name = error instanceof Error ? error.name : "";
         clearTimeout(deadline);
         finder.hidden = true;
+        hint.dataset.access = name === "NotAllowedError" ? "blocked" : "unavailable";
         hint.textContent =
           name === "NotAllowedError"
             ? t(

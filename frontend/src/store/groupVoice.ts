@@ -558,9 +558,19 @@ async function openRoom(invite: Invite, self: string, owner: string) {
       throw new Error("Admission denied");
     if (session !== room) return null;
     room.roster.set(self, account);
-    const microphone = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-    });
+    let microphone: MediaStream;
+    try {
+      microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        ["NotAllowedError", "SecurityError"].includes(error.name)
+      ) {
+        if (session === room) fail(room, "voiceCapture.permission");
+        return null;
+      }
+      throw error;
+    }
     if (session !== room) {
       microphone.getTracks().forEach((track) => track.stop());
       return null;

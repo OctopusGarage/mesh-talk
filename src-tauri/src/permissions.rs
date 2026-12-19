@@ -4,8 +4,35 @@ use crate::commands::CommandError;
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn mesh_prepare_permission_guide(kind: i32);
-    fn mesh_permission_flags() -> u32;
+    fn mesh_permission_status(kind: i32) -> u32;
+    fn mesh_request_permission(kind: i32) -> bool;
+    fn mesh_set_permission_handler(changed: extern "C" fn(), notification: extern "C" fn() -> u32);
     fn mesh_permission_guide(kind: i32, zh: bool);
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn install(app: &tauri::AppHandle) {
+    static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+    extern "C" fn changed() {
+        use tauri::Emitter;
+        if let Some(app) = APP.get() {
+            let _ = app.emit_to("main", "device-permissions-changed", ());
+        }
+    }
+    extern "C" fn notification() -> u32 {
+        APP.get().map_or(0, crate::notifications::guide_status)
+    }
+    if APP.set(app.clone()).is_ok() {
+        // SAFETY: both callbacks are process-lifetime functions. Notification reads
+        // are called only by the guide's single background worker.
+        unsafe { mesh_set_permission_handler(changed, notification) };
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn guide_settings(kind: i32) {
+    // SAFETY: AppKit presentation is dispatched to the main queue.
+    unsafe { mesh_prepare_permission_guide(kind) }
 }
 
 // Native prompts can open System Settings without any webview callback.
@@ -22,17 +49,36 @@ pub(crate) fn dismiss_guide() {
 }
 
 #[tauri::command]
-pub(crate) async fn device_permissions() -> Result<Vec<&'static str>, CommandError> {
+pub(crate) async fn device_permissions()
+-> Result<std::collections::BTreeMap<&'static str, &'static str>, CommandError> {
     #[cfg(target_os = "macos")]
     {
         tokio::task::spawn_blocking(|| {
-            // SAFETY: observation only, no AppKit views or borrowed arguments.
-            let flags = unsafe { mesh_permission_flags() };
-            ["screen", "input", "microphone", "camera", "speech"]
-                .into_iter()
-                .enumerate()
-                .filter_map(|(i, name)| (flags & (1 << i) != 0).then_some(name))
-                .collect()
+            [
+                "screen",
+                "accessibility",
+                "input",
+                "microphone",
+                "camera",
+                "speech",
+                "photos",
+            ]
+            .into_iter()
+            .filter_map(|name| pane(name).map(|(_, kind)| (name, kind)))
+            .map(|(name, kind)| {
+                // SAFETY: scalar, read-only queries with known device kinds.
+                let status = match unsafe { mesh_permission_status(kind) } {
+                    1 => "granted",
+                    2 => "prompt",
+                    3 => "denied",
+                    4 => "restricted",
+                    5 => "limited",
+                    6 => "unconfirmed",
+                    _ => "unknown",
+                };
+                (name, status)
+            })
+            .collect()
         })
         .await
         .map_err(|_| CommandError::Internal("permission check failed".into()))
@@ -45,7 +91,12 @@ fn pane(target: &str) -> Option<(&'static str, i32)> {
     match target {
         "screen" => Some(("Privacy_ScreenCapture", 1)),
         "input" => Some(("Privacy_Accessibility", 2)),
-        "camera" => Some(("Privacy_Camera", 0)),
+        "accessibility" => Some(("Privacy_Accessibility", 3)),
+        "microphone" => Some(("Privacy_Microphone", 4)),
+        "camera" => Some(("Privacy_Camera", 5)),
+        "speech" => Some(("Privacy_SpeechRecognition", 6)),
+        "photos" => Some(("Privacy_Photos", 7)),
+        "network" => Some(("Privacy_LocalNetwork", 9)),
         _ => None,
     }
 }
@@ -63,8 +114,10 @@ pub(crate) async fn open_device_permission<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     target: String,
     zh: bool,
+    request: Option<bool>,
 ) -> Result<(), CommandError> {
     use tauri_plugin_opener::OpenerExt;
+    crate::app_lock::reject_if_locked(&app)?;
     if cfg!(target_os = "windows")
         && let Some(url) = windows_pane(&target)
     {
@@ -76,18 +129,39 @@ pub(crate) async fn open_device_permission<R: tauri::Runtime>(
     let (name, kind) = pane(&target)
         .filter(|_| cfg!(target_os = "macos"))
         .ok_or_else(|| CommandError::InvalidInput("unsupported permission".into()))?;
+    #[cfg(target_os = "macos")]
+    if request == Some(true) && (4..=7).contains(&kind) {
+        let notify = app.clone();
+        return app
+            .run_on_main_thread(move || {
+                // SAFETY: native code validates the prompt state again before requesting.
+                if crate::app_lock::app_locked(&notify) {
+                    return;
+                }
+                if !unsafe { mesh_request_permission(kind) } {
+                    use tauri::Emitter;
+                    let _ = notify.emit_to("main", "device-permissions-changed", ());
+                }
+            })
+            .map_err(|_| CommandError::Internal("permission request unavailable".into()));
+    }
     let url = format!("x-apple.systempreferences:com.apple.preference.security?{name}");
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|_| CommandError::Internal("cannot open privacy settings".into()))?;
     #[cfg(target_os = "macos")]
+    let owner = app.clone();
+    #[cfg(target_os = "macos")]
     app.run_on_main_thread(move || {
+        if crate::app_lock::app_locked(&owner) {
+            return;
+        }
         // SAFETY: AppKit work runs on the main thread with scalar inputs.
         unsafe { mesh_permission_guide(kind, zh) };
     })
     .map_err(|_| CommandError::Internal("permission guide unavailable".into()))?;
     #[cfg(not(target_os = "macos"))]
-    let _ = (kind, zh);
+    let _ = (kind, zh, request);
     Ok(())
 }
 
@@ -98,7 +172,12 @@ mod tests {
     fn only_screen_and_input_offer_bundle_drag() {
         assert_eq!(pane("screen"), Some(("Privacy_ScreenCapture", 1)));
         assert_eq!(pane("input"), Some(("Privacy_Accessibility", 2)));
-        assert_eq!(pane("camera"), Some(("Privacy_Camera", 0)));
+        assert_eq!(pane("camera"), Some(("Privacy_Camera", 5)));
+        assert_eq!(pane("accessibility"), Some(("Privacy_Accessibility", 3)));
+        for kind in ["photos", "microphone", "camera", "speech"] {
+            assert!(pane(kind).unwrap().1 > 3);
+        }
+        assert_eq!(pane("network"), Some(("Privacy_LocalNetwork", 9)));
         assert_eq!(windows_pane("input"), None);
         assert_eq!(
             windows_pane("microphone"),

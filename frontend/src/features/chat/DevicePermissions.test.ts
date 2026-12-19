@@ -36,7 +36,7 @@ it("rechecks on return, ignores stale reads and never grants on navigation", asy
   });
   expect(host.textContent).toContain("notificationPermission.openFailed");
   expect(host.textContent).not.toContain("notificationPermission.granted");
-  invoke.mockResolvedValueOnce(["screen"]);
+  invoke.mockResolvedValueOnce({ screen: "granted" });
   await act(async () => {
     window.dispatchEvent(new Event("focus"));
   });
@@ -45,4 +45,44 @@ it("rechecks on return, ignores stale reads and never grants on navigation", asy
   await act(async () => root.unmount());
   window.dispatchEvent(new Event("focus"));
   expect(invoke).toHaveBeenCalledTimes(3);
+});
+
+const events = vi.hoisted(() => ({ changed: () => {}, stop: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (_: string, changed: () => void) => {
+    events.changed = changed;
+    return events.stop;
+  },
+}));
+
+it("offers first-use requests, distinguishes restricted and limited, and refreshes without focus", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  invoke.mockReset().mockResolvedValueOnce({
+    camera: "prompt",
+    microphone: "restricted",
+    photos: "limited",
+  });
+  await act(async () => root.render(createElement(DevicePermissions)));
+  expect(host.textContent).toContain("permissions.limited");
+  expect(host.textContent).toContain("permissions.restricted");
+  expect(host.querySelector("#permission-microphone")).toBeNull();
+  await act(async () => {
+    const camera = host.querySelector<HTMLButtonElement>("#permission-camera")!;
+    camera.click();
+    camera.click();
+  });
+  expect(invoke).toHaveBeenCalledTimes(2);
+  expect(invoke).toHaveBeenCalledWith("open_device_permission", {
+    target: "camera",
+    request: true,
+    zh: true,
+  });
+  invoke.mockResolvedValueOnce({ camera: "granted" });
+  await act(async () => events.changed());
+  expect(host.textContent).toContain("notificationPermission.granted");
+  await act(async () => root.unmount());
+  events.changed();
+  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(events.stop).toHaveBeenCalled();
 });

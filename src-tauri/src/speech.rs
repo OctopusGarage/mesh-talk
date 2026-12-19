@@ -81,12 +81,20 @@ pub(crate) async fn open_speech_settings<R: tauri::Runtime>(
     target: String,
 ) -> Result<(), CommandError> {
     use tauri_plugin_opener::OpenerExt;
+    crate::app_lock::reject_if_locked(&app)?;
     let url = settings_url(&target)
         .filter(|_| cfg!(target_os = "macos"))
         .ok_or_else(|| CommandError::InvalidInput("invalid speech settings".into()))?;
     app.opener()
         .open_url(url, None::<&str>)
-        .map_err(|_| CommandError::Internal("cannot open speech settings".into()))
+        .map_err(|_| CommandError::Internal("cannot open speech settings".into()))?;
+    #[cfg(target_os = "macos")]
+    crate::permissions::guide_settings(match target.as_str() {
+        "speech" => 6,
+        "microphone" => 4,
+        _ => 0,
+    });
+    Ok(())
 }
 
 fn valid(id: &str, action: &str, count: usize) -> bool {

@@ -62,19 +62,31 @@ notifications).
 
 ### Device permissions
 
-Under notification and call settings, check screen capture, input, microphone,
-camera and speech access without opening any device. Refresh on return or
-select **Check again**. For Screen Recording or Accessibility, turn on the
-installed Mesh Talk app in System Settings. If absent, drag the app icon
-from the floating guide or use the system add button. Restart only if
-prompted. A development binary outside an app bundle cannot offer the drag.
+Open **Settings → Permissions** to inspect access without opening devices.
+The permission page never enables call, discovery or remote-control features.
+Use the existing notification owner and login-item controller. Local Network
+opens the privacy pane without claiming that discovery proves a grant.
+Windows offers microphone and camera settings. Linux explains the desktop
+prompt. In the browser, retry the original action after site permission
+changes. Only the inactive scanner recovery sheet survives switching away.
+A live or pending camera still stops when hidden.
 
-The guide follows the foreground System Settings window using its process
-and bounds. The card sits below the detail pane when space permits, clamped
-to the visible display. Missing geometry falls back to the screen bottom
-without an arrow. The whole row starts a native file drag after two points
-of movement. A drop only changes instructions. Check screen capture,
-event posting and selection accessibility through their own native probes.
+On macOS, request microphone, camera, speech or photo access only from an
+explicit action while the OS reports an undetermined state. Preserve limited
+photo access. Restricted access has no request action. Unknown access is
+not a denial. Screen capture, event posting and selection accessibility
+have separate native probes. Boolean probes do not distinguish denial from
+first use. Only packaged apps can offer the application bundle for dragging.
+
+The nonactivating guide follows the foreground System Settings process
+and uses window bounds to estimate the inside bottom of the detail pane.
+Missing geometry falls back to the screen bottom without an arrow. Drag the
+whole row at least two points or turn on the existing entry. The empty row
+shows the drop instruction until release. Right-click to reveal the app in
+Finder. Close the guide if it covers an entry. Media, photos, notifications and Local Network
+show switch guidance only. Local Network skips grant polling. A drop is never a grant. On a verified transition
+the card becomes a click-through confirmation for 2.4 seconds. Visible views
+re-read current access on native invalidation and focus. Restart if prompted.
 Return to chat and explicitly retry capture with the original hide choice.
 
 A single guide owns a nonactivating card and a click-through arrow for up

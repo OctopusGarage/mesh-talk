@@ -53,6 +53,7 @@ export function alerts(t: Translate, current: () => Selection) {
     if (!(event.target instanceof Element)) return;
     const op = event.target.closest("button")?.dataset.op;
     if (!op) return;
+    delete status.dataset.access;
     const { peer, office } = current();
     if (!office || !peer) {
       status.textContent = t(
@@ -181,6 +182,7 @@ export function alerts(t: Translate, current: () => Selection) {
           ? t("Test queued.", "测试通知已排队。")
           : t("Updated.", "已更新。");
     } catch (error) {
+      if (error instanceof Error && error.message === "permission") status.dataset.access = "blocked";
       const messages: Record<string, string> = {
         install: t(
           "Open from your Home Screen on a supported device.",

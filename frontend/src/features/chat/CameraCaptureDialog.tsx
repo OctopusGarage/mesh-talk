@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import { useCallback, useId, useEffect, useRef, useState } from "react";
 import {
   Camera,
@@ -266,6 +267,11 @@ export function CameraCaptureDialog({
             break;
           } catch (err) {
             lastError = err;
+            if (
+              err instanceof Error &&
+              ["NotAllowedError", "SecurityError"].includes(err.name)
+            )
+              break;
           }
         }
         if (!acquired)
@@ -688,6 +694,12 @@ export function CameraCaptureDialog({
           </p>
         )}
 
+        {error === "micDenied" && <PermissionLink target="microphone" />}
+        {error === "denied" && (
+          <div className="flex flex-wrap gap-2">
+            <PermissionLink target="camera" />
+          </div>
+        )}
         {/* ── Action row ───────────────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {review ? (

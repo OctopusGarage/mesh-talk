@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ export function CallConnectionNotice({
   onOpenChange,
   unavailable = false,
   failureKind,
+  video,
   detail,
   onRetry,
   returnFocus,
@@ -31,6 +33,7 @@ export function CallConnectionNotice({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   unavailable?: boolean;
+  video?: boolean;
   failureKind?: CallFailureKind | null;
   detail?: string | null;
   onRetry?: () => void;
@@ -61,6 +64,12 @@ export function CallConnectionNotice({
               )}
             </DialogDescription>
           </DialogHeader>
+          {!unavailable && failureKind === "capture" && (
+            <div className="flex flex-wrap gap-2">
+              <PermissionLink target="microphone" />
+              {video && <PermissionLink target="camera" />}
+            </div>
+          )}
           {detail && (
             <details className="min-w-0 text-sm text-muted-foreground">
               <summary className="cursor-pointer">

@@ -1,3 +1,4 @@
+import { watchDevicePermissions } from "./events";
 import { create } from "zustand";
 import {
   notifications,
@@ -93,6 +94,10 @@ export function watchNotificationPermission() {
     void useNotificationPermission.getState().refresh();
   };
   const stop = startRecoveryRefresh(refresh, { intervalMs: null });
+  const unsubscribe = watchDevicePermissions(refresh);
   refresh();
-  return stop;
+  return () => {
+    unsubscribe();
+    stop();
+  };
 }

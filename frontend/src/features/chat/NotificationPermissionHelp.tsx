@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button";
 import { notifications } from "@/lib/api/notifications";
 import { useNotificationPermission } from "@/lib/notify";
 
-export function NotificationPermissionHelp() {
+export function NotificationPermissionHelp({
+  standalone = false,
+}: { standalone?: boolean } = {}) {
   const { t } = useTranslation();
   const active = useRef(false);
   useEffect(() => {
@@ -51,16 +53,18 @@ export function NotificationPermissionHelp() {
         )}
         <div className="min-w-0">
           <p className="font-medium text-foreground">{title}</p>
-          <p className="text-muted-foreground">
-            {t(
-              `notificationPermission.${allowed ? "allowedHint" : "settingsHint"}`,
-            )}
-          </p>
+          {!standalone && (
+            <p className="text-muted-foreground">
+              {t(
+                `notificationPermission.${allowed ? "allowedHint" : "settingsHint"}`,
+              )}
+            </p>
+          )}
         </div>
       </div>
-      {!allowed && status && (
+      {(!allowed || standalone) && status && (
         <div className="space-y-2 pl-6">
-          <p className="text-muted-foreground">{instructions}</p>
+          {!allowed && <p className="text-muted-foreground">{instructions}</p>}
           <div className="flex flex-wrap items-center gap-1.5">
             {status === "prompt" && (
               <Button
