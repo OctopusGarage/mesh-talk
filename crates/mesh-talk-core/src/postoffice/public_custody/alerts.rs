@@ -1,5 +1,6 @@
 //! Device-scoped, coalesced activity hints in the encrypted relay profile.
 use super::*;
+use mesh_talk_protocol::mailbox::browser::alert_retry_ms;
 use rusqlite::Connection;
 
 type Key = [u8; 32];
@@ -168,12 +169,13 @@ impl PublicCustody {
 
     pub fn finish_alert(&self, item: &PendingAlert, status: u16, now: i64) -> Result<(), LogError> {
         let id = item.id;
+        let retry = alert_retry_ms(status, item.attempts);
         self.profile.database().transaction(|db|{
-            if matches!(status,404|410) {
+            if retry.is_none() {
                 db.execute("DELETE FROM public_alerts WHERE account=?1 AND device=?2 AND mailbox=?3 AND revision=?4",
                     params![id.account,id.device,id.mailbox,item.revision])?;
             } else {
-                let due=(!(200..300).contains(&status) && item.attempts<4).then(||now+(5000_i64<<item.attempts));
+                let due = retry.filter(|&ms| ms > 0).map(|ms| now.saturating_add(i64::from(ms)));
                 db.execute("UPDATE public_alerts SET due=?5,attempts=attempts+1 WHERE account=?1 AND device=?2 AND mailbox=?3 AND revision=?4 AND due IS NOT NULL",
                     params![id.account,id.device,id.mailbox,item.revision,due])?;
             }

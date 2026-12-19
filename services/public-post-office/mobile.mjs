@@ -284,7 +284,7 @@ export function enqueue(sql, b) {
     b.device,
   );
 }
-export async function drain(ctx, env) {
+export async function drain(ctx, env, checks) {
   const sql = ctx.storage.sql;
   const rows = sql
     .exec("SELECT * FROM alerts WHERE due<=? ORDER BY due LIMIT 4", Date.now())
@@ -324,17 +324,19 @@ export async function drain(ctx, env) {
         await res.body?.cancel();
       } catch {}
       const match = [r.device, r.mailbox, r.revision];
-      if ([404, 410].includes(status))
+      // A pending test uses -1 to survive read cancellation until its first send.
+      const attempts = Math.max(0, r.attempts);
+      const delay = checks.alertRetryMs(status, attempts);
+      if (delay === undefined)
         sql.exec(
           "DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
           ...match,
         );
       else
         sql.exec(
-          "UPDATE alerts SET due=?,attempts=attempts+1 WHERE device=? AND mailbox=? AND revision=?",
-          (status >= 200 && status < 300) || r.attempts >= 4
-            ? null
-            : Date.now() + 5000 * 2 ** r.attempts,
+          "UPDATE alerts SET due=?,attempts=? WHERE device=? AND mailbox=? AND revision=? AND due IS NOT NULL",
+          delay ? Date.now() + delay : null,
+          attempts + 1,
           ...match,
         );
     }),

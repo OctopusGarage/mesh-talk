@@ -2938,7 +2938,7 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   );
   const run = async () => {
     db.exec("UPDATE alerts SET due=0");
-    await drain(ctx, env);
+    await drain(ctx, env, checks);
   };
   await run();
   assert.equal(send.mock.callCount(), 1);
@@ -2958,6 +2958,20 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   clear(sql, "phone");
   await run();
   assert.equal(send.mock.callCount(), 3);
+
+  await call();
+  assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true))[0], 200);
+  assert.equal(get().attempts, -1);
+  status = 503;
+  for (const delay of [5000, 10000, 20000, 40000, 0]) {
+    const before = Date.now();
+    await run();
+    if (delay) {
+      assert.ok(get().due >= before + delay);
+      assert.ok(get().due <= Date.now() + delay);
+    } else assert.equal(get().due, null);
+  }
+  assert.equal(get().attempts, 5);
 });
 
 test("phone message details keep receipt clocks separate and skip missing times", async () => {

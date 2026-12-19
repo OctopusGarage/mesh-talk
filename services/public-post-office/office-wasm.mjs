@@ -11,6 +11,7 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_envelope !== "function" ||
     typeof binding.reuse_public_receipt !== "function" ||
     typeof binding.public_custody_allows !== "function" ||
+    typeof binding.alert_retry_ms !== "function" ||
     typeof binding.phone_route !== "function" ||
     typeof binding.public_retention_ms !== "function" ||
     typeof binding.account_route_limit !== "function" ||
@@ -32,6 +33,7 @@ export function officeVerifier(binding, module) {
       );
     },
     retentionMs: binding.public_retention_ms(),
+    alertRetryMs: binding.alert_retry_ms,
     phoneRoute(now, expiry) {
       const action = binding.phone_route(
         BigInt(now),

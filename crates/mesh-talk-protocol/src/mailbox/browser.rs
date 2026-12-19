@@ -75,6 +75,21 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// A gone endpoint retires the subscription (None). Zero finishes this
+/// alert. A positive delay schedules the next attempt in milliseconds.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn alert_retry_ms(status: u16, attempts: u32) -> Option<u32> {
+    match status {
+        404 | 410 => None,
+        200..=299 => Some(0),
+        _ if attempts < 4 => Some(5000 << attempts),
+        _ => Some(0),
+    }
+}
+
 /// Account mail and authenticated phone routes have the same lifetime.
 pub const PUBLIC_RETENTION_MS: u32 = 7 * 86_400_000;
 
@@ -213,6 +228,22 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn push_retry_budget_and_terminal_responses() {
+        use super::alert_retry_ms;
+        for status in [0, 429, 503] {
+            for (attempt, delay) in [5000, 10000, 20000, 40000, 0].into_iter().enumerate() {
+                assert_eq!(alert_retry_ms(status, attempt as u32), Some(delay));
+            }
+        }
+        for status in [404, 410] {
+            assert_eq!(alert_retry_ms(status, 4), None);
+        }
+        for status in [200, 299] {
+            assert_eq!(alert_retry_ms(status, 0), Some(0));
+        }
+    }
 
     #[test]
     fn public_receipt_expires_at_the_deadline() {

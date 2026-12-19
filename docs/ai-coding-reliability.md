@@ -800,6 +800,11 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+Normalize storage markers before using counters for scheduling. A pending
+test notification uses a negative marker until the first send. The
+[office alert test](../services/public-post-office/custody.test.mjs) checks
+the first retry delay and the terminal attempt count through the storage adapter.
+
 Check the serialized size at the narrowest delivery boundary, including
 text encoding, signatures and envelopes. For replaceable signed state, test
 that a previously stored oversized record cannot block a later valid update.

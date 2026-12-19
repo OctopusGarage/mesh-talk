@@ -1173,7 +1173,7 @@ export function accountClass(Base, checks) {
       )
         return;
       this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
-      await drain(this.ctx, this.config);
+      await drain(this.ctx, this.config, checks);
       await this.#armStoredWork();
     }
     async #armStoredWork() {

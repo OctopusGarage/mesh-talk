@@ -138,6 +138,10 @@ Foreground WSS carries live work. A suspended PWA relies on explicitly enabled
 and reconciles on return. Keep subscriptions per device and chosen provider,
 protect endpoints and VAPID keys, coalesce duplicate jobs and revoke stale
 subscriptions. Send minimal opaque activity hints. A push never proves delivery.
+Both hosts retire subscriptions on HTTP 404 or 410 and finish an alert on
+2xx. Other outcomes allow four retries after 5, 10, 20 and 40 seconds.
+A test notification has the same budget. Each host commits a result only
+for the pending revision that initiated the send.
 
 Keep four independent decisions for iPhone and iPad.
 
