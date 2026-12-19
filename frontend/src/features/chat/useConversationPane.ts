@@ -40,8 +40,9 @@ export function useConversationPane(
         '[data-active-workspace="true"]',
       );
       const available = node.clientWidth + (other?.clientWidth ?? 0);
-      if (available < 830) return;
-      const next = splitBounds(available);
+      // Below the combined minima, lock the ratio while the shell collapses.
+      const next =
+        available < 830 ? { min: 51, max: 51 } : splitBounds(available);
       setBounds((prev) =>
         prev.min === next.min && prev.max === next.max ? prev : next,
       );
@@ -51,12 +52,14 @@ export function useConversationPane(
     observer.observe(node);
     return () => observer.disconnect();
   }, [visible, split]);
+  const toggleDisabled = !narrow && saving;
   const keyboardOpen = useRef(false);
   const toggle = (event?: { detail: number }) => {
+    if (toggleDisabled) return;
     if (narrow) {
       keyboardOpen.current = !peek && !event?.detail;
       setPeek(!peek);
-    } else if (!saving) void save({ conversation_list_collapsed: !collapsed });
+    } else void save({ conversation_list_collapsed: !collapsed });
   };
   const shortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
@@ -97,7 +100,7 @@ export function useConversationPane(
         event.target.closest("input,textarea,select,[contenteditable]"))
     )
       return;
-    if (!narrow && saving) return;
+    if (toggleDisabled) return;
     event.preventDefault();
     if (narrow || document.activeElement?.closest(".sidebar-container"))
       trigger.current?.focus({ preventScroll: true });
@@ -141,7 +144,7 @@ export function useConversationPane(
     trigger,
     bounds,
     toggle,
-    saving: !narrow && saving,
+    saving: toggleDisabled,
     layout: overlay
       ? "overlay"
       : focused || collapsed || narrow

@@ -437,7 +437,7 @@ export function WorkspaceNavigation({
             aria-label={menuLabel}
             side={hidden ? "bottom" : "right"}
             align={hidden ? "start" : "end"}
-            className="w-56"
+            className="w-72 max-w-[calc(100vw-2rem)] [&_button]:h-auto [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere] [&_.sidebar-shortcut>span:last-child]:max-w-none"
             onEscapeKeyDown={(event) => {
               if (event.isComposing || event.keyCode === 229) {
                 event.preventDefault();

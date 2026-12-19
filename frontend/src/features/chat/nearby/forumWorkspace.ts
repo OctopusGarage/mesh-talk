@@ -1,7 +1,23 @@
+import { useChat } from "@/store/chat";
+import { useAuth } from "@/store/auth";
+import { displayIdentity } from "@/lib/displayIdentity";
 import type { PeerInfo } from "@/lib/types";
 import type { ForumDraft } from "./ForumEditor";
 import type { NearbyPost } from "@/lib/api/nearby";
 import { maxImageBytes, maxImages } from "./forumContent";
+
+export function authorName(post: NearbyPost) {
+  const { user } = useAuth.getState();
+  if (post.owned && user) return user.display_name || user.username;
+  const { accounts, peers, favorites } = useChat.getState();
+  return displayIdentity({
+    accountId: post.author,
+    deviceId: post.device,
+    accounts,
+    peers,
+    favorites,
+  }).name;
+}
 
 export function restoreDraft(raw: string): ForumDraft {
   const value = JSON.parse(raw) as ForumDraft;

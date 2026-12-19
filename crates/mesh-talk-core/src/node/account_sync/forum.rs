@@ -294,15 +294,6 @@ mod tests {
                 .is_err()
         );
         assert!(a.nearby_resolve(id, heads[0..1].to_vec(), "stale").is_err());
-        a.nearby_resolve(id, heads, "merged").unwrap();
-        b.nearby_write(Some(id), Some(2), None).unwrap();
-        b.pull_forum_replica(&to_a).await.unwrap();
-        a.pull_forum_replica(&to_b).await.unwrap();
-        for node in [&a, &b] {
-            let (s, body) = node.forum_store.record(id).unwrap().unwrap();
-            assert!(s.withdrawn && body.is_none());
-            assert!(node.nearby_conflicts(id).unwrap().is_empty());
-        }
         let mut jpeg = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(16, 16)
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
@@ -314,6 +305,25 @@ mod tests {
             mesh_talk_protocol::forum::MARKDOWN_PREFIX,
             image.len()
         );
+        assert!(
+            a.nearby_resolve_with_images(id, heads.clone(), &body, true, &[vec![0]])
+                .is_err()
+        );
+        assert_eq!(a.nearby_conflicts(id).unwrap().len(), 2);
+        a.nearby_resolve_with_images(id, heads, &body, true, std::slice::from_ref(&image))
+            .unwrap();
+        assert_eq!(
+            a.forum_store.replica_images(&body).unwrap(),
+            std::slice::from_ref(&image)
+        );
+        b.nearby_write(Some(id), Some(2), None).unwrap();
+        b.pull_forum_replica(&to_a).await.unwrap();
+        a.pull_forum_replica(&to_b).await.unwrap();
+        for node in [&a, &b] {
+            let (s, body) = node.forum_store.record(id).unwrap().unwrap();
+            assert!(s.withdrawn && body.is_none());
+            assert!(node.nearby_conflicts(id).unwrap().is_empty());
+        }
         let image_id = [32; 16];
         a.nearby_write_format(
             Some(image_id),

@@ -638,6 +638,12 @@
         "Distinguish local, shared, unavailable and stale material. Preserve return navigation from detail."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "crates/mesh-talk-core/src/node/forum_store/favorites.rs",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "frontend/src/features/chat/nearby/forumWorkspace.ts",
+        "frontend/src/lib/api/nearby.ts",
         "frontend/src/features/chat/nearby/NearbyContents.tsx",
         "frontend/src/features/chat/nearby/ForumPostList.tsx",
         "frontend/src/features/chat/nearby/PostSummary.tsx",
@@ -654,7 +660,13 @@
         "Make preview distinct from publishing and protect edited text when a conflict occurs."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/src/lib/api/nearby.ts",
+        "crates/mesh-talk-core/src/node/forum_store/replica.rs",
         "frontend/src/features/chat/nearby/ForumBody.tsx",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/ForumEditor.test.ts",
         "frontend/src/features/chat/nearby/NearbyConflictEditor.tsx"
       ]
     },
@@ -1109,6 +1121,8 @@
         "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
       ],
       "context_files": [
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/e2e/message-favorites.spec.ts",
         "frontend/src/index.css",
         "frontend/src/components/ui/control-hint.tsx",
         "frontend/src/components/ui/dialog.tsx",

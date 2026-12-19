@@ -1,3 +1,4 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow, rememberWorkspaceRow } from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
@@ -465,7 +466,9 @@ export default function FavoritesContents({
         target: item.source.target,
         message_id: message.id,
       };
-      const result = await chat.searchContext(lease.owner!, reference);
+      const result = await readWithDeadline(() =>
+        chat.searchContext(lease.owner!, reference),
+      );
       if (!current() || useChat.getState().active !== conversation) return;
       if (
         result.status !== "found" ||
@@ -480,7 +483,7 @@ export default function FavoritesContents({
         setActionError(t("search.contextUnavailable"));
         return;
       }
-      await useChat.getState().open(
+      const navigation = useChat.getState().open(
         {
           kind: item.source.kind,
           id: item.source.target,
@@ -488,7 +491,16 @@ export default function FavoritesContents({
         },
         { reference, context: result.messages.map(fromHistoryItem) },
       );
-      if (current()) onClose();
+      // open() installs the new active request synchronously, before reload.
+      const { active, activeRequest } = useChat.getState();
+      await navigation;
+      const now = useChat.getState();
+      if (
+        current() &&
+        now.active === active &&
+        now.activeRequest === activeRequest
+      )
+        onClose();
     } catch {
       if (current() && useChat.getState().active === conversation)
         setActionError(t("search.contextUnavailable"));
@@ -826,6 +838,19 @@ export default function FavoritesContents({
                   autoComplete="off"
                   spellCheck={false}
                   value={query}
+                  onKeyDown={(e) => {
+                    if (
+                      query &&
+                      e.key === "Escape" &&
+                      !e.defaultPrevented &&
+                      !e.nativeEvent.isComposing &&
+                      e.nativeEvent.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setQuery("");
+                    }
+                  }}
                   maxLength={200}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("messageFavorites.search")}
@@ -957,7 +982,7 @@ export default function FavoritesContents({
                   {t("common.loading")}
                 </p>
               )}
-              {matching && hasMore && (
+              {matching && !readError && hasMore && (
                 <Button
                   variant="ghost"
                   className="mt-3 w-full"

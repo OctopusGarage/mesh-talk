@@ -406,6 +406,7 @@ pub struct NearbyFavorite {
     pub post: NearbyPost,
     pub withdrawn: bool,
     pub saved_revision: Option<u64>,
+    pub saved_digest: Option<String>,
     pub body: Option<String>,
 }
 
@@ -429,7 +430,26 @@ impl Node {
         id: [u8; 16],
         note: &str,
     ) -> Result<(), NodeError> {
-        Ok(self.forum_store.set_saved_note(author, id, note)?)
+        let saved = self
+            .forum_store
+            .saved_post(author, id)?
+            .ok_or_else(|| NodeError::InvalidInput("Saved post unavailable".into()))?;
+        if !self.nearby_compare_saved_note(author, id, &saved.note, note)? {
+            return Err(NodeError::RequestConflict);
+        }
+        Ok(())
+    }
+
+    pub fn nearby_compare_saved_note(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: &str,
+        note: &str,
+    ) -> Result<bool, NodeError> {
+        Ok(self
+            .forum_store
+            .set_saved_note(author, id, expected, note)?)
     }
 
     pub fn nearby_stop_saved_carry(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
@@ -445,6 +465,25 @@ impl Node {
         self.forum_catalog.sharing_restricted();
         self.note_forum_catalog_change();
         Ok(())
+    }
+
+    pub fn nearby_compare_remove_bookmark(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        note: &str,
+        copy: Option<(u64, String)>,
+    ) -> Result<bool, NodeError> {
+        if !self
+            .forum_store
+            .remove_saved_if(author, id, Some((note, copy)))?
+        {
+            return Ok(false);
+        }
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
+        self.forum_saved_changed.notify_one();
+        Ok(true)
     }
 
     pub fn nearby_remove_bookmark(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
@@ -505,6 +544,7 @@ impl Node {
             .zip(row.body.as_deref())
             .is_some_and(|(s, b)| mesh_talk_protocol::forum::is_signed_markdown(s, b));
         let withdrawn = row.latest.withdrawn;
+        let saved_digest = row.saved.as_ref().map(|s| hex::encode(s.digest));
         let saved_revision = row.saved.as_ref().map(|s| s.revision);
         let current = row
             .saved
@@ -533,6 +573,7 @@ impl Node {
             post,
             withdrawn,
             saved_revision,
+            saved_digest,
             body: row.body,
         }
     }
@@ -597,6 +638,17 @@ impl Node {
         body: &str,
         markdown: bool,
     ) -> Result<(), NodeError> {
+        self.nearby_resolve_with_images(id, expected_heads, body, markdown, &[])
+    }
+
+    pub fn nearby_resolve_with_images(
+        &self,
+        id: [u8; 16],
+        expected_heads: Vec<String>,
+        body: &str,
+        markdown: bool,
+        supplied: &[Vec<u8>],
+    ) -> Result<(), NodeError> {
         let cert = self.account.certify(&self.identity.public().ed25519_pub);
         let heads = expected_heads
             .into_iter()
@@ -608,7 +660,7 @@ impl Node {
             })
             .collect::<Result<_, _>>()?;
         self.forum_store
-            .resolve(&self.identity, &cert, id, heads, body, markdown)?;
+            .resolve(&self.identity, &cert, id, heads, (body, markdown, supplied))?;
         self.note_account_local_change();
         self.note_forum_catalog_change();
         Ok(())

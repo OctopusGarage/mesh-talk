@@ -9,7 +9,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { nearbyApi } from "@/lib/api/nearby";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { Eye, ImagePlus } from "lucide-react";
+import { Eye, ImagePlus, Pencil, X } from "lucide-react";
 import { ForumBody } from "./ForumBody";
 import {
   packForumBody,
@@ -37,6 +37,7 @@ export type ForumSelection = {
 };
 export function ForumEditor({
   interruption,
+  reviewing = false,
   previewState,
   selection,
   draft,
@@ -47,6 +48,7 @@ export function ForumEditor({
   onError,
 }: {
   interruption?: [string, (name: string) => void];
+  reviewing?: boolean;
   previewState?: { current: boolean };
   selection?: { current: ForumSelection | null };
   draft: ForumDraft;
@@ -61,6 +63,7 @@ export function ForumEditor({
   const [interrupted, setInterrupted] = interruption ?? localInterruption;
   const [preview, setPreview] = useState(previewState?.current ?? false);
   const [dropFailed, setDropFailed] = useState(false);
+  const returnFromPreview = useRef(false);
   const restored = useRef(false);
   const packed =
     preview &&
@@ -85,6 +88,15 @@ export function ForumEditor({
       };
   }
   useLayoutEffect(() => {
+    if (reviewing) {
+      if (preview) {
+        setPreview(false);
+        if (previewState) previewState.current = false;
+      }
+      restored.current = false;
+      returnFromPreview.current = true;
+      return;
+    }
     if (disabled || restored.current || preview) return;
     restored.current = true;
     const saved = selection?.current;
@@ -93,14 +105,16 @@ export function ForumEditor({
     if (saved) node.setSelectionRange(saved.start, saved.end, saved.direction);
     const active = document.activeElement;
     if (
+      returnFromPreview.current ||
       active === document.body ||
       active === node.closest("[data-active-workspace]") ||
       active === node.closest("[data-forum-surface]")
     )
       node.focus({ preventScroll: true });
+    returnFromPreview.current = false;
     if (input.current && saved?.bodyScroll != null)
       input.current.scrollTop = saved.bodyScroll;
-  }, [selection, disabled, preview]);
+  }, [selection, disabled, preview, reviewing, previewState]);
   const picker = useRef<HTMLInputElement>(null);
   const working = useRef<null | (() => void)>(null);
   useLayoutEffect(
@@ -110,6 +124,19 @@ export function ForumEditor({
     },
     [],
   );
+  // Keep the signed Markdown and persisted draft canonical. The textarea uses
+  // short local references, including for selection offsets during insertion.
+  const aliases = draft.images.map(({ digest }, index) => {
+    let key = "photo-" + (index + 1);
+    while (draft.text.includes("](" + key + ")")) key += "-";
+    return { full: "](mesh-image:" + digest + ")", short: "](" + key + ")" };
+  });
+  const visibleText = aliases.reduce(
+    (text, a) => text.split(a.full).join(a.short),
+    draft.text,
+  );
+  const expand = (value: string) =>
+    aliases.reduce((text, a) => text.split(a.short).join(a.full), value);
   const add = async (files: (File | string)[]) => {
     const field = input.current;
     if (!field || disabled || working.current || !files.length) return;
@@ -162,10 +189,11 @@ export function ForumEditor({
           ...draft,
           markdown: true,
           images,
-          text:
-            draft.text.slice(0, start) +
-            tags.join("\n") +
-            draft.text.slice(end),
+          text: expand(
+            visibleText.slice(0, start) +
+              tags.join("\n") +
+              visibleText.slice(end),
+          ),
         });
     } catch {
       if (current()) onError(t("nearby.imageError"));
@@ -212,7 +240,7 @@ export function ForumEditor({
     };
   }, []);
   const change = (e: FormEvent<HTMLTextAreaElement>) =>
-    onChange({ ...draft, text: e.currentTarget.value });
+    onChange({ ...draft, text: expand(e.currentTarget.value) });
   return (
     <>
       {interrupted && (
@@ -246,6 +274,17 @@ export function ForumEditor({
           <input
             className="w-full rounded-md border bg-background px-3 py-2 font-display text-base"
             ref={title}
+            onKeyDown={(e) => {
+              if (
+                e.key === "Enter" &&
+                !e.defaultPrevented &&
+                !e.nativeEvent.isComposing &&
+                e.nativeEvent.keyCode !== 229
+              ) {
+                e.preventDefault();
+                input.current?.focus();
+              }
+            }}
             onSelect={(e) => remember("title", e.currentTarget)}
             maxLength={80}
             value={draft.title}
@@ -254,8 +293,8 @@ export function ForumEditor({
           />
         </label>
       )}
-      <div className="overflow-hidden rounded-lg border bg-background">
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1">
+      <div className="min-w-0 rounded-lg border bg-background">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1">
           <span className="text-sm font-medium">{t("nearby.text")}</span>
           <Button
             type="button"
@@ -264,12 +303,16 @@ export function ForumEditor({
             disabled={disabled || !draft.text}
             aria-pressed={preview}
             onClick={() => {
+              if (preview) {
+                restored.current = false;
+                returnFromPreview.current = true;
+              }
               if (previewState) previewState.current = !preview;
               setPreview(!preview);
             }}
           >
-            <Eye size={15} />
-            {t("messageFavorites.preview")}
+            {preview ? <Pencil size={15} /> : <Eye size={15} />}
+            {t(preview ? "nearby.edit" : "messageFavorites.preview")}
           </Button>
         </div>
         {packed && (
@@ -289,13 +332,14 @@ export function ForumEditor({
               if (selection?.current && e.currentTarget.getClientRects().length)
                 selection.current.bodyScroll = e.currentTarget.scrollTop;
             }}
+            onBlur={(e) => remember("body", e.currentTarget)}
             onSelect={(e) => remember("body", e.currentTarget)}
             disabled={disabled}
-            value={draft.text}
+            value={visibleText}
             onChange={change}
-            rows={12}
+            rows={6}
             maxLength={8192}
-            className="block w-full resize-y bg-transparent p-4 text-base leading-7 focus-visible:outline-ring focus-visible:-outline-offset-2"
+            className="block h-[clamp(8rem,calc(100dvh-32rem),28rem)] w-full resize-y bg-transparent p-4 text-base leading-7 focus-visible:outline-ring focus-visible:-outline-offset-2"
             onPaste={(e) => {
               const files = Array.from(e.clipboardData.files);
               if (files.length) {
@@ -314,7 +358,56 @@ export function ForumEditor({
             }}
           />
         </label>
-        <div className="flex items-center justify-between gap-3 border-t px-3 py-1">
+        <div className="flex flex-wrap">
+          {!preview &&
+            draft.images.map((image, index) => {
+              const tag = aliases[index].full;
+              if (!draft.text.includes(tag)) return null;
+              const label =
+                draft.text.match(
+                  new RegExp(
+                    "!\\[([^\\]\\n]*)\\]\\(mesh-image:" + image.digest + "\\)",
+                  ),
+                )?.[1] || t("message.image");
+              return (
+                <div
+                  key={image.digest}
+                  className="flex min-w-0 flex-[1_1_12rem] items-center gap-2 border-t px-3 py-1 text-sm"
+                >
+                  <img
+                    alt=""
+                    className="size-9 rounded object-cover"
+                    src={"data:image/jpeg;base64," + image.data}
+                  />
+                  <span className="truncate">{label}</span>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="ms-auto shrink-0"
+                    aria-label={t("common.remove") + " " + label}
+                    disabled={disabled}
+                    onClick={() => {
+                      const text = draft.text.replace(
+                        /!\[[^\]\n]*\]\(mesh-image:([a-f0-9]{64})\)/g,
+                        (match, digest) =>
+                          digest === image.digest ? "" : match,
+                      );
+                      onChange({
+                        ...draft,
+                        text,
+                        images: draft.images.filter((i) => i !== image),
+                      });
+                      input.current?.focus();
+                    }}
+                  >
+                    <X size={16} />
+                  </Button>
+                </div>
+              );
+            })}
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t px-3 py-1">
           <label className="flex items-center gap-1 text-sm">
             <input
               type="checkbox"
@@ -322,6 +415,7 @@ export function ForumEditor({
               checked={draft.markdown}
               disabled={
                 disabled ||
+                preview ||
                 draft.images.some((i) => draft.text.includes(i.digest))
               }
               onChange={(e) =>

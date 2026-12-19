@@ -67,6 +67,9 @@ export function FeatureTrigger({
       content={
         <>
           <span className="block font-semibold">{title}</span>
+          {disabled && (
+            <span className="block">{t("sidebar.nodeUnavailable")}</span>
+          )}
           {content}
         </>
       }
@@ -81,7 +84,9 @@ export function FeatureTrigger({
           aria-disabled={disabled}
           variant="ghost"
           aria-label={title}
-          aria-description={label}
+          aria-description={
+            disabled ? [label, t("sidebar.nodeUnavailable")].join(" · ") : label
+          }
           className="sidebar-shortcut group"
         >
           <span className="sidebar-shortcut-icon relative inline-flex">

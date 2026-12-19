@@ -21,6 +21,7 @@ export interface NearbyFavorite {
   note?: string;
   current?: boolean;
   saved_revision: number | null;
+  saved_digest: string | null;
   images?: string[];
   markdown?: boolean;
   body: string | null;
@@ -123,12 +124,29 @@ export function nearbyApi(owner: string, view: string) {
       invoke<void>("nearby_scope", { owner, scope }),
     bookmark: (device: string, id: string) =>
       invoke<void>("nearby_bookmark", { owner, device, id }),
-    saveNote: (author: string, id: string, note: string) =>
-      invoke<void>("nearby_set_saved_note", { owner, author, id, note }),
+    saveNote: (author: string, id: string, note: string, expected: string) =>
+      invoke<boolean>("nearby_set_saved_note", {
+        owner,
+        author,
+        id,
+        note,
+        expected,
+      }),
     stopSavedCarry: (author: string, id: string) =>
       invoke<void>("nearby_stop_saved_carry", { owner, author, id }),
-    removeBookmark: (author: string, id: string) =>
-      invoke<void>("nearby_remove_bookmark", { owner, author, id }),
+    removeBookmark: (
+      author: string,
+      id: string,
+      expectedNote: string,
+      expectedCopy: [number, string] | null,
+    ) =>
+      invoke<boolean>("nearby_remove_bookmark", {
+        owner,
+        author,
+        id,
+        expectedNote,
+        expectedCopy,
+      }),
     cacheBytes: () => invoke<number>("nearby_cache_bytes", { owner }),
     clearCache: () => invoke<void>("nearby_clear_cache", { owner }),
     favorites: (offset: number) =>
@@ -148,8 +166,21 @@ export function nearbyApi(owner: string, view: string) {
       ),
     conflictImages: (id: string, head: string) =>
       invoke<string[]>("nearby_conflict_images", { owner, id, head }),
-    resolve: (id: string, heads: string[], body: string, markdown = false) =>
-      invoke<void>("nearby_resolve", { owner, id, heads, body, markdown }),
+    resolve: (
+      id: string,
+      heads: string[],
+      body: string,
+      markdown = false,
+      images: string[] = [],
+    ) =>
+      invoke<void>("nearby_resolve", {
+        owner,
+        id,
+        heads,
+        body,
+        markdown,
+        ...(images.length ? { images } : {}),
+      }),
     close: () => invoke<void>("nearby_close", { owner, view }),
   };
 }

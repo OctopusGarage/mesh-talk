@@ -25,6 +25,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       markdown: boolean;
       revision: number;
     };
+    let rejectFirstOfflineRead = true;
     let scope = "off",
       row: NearbyPost | null = null,
       remote: NearbyPost | null = null,
@@ -90,7 +91,10 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
             throw Error("Missing remote post");
           saved = {
             ...structuredClone(detail),
-            post: { ...remote },
+            post: {
+              ...remote,
+              preview: "Published by peer " + "帖".repeat(200),
+            },
             withdrawn: false,
             saved_revision: 1,
           };
@@ -103,6 +107,10 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
         case "nearby_favorites":
           return [saved ? [{ ...saved, body: null, images: [] }] : [], false];
         case "nearby_favorite":
+          if (!remote && rejectFirstOfflineRead) {
+            rejectFirstOfflineRead = false;
+            throw Error("Temporary read failure");
+          }
           return saved;
         default:
           return invoke(cmd, args);
@@ -129,6 +137,9 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     .fill("Image journal");
   const text = dialog.locator("textarea");
   const markdown = "**Hello**\n![remote](https://tracker.invalid/remote.png)\n";
+  await expect(
+    dialog.getByRole("button", { name: "Publish", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
   await text.fill(markdown + "long line\n".repeat(60));
   const permission = dialog.getByRole("checkbox", {
     name: /Let readers redistribute/,
@@ -177,7 +188,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     mimeType: "image/png",
     buffer: Buffer.from(png, "base64"),
   });
-  await expect(text).toHaveValue(/!\[blue\.png\]\(mesh-image:[a-f0-9]{64}\)/);
+  await expect(text).toHaveValue(/!\[blue\.png\]\(photo-1\)/);
   await text.evaluate(async (field) => {
     const canvas = document.createElement("canvas");
     canvas.width = 12;
@@ -200,15 +211,39 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
       }),
     );
   });
-  await expect(text).toHaveValue(/!\[red\.png\]\(mesh-image:[a-f0-9]{64}\)/);
+  await expect(text).toHaveValue(/!\[red\.png\]\(photo-2\)/);
+  await dialog
+    .getByRole("textbox", { name: "Title (optional)" })
+    .press("Enter");
+  await expect(text).toBeFocused();
+  const originalSize = page.viewportSize()!;
+  for (const [width, height] of [
+    [560, 760],
+    [970, 630],
+    [1280, 720],
+    [1440, 900],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(
+      dialog.getByRole("button", { name: "Publish", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize(originalSize);
+  await text.evaluate((el) =>
+    (el as HTMLTextAreaElement).setSelectionRange(2, 5),
+  );
   const preview = dialog.getByRole("button", { name: "Preview", exact: true });
   await preview.click();
   await expect(
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
   await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
-  await preview.click();
-  await expect(text).toHaveValue(/mesh-image:/);
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(text).toBeFocused();
+  await expect(text).toHaveJSProperty("selectionStart", 2);
+  await expect(text).toHaveJSProperty("selectionEnd", 5);
+  await expect(text).toHaveValue(/photo-1/);
+  await expect(text).not.toHaveValue(/mesh-image:/);
   await dialog.getByRole("button", { name: "Publish", exact: true }).click();
   const entry = dialog.getByRole("button", { name: /Image journal/ });
   await expect(entry).toContainText("Hello");
@@ -237,7 +272,9 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   ).toBeFocused();
   await dialog.getByRole("button", { name: /Published by peer/ }).click();
   await dialog.getByRole("button", { name: "Save post", exact: true }).click();
-  await expect(dialog.getByText("Post added to saved posts")).toBeVisible();
+  await expect(
+    dialog.getByText("Post added to saved posts · Available offline"),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Back to posts" }).click();
   await dialog.locator("summary").click();
   await dialog
@@ -249,23 +286,43 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await expect(
     dialog.getByRole("button", { name: /Published by peer/ }),
   ).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 560, height: 640 });
   await context.setOffline(true);
   await dialog
     .getByRole("button", { name: "Saved posts", exact: true })
     .click();
-  await dialog.getByRole("button", { name: /Published by peer/ }).click();
+  const savedRow = dialog.getByRole("button", { name: /Published by peer/ });
+  await expect(savedRow).toBeVisible();
+  expect(
+    await savedRow.evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
+  await savedRow.click();
+  const retry = dialog.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
   await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
   const note = dialog.locator("textarea");
-  await note.fill("Keep this local note");
+  const longNote = "Keep this local note".repeat(50);
+  await note.fill(longNote);
+  await expect(
+    dialog.getByRole("button", { name: "Save", exact: true }),
+  ).toBeEnabled();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Saved posts", exact: true }),
+  ).toBeInViewport();
   await page
     .getByTestId("sidebar-shortcuts")
     .getByRole("button", { name: "Chat", exact: true })
     .click();
   await page.getByRole("button", { name: "Forum", exact: true }).click();
-  await expect(note).toHaveValue("Keep this local note");
+  await expect(note).toHaveValue(longNote);
   await expect(
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
@@ -487,6 +544,9 @@ test("Forum preserves its two-pane reader and collapses cleanly on narrow screen
     expect(
       await forum.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
+    await expect(
+      forum.getByRole("button", { name: "Back to posts" }),
+    ).toBeInViewport({ ratio: 1 });
     await testInfo.attach("forum-" + width, {
       body: await forum.screenshot({ animations: "disabled" }),
       contentType: "image/png",

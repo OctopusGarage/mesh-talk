@@ -393,6 +393,30 @@ pub async fn nearby_share(
         .await
 }
 
+fn decode_forum_images(images: Option<Vec<String>>) -> Result<Vec<Vec<u8>>, CommandError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use mesh_talk_core::node::{
+        FORUM_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES, FORUM_MAX_IMAGES as MAX_IMAGES,
+    };
+    let images = images.unwrap_or_default();
+    if images.len() > MAX_IMAGES
+        || images
+            .iter()
+            .any(|b| b.len() > 4 * MAX_IMAGE_BYTES.div_ceil(3))
+    {
+        return Err(CommandError::InvalidInput("Image limit exceeded".into()));
+    }
+    let bytes = images
+        .iter()
+        .map(|s| {
+            STANDARD
+                .decode(s)
+                .map_err(|_| CommandError::InvalidInput("Invalid image encoding".into()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(bytes)
+}
+
 #[tauri::command]
 pub async fn nearby_write(
     app: tauri::State<'_, AppState>,
@@ -409,26 +433,7 @@ pub async fn nearby_write(
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?
         .blocking(move |runtime, _| {
-            use base64::{Engine, engine::general_purpose::STANDARD};
-            use mesh_talk_core::node::{
-                FORUM_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES, FORUM_MAX_IMAGES as MAX_IMAGES,
-            };
-            let images = images.unwrap_or_default();
-            if images.len() > MAX_IMAGES
-                || images
-                    .iter()
-                    .any(|b| b.len() > 4 * MAX_IMAGE_BYTES.div_ceil(3))
-            {
-                return Err(CommandError::InvalidInput("Image limit exceeded".into()));
-            }
-            let bytes = images
-                .iter()
-                .map(|s| {
-                    STANDARD
-                        .decode(s)
-                        .map_err(|_| CommandError::InvalidInput("Invalid image encoding".into()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let bytes = decode_forum_images(images)?;
             Ok(runtime.handle().nearby_write_format(
                 id,
                 revision,
@@ -479,12 +484,21 @@ pub async fn nearby_remove_bookmark(
     owner: String,
     author: String,
     id: String,
-) -> Result<(), CommandError> {
+    expected_note: String,
+    expected_copy: Option<(u64, String)>,
+) -> Result<bool, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?
-        .blocking(move |runtime, _| Ok(runtime.handle().nearby_remove_bookmark(&author, id)?))
+        .blocking(move |runtime, _| {
+            Ok(runtime.handle().nearby_compare_remove_bookmark(
+                &author,
+                id,
+                &expected_note,
+                expected_copy,
+            )?)
+        })
         .await
 }
 
@@ -495,14 +509,17 @@ pub async fn nearby_set_saved_note(
     owner: String,
     author: String,
     id: String,
+    expected: String,
     note: String,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?
         .blocking(move |runtime, _| {
-            Ok(runtime.handle().nearby_set_saved_note(&author, id, &note)?)
+            Ok(runtime
+                .handle()
+                .nearby_compare_saved_note(&author, id, &expected, &note)?)
         })
         .await
 }
@@ -603,17 +620,19 @@ pub async fn nearby_resolve(
     heads: Vec<String>,
     body: String,
     markdown: Option<bool>,
+    images: Option<Vec<String>>,
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
         .await?
         .blocking(move |runtime, _| {
-            Ok(runtime.handle().nearby_resolve_content(
+            Ok(runtime.handle().nearby_resolve_with_images(
                 id,
                 heads,
                 &body,
                 markdown.unwrap_or(false),
+                &decode_forum_images(images)?,
             )?)
         })
         .await

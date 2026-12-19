@@ -1,3 +1,4 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { PersonalStatus } from "../PersonalStatus";
@@ -109,16 +110,13 @@ export default function MomentsContents({
   const [interruptedImage, setInterruptedImage] = useState("");
   const [busy, setBusy] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (!draft || busy || !editor.current) return;
-    const focused = document.activeElement;
-    if (
-      focused === document.body ||
-      focused === editor.current.closest("[data-workspace]") ||
-      focused === editor.current.closest("[data-workspace-panel]")
-    )
-      editor.current.focus({ preventScroll: true });
-  }, [draft, busy]);
+  const enteringDraft = useRef(false);
+  useLayoutEffect(() => {
+    if (draft && enteringDraft.current && editor.current) {
+      enteringDraft.current = false;
+      editor.current.focus();
+    }
+  }, [draft]);
   const [sync, setSync] = useState(false);
   const [failedDelete, setFailedDelete] = useState("");
   const [error, setError] = useState("");
@@ -224,12 +222,14 @@ export default function MomentsContents({
     const key = args.view + ":" + revision;
     const open = !refreshed.current.startsWith(args.view);
     const read = (open: boolean) =>
-      invoke<Feed>("moment_feed", {
-        ...args,
-        open,
-        offset,
-        author: filter?.author ?? null,
-      });
+      readWithDeadline(() =>
+        invoke<Feed>("moment_feed", {
+          ...args,
+          open,
+          offset,
+          author: filter?.author ?? null,
+        }),
+      );
     async function load() {
       setAudienceReady(false);
       setLoadFailed(false);
@@ -254,7 +254,9 @@ export default function MomentsContents({
         while (alive && peers.length) {
           const device = peers.shift();
           try {
-            await invoke("moment_refresh", { ...args, device });
+            await readWithDeadline(() =>
+              invoke("moment_refresh", { ...args, device }),
+            );
           } catch {
             failed++;
           }
@@ -477,6 +479,7 @@ export default function MomentsContents({
             disabled={busy || (!feed && !text && !images.length)}
             aria-expanded={draft}
             onClick={() => {
+              enteringDraft.current = !draft;
               setDraft(!draft);
               setError("");
               setNotice("");
@@ -518,7 +521,7 @@ export default function MomentsContents({
                 aria-label={t("moments.prompt")}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                disabled={busy}
+                readOnly={busy}
               />
               {images.length > 0 && (
                 <div className="flex gap-2 px-3 pb-2">

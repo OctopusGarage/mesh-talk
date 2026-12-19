@@ -144,6 +144,7 @@ it("opens only on demand, shows cached fallback status, closes the matching view
   await click("Available offline");
   expect(document.body.textContent).toContain("Last verified copy");
   expect(document.body.textContent).toContain("previously saved revision");
+  expect(button("Save post").disabled).toBe(true);
   expect(invoke).toHaveBeenCalledWith("nearby_board", {
     ...call[1],
     open: false,
@@ -261,6 +262,7 @@ it("keeps the saved revision as an edit precondition and requires confirmation t
   expect(input.value).toBe("My text");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("Author storage is full"));
   await click("Save");
+  expect(document.body.textContent).not.toContain("Review concurrent edits");
   expect(document.querySelector("textarea")?.value).toBe("My text");
   expect(document.querySelector("[role=alert]")?.textContent).toContain(
     "storage is full",
@@ -487,6 +489,7 @@ it("requires a new open after the runtime becomes ready again", async () => {
 });
 
 it("retains an edit when the post leaves the current page", async () => {
+  read = async () => ({ body: "Last verified copy", revision: 2 });
   board.posts = [{ ...post, owned: true }];
   await click("Forum");
   await click("Latest preview");
@@ -525,10 +528,12 @@ it("keeps the verified reader open when a sibling serves the same account post",
 it("retains the signed saved copy across a browsing cache clear and removes it explicitly", async () => {
   const base = vi.mocked(invoke).getMockImplementation()!;
   let saved = true;
+  let concurrentChange = true;
   const item = {
     post,
     withdrawn: true,
     saved_revision: 1,
+    saved_digest: "reviewed-digest",
     body: "Private offline copy",
     images: [],
   };
@@ -540,10 +545,18 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
     }
     if (cmd === "nearby_favorites")
       return Promise.resolve([saved ? [item] : [], false]);
-    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_favorite") return Promise.resolve({ ...item });
     if (cmd === "nearby_remove_bookmark") {
+      expect(args).toMatchObject({ expectedCopy: [1, "reviewed-digest"] });
+      if (concurrentChange) {
+        concurrentChange = false;
+        Object.assign(item, { note: "Newer note" });
+        return Promise.resolve(false);
+      }
+      if ((args as { expectedNote: string }).expectedNote !== "Newer note")
+        return Promise.resolve(false);
       saved = false;
-      return Promise.resolve();
+      return Promise.resolve(true);
     }
     return base(cmd, args, opt);
   });
@@ -558,6 +571,9 @@ it("retains the signed saved copy across a browsing cache clear and removes it e
   await click("Latest preview");
   expect(document.body.textContent).toContain("Private offline copy");
   expect(document.body.textContent).toContain("Withdrawn by author");
+  await click("Remove from saved posts");
+  await click("Remove");
+  expect(document.body.textContent).toContain(i18n.t("nearby.savedChanged"));
   await click("Remove from saved posts");
   await click("Remove");
   expect(document.body.textContent).toContain("No saved posts yet.");
@@ -706,6 +722,9 @@ it("resolves the displayed conflicting heads with the reviewed body and permits 
   vi.mocked(invoke).mockRejectedValueOnce(Error("heads changed"));
   await click("Save merged version");
   expect(document.body.textContent).toContain("heads changed");
+  expect(button("Save merged version").disabled).toBe(true);
+  await click("Review concurrent edits");
+  expect(field.value).toBe("Merged text");
   await click("Save merged version");
   expect(invoke).toHaveBeenCalledWith("nearby_resolve", {
     owner: "owner",
@@ -768,12 +787,14 @@ it("keeps a private note editable after a failed save and returns to the previou
     author: post.author,
     id: post.id,
     note: "private update",
+    expected: "draft",
   });
   await click("Remove from saved posts");
   await click("Remove");
   expect(document.body.textContent).toContain("Waiting for offline content");
   expect(document.body.textContent).not.toContain("Previous page");
   await click("Back to posts");
+  read = async () => ({ body: "Latest body", revision: post.revision });
   await click(post.preview);
   await click("Save post");
   expect(document.body.textContent).toContain("Post added to saved posts");
@@ -868,6 +889,7 @@ it("previews cache size and clears only after confirmation", async () => {
 });
 
 it("allows retry after a bookmark fails", async () => {
+  read = async () => ({ body: "Latest body", revision: post.revision });
   await click("Forum");
   await click("Available offline");
   vi.mocked(invoke).mockRejectedValueOnce(new Error("save failed"));
@@ -883,6 +905,31 @@ it("bookmarks an uncached post from the index without reading it first", async (
   await click("Save post");
   expect(document.body.textContent).toContain("Post added to saved posts");
   expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("ignores a delayed offline receipt after the board changes", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_favorite"
+      ? pending.then(() => ({
+          post,
+          saved_revision: post.revision,
+          body: "Old copy",
+        }))
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  await click("Save post");
+  board = { ...board, posts: [] };
+  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await act(async () => finish());
+  expect(document.body.textContent).not.toContain(
+    i18n.t("nearby.savedComplete"),
+  );
 });
 
 it("reports a failed subscription without losing cached entries", async () => {
@@ -1555,8 +1602,13 @@ it("only prefetches two eligible entries on opt-in, without marking either read"
   ]);
   expect(invoke).not.toHaveBeenCalledWith("nearby_personal", expect.anything());
 });
-it("asks the native index to filter the author before pagination", async () => {
+it("filters the author before pagination and restores the previous search and filter", async () => {
   await click("Forum");
+  await click("Offline");
+  await setText(
+    document.querySelector<HTMLInputElement>("input[type=search]")!,
+    "latest",
+  );
   await click("Latest preview");
   await act(async () =>
     document.querySelector<HTMLButtonElement>("p button")!.click(),
@@ -1569,6 +1621,11 @@ it("asks the native index to filter the author before pagination", async () => {
     }),
   );
   expect(document.querySelector("h3")?.textContent).toBeTruthy();
+  await click("Discover");
+  expect(
+    document.querySelector<HTMLInputElement>("input[type=search]")?.value,
+  ).toBe("latest");
+  expect(button("Offline").getAttribute("aria-pressed")).toBe("true");
 });
 
 it("keeps ordinary saves private and requests explicit redistribution only after saving a complete revision", async () => {
@@ -1758,4 +1815,353 @@ it("allows a reachable sibling as a prefetch candidate only for the same account
     .mock.calls.filter(([cmd]) => cmd === "nearby_read");
   expect(reads).toHaveLength(1);
   expect(reads[0][1]).toMatchObject({ author: post.author, id: post.id });
+});
+
+it("retries a saved detail directly and keeps the note accessible when the board fails on return", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let fail = false,
+    attempts = 0;
+  const item = {
+    post,
+    withdrawn: false,
+    saved_revision: 2,
+    body: "Offline body",
+    note: "draft",
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_board" && fail)
+      return Promise.reject(Error("board unavailable"));
+    if (cmd === "nearby_favorites") return Promise.resolve([[item], false]);
+    if (cmd === "nearby_favorite")
+      return ++attempts === 1
+        ? Promise.reject(Error("busy"))
+        : Promise.resolve(fail ? { ...item, note: "Other edit" } : item);
+    return base(cmd, args, opt);
+  });
+  await show("visible");
+  await click("Forum");
+  await click("Saved posts");
+  expect(document.activeElement?.textContent).toContain(i18n.t("nearby.back"));
+  await click("Latest preview");
+  expect(document.activeElement).toBe(button("Retry"));
+  await click("Retry");
+  expect(attempts).toBe(2);
+  await setText(document.querySelector("textarea")!, "unsaved note");
+  await show("hidden");
+  fail = true;
+  await show("visible");
+  await click(i18n.t("common.dismiss"));
+  expect(document.querySelector("textarea")?.value).toBe("unsaved note");
+  expect(document.body.textContent).toContain("Other edit");
+  expect(button("Save").disabled).toBe(true);
+  await setText(document.querySelector("textarea")!, "Other edit");
+  await setText(document.querySelector("textarea")!, "Fresh local edit");
+  expect(button("Save").disabled).toBe(false);
+  await show("hidden");
+  fail = false;
+  await show("visible");
+  expect(button("Save").disabled).toBe(true);
+  await click("I reviewed the saved note");
+  expect(button("Save").disabled).toBe(false);
+  expect(
+    document
+      .querySelector("textarea")
+      ?.closest("[hidden], [style*='display: none']"),
+  ).toBeNull();
+  expect(button("Saved posts").disabled).toBe(false);
+});
+
+it("retains an accepted merge across a hidden visit without reopening the submitted draft", async () => {
+  board.posts = [{ ...post, owned: true }];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_conflicts")
+      return Promise.resolve(
+        ["first", "second"].map((head) => ({
+          head,
+          body: head,
+          markdown: false,
+        })),
+      );
+    if (cmd === "nearby_resolve") return pending;
+    return base(cmd, args, opt);
+  });
+  await show("visible");
+  await click("Forum");
+  await click(post.preview);
+  await click("Review concurrent edits");
+  await setText(document.querySelector("textarea")!, "Reviewed");
+  await click("Save merged version");
+  await show("hidden");
+  await act(async () => finish());
+  await show("visible");
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(button(post.preview)).toBeDefined();
+});
+
+it("keeps the confirmed saved page after a failed next page and distinguishes list metadata from missing detail content", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let attempts = 0;
+  const item = {
+    post,
+    withdrawn: false,
+    saved_revision: post.revision,
+    body: null,
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_favorites") {
+      if (!(args as { offset: number }).offset)
+        return Promise.resolve([[item], true]);
+      if (++attempts <= 2) return Promise.reject(Error("next page failed"));
+      return Promise.resolve([
+        [{ ...item, post: { ...post, id: "next", preview: "Next item" } }],
+        false,
+      ]);
+    }
+    return base(cmd, args, opt);
+  });
+  await show("visible");
+  await click("Forum");
+  await click("Saved posts");
+  expect(button(post.preview).textContent).toContain(i18n.t("nearby.cached"));
+  await click("Next page");
+  await show("hidden");
+  await show("visible");
+  expect(attempts).toBe(1);
+  expect(button(post.preview)).toBeDefined();
+  await click(post.preview);
+  expect(document.body.textContent).toContain(i18n.t("nearby.pending"));
+  await click("Saved posts");
+  await click("Next page");
+  await click("Retry");
+  expect(document.activeElement).toBe(button("Next item"));
+});
+
+it("filters the current page by redistribution permission without opening a post", async () => {
+  board.posts = [
+    post,
+    { ...post, id: "shared", preview: "Shared entry", carry: true },
+  ];
+  await click("Forum");
+  await click("Sharing");
+  expect(button("Shared entry")).toBeDefined();
+  expect(document.body.textContent).not.toContain(post.preview);
+  await click("Discover");
+  expect(button(post.preview)).toBeDefined();
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("does not clear a newer ordinary edit when the earlier merge is accepted after returning", async () => {
+  read = async () => ({ body: "Last verified copy", revision: 2 });
+  board.posts = [{ ...post, owned: true }];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_write")
+      return Promise.reject(Error("revision changed"));
+    if (cmd === "nearby_conflicts")
+      return Promise.resolve(
+        ["first", "second"].map((head) => ({
+          head,
+          body: head,
+          markdown: false,
+        })),
+      );
+    if (cmd === "nearby_resolve") return pending;
+    return base(cmd, args, opt);
+  });
+  await show("visible");
+  await click("Forum");
+  await click(post.preview);
+  await click("Edit");
+  await click("Save");
+  await click("Review concurrent edits");
+  await click("Save merged version");
+  expect(invoke).toHaveBeenCalledWith("nearby_resolve", expect.anything());
+  await show("hidden");
+  await show("visible");
+  const field = () =>
+    document.querySelector<HTMLTextAreaElement>("fieldset textarea")!;
+  await setText(field(), "Newer ordinary edit");
+  await act(async () => finish());
+  expect(field()?.value).toBe("Newer ordinary edit");
+});
+
+it("submits reviewed and draft images in manifest order while merging", async () => {
+  board.posts = [{ ...post, owned: true }];
+  const local = "a".repeat(64),
+    remote = "b".repeat(64);
+  const body = (digest: string) =>
+    "\u001emesh-forum-markdown/1\n" +
+    digest +
+    " 3\n\n![art](mesh-image:" +
+    digest +
+    ")";
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_read")
+      return Promise.resolve({
+        body: body(local),
+        images: ["YWJj"],
+        revision: 2,
+        markdown: true,
+      });
+    if (cmd === "nearby_write")
+      return Promise.reject(
+        Error("Resolve concurrent nearby edits before editing."),
+      );
+    if (cmd === "nearby_conflicts")
+      return Promise.resolve([
+        { head: "one", body: body(remote), markdown: true },
+        { head: "two", body: "text", markdown: false },
+      ]);
+    if (cmd === "nearby_conflict_images") return Promise.resolve(["ZGVm"]);
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click(post.preview);
+  await click("Edit");
+  await click("Save");
+  await click("Review concurrent edits");
+  const merge = document.querySelector<HTMLTextAreaElement>(
+    'textarea[aria-label="Merged post text"]',
+  )!;
+  await setText(merge, merge.value + " ![second](mesh-image:" + remote + ")");
+  await click("Save merged version");
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_resolve",
+    expect.objectContaining({
+      images: ["ZGVm", "YWJj"],
+      markdown: true,
+      heads: ["one", "two"],
+    }),
+  );
+});
+
+it("requires a current body before editing and lets the author review a newer base without overwriting the draft", async () => {
+  board.posts = [{ ...post, owned: true }];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let writes = 0;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_write" && !writes++)
+      return Promise.reject(
+        Error("Post was withdrawn or changed. Refresh before editing."),
+      );
+    if (cmd === "nearby_conflicts") return Promise.resolve([]);
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click(post.preview);
+  expect(button("Edit").disabled).toBe(true);
+  read = async () => ({ body: "Current", revision: 2 });
+  await click("Get latest version");
+  await click("Edit");
+  await setText(document.querySelector("textarea")!, "My changes");
+  await click("Save");
+  read = async () => ({ body: "Other changes", revision: 3 });
+  await click("Review concurrent edits");
+  expect(document.body.textContent).toContain("Other changes");
+  await click(i18n.t("nearby.rebase"));
+  expect(document.querySelector("textarea")?.value).toBe("My changes");
+  expect(writes).toBe(1);
+  await click("Save");
+  expect(invoke).toHaveBeenCalledWith(
+    "nearby_write",
+    expect.objectContaining({ body: "My changes", revision: 3 }),
+  );
+});
+
+it("rechecks the saved copy on revision change while retaining the local note", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let copy = {
+    post,
+    body: "Saved",
+    note: "Note",
+    saved_revision: 2,
+    withdrawn: false,
+    current: true,
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites") return Promise.resolve([[copy], false]);
+    if (cmd === "nearby_favorite") return Promise.resolve(copy);
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click("Saved posts");
+  await click(post.preview);
+  await setText(document.querySelector("textarea")!, "Unsaved");
+  copy = { ...copy, current: false, post: { ...post, revision: 3 } };
+  board = { ...board, posts: [copy.post] };
+  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  expect(document.body.textContent).toContain(i18n.t("nearby.stale"));
+  expect(document.querySelector("textarea")?.value).toBe("Unsaved");
+});
+
+it("compares the saved note at commit and keeps both edits on a mismatch", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  let item = {
+    post,
+    body: "Saved",
+    note: "Baseline",
+    saved_revision: 2,
+    withdrawn: false,
+    current: true,
+  };
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites") return Promise.resolve([[item], false]);
+    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_set_saved_note") {
+      const { expected, note } = args as { expected: string; note: string };
+      if (expected !== item.note) return Promise.resolve(false);
+      item = { ...item, note };
+      return Promise.resolve(true);
+    }
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click("Saved posts");
+  await click(post.preview);
+  await setText(document.querySelector("textarea")!, "My edit");
+  item = { ...item, note: "Other session" };
+  await click("Save");
+  expect(document.querySelector("textarea")?.value).toBe("My edit");
+  expect(document.body.textContent).toContain("Other session");
+  expect(button("Save").disabled).toBe(true);
+  await click("I reviewed the saved note");
+  await click("Save");
+  expect(item.note).toBe("My edit");
+});
+
+it("opens local saved posts even if the first board read fails", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_board")
+      return Promise.reject(Error("Board unavailable"));
+    if (cmd === "nearby_favorite") return Promise.resolve(null);
+    if (cmd === "nearby_favorites")
+      return Promise.resolve([
+        [{ post, saved_revision: 2, body: null }],
+        false,
+      ]);
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click("Saved posts");
+  expect(button(post.preview)).toBeDefined();
+  await click(post.preview);
+  expect(document.body.textContent).toContain(i18n.t("nearby.savedGone"));
+  expect(document.activeElement?.textContent).toContain(
+    i18n.t("nearby.refresh"),
+  );
+  await click("Back to posts");
+  expect(document.activeElement).toBe(button("Saved posts"));
+  expect(button("Refresh")).toBeDefined();
 });

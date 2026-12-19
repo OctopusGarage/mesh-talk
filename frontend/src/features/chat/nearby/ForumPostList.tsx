@@ -41,104 +41,112 @@ export function ForumPostList({
   const { t } = useTranslation();
   return (
     <ul className="divide-y">
-      {posts.map((p) => (
-        <li
-          key={p.author + ":" + p.id}
-          className="flex flex-wrap items-center gap-1"
-        >
-          <button
-            type="button"
-            disabled={busy}
-            aria-current={
-              selected?.id === p.id && selected.author === p.author
-                ? "true"
-                : undefined
-            }
-            data-forum-focus={p.author + ":" + p.id}
-            onClick={() => {
-              onRead(p);
-            }}
-            className="flex min-w-0 flex-1 items-start gap-3 rounded-md px-2 py-3 text-left aria-[current=true]:bg-accent hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      {posts.map((p) => {
+        const chips = tags(p.preview);
+        return (
+          <li
+            key={p.author + ":" + p.id}
+            className="flex flex-wrap items-center gap-1"
           >
-            <Avatar id={p.author} name={authorName(p)} size={32} />
-            <span className="grid min-w-0 gap-1">
-              <PostSummary preview={p.preview} />
-              <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                <span
-                  dir="auto"
-                  title={p.author}
-                  className="max-w-full truncate"
-                >
-                  {p.owned
-                    ? useAuth.getState().user?.display_name || t("nearby.own")
-                    : authorName(p)}
-                </span>
-                {p.updated > 0 &&
-                  Number.isFinite(new Date(p.updated).valueOf()) && (
-                    <time dateTime={new Date(p.updated).toISOString()}>
-                      {date.format(p.updated)}
-                    </time>
-                  )}
-                {!p.owned && (
-                  <span>
-                    {t(
-                      p.stale
-                        ? "nearby.olderCopy"
-                        : p.cached
-                          ? "nearby.available"
-                          : "nearby.index",
-                    )}
-                  </span>
-                )}
-                {p.carry === true && (
-                  <span>
-                    {t(p.owned ? "nearby.mayRelay" : "nearby.helping")}
-                  </span>
-                )}
-              </span>
-            </span>
-          </button>
-          {!p.owned && !p.cached && (
-            <Button
-              variant="ghost"
-              size="icon"
-              title={t("nearby.bookmark")}
-              aria-label={t("nearby.bookmark")}
+            <button
+              type="button"
               disabled={busy}
-              onClick={() => onSave(p)}
+              aria-current={
+                selected?.id === p.id && selected.author === p.author
+                  ? "true"
+                  : undefined
+              }
+              data-forum-focus={p.author + ":" + p.id}
+              onClick={() => {
+                onRead(p);
+              }}
+              className="flex min-w-0 flex-1 items-start gap-3 rounded-md px-2 py-3 text-left aria-[current=true]:bg-accent hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Bookmark />
-            </Button>
-          )}
-          {failedRead === p.author + ":" + p.id && (
-            <div className="flex w-full flex-wrap items-center gap-2 pb-2 ps-12 text-sm text-muted-foreground">
-              <span role="status">{t("nearby.postUnavailable")}</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => onRead(p)}
-              >
-                {t("common.retry")}
-              </Button>
-            </div>
-          )}
-          {tags(p.preview).length > 0 && (
-            <div className="flex w-full flex-wrap gap-2 pb-3 ps-12">
-              {tags(p.preview).map((tag) => (
-                <button
-                  key={tag}
+              <Avatar id={p.author} name={authorName(p)} size={32} />
+              <span className="grid min-w-0 gap-1">
+                <PostSummary preview={p.preview} chips={chips} />
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground [&>*+*]:border-s [&>*+*]:ps-2">
+                  <span
+                    dir="auto"
+                    title={p.author}
+                    className="max-w-full truncate"
+                  >
+                    {p.owned
+                      ? useAuth.getState().user?.display_name || t("nearby.own")
+                      : authorName(p)}
+                  </span>
+                  {p.updated > 0 &&
+                    Number.isFinite(new Date(p.updated).valueOf()) && (
+                      <time dateTime={new Date(p.updated).toISOString()}>
+                        {date.format(p.updated)}
+                      </time>
+                    )}
+                  {p.owned && useAuth.getState().user?.display_name && (
+                    <span>{t("nearby.own")}</span>
+                  )}
+                  {!p.owned && (
+                    <span>
+                      {t(
+                        p.stale
+                          ? "nearby.olderCopy"
+                          : p.cached
+                            ? "nearby.available"
+                            : "nearby.index",
+                      )}
+                    </span>
+                  )}
+                  {p.carry === true && (
+                    <span>
+                      {t(p.owned ? "nearby.mayRelay" : "nearby.helping")}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </button>
+            {!p.owned &&
+              !(selected?.id === p.id && selected.author === p.author) && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  title={t("nearby.bookmark")}
+                  aria-label={t("nearby.bookmark")}
+                  aria-description={p.preview}
                   disabled={busy}
-                  className="text-xs text-primary hover:underline"
-                  onClick={() => onTag(tag)}
+                  onClick={() => onSave(p)}
                 >
-                  {tag}
-                </button>
-              ))}
-            </div>
-          )}
-        </li>
-      ))}
+                  <Bookmark />
+                </Button>
+              )}
+            {failedRead === p.author + ":" + p.id && (
+              <div className="flex w-full flex-wrap items-center gap-2 pb-2 ps-12 text-sm text-muted-foreground">
+                <span role="status">{t("nearby.postUnavailable")}</span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => onRead(p)}
+                >
+                  {t("common.retry")}
+                </Button>
+              </div>
+            )}
+            {chips.length > 0 && (
+              <div className="flex w-full flex-wrap gap-2 pb-3 ps-12">
+                {chips.map((tag) => (
+                  <button
+                    key={tag}
+                    disabled={busy}
+                    className="max-w-full rounded bg-muted px-2 py-1 text-xs text-primary [overflow-wrap:anywhere] hover:underline"
+                    onClick={() => onTag(tag)}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

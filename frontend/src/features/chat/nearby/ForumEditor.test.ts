@@ -76,8 +76,10 @@ it("inserts a pasted image at the selection, previews the signed image once, and
   await act(async () => {
     expect(transfer("paste", [file]).defaultPrevented).toBe(true);
   });
-  const tag = `![photo 1 .jpg](mesh-image:${image.digest})`;
+  const tag = `![photo 1 .jpg](photo-1)`;
   expect(field.value).toBe("before " + tag + "after");
+  expect(field.value).not.toContain(image.digest);
+  expect(host.querySelector("img")?.src).toBe("data:image/jpeg;base64,YWJj");
   expect(
     host.querySelector<HTMLInputElement>("[type=checkbox]")!.disabled,
   ).toBe(true);
@@ -98,6 +100,12 @@ it("inserts a pasted image at the selection, previews the signed image once, and
     transfer("drop", [file, file]);
   });
   expect(error).toHaveBeenCalledWith(i18n.t("nearby.imageLimit"));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!.click(),
+  );
+  expect(field.value).toBe("before after");
+  expect(document.activeElement).toBe(field);
+  expect(host.querySelector("img")).toBeNull();
   expect(busy.mock.calls.flat()).toEqual([true, false, true, false]);
 });
 

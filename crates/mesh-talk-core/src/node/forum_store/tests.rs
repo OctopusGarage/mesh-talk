@@ -621,6 +621,35 @@ fn signed_image_cache_promotes_only_complete_versions_and_reclaims_last_referenc
         .cache_complete_body(&peer, &account, &one, &first, std::slice::from_ref(&image))
         .unwrap();
     store.bookmark(&author.user_id(), id).unwrap();
+    assert!(
+        store
+            .set_saved_note(&cert.account_id(), id, "", "first")
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_saved_note(&cert.account_id(), id, "", "obsolete")
+            .unwrap()
+    );
+    for expected in [
+        ("", Some((1, hex::encode(one.digest)))),
+        ("first", Some((2, hex::encode(one.digest)))),
+        ("first", Some((1, hex::encode(two.digest)))),
+    ] {
+        assert!(
+            !store
+                .remove_saved_if(&cert.account_id(), id, Some(expected))
+                .unwrap()
+        );
+    }
+    assert_eq!(
+        store
+            .saved_post(&cert.account_id(), id)
+            .unwrap()
+            .unwrap()
+            .note,
+        "first"
+    );
     store
         .cache_summaries(&peer, &account, std::slice::from_ref(&two))
         .unwrap();
@@ -651,7 +680,15 @@ fn signed_image_cache_promotes_only_complete_versions_and_reclaims_last_referenc
     assert_eq!(saved(), second);
     store.clear_reader_cache().unwrap();
     assert_eq!(store.replica_images(&saved()).unwrap(), vec![image]);
-    store.remove_saved(&cert.account_id(), id).unwrap();
+    assert!(
+        store
+            .remove_saved_if(
+                &cert.account_id(),
+                id,
+                Some(("first", Some((2, hex::encode(two.digest)))))
+            )
+            .unwrap()
+    );
     assert!(store.replica_images(&second).is_err());
 }
 

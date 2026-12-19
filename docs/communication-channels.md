@@ -249,9 +249,19 @@ invalidation or full refresh. No timer drives retries.
 The participant database owns one explicitly saved draft (640 KiB serialized,
 including local images) and the last 2,048 opened post revisions per account
 and device. These survive a restart and clearing browser or browsing caches.
-A draft update compares the previous saved value. Publishing remains subject
+A draft update compares the previous saved value. Private saved-note writes
+compare the last reviewed note in the same database update. A mismatch
+keeps the local edit available for review. Removing a saved post checks the
+reviewed note, saved revision and content digest before deletion. A change requires a new
+confirmation. Publishing remains subject
 to the original revision, even after moving off the page. Reading records
-stay private. Opt-in smart offline reading attempts at most two uncached
+stay private. When merging concurrent edits, compare the complete set of reviewed
+heads before installing images and the signed revision in one transaction.
+A references-only merge can reuse images from those heads. Adding a local
+image requires supplying all selected image bytes in manifest order under
+the same validation and size limits as publishing.
+
+Opt-in smart offline reading attempts at most two uncached
 visible entries or older cached revisions per visit. Prefer missing bodies,
 then older copies. A reachable author device or a carrier for the exact
 revision can qualify a post when its original device is absent. Read sequentially after summary refresh, under the

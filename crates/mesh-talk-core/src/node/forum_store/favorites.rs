@@ -3,6 +3,9 @@ use super::*;
 
 const MAX_FAVORITES: usize = 256;
 
+// The reviewed private note and, if present, the saved revision and content digest.
+type ReviewedFavorite<'a> = (&'a str, Option<(u64, String)>);
+
 pub(crate) struct SavedPost {
     pub note: String,
     pub latest: ForumSummary,
@@ -153,8 +156,14 @@ impl ForumStore {
         })
     }
 
-    pub(crate) fn set_saved_note(&self, author: &str, id: [u8; 16], note: &str) -> Result<()> {
-        if note.chars().count() > 1000 {
+    pub(crate) fn set_saved_note(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: &str,
+        note: &str,
+    ) -> Result<bool> {
+        if note.chars().count() > 1000 || expected.chars().count() > 1000 {
             return Err(reject("Saved post note exceeds 1000 characters"));
         }
         let post = self
@@ -162,36 +171,57 @@ impl ForumStore {
             .ok_or_else(|| reject("Saved post unavailable"))?;
         self.write(|db| {
             let changed = db.execute(
-                "UPDATE nearby_forum_favorite SET note=?4 WHERE account=?1 AND author=?2 AND id=?3",
+                "UPDATE nearby_forum_favorite SET note=?4 WHERE account=?1 AND author=?2 AND id=?3 AND note=?5",
                 params![
                     self.account,
                     post.latest.certificate.account_ed25519_pub,
                     id,
-                    note
+                    note, expected
                 ],
             )?;
-            if changed == 0 {
-                return Err(reject("Saved post unavailable"));
-            }
-            Ok(())
+            Ok(changed == 1)
         })
     }
 
     pub(crate) fn remove_saved(&self, author: &str, id: [u8; 16]) -> Result<()> {
-        if let Some(post) = self.saved_post(author, id)? {
-            self.write(|db| {
-                db.execute(
-                    "DELETE FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
-                    params![
-                        self.account,
-                        post.latest.certificate.account_ed25519_pub,
-                        id
-                    ],
-                )?;
-                Ok(())
-            })?;
+        self.remove_saved_if(author, id, None).map(|_| ())
+    }
+
+    pub(crate) fn remove_saved_if(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: Option<ReviewedFavorite<'_>>,
+    ) -> Result<bool> {
+        let Some(post) = self.saved_post(author, id)? else {
+            return Ok(false);
+        };
+        if let Some((note, copy)) = &expected
+            && (post.note != *note
+                || post
+                    .saved
+                    .as_ref()
+                    .map(|s| (s.revision, hex::encode(s.digest)))
+                    != *copy)
+        {
+            return Ok(false);
         }
-        Ok(())
+        let saved = post.saved.as_ref().map(encode).transpose()?;
+        self.write(|db| {
+            let removed = db.execute(
+                "DELETE FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3
+                 AND (?4 OR (note=?5 AND saved IS ?6))",
+                params![
+                    self.account,
+                    post.latest.certificate.account_ed25519_pub,
+                    id,
+                    expected.is_none(),
+                    post.note,
+                    saved
+                ],
+            )?;
+            Ok(removed == 1)
+        })
     }
 
     pub(crate) fn reader_cache_bytes(&self) -> Result<i64> {

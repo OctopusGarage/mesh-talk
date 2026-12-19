@@ -15,7 +15,11 @@ pub(super) fn body_charge(summary: &ForumSummary, body: Option<&str>) -> usize {
 }
 
 impl ForumStore {
-    fn check_signer(&self, identity: &DeviceIdentity, cert: &DeviceCertificate) -> Result<()> {
+    pub(super) fn check_signer(
+        &self,
+        identity: &DeviceIdentity,
+        cert: &DeviceCertificate,
+    ) -> Result<()> {
         if identity.public().ed25519_pub != self.device
             || cert.account_ed25519_pub != self.account
             || !cert.verify_for_device(&self.device)

@@ -65,7 +65,18 @@ export function deferredView<P extends object>(
       return null;
     const label = t(failed ? "common.loadFailed" : "common.loading");
     const retry = failed && (
-      <Button variant="outline" onClick={() => setFailed(false)}>
+      <Button
+        variant="outline"
+        onClick={(event) => {
+          if (dialogOwner === "page") {
+            setSlow(true);
+            event.currentTarget
+              .closest<HTMLElement>('[data-active-workspace="true"]')
+              ?.focus({ preventScroll: true });
+          }
+          setFailed(false);
+        }}
+      >
         {t("common.retry")}
       </Button>
     );

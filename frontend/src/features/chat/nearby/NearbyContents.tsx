@@ -1,6 +1,7 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow, visibleInPane } from "@/lib/chatLayout";
 import type { ForumPageProps } from "./NearbyDialog";
-import { prefetchCandidate, restoreDraft } from "./forumWorkspace";
+import { authorName, prefetchCandidate, restoreDraft } from "./forumWorkspace";
 import { FeatureStage } from "../FeatureStage";
 import {
   Activity,
@@ -28,11 +29,9 @@ import { useTranslation } from "react-i18next";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { nearbyApi, type NearbyBoard, type NearbyPost } from "@/lib/api/nearby";
-import { displayIdentity } from "@/lib/displayIdentity";
 import { shortId } from "@/lib/format";
 import { errorMessage } from "@/lib/error";
 import { captureRuntimeOwner } from "@/store/ownership";
-import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import type { PeerInfo } from "@/lib/types";
 import { useContactPolicy } from "@/store/contactPolicy";
@@ -55,19 +54,6 @@ import {
   type ForumSelection,
 } from "./ForumEditor";
 import { packForumBody, unpackForumBody } from "./forumContent";
-
-function authorName(post: NearbyPost) {
-  const { user } = useAuth.getState();
-  if (post.owned && user) return user.display_name || user.username;
-  const { accounts, peers, favorites } = useChat.getState();
-  return displayIdentity({
-    accountId: post.author,
-    deviceId: post.device,
-    accounts,
-    peers,
-    favorites,
-  }).name;
-}
 
 const PAGE_SIZE = 128;
 function rosterRoutes(peers: PeerInfo[]) {
@@ -96,6 +82,7 @@ export default function NearbyContents({
   onRetry: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const [connected, setConnected] = useState(false);
   const [board, setBoard] = useState<NearbyBoard | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -123,8 +110,20 @@ export default function NearbyContents({
   }
   const [draft, setDraft] = useState<ForumDraft | null>(null);
 
+  const activeDraft = useRef(draft);
+  useLayoutEffect(() => {
+    activeDraft.current = draft;
+  }, [draft]);
   const [merges] = useState(
-    () => new Map<string, { text: string; markdown: boolean }>(),
+    () =>
+      new Map<
+        string,
+        {
+          text: string;
+          markdown: boolean;
+          images: import("./forumContent").ForumImage[];
+        }
+      >(),
   );
   const lastDraft = useRef<string | null>(null);
   const [allowId, allow] = useState("");
@@ -141,6 +140,8 @@ export default function NearbyContents({
   }
   useLayoutEffect(() => {
     // Activity retains state across visits. Recheck visibility before showing cached text.
+    review(false);
+    setConnected(false);
     setBoard(null);
     setFailedRead(null);
     setPartialRefresh(false);
@@ -168,6 +169,7 @@ export default function NearbyContents({
   const [recent, setRecent] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
+  const [failedEdit, setFailedEdit] = useState("");
   const [notice, setNotice] = useState("");
   const sharingPanel = useRef<HTMLDetailsElement>(null);
   const clearTrigger = useRef<HTMLButtonElement>(null);
@@ -432,6 +434,7 @@ export default function NearbyContents({
       setRefreshing(false);
     };
     view.current = { api, current, snapshot, refresh, page };
+    setConnected(true);
     void refresh(true);
     const unsubscribe = useChat.subscribe((state, previous) => {
       if (state.peers === previous.peers) return;
@@ -483,13 +486,43 @@ export default function NearbyContents({
       }
     }
   };
+  const receiptVersion = useRef(0);
+  const bookmark = (p: NearbyPost) =>
+    act(async (c) => {
+      const version = receiptVersion.current;
+      const valid = () => c.current() && version === receiptVersion.current;
+      await c.api.bookmark(p.device, p.id);
+      if (!valid()) return;
+      setNotice("nearby.savedPending");
+      // The bookmark record may exist before its offline body is available.
+      const saved = await readWithDeadline(() =>
+        c.api.favorite(p.author, p.id),
+      ).catch(() => null);
+      if (
+        valid() &&
+        saved &&
+        saved.post.id === p.id &&
+        saved.post.author === p.author
+      )
+        setNotice(
+          saved.withdrawn
+            ? "nearby.removedByAuthor"
+            : saved.saved_revision == null || saved.body == null
+              ? "nearby.savedPending"
+              : saved.current === false ||
+                  saved.saved_revision !== saved.post.revision
+                ? "nearby.olderCopy"
+                : "nearby.savedComplete",
+        );
+    });
   const browse = (
     author: string | null,
     recent: boolean,
     commit?: () => void,
+    start = 0,
   ) =>
     act(async (context) => {
-      await context.snapshot(0, undefined, 1, {
+      await context.snapshot(start, undefined, 1, {
         query: { author, recent },
         commit: () => {
           commit?.();
@@ -549,6 +582,7 @@ export default function NearbyContents({
         if (next.size > 2048) next.delete(next.keys().next().value!);
         return next;
       });
+      returnTarget.current = post.author + ":" + post.id;
       setSelected({ post, ...result });
       setWithdraw(false);
       await context.api.markRead(post.author, post.id, result.revision);
@@ -570,6 +604,7 @@ export default function NearbyContents({
           !!body && packed?.markdown,
         );
         if (!owner.current()) return;
+        if (!body) merges.delete(id);
         // The write belongs to the runtime. A hidden reader cannot start new
         // operations, but its editor must still reflect the accepted write.
         if (body && !revision && allowId === id) {
@@ -610,8 +645,10 @@ export default function NearbyContents({
           setFilter("all");
           setAuthor(null);
         }
-        if (body && !revision && scope === "off")
-          setNotice("nearby.localPublish");
+        if (body && !revision)
+          setNotice(
+            scope === "off" ? "nearby.localPublish" : "nearby.published",
+          );
         setResumed(false);
         setDraft(null);
         setDirty(false);
@@ -624,7 +661,17 @@ export default function NearbyContents({
             if (latest.current()) addFailure(t("common.loadFailed"));
           });
       } catch (e) {
-        if (owner.current()) setError(errorMessage(e));
+        if (owner.current()) {
+          if (body && revision)
+            setFailedEdit(
+              /resolve concurrent nearby edits|revision changed|nearby conflict changed|post was withdrawn or changed/i.test(
+                errorMessage(e),
+              )
+                ? id
+                : "",
+            );
+          setError(errorMessage(e));
+        }
       } finally {
         writing.current = false;
         if (owner.current()) {
@@ -645,6 +692,7 @@ export default function NearbyContents({
   const currentBody =
     selected &&
     post &&
+    !post.stale &&
     selected.revision === post.revision &&
     selected.digest === post.digest;
   const packed =
@@ -670,12 +718,32 @@ export default function NearbyContents({
       : selected && post
         ? "reader"
         : "board";
+  // A bookmark receipt belongs to the current read and board snapshot.
+  useLayoutEffect(() => {
+    receiptVersion.current++;
+    setNotice((old) =>
+      [
+        "nearby.savedPending",
+        "nearby.savedComplete",
+        "nearby.olderCopy",
+        "nearby.removedByAuthor",
+      ].includes(old)
+        ? ""
+        : old,
+    );
+  }, [board, screen, selected?.post.id]);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "own" | "offline" | "unread">(
-    "all",
-  );
+  const [filter, setFilter] = useState<
+    "all" | "own" | "offline" | "unread" | "redistribution"
+  >("all");
   const [read, setRead] = useState(new Map<string, number>());
   const [author, setAuthor] = useState<string | null>(null);
+  const beforeAuthor = useRef<{
+    filter: typeof filter;
+    query: string;
+    offset: number;
+    recent: boolean;
+  } | null>(null);
   const normalized = query.trim().normalize("NFKC").toLocaleLowerCase();
   const terms = normalized.split(/\s+/);
   const matchesText = (post: NearbyPost) => {
@@ -688,6 +756,7 @@ export default function NearbyContents({
     (!author || p.author === author) &&
     (filter === "all" ||
       (filter === "own" && p.owned) ||
+      (filter === "redistribution" && p.carry === true) ||
       (filter === "offline" && (p.owned || p.cached)) ||
       (filter === "unread" &&
         read.get(p.author + ":" + p.id) !== p.revision)) &&
@@ -756,6 +825,7 @@ export default function NearbyContents({
   const position = useRef({ list: 0, panel: 0, key: "" });
   const restorePosition = useRef(false);
   const restoreList = useRef(false);
+  const beforeSaved = useRef<typeof position.current | null>(null);
   useLayoutEffect(() => {
     if (!board) {
       restoreList.current = true;
@@ -764,6 +834,14 @@ export default function NearbyContents({
     }
     if (restoreList.current && list.current?.clientHeight) {
       list.current.scrollTop = position.current.list;
+      // The loading panel becomes display:contents when the list arrives.
+      // Transfer fallback focus before Chromium drops it onto document.body.
+      if (
+        screen === "board" &&
+        (document.activeElement === panel.current ||
+          document.activeElement === document.body)
+      )
+        list.current.focus({ preventScroll: true });
       resumeWorkspaceRow(list.current);
       restoreList.current = false;
     }
@@ -771,12 +849,13 @@ export default function NearbyContents({
     restorePosition.current = false;
     if (panel.current && position.current.key === focusKey)
       panel.current.scrollTop = position.current.panel;
-  }, [board, focusKey]);
+  }, [board, focusKey, screen]);
   const [interruptedImage, setInterruptedImage] = useState("");
   const editorPreview = useRef(false);
   const editorSelection = useRef<ForumSelection | null>(null);
   useLayoutEffect(() => {
     if (!draft) {
+      setFailedEdit("");
       setInterruptedImage("");
       editorPreview.current = false;
       editorSelection.current = null;
@@ -785,10 +864,13 @@ export default function NearbyContents({
   const previousScreen = useRef<string>("");
   const returnTarget = useRef("");
   useEffect(() => {
+    if (!board && screen === "board" && previousScreen.current !== "saved")
+      return;
     if (previousScreen.current === focusKey) return;
     previousScreen.current = focusKey;
     if (
       screen === "editor" ||
+      screen === "saved" ||
       (document.activeElement !== document.body &&
         !document.activeElement?.closest(
           "[data-forum-surface],[data-workspace=forum]",
@@ -797,16 +879,35 @@ export default function NearbyContents({
       return;
     const target =
       screen === "board" && returnTarget.current
-        ? list.current?.querySelector<HTMLElement>(
+        ? (list.current ?? panel.current)?.querySelector<HTMLElement>(
             `[data-forum-focus="${CSS.escape(returnTarget.current)}"]:not(:disabled)`,
           )
         : null;
     if (target && list.current && !visibleInPane(target, list.current))
       target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-    (target ?? (screen === "board" ? list.current : panel.current))?.focus({
+    (
+      target ??
+      (screen === "board" ? (list.current ?? panel.current) : panel.current)
+    )?.focus({
       preventScroll: true,
     });
-  }, [screen, focusKey]);
+  }, [board, screen, focusKey]);
+  const savedButton = (
+    <Button
+      data-forum-focus="saved"
+      variant="ghost"
+      disabled={busy}
+      onClick={() => {
+        setNotice("");
+        if (!selected) returnTarget.current = "saved";
+        beforeSaved.current = { ...position.current };
+        setSavedOpen(true);
+      }}
+    >
+      <Bookmark size={16} />
+      {t("nearby.saved")}
+    </Button>
+  );
   return (
     <section
       data-forum-surface
@@ -847,6 +948,14 @@ export default function NearbyContents({
         if (clearConfirm) {
           returningFromClear.current = true;
           setCacheBytes(null);
+          return;
+        }
+        if (
+          sharingPanel.current?.open &&
+          sharingPanel.current.contains(e.target as Node)
+        ) {
+          sharingPanel.current.open = false;
+          sharingPanel.current.querySelector("summary")?.focus();
           return;
         }
         if (deleting) {
@@ -905,7 +1014,9 @@ export default function NearbyContents({
         </h2>
       </header>
       {notice &&
-        !error &&
+        (!error ||
+          notice === "nearby.published" ||
+          notice === "nearby.localPublish") &&
         (notice !== "nearby.localPublish" || (board && scope === "off")) && (
           <p
             role="status"
@@ -936,7 +1047,10 @@ export default function NearbyContents({
               {t(
                 unavailableAuthor(error)
                   ? "nearby.unavailable"
-                  : "nearby.actionFailed",
+                  : notice === "nearby.published" ||
+                      notice === "nearby.localPublish"
+                    ? "common.loadFailed"
+                    : "nearby.actionFailed",
               )}
             </strong>
             <p className="mt-0.5 break-words text-muted-foreground">
@@ -982,7 +1096,8 @@ export default function NearbyContents({
               {t("nearby.back")}
             </Button>
           )}
-          {!board && (
+          {!board && !savedOpen && !draft && connected && savedButton}
+          {!board && !savedOpen && (
             <Button
               disabled={refreshing}
               onClick={() => {
@@ -996,10 +1111,38 @@ export default function NearbyContents({
             </Button>
           )}
           {savedOpen && view.current && (
-            <Activity mode={board ? "visible" : "hidden"}>
+            <Activity mode={connected ? "visible" : "hidden"}>
               <NearbySavedPanel
+                posts={board?.posts}
+                onStopped={({ author, id }) => {
+                  const stop = (p: NearbyPost) =>
+                    p.author === author && p.id === id
+                      ? { ...p, carry: false }
+                      : p;
+                  setBoard(
+                    (current) =>
+                      current && { ...current, posts: current.posts.map(stop) },
+                  );
+                  setRetained((p) => p && stop(p));
+                  setSelected(
+                    (item) => item && { ...item, post: stop(item.post) },
+                  );
+                  const current = view.current;
+                  if (current?.current())
+                    void current.snapshot().catch(() => {
+                      if (current.current()) setError(t("common.loadFailed"));
+                    });
+                }}
                 api={view.current.api}
-                onClose={() => setSavedOpen(false)}
+                onClose={() => {
+                  if (beforeSaved.current) {
+                    position.current = beforeSaved.current;
+                    restorePosition.current = true;
+                    restoreList.current = true;
+                    beforeSaved.current = null;
+                  }
+                  setSavedOpen(false);
+                }}
               />
             </Activity>
           )}
@@ -1020,62 +1163,85 @@ export default function NearbyContents({
                       void save(packed.body);
                   }}
                 >
-                  {draft.revision > 0 && error && view.current && (
-                    <NearbyConflictEditor
-                      key={draft.id}
-                      onReview={review}
-                      disabled={preparing || busy}
-                      drafts={merges}
-                      id={draft.id}
-                      initial={
-                        packed && {
-                          text: titledText(
-                            draft.text,
-                            draft.title,
-                            draft.markdown,
-                          ),
-                          markdown: draft.markdown,
+                  {draft.revision > 0 &&
+                    failedEdit === draft.id &&
+                    view.current && (
+                      <NearbyConflictEditor
+                        key={draft.id}
+                        onReview={review}
+                        onRebase={(revision) => {
+                          setDraft((current) =>
+                            current === draft
+                              ? { ...draft, revision }
+                              : current,
+                          );
+                          setFailedEdit("");
+                          setError("");
+                          setDirty(true);
+                          review(false);
+                        }}
+                        device={
+                          selected?.post.device ?? useChat.getState().myId ?? ""
                         }
-                      }
-                      onResolved={() => {
-                        review(false);
-                        setError("");
-                        setNotice("common.done");
-                        if (resumed && draft.id === parked?.id) {
-                          const ctx = view.current;
-                          const old = lastDraft.current;
-                          void ctx?.api
-                            .replaceDraft(old, null)
-                            .then(() => {
-                              if (ctx.current() && lastDraft.current === old) {
-                                lastDraft.current = null;
-                                setParked(null);
-                              }
-                            })
-                            .catch((e) => {
-                              if (ctx.current()) setError(errorMessage(e));
-                            });
+                        baseRevision={draft.revision}
+                        disabled={preparing || busy}
+                        drafts={merges}
+                        id={draft.id}
+                        initial={
+                          packed && {
+                            text: titledText(
+                              draft.text,
+                              draft.title,
+                              draft.markdown,
+                            ),
+                            markdown: draft.markdown,
+                            images: draft.images,
+                          }
                         }
-                        setResumed(false);
-                        setDraft(null);
-                        setDirty(false);
-                        setSelected(null);
-                        const source = view.current;
-                        void source?.snapshot().catch(() => {
-                          if (source.current())
-                            setError(t("common.loadFailed"));
-                        });
-                      }}
-                      api={view.current.api}
-                    />
-                  )}
+                        onResolved={() => {
+                          if (activeDraft.current !== draft) return;
+                          review(false);
+                          setError("");
+                          setNotice("common.done");
+                          if (resumed && draft.id === parked?.id) {
+                            const ctx = view.current;
+                            const old = lastDraft.current;
+                            void ctx?.api
+                              .replaceDraft(old, null)
+                              .then(() => {
+                                if (
+                                  ctx.current() &&
+                                  lastDraft.current === old
+                                ) {
+                                  lastDraft.current = null;
+                                  setParked(null);
+                                }
+                              })
+                              .catch((e) => {
+                                if (ctx.current()) setError(errorMessage(e));
+                              });
+                          }
+                          setResumed(false);
+                          setDraft(null);
+                          setDirty(false);
+                          setSelected(null);
+                          const source = view.current;
+                          void source?.snapshot().catch(() => {
+                            if (source.current())
+                              setError(t("common.loadFailed"));
+                          });
+                        }}
+                        api={view.current.api}
+                      />
+                    )}
                   <fieldset
                     hidden={reviewing}
                     disabled={reviewing}
-                    className="min-w-0 grid gap-3"
+                    className="min-w-0 grid grid-cols-[minmax(0,1fr)] gap-3"
                   >
                     <ForumEditor
                       interruption={[interruptedImage, setInterruptedImage]}
+                      reviewing={reviewing}
                       previewState={editorPreview}
                       selection={editorSelection}
                       api={view.current!.api}
@@ -1126,7 +1292,24 @@ export default function NearbyContents({
                         {t("nearby.audience")}
                       </p>
                     )}
-                    <div className="flex flex-wrap justify-end gap-2">
+                    <div className="sticky -bottom-5 sm:-bottom-8 z-10 flex flex-wrap justify-end gap-2 border-t bg-background py-2">
+                      {discard && (
+                        <div className="flex w-full justify-start">
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            disabled={busy || preparing}
+                            onClick={() => {
+                              setDirty(false);
+                              setDiscard(false);
+                              setResumed(false);
+                              setDraft(null);
+                            }}
+                          >
+                            {t("workspace.discard")}
+                          </Button>
+                        </div>
+                      )}
                       {(!parked || resumed) && (
                         <Button
                           variant="outline"
@@ -1144,23 +1327,20 @@ export default function NearbyContents({
                         ref={discardTrigger}
                         disabled={busy || preparing}
                         onClick={() => {
-                          if (dirty && !discard) {
+                          if (discard) {
+                            cancelDiscard();
+                            return;
+                          }
+                          if (dirty) {
                             setDiscard(true);
                             return;
                           }
-                          setDirty(false);
-                          setDiscard(false);
                           setResumed(false);
                           setDraft(null);
                         }}
                       >
-                        {t(discard ? "workspace.discard" : "common.cancel")}
+                        {t("common.cancel")}
                       </Button>
-                      {discard && (
-                        <Button type="button" autoFocus onClick={cancelDiscard}>
-                          {t("common.cancel")}
-                        </Button>
-                      )}
                       <Button
                         type="submit"
                         disabled={
@@ -1179,18 +1359,28 @@ export default function NearbyContents({
                 </form>
               ) : selected && post ? (
                 <>
-                  <Button
-                    disabled={busy}
-                    variant="ghost"
-                    className="justify-self-start"
-                    onClick={() => {
-                      setSelected(null);
-                      setWithdraw(false);
-                    }}
-                  >
-                    <ArrowLeft size={16} />
-                    {t("nearby.back")}
-                  </Button>
+                  <div className="sticky -top-5 z-10 flex flex-wrap items-center justify-between gap-2 border-b bg-background py-2 sm:-top-8">
+                    <Button
+                      disabled={busy}
+                      variant="ghost"
+                      className="justify-self-start"
+                      onClick={() => {
+                        setSelected(null);
+                        setWithdraw(false);
+                      }}
+                    >
+                      <ArrowLeft size={16} />
+                      {t("nearby.back")}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={busy || !currentBody}
+                      onClick={() => void bookmark(post)}
+                    >
+                      <Bookmark size={16} />
+                      {t("nearby.bookmark")}
+                    </Button>
+                  </div>
                   <p
                     dir="auto"
                     className="flex items-center gap-2 break-all text-sm font-semibold"
@@ -1204,6 +1394,13 @@ export default function NearbyContents({
                       className="hover:underline"
                       onClick={() => {
                         void browse(post.author, true, () => {
+                          if (!author)
+                            beforeAuthor.current = {
+                              filter,
+                              query,
+                              offset,
+                              recent,
+                            };
                           setFilter("all");
                           setQuery("");
                         });
@@ -1221,9 +1418,9 @@ export default function NearbyContents({
                   {!currentBody && (
                     <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                       <span role="status">
-                        {failedRead === post.author + ":" + post.id
-                          ? t("nearby.postUnavailable")
-                          : t("nearby.stale")}
+                        {t("nearby.stale")}
+                        {failedRead === post.author + ":" + post.id &&
+                          " · " + t("nearby.postUnavailable")}
                       </span>
                       <Button
                         size="sm"
@@ -1244,18 +1441,6 @@ export default function NearbyContents({
                   </article>
 
                   <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async (c) => {
-                          await c.api.bookmark(post.device, post.id);
-                          if (c.current()) setNotice("nearby.bookmarked");
-                        })
-                      }
-                    >
-                      {t("nearby.bookmark")}
-                    </Button>
                     {post.carry != null && currentBody && (
                       <div className="basis-full border-t pt-3">
                         <label className="flex items-start gap-2 text-sm">
@@ -1345,7 +1530,7 @@ export default function NearbyContents({
                         <>
                           <Button
                             variant="outline"
-                            disabled={busy}
+                            disabled={busy || !currentBody}
                             onClick={() => {
                               const doc = unpackForumBody(
                                 selected.body,
@@ -1389,7 +1574,7 @@ export default function NearbyContents({
             tabIndex={-1}
             className={
               screen === "board"
-                ? "mx-auto grid min-w-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] content-start gap-4 overflow-y-auto p-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                ? "mx-auto grid min-w-0 w-full max-w-4xl grid-cols-[minmax(0,1fr)] content-start gap-3 overflow-y-auto p-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 : screen === "reader"
                   ? "order-first hidden w-[36%] min-w-80 max-w-md grid-cols-[minmax(0,1fr)] shrink-0 content-start gap-4 overflow-y-auto border-e p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[850px]:grid"
                   : "hidden"
@@ -1400,7 +1585,21 @@ export default function NearbyContents({
                 author={author}
                 posts={board.posts}
                 authorName={authorName}
-                onBack={() => void browse(null, recent)}
+                onBack={() => {
+                  const saved = beforeAuthor.current;
+                  void browse(
+                    null,
+                    saved?.recent ?? recent,
+                    () => {
+                      if (saved) {
+                        setFilter(saved.filter);
+                        setQuery(saved.query);
+                      }
+                      beforeAuthor.current = null;
+                    },
+                    saved?.offset,
+                  );
+                }}
                 busy={busy}
               />
             )}
@@ -1467,11 +1666,9 @@ export default function NearbyContents({
               )}
               <Button
                 data-forum-focus="compose"
-                onFocus={() => {
-                  returnTarget.current = "compose";
-                }}
                 disabled={busy}
                 onClick={() => {
+                  returnTarget.current = "compose";
                   setNotice("");
                   setDraft({
                     title: "",
@@ -1500,28 +1697,13 @@ export default function NearbyContents({
                 <span className="sr-only">{t("nearby.refresh")}</span>
               </Button>
 
-              <Button
-                data-forum-focus="saved"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => {
-                  setNotice("");
-                  if (!selected) returnTarget.current = "saved";
-                  setSavedOpen(true);
-                }}
-              >
-                <Bookmark size={16} />
-                {t("nearby.saved")}
-              </Button>
+              {savedButton}
               {(partialRefresh ||
-                visible.length > 0 ||
-                query ||
-                filter !== "all" ||
-                author ||
+                (refreshing && visible.length > 0) ||
                 (!refreshing && !!board.peers.length)) && (
                 <span
                   role="status"
-                  className="self-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                  className="order-last self-center text-xs text-muted-foreground [overflow-wrap:anywhere]"
                 >
                   {refreshing
                     ? t("workspace.sync")
@@ -1535,7 +1717,7 @@ export default function NearbyContents({
               <details
                 ref={sharingPanel}
                 key={screen}
-                className="group w-full rounded-lg border bg-muted/20"
+                className="group min-w-0 max-w-full rounded-lg open:w-full open:border open:bg-muted/20"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                   <Globe2 size={15} />
@@ -1544,6 +1726,9 @@ export default function NearbyContents({
                   <span className="sr-only">{t("nearby.scope")}</span>
                 </summary>
                 <div className="grid gap-3 border-t p-3">
+                  <h3 className="text-sm font-semibold">
+                    {t("nearby.offline")}
+                  </h3>
                   <label className="flex items-start gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -1553,6 +1738,9 @@ export default function NearbyContents({
                     />
                     {t("nearby.prefetch")}
                   </label>
+                  <h3 className="border-t pt-3 text-sm font-semibold">
+                    {t("nearby.redistribution")}
+                  </h3>
                   <label className="flex items-start gap-2 text-sm">
                     <input
                       type="checkbox"
@@ -1667,6 +1855,18 @@ export default function NearbyContents({
                 disabled={busy}
                 onKeyDown={(e) => {
                   if (
+                    e.key === "Escape" &&
+                    query &&
+                    !e.defaultPrevented &&
+                    !e.nativeEvent.isComposing &&
+                    e.nativeEvent.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setQuery("");
+                    return;
+                  }
+                  if (
                     e.key === "Enter" &&
                     !e.nativeEvent.isComposing &&
                     normalized &&
@@ -1679,7 +1879,9 @@ export default function NearbyContents({
                 onChange={(e) => setQuery(e.target.value)}
               />
               <div className="flex flex-wrap gap-1">
-                {(["all", "own", "offline", "unread"] as const).map((key) => (
+                {(
+                  ["all", "own", "offline", "unread", "redistribution"] as const
+                ).map((key) => (
                   <Button
                     size="sm"
                     variant={filter === key ? "secondary" : "ghost"}
@@ -1696,6 +1898,7 @@ export default function NearbyContents({
                 ))}
                 <Button
                   size="sm"
+                  className="ms-auto border-s ps-3"
                   variant={recent ? "secondary" : "ghost"}
                   aria-pressed={recent}
                   disabled={busy || refreshing}
@@ -1721,6 +1924,9 @@ export default function NearbyContents({
                         ? "workspace.wait"
                         : "nearby.empty",
                 )}
+                {!query && filter === "all" && !author && !refreshing && (
+                  <span className="max-w-sm">{t("nearby.start")}</span>
+                )}
               </p>
             )}
             {(screen === "board" || screen === "reader") && (
@@ -1732,7 +1938,6 @@ export default function NearbyContents({
                 date={date}
                 authorName={authorName}
                 onRead={(p) => {
-                  returnTarget.current = p.author + ":" + p.id;
                   void openPost(p);
                 }}
                 onTag={(tag) => {
@@ -1745,12 +1950,7 @@ export default function NearbyContents({
                   setSelected(null);
                   if (list.current) list.current.scrollTop = 0;
                 }}
-                onSave={(p) =>
-                  void act(async (c) => {
-                    await c.api.bookmark(p.device, p.id);
-                    if (c.current()) setNotice("nearby.bookmarked");
-                  })
-                }
+                onSave={(p) => void bookmark(p)}
               />
             )}
             {(offset > 0 || board.more) && (

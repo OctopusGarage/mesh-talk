@@ -101,6 +101,8 @@ test("collects related messages with searchable overall and individual notes", a
     .click();
   await expect(page.getByTestId("favorite-item")).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await expect(page.getByTestId("favorites-search")).toHaveValue("");
+  await page.keyboard.press("Escape");
   await expect(first).toBeVisible();
 });
 

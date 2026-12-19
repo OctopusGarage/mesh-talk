@@ -273,7 +273,7 @@ export function Sidebar({
     connection === "ready"
       ? undefined
       : connection === "reconnecting"
-        ? t("sidebar.connection.reconnecting")
+        ? t("sidebar.connection.reconnectingHint")
         : t(CONNECTION_LABEL[connection]);
 
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a

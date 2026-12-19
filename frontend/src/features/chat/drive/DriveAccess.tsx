@@ -1,7 +1,9 @@
+import { visibleInPane } from "@/lib/chatLayout";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
+import { readWithDeadline } from "@/lib/readDeadline";
 import { errorMessage } from "@/lib/error";
 import { useChat } from "@/store/chat";
 
@@ -10,6 +12,7 @@ interface Position {
   recipient: string;
 }
 interface Props {
+  scroll?: { current: Map<number, number> };
   position?: Position;
   remember?: (position: Position) => void;
   blocked?: boolean;
@@ -30,6 +33,7 @@ interface AccessPage {
 }
 
 export function DriveAccess({
+  scroll,
   position,
   remember,
   blocked = false,
@@ -50,6 +54,11 @@ export function DriveAccess({
   const resume = useRef(position?.recipient);
   const recipientButton = useRef<HTMLButtonElement>(null);
   const [page, setPage] = useState<AccessPage>();
+  const accessList = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (page && scroll && accessList.current)
+      accessList.current.scrollTop = scroll.current.get(offset) ?? 0;
+  }, [page, scroll, offset]);
   const visit = useRef(Symbol());
   const [attempt, retry] = useState(0);
   const [error, fail] = useState("");
@@ -78,10 +87,12 @@ export function DriveAccess({
     confirm("");
     fail("");
     const load = (start: number) =>
-      invoke<AccessPage>("owner_drive", {
-        owner,
-        action: { op: "access", id, revision, offset: start },
-      });
+      readWithDeadline(() =>
+        invoke<AccessPage>("owner_drive", {
+          owner,
+          action: { op: "access", id, revision, offset: start },
+        }),
+      );
     // Grants can change without changing the file revision. Recheck the summary
     // together with the visible page, including when Activity reconnects.
     const summary = load(0);
@@ -160,11 +171,25 @@ export function DriveAccess({
         document.activeElement ===
           review.current?.closest("[data-workspace-panel]") ||
         review.current?.contains(document.activeElement)
-      )
-        (recipientButton.current ?? done.current)?.focus();
+      ) {
+        const row = recipientButton.current;
+        const pane = accessList.current;
+        if (row && pane && !visibleInPane(row, pane)) {
+          const delta =
+            row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+          pane.scrollTop += delta;
+        }
+        (row ?? done.current)?.focus({ preventScroll: true });
+      }
       return;
     }
-    if (!pending && error && forget)
+    if (
+      !pending &&
+      error &&
+      forget &&
+      (document.activeElement === document.body ||
+        review.current?.contains(document.activeElement))
+    )
       trigger.current
         ?.closest("section")
         ?.querySelector<HTMLButtonElement>('[role="alert"] button')
@@ -304,7 +329,19 @@ export function DriveAccess({
       {readOnly && (
         <p className="font-medium">{t("meshDrive.existingAccess")}</p>
       )}
-      <div className="max-h-[45dvh] divide-y overflow-auto rounded-lg border px-3">
+      <div
+        ref={accessList}
+        onScroll={(e) => {
+          if (page && scroll) {
+            const positions = scroll.current;
+            positions.delete(offset);
+            positions.set(offset, e.currentTarget.scrollTop);
+            if (positions.size > 32)
+              positions.delete(positions.keys().next().value!);
+          }
+        }}
+        className="max-h-[45dvh] divide-y overflow-auto rounded-lg border px-3"
+      >
         {page?.access?.map(([recipient, expires]) => {
           const office = expires === null;
           const [kind, scope] = recipient.split(":");

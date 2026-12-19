@@ -179,6 +179,7 @@ export function DesktopWorkspaces({
     }
     if (!split) {
       dividerHadFocus.current = false;
+      if (drag.current) setWidth(drag.current.start);
       drag.current = null;
     }
     if (!wide) splitButtonFocused.current = false;
@@ -444,7 +445,12 @@ export function DesktopWorkspaces({
               back();
               return;
             }
-            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            if (
+              !e.defaultPrevented &&
+              !e.nativeEvent.isComposing &&
+              e.nativeEvent.keyCode !== 229 &&
+              (e.key === "ArrowLeft" || e.key === "ArrowRight")
+            ) {
               e.preventDefault();
               const next = Math.max(
                 min,

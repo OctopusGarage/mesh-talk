@@ -230,11 +230,26 @@ export default function Contents({
   const audienceChanged = useRef(false);
   const visitGeneration = useRef(Symbol());
   const renameVisit = useRef<symbol | undefined>(undefined);
+  const reviewScroll = useRef(new Map<number, number>());
+  const [reviewPosition, rememberReview] = useState({
+    offset: 0,
+    recipient: "",
+  });
+  useLayoutEffect(() => {
+    if (editor !== "grant" && editor !== "rename") {
+      reviewScroll.current.clear();
+      rememberReview((old) =>
+        old.offset || old.recipient ? { offset: 0, recipient: "" } : old,
+      );
+    }
+  }, [editor]);
+  const accessScroll = useRef(new Map<number, number>());
   const [accessPosition, rememberAccess] = useState({
     offset: 0,
     recipient: "",
   });
   useLayoutEffect(() => {
+    if (editor !== "access") accessScroll.current.clear();
     if (editor !== "access")
       rememberAccess((old) =>
         old.offset || old.recipient ? { offset: 0, recipient: "" } : old,
@@ -295,6 +310,8 @@ export default function Contents({
     returnToLink.current = false;
   }, [editor, linkMode]);
   const [value, setValue] = useState("");
+  const recipientFilter = useRef({ key: "", query: "" });
+  const [initialFilter, setInitialFilter] = useState("");
   const listing = useRef<HTMLFieldSetElement>(null);
   const [checking, setChecking] = useState(true);
   useLayoutEffect(() => {
@@ -308,32 +325,6 @@ export default function Contents({
     );
     setChecking(true);
   }, []);
-  useEffect(() => {
-    if (
-      !checking &&
-      !busy &&
-      (!editor || editor === "rename" || editor === "folder") &&
-      !linkMode &&
-      page &&
-      (document.activeElement === document.body ||
-        (openingName.current &&
-          editor &&
-          document.activeElement?.closest('[data-workspace="drive"]')) ||
-        document.activeElement?.matches(
-          '[data-workspace="drive"],[data-workspace="drive"] [data-workspace-panel]',
-        ))
-    ) {
-      openingName.current = false;
-      const target = editor ? nameInput.current : selectedRow.current;
-      const pane = target?.closest<HTMLElement>('[data-workspace="drive"]');
-      if (target && (!pane || visibleInPane(target, pane))) {
-        target.focus({ preventScroll: true });
-        const range = nameRange.current;
-        if (range && target instanceof HTMLInputElement)
-          target.setSelectionRange(range.start, range.end, range.direction);
-      }
-    }
-  }, [checking, busy, editor, linkMode, page]);
   const [queued, setQueued] = useState("");
   const [notice, notify] = useState("");
   const protectedIds = new Map(page?.protection);
@@ -343,6 +334,7 @@ export default function Contents({
   const revoking = useRef(false);
 
   useEffect(() => {
+    setStores([]);
     working(sending.current || savingEditor.current || revoking.current);
     return () => {
       visitGeneration.current = Symbol();
@@ -573,7 +565,37 @@ export default function Contents({
     if (!checking && !busy && page && listing.current)
       resumeWorkspaceRow(listing.current);
   }, [checking, busy, page]);
-  const reset = () => {
+  // Restore a remembered search field and its selection in the layout effect
+  // above before falling back to a visible selected row after paint.
+  useEffect(() => {
+    if (
+      !checking &&
+      !busy &&
+      (!editor || editor === "rename" || editor === "folder") &&
+      !linkMode &&
+      page &&
+      (document.activeElement === document.body ||
+        (openingName.current &&
+          editor &&
+          document.activeElement?.closest('[data-workspace="drive"]')) ||
+        document.activeElement?.matches(
+          '[data-workspace="drive"],[data-workspace="drive"] [data-workspace-panel]',
+        ))
+    ) {
+      openingName.current = false;
+      const target = editor ? nameInput.current : selectedRow.current;
+      const pane = target?.closest<HTMLElement>('[data-workspace="drive"]');
+      if (target && (!pane || visibleInPane(target, pane))) {
+        target.focus({ preventScroll: true });
+        const range = nameRange.current;
+        if (range && target instanceof HTMLInputElement)
+          target.setSelectionRange(range.start, range.end, range.direction);
+      }
+    }
+  }, [checking, busy, editor, linkMode, page]);
+  const reset = (committedName = false) => {
+    if (!committedName && (editor === "rename" || editor === "folder"))
+      leaveEditor(true);
     returningFile.current = undefined;
     retryScroll.current = null;
     select(undefined);
@@ -638,6 +660,15 @@ export default function Contents({
     if (mode === "rename") renameShared.current = selected?.shared;
     openingName.current = mode === "rename" || mode === "folder";
     nameRange.current = pendingNames.get(nameKey(mode))?.range ?? null;
+    if (mode === "grant" || mode === "send") {
+      const key = JSON.stringify([mode, parent, selected?.id]);
+      const query =
+        recipientFilter.current.key === key
+          ? recipientFilter.current.query
+          : "";
+      recipientFilter.current = { key, query };
+      setInitialFilter(query);
+    }
     edit(mode);
     setDays(7);
     editingKey.current = nameKey(mode);
@@ -723,6 +754,7 @@ export default function Contents({
           group: kind === "group",
           target,
         });
+        recipientFilter.current = { key: "", query: "" };
         edit(undefined);
         setQueued(
           t("meshDrive.queued", {
@@ -799,8 +831,9 @@ export default function Contents({
         });
       if (!current()) return;
       if (op === "rename" || op === "folder") changeName(editingKey.current);
+      if (op === "grant") recipientFilter.current = { key: "", query: "" };
       if (op === "move") move(undefined);
-      reset();
+      reset(op === "rename" || op === "folder");
       if (op !== "export" && op !== "save" && op !== "pin" && op !== "grant")
         setOffset(0);
       if (["trash", "restore", "purge"].includes(op) && item)
@@ -936,6 +969,10 @@ export default function Contents({
     return (
       <WorkspacePanel
         frame="wide"
+        onEscapeKeyDown={(event) => {
+          event.preventDefault();
+          if (!busy) setBackup(false);
+        }}
         className="mx-auto max-w-2xl overflow-y-auto"
       >
         <DialogHeader>
@@ -960,6 +997,11 @@ export default function Contents({
     <WorkspacePanel
       frame="workspace"
       onEscapeKeyDown={(event) => {
+        if (!editor && moving) {
+          event.preventDefault();
+          if (!checking && !busy) move(undefined);
+          return;
+        }
         if (!editor) return;
         event.preventDefault();
         if (!checking && !busy) leaveEditor(true);
@@ -1373,6 +1415,20 @@ export default function Contents({
                   spellCheck={false}
                   data-workspace-row="drive-search"
                   value={search}
+                  onKeyDown={(e) => {
+                    if (
+                      e.key === "Escape" &&
+                      search &&
+                      !e.defaultPrevented &&
+                      !e.nativeEvent.isComposing &&
+                      e.nativeEvent.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSearch("");
+                      if (query) visit(trail, trash, "");
+                    }
+                  }}
                   onChange={(e) => {
                     setSearch(e.target.value);
                     if (!e.target.value && query) visit(trail, trash, "");
@@ -1470,7 +1526,7 @@ export default function Contents({
               <button
                 type="button"
                 key={entry.id}
-                data-workspace-row={"file:" + entry.id}
+                data-workspace-row={"file:" + entry.id + ":" + entry.revision}
                 ref={entry.id === selected?.id ? selectedRow : null}
                 disabled={
                   (!!moving && !entry.folder) ||
@@ -1830,6 +1886,7 @@ export default function Contents({
           {editor === "access" && selected && page && !checking && (
             <DriveAccess
               key={selected.id + "/" + refresh}
+              scroll={accessScroll}
               position={accessPosition}
               remember={rememberAccess}
               blocked={busy || checking || !page}
@@ -1914,6 +1971,9 @@ export default function Contents({
                       selected.revision,
                     ])}
                     readOnly
+                    scroll={reviewScroll}
+                    position={reviewPosition}
+                    remember={rememberReview}
                     onReady={editor === "rename" ? reviewRename : grantReady}
                     owner={owner}
                     entry={selected}
@@ -1997,6 +2057,10 @@ export default function Contents({
                 </>
               ) : editor === "send" || editor === "grant" ? (
                 <DriveAudience
+                  initialQuery={initialFilter}
+                  onQuery={(query) => {
+                    recipientFilter.current.query = query;
+                  }}
                   value={value}
                   onChange={setValue}
                   choices={audiences}

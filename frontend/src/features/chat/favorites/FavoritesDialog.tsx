@@ -17,7 +17,13 @@ export function FavoritesDialog() {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <ControlHint content={t("messageFavorites.title")}>
+      <ControlHint
+        content={
+          ready
+            ? t("messageFavorites.title")
+            : t("messageFavorites.title") + " · " + t("sidebar.nodeUnavailable")
+        }
+      >
         <DialogTrigger
           asChild
           onClick={ready ? undefined : (event) => event.preventDefault()}
@@ -27,6 +33,7 @@ export function FavoritesDialog() {
             data-testid="open-message-favorites"
             variant="ghost"
             aria-disabled={!ready}
+            aria-description={ready ? undefined : t("sidebar.nodeUnavailable")}
             aria-label={t("messageFavorites.title")}
             className="sidebar-shortcut"
           >

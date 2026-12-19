@@ -9,13 +9,21 @@ export function DriveAudience({
   choices,
   value,
   onChange,
+  initialQuery = "",
+  onQuery,
 }: {
   choices: { id: string; label: string }[];
+  initialQuery?: string;
+  onQuery?: (query: string) => void;
   value: string;
   onChange: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState("");
+  const [query, updateQuery] = useState(initialQuery);
+  function setQuery(next: string) {
+    updateQuery(next);
+    onQuery?.(next);
+  }
   const term = query.trim().toLocaleLowerCase();
   const matches = ({ label, id }: (typeof choices)[number], search: string) =>
     label.toLocaleLowerCase().includes(search) ||
