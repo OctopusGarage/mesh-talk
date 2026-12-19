@@ -188,6 +188,11 @@ bundle is built with
 For the source custody suite, run `npm run build:protocol --prefix services/public-post-office`
 before `npm test --prefix services/public-post-office`. Both runs use the
 shared Rust binding.
+For the virtual authenticator and cross-host restore cases, set
+`PWA_TEST_SITE` to the absolute current site output directory,
+`MESH_TALK_NODE` to the current native binary, and enable
+`PWA_TEST_AUTHENTICATOR=1 PWA_TEST_NATIVE_SNAPSHOT=1` on the bundle test.
+The mobile fixture defaults to the repository's `tmp/site` if no site is set.
 Packing thresholds and installed-device resource checks still apply.
 
 ## Implementation checkpoints
@@ -220,4 +225,8 @@ counting retained mail. At the exact expiry time, even a row awaiting cleanup
 requires fresh admission and a new cursor. A live replay keeps its original
 deadline and schedules no new alert. The PWA and native outbound connector
 check expiry after verifying the signed receipt, before advancing delivery state.
+The PWA reuses the same lifetime decision for saved receipts when listing
+pending work, submitting a retry and rendering custody. A live receipt
+suppresses ordinary retries. Expiry makes the original row eligible again
+under its existing route and retry policy. It does not establish delivery.
 The current schema keeps the cursor high water after expiry and restart.

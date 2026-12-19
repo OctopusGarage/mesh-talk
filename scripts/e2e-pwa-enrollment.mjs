@@ -1449,7 +1449,7 @@ try {
     const peer = await localPreference("last-recipient");
     const db = await openDatabase();
     const eventId = "synthetic-hidden-entry";
-    async function change(add, officeKey) {
+    async function change(add, officeKey, expires) {
       const tx = db.transaction("outbox", "readwrite");
       const done = new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
@@ -1466,6 +1466,8 @@ try {
             eventId,
             route: "office",
             officeKey,
+            custody:
+              expires === undefined ? undefined : { receipt: { expires } },
             requiresRetry: true,
           });
         };
@@ -1477,6 +1479,12 @@ try {
       await change(true);
       if ((await pendingWork(peer, office)) !== "route")
         throw Error("An unassigned row cannot borrow the selected office");
+      await change(true, office.key, Date.now() + 60_000);
+      if ((await pendingWork(peer, office)) !== "route")
+        throw Error("Live custody must suppress a manual retry");
+      await change(true, office.key, Date.now());
+      if ((await pendingWork(peer, office)) !== "manual")
+        throw Error("Expired custody must release the original retry");
       await change(true, office.key);
       if (
         (await pendingWork(peer, office)) !== "manual" ||

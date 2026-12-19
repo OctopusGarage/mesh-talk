@@ -10,6 +10,7 @@ import {
 export { localPreference, saveDraft } from "./message-storage.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
+import { receiptIsLive } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
@@ -550,6 +551,17 @@ async function pinRoute(
   await done;
   return current;
 }
+// Stored receipts were verified on admission. Recheck only their lifetime
+// when deciding whether to offer or perform a retry or show custody.
+function hasLiveCustody(row: Row, now: number) {
+  const expires = row.custody?.receipt.expires;
+  return (
+    expires !== undefined &&
+    Number.isSafeInteger(expires) &&
+    receiptIsLive(now, expires)
+  );
+}
+
 // Only on chat open, route changes or submission. The window of 32 rendered
 // messages cannot prove that the bounded, durable queue is empty.
 export async function pendingWork(target: Target, office?: Office) {
@@ -564,12 +576,12 @@ export async function pendingWork(target: Target, office?: Office) {
     const rows: Row[] = await result(
       db.transaction("outbox").objectStore("outbox").getAll(),
     );
-    const waiting = rows.filter(
-      (row) =>
-        row.account === owner &&
-        row.recipient === target.device &&
-        !((row.custody?.receipt.expires ?? 0) > Date.now()),
-    );
+    const now = Date.now();
+    const waiting: Row[] = [];
+    for (const row of rows) {
+      if (row.account !== owner || row.recipient !== target.device) continue;
+      if (!(await hasLiveCustody(row, now))) waiting.push(row);
+    }
     const eligible = waiting.filter((row) => canSubmit(row, office));
     if (eligible.some((row) => row.requiresRetry)) return "manual";
     if (eligible.length) return "ready";
@@ -616,8 +628,7 @@ export async function deliverPending(
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
         if (!canSubmit(row, office, transfer)) continue;
-        if (!transfer && (row.custody?.receipt.expires ?? 0) > Date.now())
-          continue;
+        if (!transfer && (await hasLiveCustody(row, Date.now()))) continue;
         if (row.requiresRetry && recoveryOnly) break;
         if (row.requiresRetry && !explicitRetry)
           throw Object.assign(Error("Retry the saved message first"), {
@@ -971,7 +982,7 @@ async function visibleMessages(db: IDBDatabase, inbox: Inbox) {
       const pending: Row | undefined = await result(store.get(row.outgoing));
       const state = !pending
         ? "delivered"
-        : (pending.custody?.receipt.expires ?? 0) > Date.now()
+        : (await hasLiveCustody(pending, Date.now()))
           ? "held"
           : "queued";
       return {

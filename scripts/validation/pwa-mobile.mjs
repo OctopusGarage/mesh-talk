@@ -3,6 +3,12 @@ import {
   devices,
 } from "../../frontend/node_modules/playwright/index.mjs";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const site =
+  process.env.PWA_TEST_SITE ||
+  fileURLToPath(new URL("../../tmp/site/", import.meta.url));
 
 async function install(browser, model, origin = "https://example.org") {
   const page = await browser.newPage(devices[model]);
@@ -13,7 +19,7 @@ async function install(browser, model, origin = "https://example.org") {
       new URL(route.request().url()).pathname.split("/").pop() || "index.html";
     try {
       await route.fulfill({
-        path: new URL("../../tmp/site/pwa/" + file, import.meta.url).pathname,
+        path: join(site, "pwa", file),
       });
     } catch {
       await route.abort();

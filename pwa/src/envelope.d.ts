@@ -12,3 +12,7 @@ export function verifyCertificate(
   device: Bytes,
   signature: Bytes,
 ): Promise<boolean> | false;
+export function receiptIsLive(
+  now: number,
+  expires: number,
+): boolean | Promise<boolean>;
