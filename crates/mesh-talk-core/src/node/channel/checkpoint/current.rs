@@ -1,5 +1,7 @@
 //! Current metadata access never materializes historical applied/authorized IDs.
 pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
+pub(super) const CHECK_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND source_job=CAST(?2 AS BLOB) AND source_revision=CAST(?3 AS INTEGER) AND owner_account=CAST(?4 AS BLOB))";
+pub(super) const CONTROL_RANK_SQL: &str = "SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB) AND kind=CAST(?3 AS INTEGER) ORDER BY rank DESC LIMIT 1";
 use super::*;
 #[cfg(test)]
 thread_local! {
@@ -383,9 +385,29 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelSource>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row: Option<(Vec<u8>,i64)> = c.query_row("SELECT source_job,source_revision FROM channel_current WHERE channel=?1 AND owner_account=?2",params![channel.as_bytes().as_slice(),self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            let source = row.map(|(job,revision)|Ok::<_,LogError>(ChannelSource {channel,job:job.try_into().map_err(|_|invalid("invalid channel source generation"))?,revision,account:self.account,generation:self.generation})).transpose()?;
-            if let Some(source)=&source {self.check_source_on(c,source)?;}
+            let row: Option<(Vec<u8>, i64)> = c
+                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
+                .query_row(
+                    params![channel.as_bytes().as_slice(), self.account.as_slice()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let source = row
+                .map(|(job, revision)| {
+                    Ok::<_, LogError>(ChannelSource {
+                        channel,
+                        job: job
+                            .try_into()
+                            .map_err(|_| invalid("invalid channel source generation"))?,
+                        revision,
+                        account: self.account,
+                        generation: self.generation,
+                    })
+                })
+                .transpose()?;
+            if let Some(source) = &source {
+                self.check_source_on(c, source)?;
+            }
             Ok(source)
         })
     }
@@ -398,7 +420,15 @@ impl ChannelCheckpointStore {
         if source.account != self.account || source.generation != self.generation {
             return Err(LogError::StaleCursor);
         }
-        let current:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND source_job=?2 AND source_revision=?3 AND owner_account=?4)",params![source.channel.as_bytes().as_slice(),source.job.as_slice(),source.revision,self.account.as_slice()],|r|r.get(0))?;
+        let current: bool = c.prepare_cached(CHECK_SOURCE_SQL)?.query_row(
+            params![
+                source.channel.as_bytes().as_slice(),
+                source.job.as_slice(),
+                source.revision,
+                self.account.as_slice()
+            ],
+            |r| r.get(0),
+        )?;
         if !current {
             return Err(LogError::StaleCursor);
         }
@@ -414,11 +444,32 @@ impl ChannelCheckpointStore {
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {
         use crate::eventlog::event::EventKind::*;
         self.profile.database().read(|c| {
-            self.check_source_on(c,source)?;
-            let mut stamp=-1;
-            for kind in [MembershipChange,ChannelRename,ChannelDissolve,ChannelOwnerTransfer,ChannelLeave,ChannelAccept,ChannelHistoryPolicy,ChannelJoinHistory,ChannelAccountAuthority,ChannelDeviceInheritance] {
-                let rank:Option<i64>=c.query_row("SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=?1 AND channel=?2 AND kind=?3 ORDER BY rank DESC LIMIT 1",params![source.job.as_slice(),source.channel.as_bytes().as_slice(),kind as i64],|r|r.get(0)).optional()?;
-                stamp=stamp.max(rank.unwrap_or(-1));
+            self.check_source_on(c, source)?;
+            let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
+            let mut stamp = -1;
+            for kind in [
+                MembershipChange,
+                ChannelRename,
+                ChannelDissolve,
+                ChannelOwnerTransfer,
+                ChannelLeave,
+                ChannelAccept,
+                ChannelHistoryPolicy,
+                ChannelJoinHistory,
+                ChannelAccountAuthority,
+                ChannelDeviceInheritance,
+            ] {
+                let rank: Option<i64> = rank_for_kind
+                    .query_row(
+                        params![
+                            source.job.as_slice(),
+                            source.channel.as_bytes().as_slice(),
+                            kind as i64
+                        ],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                stamp = stamp.max(rank.unwrap_or(-1));
             }
             Ok(stamp)
         })

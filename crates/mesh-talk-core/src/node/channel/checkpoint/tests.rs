@@ -3290,7 +3290,16 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         })
         .unwrap();
     let missing = ConversationId::new([239; 32]);
+    let mut stamp = None;
     for _ in 0..4 {
+        let binding = fixture
+            .store
+            .source_binding(fixture.channel)
+            .unwrap()
+            .unwrap();
+        assert!(fixture.store.source_binding(missing).unwrap().is_none());
+        let current = fixture.store.control_stamp(&binding).unwrap();
+        assert_eq!(*stamp.get_or_insert(current), current);
         assert!(
             fixture
                 .store
@@ -3326,6 +3335,8 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 current::PUBLISHED_PROJECTION_SQL,
                 projection_facts::LOAD_PROJECTION_SQL,
                 projection_facts::SOURCE_REVISION_SQL,
+                current::CHECK_SOURCE_SQL,
+                current::CONTROL_RANK_SQL,
             ]
             .into_iter()
             .map(|sql| {
@@ -3356,7 +3367,17 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         fixture.store.published_projection(fixture.channel),
         Err(LogError::StaleCursor)
     ));
+    assert!(matches!(
+        fixture.store.control_stamp(&source),
+        Err(LogError::StaleCursor)
+    ));
     fixture.project();
+    let renamed = fixture
+        .store
+        .source_binding(fixture.channel)
+        .unwrap()
+        .unwrap();
+    assert!(fixture.store.control_stamp(&renamed).unwrap() > stamp.unwrap());
     assert_eq!(
         fixture
             .store
@@ -3378,6 +3399,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         database.read(|c| event_ownership::check_event_owner_on(c, &owner)),
         Err(LogError::StaleCursor)
     ));
+    assert!(matches!(
+        fixture.store.control_stamp(&renamed),
+        Err(LogError::StaleCursor)
+    ));
     let current_owner = database
         .read(|c| event_ownership::capture_event_owner_on(c, &fixture.account.public()))
         .unwrap();
@@ -3385,6 +3410,8 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .read(|c| event_ownership::check_event_owner_on(c, &current_owner))
         .unwrap();
 
+    // Ten indexed lookups per stamp, reusing the same VM across all four calls.
+    assert_eq!(runs.last(), Some(&(40, 0)));
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(
