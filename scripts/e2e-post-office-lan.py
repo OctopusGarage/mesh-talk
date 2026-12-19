@@ -196,6 +196,35 @@ def await_relay_write(read_stamp, previous, timeout=60):
     raise AssertionError("no new write observed on the selected relay profile")
 
 
+def queue_offline_pair(alice, bob_id, marker, dm, channel_text, read_stamp):
+    # Both commands spawn work. A channel creation write must not release
+    # the DM wait or count as the subsequent channel message write.
+    before = read_stamp()
+    alice.send(f"/msg {bob_id[:8]} {dm}")
+    # A background write alone cannot show that the asynchronous command
+    # even reached the local outbox. Match the unique sender history row.
+    deadline = time.monotonic() + 60
+    while True:
+        alice.send(f"/history {bob_id[:8]} 1")
+        try:
+            alice.wait(r"^\[\d+\] .*: " + re.escape(dm) + r"$", timeout=1)
+            break
+        except AssertionError:
+            if time.monotonic() >= deadline or alice.process.poll() is not None:
+                raise
+    await_relay_write(read_stamp, before)
+    alice.send(f"/channel-new lan-private-{marker} {bob_id[:8]}")
+    group = alice.wait(r"^channel ([0-9a-f]{64}) created$", 60).group(1)
+    before = read_stamp()
+    alice.send(f"/channel-msg {group[:8]} {channel_text}")
+    await_relay_write(read_stamp, before)
+    # Profile writes are only pacing signals. Require both exact payloads
+    # on the restarted recipient after the sender has stopped. Allow the
+    # pending channel fanout to drain even on a busy relay.
+    time.sleep(4)
+    return group
+
+
 def run_file_roundtrip(args):
     peers = []
     with tempfile.TemporaryDirectory(prefix="mesh-talk-lan-file-e2e-") as root:
@@ -341,19 +370,14 @@ def main():
             bob.discover(alice_id)
             bob.discover(args.relay_id)
             bob.verify(alice_id)
-            before = relay_write_stamp(args.ssh_host, args.remote_os)
             bob.stop()
-            marker = str(int(time.time()))
+            marker = str(time.time_ns())
             dm = "lan-held-dm-" + marker
             channel_text = "lan-held-channel-" + marker
-            alice.send(f"/msg {bob_id[:8]} {dm}")
-            alice.send(f"/channel-new lan-private-{marker} {bob_id[:8]}")
-            group = alice.wait(r"^channel ([0-9a-f]{64}) created$", 60).group(1)
-            alice.send(f"/channel-msg {group[:8]} {channel_text}")
-            await_relay_write(lambda: relay_write_stamp(args.ssh_host, args.remote_os), before)
-            # Give the asynchronous channel send time to reach the relay before the
-            # sender exits. The recipient will only start after the sender is gone.
-            time.sleep(4)
+            group = queue_offline_pair(
+                alice, bob_id, marker, dm, channel_text,
+                lambda: relay_write_stamp(args.ssh_host, args.remote_os),
+            )
             alice.stop()
             if args.restart_relay_before_drain:
                 restart_relay(args.ssh_host, args.remote_os)

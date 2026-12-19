@@ -753,3 +753,33 @@ with tempfile.TemporaryDirectory() as root:
     assert.equal(result.status, 0, result.stderr);
   },
 );
+
+test(
+  "LAN fixture waits independently for DM and channel writes before stopping the sender",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from unittest.mock import Mock, patch
+queue_pair = runpy.run_path('scripts/e2e-post-office-lan.py')['queue_offline_pair']
+alice = Mock()
+alice.wait.return_value.group.return_value = 'a' * 64
+events = []
+alice.send.side_effect = lambda cmd: events.append(cmd.split()[0])
+stamps = iter([10, 10, 11, 12, 12, 13])
+def read():
+    stamp = next(stamps)
+    events.append(stamp)
+    return stamp
+with patch('time.sleep'):
+    assert queue_pair(alice, 'b' * 32, '1', 'dm', 'group', read) == 'a' * 64
+assert events == [10, '/msg', '/history', 10, 11, '/channel-new', 12, '/channel-msg', 12, 13], events`,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
