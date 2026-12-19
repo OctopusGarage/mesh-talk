@@ -257,6 +257,11 @@ mod platform {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn suspend() {
+    platform::suspend();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,9 +272,4 @@ mod tests {
             assert!(!valid_input(&bad));
         }
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn suspend() {
-    platform::suspend();
 }
