@@ -77,14 +77,14 @@ export async function snapshotCredentialId(encoded) {
   return c.id;
 }
 
-function subscriptionValid(s) {
+export async function subscriptionValid(s) {
   try {
     const u = new URL(s.endpoint);
-    return (
+    if (!(
       typeof s.endpoint === "string" &&
       typeof s.keys.p256dh === "string" &&
       typeof s.keys.auth === "string" &&
-      s.endpoint.length <= 2048 &&
+      new TextEncoder().encode(s.endpoint).length <= 2048 &&
       u.protocol === "https:" &&
       !u.port &&
       !u.username &&
@@ -97,7 +97,15 @@ function subscriptionValid(s) {
       ].includes(u.hostname) &&
       /^B[\w-]{86}$/.test(s.keys.p256dh) &&
       /^[\w-]{22}$/.test(s.keys.auth)
+    )) return false;
+    const point = isoBase64URL.toBuffer(s.keys.p256dh);
+    const auth = isoBase64URL.toBuffer(s.keys.auth);
+    if (isoBase64URL.fromBuffer(point) !== s.keys.p256dh ||
+        isoBase64URL.fromBuffer(auth) !== s.keys.auth) return false;
+    await crypto.subtle.importKey(
+      "raw", point, { name: "ECDH", namedCurve: "P-256" }, false, [],
     );
+    return true;
   } catch {
     return false;
   }
@@ -121,10 +129,11 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     first(sql, "SELECT credential FROM passkey WHERE device=?", device)
       ?.credential;
   const existing = saved();
+  const features = capabilities(env);
   const info = () => ({
-    ...capabilities(env),
+    ...features,
     id: existing ? JSON.parse(existing).id : null,
-    enabled: !!first(
+    enabled: !!features.pushKey && !!first(
       sql,
       "SELECT 1 FROM alerts WHERE device=? AND mailbox=?",
       device,
@@ -132,7 +141,7 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     ),
   });
   const step = checks.mobileStep(
-    p.op, !!existing, !!capabilities(env).pushKey, Object.hasOwn(p, "response"),
+    p.op, !!existing, !!features.pushKey, Object.hasOwn(p, "response"),
   );
   switch (step) {
     case "Status": return [200, info()];
@@ -148,13 +157,13 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
     return [200, { ok: true }];
   }
-  if (
-    p.op === "subscribe" &&
-    (!subscriptionValid(p.subscription) ||
-      typeof p.token !== "string" ||
-      !/^[a-f0-9]{32}$/.test(p.token))
-  )
-    return [400, {}];
+  if (p.op === "subscribe") {
+    if (typeof p.token !== "string" || !/^[a-f0-9]{32}$/.test(p.token) ||
+        !(await subscriptionValid(p.subscription)))
+      return [400, {}];
+    if (!allowed() || saved() !== existing || first(sql, "SELECT 1 FROM settings"))
+      return [403, {}];
+  }
   let key;
   if (step !== "Apply") {
     if (step === "Challenge") {
@@ -239,14 +248,14 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     if (p.op === "remove")
       sql.exec("DELETE FROM passkey WHERE device=?", device);
     else if (key) {
-      if (!existing && first(sql, "SELECT COUNT(*) AS n FROM passkey").n >= 256)
+      if (!existing && first(sql, "SELECT COUNT(*) AS n FROM passkey").n >= checks.mobileRecordLimit)
         return [507, {}];
       sql.exec("INSERT OR REPLACE INTO passkey VALUES(?,?)", device, key);
     }
     if (p.op === "subscribe") {
       if (
         !info().enabled &&
-        first(sql, "SELECT COUNT(*) AS n FROM alerts").n >= 256
+        first(sql, "SELECT COUNT(*) AS n FROM alerts").n >= checks.mobileRecordLimit
       )
         return [507, {}];
       sql.exec(

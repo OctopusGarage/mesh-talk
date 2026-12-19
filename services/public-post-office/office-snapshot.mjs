@@ -4,7 +4,7 @@ import {
   text,
   verify,
 } from "../../packages/web-protocol/envelope.js";
-import { capabilities, snapshotCredentialId } from "./mobile.mjs";
+import { capabilities, snapshotCredentialId, subscriptionValid } from "./mobile.mjs";
 
 const domain = "mesh-talk-public-office-snapshot-v1\n";
 const maxPayloadBytes = 20 * 1024 * 1024;
@@ -226,11 +226,55 @@ export async function importOfficeSnapshot(
   )
     throw Error("Invalid office account routes");
   const { passkey, revoked, settings } = record.state;
-  if (!Array.isArray(passkey) || passkey.length > 256 ||
+  if (!Array.isArray(passkey) || passkey.length > checks.mobileRecordLimit ||
       !Array.isArray(revoked) || revoked.length > maxRows ||
       !Array.isArray(settings) || (passkey.length && settings.length))
     throw Error("Invalid office credential state");
   const denied = new Set(revoked.map((row) => row[0]));
+  const { alerts, account_access, account_bridges, grants, paired_access } = record.state;
+  if (!Array.isArray(alerts) || alerts.length > checks.mobileRecordLimit ||
+      (alerts.length && !record.pushKey))
+    throw Error("Invalid office subscription count or provider");
+  if (alerts.length) {
+    const flag = (rows) => {
+      if (!Array.isArray(rows) || rows.length > 1 ||
+          (rows.length && rows[0]?.[0] !== 1))
+        throw Error("Invalid office authority");
+      return rows.length === 1;
+    };
+    const scopes = (rows) => {
+      if (!Array.isArray(rows) || rows.length > maxRows)
+        throw Error("Invalid office grants");
+      return new Set(rows.map(([device, box]) => {
+        if (!accountKey(device) || !accountKey(box)) throw Error("Invalid office grant");
+        return device + box;
+      }));
+    };
+    const granted = scopes(grants);
+    const scoped = scopes(record.state.bridges);
+    const paired = new Set();
+    for (const pair of scopes(paired_access)) {
+      if (!scoped.has(pair)) throw Error("Missing paired bridge");
+      paired.add(pair.slice(64));
+    }
+    for (const pair of scoped)
+      if (!granted.has(pair)) throw Error("Missing bridge grant");
+    for (const [device, box, subscription, token, due, attempts, revision] of alerts) {
+      const writer = checks.publicWriter(
+        account_bridges.some(([key]) => key === device),
+        scoped.has(device + box), flag(account_access),
+      );
+      if (!accountKey(device) || !accountKey(box) || !box.startsWith("4d544633") ||
+          !checks.restoreAlertAllowed(flag(settings), denied.has(device), writer,
+            granted.has(device + box), paired.has(box)) ||
+          typeof subscription !== "string" || !(await subscriptionValid(JSON.parse(subscription))) ||
+          typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) ||
+          (due !== null && !positiveInteger(due)) ||
+          !Number.isInteger(attempts) || attempts < -1 || attempts > (due === null ? 5 : 4) ||
+          typeof revision !== "string" || !revision || text(revision).length > 64)
+        throw Error("Invalid office subscription");
+    }
+  }
   const ids = new Set();
   for (const row of passkey) {
     if (!Array.isArray(row) || !accountKey(row[0]) || denied.has(row[0]))

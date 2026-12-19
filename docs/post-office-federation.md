@@ -1475,8 +1475,11 @@ must answer a fresh challenge on the same HTTPS origin after cutover.
 When the source has push enabled, supply `--push-key VAPID_PUBLIC_KEY`
 to both verification and restore. Subscriptions retain their delivery deadlines,
 retry counts and revisions. Use the same private VAPID configuration at
-startup. Invalid endpoints, mismatched keys and revoked subscriptions fail
-restore. Never strip rows to make a snapshot pass. A disabled account can retain encrypted mail and
+startup. Each host limits passkeys and subscriptions independently to 256
+rows per account, including on restore. Validate the subscription endpoint,
+P-256 key, delivery state and current phone grant before importing any row.
+A revoked device, disabled account or bridge cannot own a restored alert,
+even if the account grants general access. Invalid subscriptions fail restore. Never strip rows to make a snapshot pass. A disabled account can retain encrypted mail and
 its cursor. Its imported policy blocks access after restart and rejects
 conflicting local grants. Restore rejects a disabled account with residual
 access rules, revocations, directory entries or routes.

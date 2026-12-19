@@ -16,6 +16,8 @@ export function officeVerifier(binding, module) {
     typeof binding.presence_update !== "function" ||
     typeof binding.live_visit_allowed !== "function" ||
     typeof binding.live_sealed_allowed !== "function" ||
+    typeof binding.mobile_record_limit !== "function" ||
+    typeof binding.restore_alert_allowed !== "function" ||
     typeof binding.mobile_step !== "function" ||
     typeof binding.ceremony_allows !== "function" ||
     typeof binding.ceremony_lifetime_ms !== "function" ||
@@ -56,6 +58,12 @@ export function officeVerifier(binding, module) {
         binding.live_visit_allowed(device, frame.peer, frame.visit, BigInt(now), BigInt(frame.expires));
     },
     liveSealedAllowed: binding.live_sealed_allowed,
+    mobileRecordLimit: binding.mobile_record_limit(),
+    restoreAlertAllowed(disabled, revoked, writer, granted, paired) {
+      return binding.restore_alert_allowed(
+        disabled, revoked, binding.PublicWriter[writer], granted, paired,
+      );
+    },
     mobileStep(op, registered, push, response) {
       if (typeof op !== "string") return "BadRequest";
       return binding.MobileStep[binding.mobile_step(op, registered, push, response)];

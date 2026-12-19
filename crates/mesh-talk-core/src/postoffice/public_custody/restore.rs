@@ -1,7 +1,9 @@
 //! One offline write under the relay profile lease. Never merge two writers.
 use super::{MAX_WIRE_CURSOR, PublicCustody, directory::DirectoryEntry};
 use crate::{eventlog::LogError, postoffice::IndexedPostOffice};
-use mesh_talk_protocol::mailbox::browser::{public_custody_allows, verify_envelope};
+use mesh_talk_protocol::mailbox::browser::{
+    mobile_record_limit, public_custody_allows, verify_envelope,
+};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -85,7 +87,7 @@ impl IndexedPostOffice {
                     || !passkeys.is_empty()
                     || !directory.is_empty()
                     || !routes.is_empty()))
-            || alerts.len() > 256
+            || alerts.len() > mobile_record_limit() as usize
             || alerts.iter().any(|row| {
                 policy.revoked.contains(&row.device)
                     || !row.mailbox.starts_with(b"MTF3")
@@ -95,7 +97,7 @@ impl IndexedPostOffice {
                         .due
                         .is_some_and(|due| due <= 0 || due > MAX_WIRE_CURSOR || row.attempts > 4)
             })
-            || passkeys.len() > 256
+            || passkeys.len() > mobile_record_limit() as usize
             || passkeys
                 .iter()
                 .any(|(device, _)| policy.revoked.contains(device))
@@ -247,6 +249,7 @@ mod tests {
         postoffice::opaque::RelayMailbox,
         storage::profile::ProfileStorageLease,
     };
+    use mesh_talk_protocol::mailbox::browser::mobile_record_limit;
 
     #[test]
     fn failed_import_rolls_back_policy_and_mail_and_preserves_deleted_tail() {

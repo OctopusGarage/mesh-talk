@@ -198,6 +198,37 @@ pub fn ceremony_lifetime_ms() -> u32 {
     120_000
 }
 
+/// Per account, independently for subscriptions and passkeys.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn mobile_record_limit() -> u32 {
+    256
+}
+
+/// Restored subscriptions require the same phone authority as a live write.
+/// Host adapters supply facts from the signed account snapshot.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn restore_alert_allowed(
+    disabled: bool,
+    revoked: bool,
+    writer: PublicWriter,
+    granted: bool,
+    paired: bool,
+) -> bool {
+    !disabled
+        && !revoked
+        && match writer {
+            PublicWriter::AccountBridge | PublicWriter::ScopedBridge => false,
+            PublicWriter::AccountPhone => true,
+            PublicWriter::Scoped => granted || paired,
+        }
+}
+
 /// The pending challenge is keyed by account and device. Replacing it
 /// invalidates the previous proof without taking another slot.
 #[cfg_attr(
@@ -503,6 +534,30 @@ mod tests {
         assert!(ceremony_allows(255, false));
         assert!(!ceremony_allows(256, false));
         assert!(ceremony_allows(256, true));
+    }
+
+    #[test]
+    fn restored_alerts_need_phone_authority_even_with_a_valid_signature() {
+        use super::{PublicWriter::*, mobile_record_limit, restore_alert_allowed};
+        assert_eq!(mobile_record_limit(), 256);
+        for role in [AccountBridge, ScopedBridge, AccountPhone, Scoped] {
+            assert!(!restore_alert_allowed(true, false, role, true, true));
+            assert!(!restore_alert_allowed(false, true, role, true, true));
+            assert_eq!(
+                restore_alert_allowed(false, false, role, true, true),
+                matches!(role, AccountPhone | Scoped)
+            );
+        }
+        assert!(restore_alert_allowed(
+            false,
+            false,
+            AccountPhone,
+            false,
+            false
+        ));
+        assert!(!restore_alert_allowed(false, false, Scoped, false, false));
+        assert!(restore_alert_allowed(false, false, Scoped, true, false));
+        assert!(restore_alert_allowed(false, false, Scoped, false, true));
     }
 
     #[test]

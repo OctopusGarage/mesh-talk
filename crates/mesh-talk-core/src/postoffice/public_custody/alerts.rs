@@ -1,6 +1,7 @@
 //! Device-scoped, coalesced activity hints in the encrypted relay profile.
 use super::*;
 use mesh_talk_protocol::mailbox::browser::alert_retry_ms;
+use mesh_talk_protocol::mailbox::browser::mobile_record_limit;
 use rusqlite::Connection;
 
 type Key = [u8; 32];
@@ -110,7 +111,7 @@ impl PublicCustody {
                 Change::Subscribe{provider,subscription,token}=>{
                     db.execute("INSERT OR REPLACE INTO public_alerts VALUES(?1,?2,?3,?4,?5,?6,?7,NULL,0,hex(randomblob(16)))",
                         params![account,device,mailbox,origin,provider,subscription,token])?;
-                    if db.query_row("SELECT COUNT(*) FROM public_alerts WHERE account=?1",[account],|r|r.get::<_,u32>(0))?>256 {
+                    if db.query_row("SELECT COUNT(*) FROM public_alerts WHERE account=?1",[account],|r|r.get::<_,u32>(0))? > mobile_record_limit() {
                         return Err(LogError::RelayCapacityUnavailable);
                     }
                 }

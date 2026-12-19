@@ -87,6 +87,11 @@ checks physical reclamation after restart and preserves an unrelated attachment.
 
 ## Validate the data that authorizes a durable cursor
 
+For signed office snapshots, check each retained capability against the
+destination's current role and capacity rules before publishing the cursor.
+Exercise correctly signed, inadmissible rows followed by a valid import
+into the same empty destination in the [custody tests](../services/public-post-office/custody.test.mjs).
+
 When a cursor also excludes pre-consent records, enforce that boundary
 by stable identity if a relay can readmit an event under a later ordinal.
 The [office replay case](../scripts/validation/pwa-native-office-fixture.mjs)

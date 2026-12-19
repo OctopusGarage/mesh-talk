@@ -1014,15 +1014,6 @@ test("custody survives process replacement, retries and account revocation", asy
             userVerified: true, backupEligible: false, backupState: false,
           }),
         );
-        db.prepare("INSERT INTO alerts VALUES(?,?,?,?,?,?,?)").run(
-          pub,
-          mailbox,
-          '{"endpoint":"https://fcm.googleapis.com/fixture"}',
-          "fixture-token",
-          Date.now() + 86400000,
-          1,
-          "fixture-revision",
-        );
       } finally {
         db.close();
       }
@@ -1040,7 +1031,40 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.deepEqual(exported.state.revoked, [[revoked]]);
       assert.equal(exported.state.directory[0][3], "fixture 🌐");
       assert.equal(exported.state.passkey[0][0], pub);
-      assert.equal(exported.state.alerts[0][6], "fixture-revision");
+      assert.deepEqual(exported.state.alerts, []);
+      // Exercise a real phone grant, separate from the bridge on mailbox.
+      const withAlert = structuredClone(exported);
+      withAlert.pushKey = pubKey;
+      const subscription = JSON.stringify({
+        endpoint: "https://web.push.apple.com/fixture",
+        keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pubKey },
+      });
+      withAlert.state.alerts.push([
+        pub, contacts, subscription, "ab".repeat(16), Date.now() + 86400000, 1, "fixture-revision",
+      ]);
+      await startProvider(true, "alert-policy", true);
+      for (const change of [
+        (s) => { s.alerts[0][1] = mailbox; },
+        (s) => { s.alerts[0][0] = revoked; },
+        (s) => { s.alerts[0][2] = "{}"; },
+        (s) => { s.alerts[0][4] = 0; },
+        (s) => { s.alerts[0][5] = 5; },
+        (s) => { s.grants = s.bridges; },
+        (s) => { s.account_access = [[1]]; s.alerts[0][0] = inventoryId; },
+        (s) => {
+          s.account_access = [[1]];
+          s.alerts = Array.from({ length: 257 }, (_, i) =>
+            [i.toString(16).padStart(64, "0"), ...s.alerts[0].slice(1)]);
+        },
+      ]) {
+        const invalid = structuredClone(withAlert);
+        change(invalid.state);
+        assert.equal((await rpc("import", await signSnapshot(invalid))).status, 409);
+      }
+      const signedAlert = await signSnapshot(withAlert);
+      assert.equal((await rpc("import", signedAlert)).status, 200);
+      assert.deepEqual(JSON.parse((await (await rpc("export")).json()).payload).state.alerts,
+        withAlert.state.alerts);
 
       if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
         assert.ok(process.env.MESH_TALK_NODE, "Native snapshot check needs MESH_TALK_NODE");
@@ -1101,6 +1125,7 @@ test("custody survives process replacement, retries and account revocation", asy
         const { payload, signature } = await signSnapshot(invalid);
         assert.equal((await rpc("import", { payload, signature })).status, 409);
       }
+      await rejectRows((state) => { state.alerts = withAlert.state.alerts; });
       await rejectRows(({ passkey }) => { passkey[0][1] = "{}"; });
       await rejectRows(({ passkey }) => passkey.push(["34".repeat(32), passkey[0][1]]));
       await rejectRows(({ revoked }) => revoked.push([pub]));
@@ -3023,7 +3048,14 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   const call = () => mobile(ctx, env, b, p, () => true, checks);
   assert.equal((await call())[0], 400);
   p.subscription.endpoint = "https://web.push.apple.com/fake";
+  const validPoint = p.subscription.keys.p256dh;
+  p.subscription.keys.p256dh = Buffer.from([4, ...new Uint8Array(64)]).toString("base64url");
+  assert.equal((await call())[0], 400);
+  p.subscription.keys.p256dh = validPoint;
+  assert.equal((await mobile(ctx, env, b, p, () => false, checks))[0], 403);
   assert.equal((await call())[0], 200);
+  const unavailable = await mobile(ctx, {}, b, { op: "status" }, () => true, checks);
+  assert.equal(unavailable[1].enabled, false);
   const get = () => db.prepare("SELECT * FROM alerts").get();
   enqueue(sql, b);
   assert.equal(get().due, null);

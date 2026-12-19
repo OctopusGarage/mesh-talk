@@ -9,7 +9,10 @@ use mesh_talk_core::postoffice::public_custody::restore::{
 };
 use mesh_talk_protocol::{
     device::DeviceIdentity,
-    mailbox::browser::{public_custody_allows, verify_envelope},
+    mailbox::browser::{
+        mobile_record_limit, public_custody_allows, public_writer, restore_alert_allowed,
+        verify_envelope,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -320,8 +323,8 @@ fn restore(
 ) -> std::io::Result<()> {
     let state = snapshot.state;
     if (snapshot.push_key.is_none() && !state.alerts.is_empty())
-        || state.alerts.len() > 256
-        || state.passkey.len() > 256
+        || state.alerts.len() > mobile_record_limit() as usize
+        || state.passkey.len() > mobile_record_limit() as usize
         || !matches!(state.settings.as_slice(), [] | [(1,)])
         || !matches!(state.account_access.as_slice(), [] | [(1,)])
     {
@@ -384,14 +387,18 @@ fn restore(
         let device = decode::<32>(device.as_str().ok_or_else(invalid)?)?;
         let mailbox = decode::<32>(mailbox.as_str().ok_or_else(invalid)?)?;
         if !subscriptions.insert((device, mailbox))
-            || policy.disabled
-            || policy.revoked.contains(&device)
             || !mailbox.starts_with(b"MTF3")
-            || bridges.contains(&(device, mailbox))
-            || policy.account_bridges.contains(&device)
-            || !(policy.account_access
-                || policy.grants.contains(&(device, mailbox))
-                || policy.paired_access.iter().any(|(_, m)| *m == mailbox))
+            || !restore_alert_allowed(
+                policy.disabled,
+                policy.revoked.contains(&device),
+                public_writer(
+                    policy.account_bridges.contains(&device),
+                    bridges.contains(&(device, mailbox)),
+                    policy.account_access,
+                ),
+                grants.contains(&(device, mailbox)),
+                policy.paired_access.iter().any(|(_, m)| *m == mailbox),
+            )
         {
             return Err(invalid());
         }
