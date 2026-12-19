@@ -6,6 +6,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | --- | --- |
 | [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
 | [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Runtime logs and reliability](#runtime-logs-and-reliability) | Weekly, after an upgrade, or when delivery, stability or idle activity changes |
 | [Desktop UI and UX polish](#desktop-ui-and-ux-polish) | Monthly, before a release, or after a change to a frequently used workflow |
 | [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
@@ -108,6 +109,24 @@ Tool commands and artifacts, confirmed cause, competing explanations
 Changes, regression and delivery checks, uninstalled or unverified work
 Next experiment, expected result under each explanation and stopping condition
 ```
+
+## Runtime logs and reliability
+
+Copy this goal for one cycle. Optionally specify hosts, time range, previous report, time budget and whether the run is analysis only.
+
+```text
+Set a goal to find and fix user-visible failures and avoidable background work in Mesh Talk using recent runtime evidence. Start with the installed desktop app. Include other hosts only when in scope. Follow AGENTS.md, docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and docs/performance-requirements.md.
+
+1. Establish coverage. Review the interval since the last check, defaulting to the last 24 hours on a first run. Record actual retained times, time zone, process starts, versions, binary identity and candidate revision. Separate restarts, builds, test processes and hosts. Include rotated logs and active and archived OS crash or hang reports. Flag missing intervals, dropped samples and uncertain source matches. Keep message content, secrets, identities, addresses and raw logs out of reports.
+2. Revisit previous findings and scan for new patterns across all levels, including informational counters. Look for crashes, stalls, storage errors, timeouts, queue pressure, authentication and protocol failures, stuck sends or transfers, repeated rejection, sync without progress and unexpected resource use. Check rare severe events as well as frequent ones. Compare rates and worst bursts across comparable windows. Decode counter resets, overlapping categories, sampled summaries and denominators before adding counts.
+3. Trace user impact. Follow docs/communication-channels.md to distinguish local acceptance, relay custody, recipient delivery and read state. Separate attempts from unique operations, background probes from interactive sends, and recovered retries from terminal failures or unknown outcomes. Check pending age and eventual progress where observable. Silence alone cannot establish success. Report what evidence would resolve an unknown outcome.
+4. Correlate spikes with startup, catch-up, active use, visible or hidden idle and return to idle. Check CPU, memory, physical reads and writes, wakeups, connections and database work against actual progress. Verify quiet conditions before making idle claims. For slow operations, locate timer boundaries and distinguish queue or lock wait, work under lock and commit. Use bounded profiling or isolated fixtures to test competing explanations. Mark hypotheses separately from confirmed causes.
+5. Prioritize data loss, crashes and blocked user actions, then recurring latency and wasted work. For each selected issue, trace the trigger to the owning code and callers, define an acceptance check and reproduce the failure. In analysis-only mode, report the proposed fix and verification plan. Otherwise fix confirmed defects at their owner within budget. Preserve authorization, delivery evidence, retry recovery and resource bounds. Avoid hiding symptoms by suppressing logs, relaxing deadlines or skipping necessary checks.
+6. Run focused regressions and affected verification via make verify-plan and make verify-changed. Exercise failure, recovery and return to idle. Repeat matched measurements on the candidate and check for costs shifted elsewhere. Use isolated test peers. Restarting or replacing an installed app and contacting real users require explicit scope. Restore temporary diagnostics. Distinguish tested source from verified deployment.
+7. Report coverage, user impact, severity, evidence, cause and confidence, changes, executed checks and comparable before/after figures. Mark previous findings resolved, recurring or unverified. If nothing actionable is confirmed, keep the baseline and explain its limits. Save a dated, sanitized summary in ignored evaluation output or an authorized artifact. Include the last covered timestamp, unresolved risks and the next discriminating check for the following run.
+```
+
+Use the [desktop](#desktop-app-performance) or [post-office](#post-office-performance) goal for sustained performance measurements.
 
 ## Desktop UI and UX polish
 

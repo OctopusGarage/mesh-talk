@@ -8,6 +8,8 @@ Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) 
 
 The [performance investigation workflow](prompts/recurring-optimization-goals.md#performance-investigation-workflow) covers desktop and post-office profiling, the [six Rust and process tools](prompts/recurring-optimization-goals.md#run-the-six-profiling-tools), comparable measurements and the handoff between sessions.
 
+Use the [runtime logs and reliability goal](prompts/recurring-optimization-goals.md#runtime-logs-and-reliability) to investigate recent failures, verify fixes and track unresolved issues across periodic checks.
+
 For a fresh assessment of the current checkout, use the [codebase architecture and module depth goal](prompts/recurring-optimization-goals.md#codebase-architecture-and-module-depth).
 
 For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-optimization-goals.md#improve-discovery-in-ai-assistants-geo).
