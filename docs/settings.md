@@ -686,6 +686,11 @@ reads the same clipboard revision. If the selection cannot be verified,
 only copying the translation is available. Background clipboard writes alone
 do not trigger the icon.
 
+The icon moves around nearby floating toolbars when macOS exposes them as
+separate windows. It stays on the selection's display and checks once more
+for toolbars that appear shortly after selection. Controls drawn inside the
+same window may not be detected.
+
 In Rex, dragging shows the icon immediately, even when the terminal program
 draws its own highlight. Click to use the accessible selection. If unavailable,
 Mesh Talk estimates the text between the two visible terminal cells. Clicking

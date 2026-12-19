@@ -37,6 +37,24 @@ static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef p
 }
 #define AXUIElementCopyParameterizedAttributeValue fixtureParameter
 #define AXUIElementCopyAttributeValue fixtureAttribute
+// Only the second geometry snapshot contains the competing toolbar.
+static NSArray *lateWindows;
+static int snapshots;
+static CFArrayRef fixtureWindows(CGWindowListOption options, CGWindowID relative) {
+    NSCAssert(!NSThread.isMainThread && (options & kCGWindowListOptionOnScreenOnly) &&
+              relative == kCGNullWindowID, @"Expected a background geometry query");
+    return CFBridgingRetain(++snapshots == 1 ? @[] : lateWindows);
+}
+// Ignore real pointer activity while the hidden panel is being tested.
+static NSUInteger fixtureButtons;
+@interface NSEvent (MeshFixture)
+@property(class,readonly) NSUInteger meshFixtureButtons;
+@end
+@implementation NSEvent (MeshFixture)
++ (NSUInteger)meshFixtureButtons {return fixtureButtons;}
+@end
+#define pressedMouseButtons meshFixtureButtons
+#define CGWindowListCopyWindowInfo fixtureWindows
 #import "SelectionOverlay.m"
 static int guides;
 bool mesh_open_accessibility_guide(void) { guides++; return true; }
@@ -92,10 +110,12 @@ static NSEvent *terminalKey(unsigned short code, NSUInteger flags, NSTimeInterva
         isARepeat:NO keyCode:code];
 }
 static int offers;
+static BOOL simulateVisible;
 @interface HiddenBubble : NSPanel
 @end
 @implementation HiddenBubble
 - (void)orderFrontRegardless {offers++;}
+- (BOOL)isVisible {return simulateVisible;}
 @end
 @interface HiddenPanel : MeshSelectionPanel
 @end
@@ -118,6 +138,71 @@ static void drainReplies(void) {
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(complete);
 }
+static NSDictionary *fixtureBar(NSRect rect, pid_t pid, CGFloat alpha) {
+    return @{(id)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(rect)),
+             (id)kCGWindowLayer:@0, (id)kCGWindowOwnerPID:@(pid), (id)kCGWindowAlpha:@(alpha)};
+}
+
+static void testBubblePlacement(void) {
+    // A 90 by 27 point toolbar centered above the end of the selection.
+    NSRect screen = NSMakeRect(-1440,120,1440,860);
+    NSPoint point = NSMakePoint(-900,700);
+    NSRect initial = NSMakeRect(-928,715,32,32);
+    NSRect quartz = NSMakeRect(-945,156,90,27);
+    NSArray *windows = @[fixtureBar(quartz,getpid(),1),fixtureBar(quartz,42,0),
+        fixtureBar(NSMakeRect(-1440,0,1440,860),42,1), fixtureBar(quartz,42,1)];
+    NSArray *bars = nearbyBars(windows,point,900);
+    assert(bars.count==1 && coveredArea(initial,bars)>0);
+    assert(NSEqualRects(bubbleFrame(point,screen,initial,@[]),initial));
+    NSRect clear = bubbleFrame(point,screen,initial,bars);
+    assert(!coveredArea(clear,bars) && NSMaxY(clear)<point.y);
+    assert(NSEqualRects(bubbleFrame(point,screen,clear,@[]),clear));
+    // A second, delayed popup covers the first alternative.
+    bars = [bars arrayByAddingObject:[NSValue valueWithRect:NSInsetRect(clear,-6,-6)]];
+    NSRect next = bubbleFrame(point,screen,clear,bars);
+    assert(!coveredArea(next,bars) && NSContainsRect(screen,next));
+    for (int x=-1440;x<=0;x+=120) {
+        for (int y=120;y<=980;y+=20) {
+            NSPoint p = NSMakePoint(x,y);
+            NSRect proposed = NSMakeRect(x-28,y+15,32,32);
+            NSRect first = bubbleFrame(p,screen,proposed,@[]);
+            assert(NSContainsRect(screen,first));
+            NSArray *block = @[[NSValue valueWithRect:NSInsetRect(first,-40,-6)]];
+            NSRect result = bubbleFrame(p,screen,first,block);
+            assert(NSContainsRect(screen,result) && !coveredArea(result,block));
+            assert(NSMinY(result)>y || NSMaxY(result)<y);
+        }
+    }
+}
+
+static void testDelayedPlacement(void) {
+    NSRect screen = NSScreen.mainScreen.visibleFrame;
+    NSPoint point = NSMakePoint(floor(NSMidX(screen)),floor(NSMidY(screen)));
+    NSRect initial = NSMakeRect(point.x-28,point.y+15,32,32);
+    [bubble setFrameOrigin:initial.origin];
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    lateWindows = @[fixtureBar(NSMakeRect(point.x-45,top-point.y-44,90,27),42,1)];
+    uint64_t stale = generation;
+    dismiss();
+    anchor = point;
+    simulateVisible = YES;
+    assert(!placeBubble(stale,initial,screen,NSOffsetRect(initial,80,0)));
+    assert(!placeBubble(generation,initial,NSOffsetRect(screen,10,0),NSOffsetRect(initial,80,0)));
+    fixtureButtons = 1;
+    assert(placeBubble(generation,initial,screen,NSOffsetRect(initial,80,0)));
+    fixtureButtons = 0;
+    assert(NSEqualRects(bubble.frame,initial));
+    avoidSelectionBars(generation,YES);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    while (NSEqualRects(bubble.frame,initial) && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(NSMaxY(bubble.frame)<point.y && snapshots==2 && NSEqualPoints(anchor,point));
+    assert(!placeBubble(generation,initial,screen,initial));
+    simulateVisible = NO;
+    assert(!placeBubble(generation,bubble.frame,screen,initial));
+    dismiss();
+}
+
 int main(void) {
  @autoreleasepool {
     [NSApplication sharedApplication];
@@ -165,6 +250,7 @@ int main(void) {
             assert(NSMinY(r)>y || NSMaxY(r)<y);
         }
     }
+    testBubblePlacement();
     prepareBubble();
     prepareBubble();
     assert(!bubble.visible && bubble.contentView.subviews.count == 1);
@@ -175,6 +261,7 @@ int main(void) {
     bubble = [[HiddenBubble alloc] initWithContentRect:NSMakeRect(0,0,32,32)
         styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
     [bubble.contentView addSubview:button];
+    testDelayedPlacement();
     source=(NSRunningApplication *)[OpaqueEditor new];
     lastEditorPID=getpid();
     lastEditorPoint=NSMakePoint(NSMidX(NSScreen.mainScreen.frame),NSMidY(NSScreen.mainScreen.frame));
@@ -411,6 +498,6 @@ int main(void) {
     assert(!assistant.resultView.string.length && !assistant.inputView.string.length && !original);
     assert(replacements == 2);
     assert(front==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
-    puts("PASS: Rex drag, reverse selection, early and delayed terminal copy, 273 placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
+    puts("PASS: Rex drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
  }
 }

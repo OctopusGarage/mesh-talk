@@ -763,18 +763,105 @@ static void prepareBubble(void) {
     [button setAccessibilityLabel:button.toolTip];
 }
 
-static void showBubble(NSPoint point, BOOL pointerGesture) {
+// Quartz uses the top of the primary display as its origin, even on other screens.
+// Keep only nearby rectangles. No window names, screen images or AX calls.
+static NSArray<NSValue *> *nearbyBars(NSArray *windows, NSPoint point, CGFloat top) {
+    NSMutableArray *bars = [NSMutableArray array];
+    NSRect nearby = NSMakeRect(point.x-200,point.y-160,400,320);
+    for (NSDictionary *entry in windows) {
+        if ([entry[(id)kCGWindowOwnerPID] intValue] == getpid() ||
+            [entry[(id)kCGWindowLayer] intValue] < 0 ||
+            (entry[(id)kCGWindowAlpha] && [entry[(id)kCGWindowAlpha] doubleValue] <= 0)) continue;
+        NSDictionary *bounds = entry[(id)kCGWindowBounds];
+        CGRect box;
+        if (!bounds || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds,&box) ||
+            box.size.width < 12 || box.size.width > 640 ||
+            box.size.height < 12 || box.size.height > 160) continue;
+        box.origin.y = top-CGRectGetMaxY(box);
+        if (!NSIntersectsRect(box,nearby)) continue;
+        [bars addObject:[NSValue valueWithRect:NSInsetRect(box,-6,-6)]];
+        if (bars.count == 24) break;
+    }
+    return bars;
+}
+
+static CGFloat coveredArea(NSRect frame, NSArray<NSValue *> *bars) {
+    CGFloat area = 0;
+    for (NSValue *bar in bars) {
+        NSRect overlap = NSIntersectionRect(frame,bar.rectValue);
+        area += NSWidth(overlap)*NSHeight(overlap);
+    }
+    return area;
+}
+
+// Keep a clear icon stationary. Search above and below the selected line first,
+// then to either side and farther away only when those spots are occupied.
+static NSRect bubbleFrame(NSPoint point, NSRect screen, NSRect frame, NSArray<NSValue *> *bars) {
+    CGFloat w = NSWidth(frame), h = NSHeight(frame);
+    if (NSContainsRect(screen,frame) && !coveredArea(frame,bars)) return frame;
+    CGFloat leastOverlap = CGFLOAT_MAX, shortest = CGFLOAT_MAX;
+    frame.origin.x = MAX(NSMinX(screen),MIN(frame.origin.x,NSMaxX(screen)-w));
+    frame.origin.y = MAX(NSMinY(screen),MIN(frame.origin.y,NSMaxY(screen)-h));
+    for (int row=0; row<4; row++) {
+        for (int side=0; side<2; side++) {
+            CGFloat offset = 15+row*(h+6);
+            CGFloat y = side ? point.y-offset-h : point.y+offset;
+            if (y < NSMinY(screen) || y+h > NSMaxY(screen)) continue;
+            for (int column=-4; column<=4; column++) {
+                CGFloat x = point.x-28+column*(w+6);
+                x = MAX(NSMinX(screen),MIN(x,NSMaxX(screen)-w));
+                NSRect candidate = NSMakeRect(x,y,w,h);
+                CGFloat distance = hypot(NSMidX(candidate)-point.x,NSMidY(candidate)-point.y);
+                CGFloat overlap = coveredArea(candidate,bars);
+                if (overlap < leastOverlap || (overlap == leastOverlap && distance < shortest)) {
+                    leastOverlap = overlap;
+                    shortest = distance;
+                    frame = candidate;
+                }
+            }
+        }
+    }
+    return frame;
+}
+
+// Validate the active offer again after the Window Server round trip. Never
+// move the target between mouse-down and mouse-up or change the text anchor.
+static BOOL placeBubble(uint64_t ticket, NSRect frame, NSRect screen, NSRect placement) {
+    if (ticket != generation || !bubble.visible || !NSEqualRects(frame,bubble.frame) ||
+        !NSEqualRects(screen,bubble.screen.visibleFrame)) return NO;
+    if (!NSEqualRects(frame,placement) && !(NSEvent.pressedMouseButtons & 1))
+        [bubble setFrameOrigin:placement.origin];
+    return YES;
+}
+
+static void avoidSelectionBars(uint64_t ticket, BOOL recheck) {
+    if (ticket != generation || !bubble.visible) return;
+    NSPoint point = anchor;
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+    NSRect frame = bubble.frame, screen = bubble.screen.visibleFrame;
+    if (NSIsEmptyRect(screen)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,kCGNullWindowID));
+        NSRect placement = bubbleFrame(point,screen,frame,nearbyBars(windows,point,top));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // Other selection utilities may appear after the mouse-up animation.
+            if (placeBubble(ticket,frame,screen,placement) && recheck)
+                later(300, ^{ avoidSelectionBars(ticket,NO); });
+        });
+    });
+}
+
+static void showBubble(NSPoint point) {
     anchor = point;
     prepareBubble();
-    // Leave room for an existing selection bar on the other side of the pointer.
-    BOOL beside = pointerGesture && [NSRunningApplication runningApplicationsWithBundleIdentifier:@"top.xy.msnip"].count > 0;
     for (NSScreen *screen in NSScreen.screens) {
         if (!NSPointInRect(point,screen.frame)) continue;
-        NSRect f = screen.visibleFrame;
-        [bubble setFrameOrigin:NSMakePoint(MAX(NSMinX(f),MIN(point.x+(beside ? 42 : -28),NSMaxX(f)-NSWidth(bubble.frame))),
-                                          MAX(NSMinY(f),MIN(point.y+15,NSMaxY(f)-NSHeight(bubble.frame))))];
+        NSRect initial = {NSMakePoint(point.x-28,point.y+15),bubble.frame.size};
+        [bubble setFrameOrigin:bubbleFrame(point,screen.visibleFrame,initial,@[]).origin];
         [bubble orderFrontRegardless];
         uint64_t ticket = generation;
+        avoidSelectionBars(ticket,YES);
         later(8000, ^{ if (ticket == generation && bubble.visible) dismiss(); });
         break;
     }
@@ -782,7 +869,7 @@ static void showBubble(NSPoint point, BOOL pointerGesture) {
 
 static void offer(NSPoint point) {
     if ([source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"]) {
-        showBubble(point,YES);
+        showBubble(point);
         return;
     }
     uint64_t ticket = generation;
@@ -792,7 +879,7 @@ static void offer(NSPoint point) {
         // operations need exclusive access.
         inspect(ticket, ^(NSString *text, id focus, id window, id range) {
             (void)focus; (void)window; (void)range;
-            if (current(ticket) && !busy && !bubble.visible && !assistant.visible && text.length && text.length <= 8000) showBubble(point,YES);
+            if (current(ticket) && !busy && !bubble.visible && !assistant.visible && text.length && text.length <= 8000) showBubble(point);
         });
     });
 }
@@ -863,7 +950,7 @@ static void rememberTerminalDrag(NSPoint point, NSTimeInterval released, NSPaste
         // icon first. Resolve text only on click, even for fast clipboard writes.
         terminalDrag.revision = board.changeCount;
         copyOnly = YES;
-        showBubble(point,NO);
+        showBubble(point);
     }
 }
 
@@ -894,7 +981,7 @@ static void checkCopy(NSPasteboard *board, NSInteger before, uint64_t ticket, NS
     copiedRevision = revision;
     beforeCopy = revision;
     copyOnly = terminal;
-    showBubble(point,NO);
+    showBubble(point);
 }
 
 static void offerCopy(NSPasteboard *board, NSInteger before, NSPoint point, BOOL terminal) {
@@ -1056,7 +1143,7 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
                     if (NSPointInRect(point,screen.frame)) { visible = YES; break; }
                 dragging = NO;
                 if (rex) copyOnly = YES;
-                showBubble(visible ? point : fallback,NO);
+                showBubble(visible ? point : fallback);
             });
         });
     });

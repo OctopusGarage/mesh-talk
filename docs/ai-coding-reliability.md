@@ -3099,6 +3099,9 @@ selection and clipboard writes on either side of the key notification.
 Keep showing a local action separate from granting access to inferred text.
 Test that clicking starts only one translation and that dismissing the panel
 during capture prevents late reads from submitting text.
+Keep floating controls separate from their source coordinates. Test
+overlapping windows, late arrivals, display edges and superseded placement
+results without moving the click target while the pointer is pressed.
 Do not treat the editor's trailing edge as the text endpoint. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
 exercise cancellation and stale results. Native acceptance also requires a
 real external editor, denied access and confirmation of the resulting text.

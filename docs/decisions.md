@@ -13,6 +13,12 @@ Selection gestures, typing and settings refreshes never trigger uploads.
 Handle Select All from keyboard and active-app menu events. A Command-assisted
 selection change or late key release requires a verified full range. Retry an
 empty explicit selection once. Passive drag reads never block newer gestures.
+All cross-app icon offers use the same placement rule. Keep a clear icon
+stationary and prefer the closest unobstructed position off the selected
+line on the same display. Check nearby window bounds off the main thread
+on presentation and once more after 300 ms for late toolbars. Ignore stale
+geometry and preserve the original selection anchor. Never depend on an
+app identifier, window title or screen capture for placement.
 An external Copy shortcut or menu item can offer the same icon after one
 pasteboard revision change. Check only metadata before a click. Allow one
 retry for ordinary copies and a second for remote terminal delivery, with
