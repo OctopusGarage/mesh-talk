@@ -1,118 +1,64 @@
 # On-demand plugins and an application marketplace
 
 **Status:** Deferred [roadmap requirement](roadmap.md#on-demand-plugins-and-an-application-marketplace).
-Mesh Talk ships Nearby posts and My drive with the desktop app today.
-The [customization marketplace](CUSTOMIZATION_PACKS.md) distributes resource
-packs. Executable plugins, their SDK and the marketplace described here are
-proposals. Runtime selection and migration timing remain open.
+The goal is a small, independent chat app with a toolbox users can customize
+on each device. The packaging format, runtime and tools to migrate remain open.
 
-## User outcomes
+## Chat works on its own
 
-A user who only chats should be able to install Mesh Talk, exchange messages
-and transfer ordinary attachments on a LAN without contacting a marketplace
-or downloading optional applications. Adding another application to the
-catalog should leave that user's download, startup and idle work unchanged.
+- Users can install Mesh Talk, chat and transfer ordinary files on a LAN
+  without contacting a marketplace or downloading optional tools.
+- Adding a tool to the catalog must leave the base download, startup and idle
+  work unchanged. A missing, slow or broken tool must leave chat usable.
+- If a peer lacks a compatible tool, show a safe preview or explain what is
+  unavailable. Never install software, prompt for permissions or report a
+  tool action as successful merely because a message arrived.
 
-A user who wants a forum should be able to review the publisher, download
-size, compatibility, permissions and background behavior, then install it on
-one device. It should use the current Mesh Talk identity and appear alongside
-chat. The user should be able to update or remove it independently. A broken
-update or an unavailable market must leave chat usable.
+## Discover and manage tools
 
-An author should be able to publish a new application using existing host
-capabilities without modifying the chat binary or coordinating a desktop
-release. A request for a new privileged capability still requires host review.
-The [replaceable client proposal](roadmap.md#replaceable-clients-and-community-marketplace)
-covers whole clients. Explore sharing its App SDK while granting each plugin
-only the operations it needs.
+- A toolbox brings together available tools, installed tools and updates.
+  Show the publisher, version, compatibility, download and installed sizes,
+  permissions and background behavior before installation. Label built-in
+  features clearly.
+- Let users install, update and uninstall individual tools and large optional
+  resources independently. Publishers using existing capabilities should be
+  able to release a tool without a new chat release.
+- Support official and private catalogs, offline import and transfer of
+  signed packages between peers. Verify the original publisher, integrity
+  and compatibility regardless of source. Forwarding confers no trust.
+- Users can pin, reorder or hide tools, switch to chat and resume their work.
+  Hiding a shortcut or closing a view leaves background and sharing choices
+  unchanged. Make active services visible and easy to stop.
+- Disabling stops the tool and releases its resources. Uninstalling also
+  frees its program space. Preserve user data for reinstall by default.
+  Require explicit deletion and explain which independent copies may remain.
 
-## What needs a common contract?
+## Protect users and their data
 
-The proposed boundary lets two peers agree on which application can handle
-a request without teaching the host how to interpret every application's data.
+- Installation alone grants no access to private content, device control or
+  publication. Grant only requested capabilities for the current user,
+  account, device and tool. Ask again for expanded permissions. Never expose
+  private keys, unrestricted chat history or system commands.
+- Honor revocation, lock, logout and account changes immediately. Keep
+  permissions local to each device and avoid broadcasting installed tools.
+- Reject unauthorized replacements and outdated updates. Recover from
+  interrupted installs and failed upgrades without losing data. Preserve
+  offline access for existing users when a bundled feature becomes optional.
+- Preserve each tool's sharing rules across versions. For example, Forum
+  must respect author controls, withdrawal and saved copies. Moments must
+  honor each post's audience. Drive files, versions and backups must remain
+  recoverable. Remote control requires explicit consent and a visible stop action.
 
-| Shared contract | Application responsibility |
-| --- | --- |
-| Package identity, publisher, version, compatible host API, entry points and declared permissions | Ship application code, assets, translations and migrations. |
-| Registration of views, settings, commands and safe chat previews | Define workflows and render application content within the approved surface. |
-| Activation, cancellation, quotas, failure reporting and cleanup | Declare when work is needed and release resources when it ends. |
-| Authenticated peer identity, authorized protocol registration, version negotiation and bounded request dispatch | Define payloads, audience rules, conflicts, expiry and withdrawal within host policy. |
-| Scoped storage, file handles and transfer operations | Define records, retention, export and recovery for application data. |
+## Acceptance criteria
 
-Version the package, host API, peer protocol and stored schema independently.
-For example, two forum versions with different layouts can exchange posts
-through the same protocol. If they share no protocol version, report that
-the operation is unavailable and keep ordinary chat working. A compatible
-protocol never grants access to content.
-
-Use [SDK ownership](sdk-business-boundary.md) and the
-[communication guide](communication-channels.md) to decide which existing
-mechanisms can serve each application. Keep account keys, session authority,
-privacy checks and resource limits under host control. Introduce request,
-stream, replication or offline delivery support only for a demonstrated need.
-A post office must be able to provide existing custody services without
-installing or executing application code.
-
-## Representative applications
-
-| Candidate | Boundary the design must handle |
-| --- | --- |
-| [Nearby posts / Mesh Forum](communication-channels.md#nearby-posts) | Keep existing readers compatible. Preserve author-only serving, device sharing scope, withdrawal and private saved copies. Closing the view and stopping publication need distinct controls. |
-| [My drive / Mesh Drive](mesh-drive.md) | Keep chat attachments usable without Drive. Preserve encrypted files, versions, grants and independent backup recovery across upgrades. Explain how to stop sharing and recover files after removal. |
-| [Personal feed / Moments](roadmap.md#personal-feed-profile-and-sharing) | Enforce each post's selected audience even through profiles and linked devices. Decide how offline delivery and withdrawal work when a recipient lacks the application. |
-| Remote desktop | Require explicit session consent, visible activity and a host-controlled stop action. Installation alone confers no device control. Evaluate platform permissions and native distribution separately. |
-
-## Installation, trust and recovery
-
-- Verify package identity, publisher signature, integrity and compatibility
-  before activation. Reject unauthorized replacements and stale updates.
-  Keep a recoverable version and protect user data through interrupted
-  installs and failed schema migrations. Ask before granting new permissions.
-- Scope grants to the current local user, account, device and application.
-  Never copy execution privileges through linked-device sync. Deny direct
-  access to private keys, chat databases and unrestricted desktop commands.
-  Recheck grants on use and retire outstanding authority on revocation,
-  account change, lock or logout.
-- Separate installation, enablement, background service and content sharing.
-  Bound CPU, memory, storage, network traffic and pending requests. A disabled
-  plugin must stop serving and release workers, subscriptions and timers.
-  Keep application data recoverable by default. Make deletion explicit and
-  explain which independent copies may remain elsewhere.
-- A peer message must never install code or open a permission prompt
-  automatically. Show a safe fallback for unsupported content, avoid
-  broadcasting installed applications and distinguish an unsupported
-  operation from successful delivery.
-
-## Evidence needed before migration
-
-1. **Measure net size.** Compare same-source release builds with and without
-   Forum and Drive, individually and together. Include the plugin host in
-   the minimal candidate. Follow the [package size budgets](updates.md#manual-package-size-budgets)
-   for each platform, architecture and installer format. Report first download,
-   installed bytes, update bytes and total cost with both applications installed.
-   Hiding a view or deferring its loading does not demonstrate download savings.
-2. **Prove independent delivery.** Install and update a small application such
-   as a poll without rebuilding the host. Exchange a card with a peer lacking
-   the plugin. Test an incompatible version, invalid signature, interrupted
-   update, denied permission and a plugin crash while chat remains usable.
-3. **Exercise a real migration.** Use an existing Forum profile and an older
-   peer to verify reading, publishing, withdrawal and reinstall. Verify that
-   disabling service stops new reads. Before migrating Drive, restore an
-   existing backup and verify saved files survive removal and reinstall.
-4. **Measure the full lifecycle.** Apply the [performance requirements](performance-requirements.md)
-   to startup, unused installed plugins, active transfers and return to idle.
-   Include every helper process. Verify that a slow plugin cannot starve chat
-   or keep doing work after its authorization expires.
-
-## Decisions to revisit
-
-- Which features belong in the base download, and how should upgrades preserve
-  access for people already using bundled features on offline networks?
-- Which runtime meets the measured size and isolation needs? Compare isolated
-  web views, WebAssembly modules and separately signed native helpers. Decide
-  whether high-privilege applications need a separate distribution policy.
-- Who may publish executable packages? Evaluate official publishers first,
-  then reviewed community sources, private catalogs and offline installation.
-  Define revocation and recovery when a device cannot reach the catalog.
-- Which events may activate a background service? Define who pays for stored
-  data and how users can inspect or stop work while the view is closed.
+1. Compare [download, installed and update sizes](updates.md#manual-package-size-budgets)
+   on the same platform and build, including all required support software.
+   Show net savings for chat alone and total cost with tools installed.
+2. Install and update a tool independently, including offline. Test missing
+   or incompatible peers, invalid signatures, denied permissions, interrupted
+   updates and crashes while chat continues to work.
+3. Verify old and new clients can exchange supported content. Test switching
+   to chat and back, stopping background access, uninstalling, reinstalling
+   and recovering existing data without silently resuming sharing.
+4. Check [resource use](performance-requirements.md) at startup, during active
+   use and after returning to idle. Disabled tools must do no background work.
