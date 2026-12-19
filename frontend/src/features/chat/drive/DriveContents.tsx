@@ -1,3 +1,5 @@
+import { isRefreshVisible } from "@/lib/recoveryRefresh";
+import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
 import { DriveNetwork, type Origin } from "./DriveNetwork";
 import { listRemote, type Entry } from "./driveRemote";
@@ -13,6 +15,7 @@ import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
 import {
+  useMemo,
   useCallback,
   useLayoutEffect,
   useEffect,
@@ -63,6 +66,7 @@ function sameFile(candidate: Entry, previous: Entry) {
     candidate.id === previous.id && candidate.revision === previous.revision
   );
 }
+const noPeers: ReturnType<typeof useChat.getState>["peers"] = [];
 type Folder = Pick<Entry, "id" | "name">;
 interface Page {
   trail?: [string, string][];
@@ -121,9 +125,13 @@ export default function Contents({
   const { t, i18n } = useTranslation();
   const sharing = useSettings((s) => s.local.features.driveSharing);
   const [days, setDays] = useState(7);
-  const peers = useChat((s) => s.peers);
-  const reachable = peers.filter(
-    (p) => p.online !== false && p.directly_reachable !== false,
+  const [network, setNetwork] = useState(false);
+  // The aggregate view owns its own peer retirement subscription.
+  const peers = useChat((s) => (network ? null : s.peers)) ?? noPeers;
+  const reachable = useMemo(
+    () =>
+      peers.filter((p) => p.online !== false && p.directly_reachable !== false),
+    [peers],
   );
   const favorites = useChat((s) => s.favorites);
   const ownAccount = useChat((s) => s.myAccountId);
@@ -139,7 +147,6 @@ export default function Contents({
   const versionTarget = useRef<string | null>(null);
   const neighbor = useRef<number | null>(null);
   const restoreNetwork = useRef(false);
-  const [network, setNetwork] = useState(false);
   const [remote, setRemote] = useState("");
   const [source, device] = remote.split("/");
   const missingPeer =
@@ -360,7 +367,10 @@ export default function Contents({
     if (editor === "access") notify("");
   });
   const clearGrantNotice = useCallback(() => notify(""), []);
-  const protectedIds = new Map(page?.protection);
+  const protectedIds = useMemo(
+    () => new Map(page?.protection),
+    [page?.protection],
+  );
   const parent = trail[trail.length - 1]?.id ?? "";
   const locationLabel = (id: string) =>
     [page?.folders?.[id] || trail.find((f) => f.id === id)?.name, "#" + id]
@@ -394,6 +404,7 @@ export default function Contents({
     setChecking(true);
     setPlacing(undefined);
     let cancelWaiting: (() => void) | undefined;
+    const windowWait = new AbortController();
     const readPage = (offset: number) =>
       readWithDeadline<Page>(() =>
         remote
@@ -528,6 +539,8 @@ export default function Contents({
         cancelWaiting = placement.schedule(async () => {
           try {
             for (const entry of jobs) {
+              while (active && !isRefreshVisible())
+                await waitForDriveWindow(windowWait.signal);
               if (!active) return;
               placement.record(entry.id);
               try {
@@ -545,6 +558,8 @@ export default function Contents({
                 if (active) fail(errorMessage(e));
               }
             }
+            while (active && !isRefreshVisible())
+              await waitForDriveWindow(windowWait.signal);
             if (!active) return;
             const updated = await readWithDeadline(() =>
               invoke<Page>("owner_drive", {
@@ -581,6 +596,7 @@ export default function Contents({
       });
     return () => {
       active = false;
+      windowWait.abort();
       cancelWaiting?.();
     };
   }, [
@@ -1210,54 +1226,66 @@ export default function Contents({
   }
   const inspecting = editor === "access" || editor === "versions";
   const choosingRecipient = editor === "send" || editor === "grant";
-  const targets = [
-    ...(ownAccount
-      ? [{ id: "account/" + ownAccount, label: t("meshDrive.linked") }]
-      : []),
-    ...accounts
-      .filter((a) => a.account_id !== ownAccount)
-      .map((a) => ({
-        id: "account/" + a.account_id,
-        label: displayName(favorites, a.account_id, a.names[0] || a.account_id),
-      })),
-    ...channels
-      .filter(
-        (c) =>
-          !c.legacy_membership &&
-          !c.previous_account &&
-          !c.shared_reference &&
-          !c.dissolved &&
-          !c.left &&
-          !c.archived &&
-          !c.pending_invite,
-      )
-      .map((c) => ({
-        id: "group/" + c.channel_id,
-        label: t("meshDrive.group") + " · " + c.name,
-      })),
-  ];
-  const audiences = [
-    ...(editor === "grant"
-      ? [
-          {
-            id: "public/public:lan",
-            label: t("meshDrive.publicLan"),
-          },
-          {
-            id: "public/public:reachable",
-            label: t("meshDrive.publicReachable"),
-          },
-        ]
-      : []),
-    ...targets.filter((a) =>
-      editor === "send"
-        ? a.id !== "account/" + ownAccount
-        : a.id.startsWith("account/") ||
-          channels.some(
-            (c) => c.owner_account_id && a.id === "group/" + c.channel_id,
+  const targets = useMemo(
+    () => [
+      ...(ownAccount
+        ? [{ id: "account/" + ownAccount, label: t("meshDrive.linked") }]
+        : []),
+      ...accounts
+        .filter((a) => a.account_id !== ownAccount)
+        .map((a) => ({
+          id: "account/" + a.account_id,
+          label: displayName(
+            favorites,
+            a.account_id,
+            a.names[0] || a.account_id,
           ),
-    ),
-  ];
+        })),
+      ...channels
+        .filter(
+          (c) =>
+            !c.legacy_membership &&
+            !c.previous_account &&
+            !c.shared_reference &&
+            !c.dissolved &&
+            !c.left &&
+            !c.archived &&
+            !c.pending_invite,
+        )
+        .map((c) => ({
+          id: "group/" + c.channel_id,
+          label: t("meshDrive.group") + " · " + c.name,
+        })),
+    ],
+    [accounts, channels, ownAccount, favorites, t],
+  );
+  const audiences = useMemo(() => {
+    if (editor !== "grant" && editor !== "send") return [];
+    const groups = new Set(
+      channels
+        .filter((c) => c.owner_account_id)
+        .map((c) => "group/" + c.channel_id),
+    );
+    return [
+      ...(editor === "grant"
+        ? [
+            {
+              id: "public/public:lan",
+              label: t("meshDrive.publicLan"),
+            },
+            {
+              id: "public/public:reachable",
+              label: t("meshDrive.publicReachable"),
+            },
+          ]
+        : []),
+      ...targets.filter((a) =>
+        editor === "send"
+          ? a.id !== "account/" + ownAccount
+          : a.id.startsWith("account/") || groups.has(a.id),
+      ),
+    ];
+  }, [targets, editor, channels, t, ownAccount]);
   const validRecipient = audiences.some((choice) => choice.id === value);
   if (linkMode && (linkMode === "open" || selected))
     return (

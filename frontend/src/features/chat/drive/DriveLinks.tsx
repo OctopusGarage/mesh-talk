@@ -13,10 +13,8 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
-import {
-  subscribeRefreshActivation,
-  isRefreshVisible,
-} from "@/lib/recoveryRefresh";
+import { isRefreshVisible } from "@/lib/recoveryRefresh";
+import { watchDriveReview } from "./driveScheduling";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { errorMessage } from "@/lib/error";
 
@@ -42,14 +40,6 @@ export function DriveLinks({
   const [expired, setExpired] = useState(false);
   const [invalid, setInvalid] = useState<"used" | "linkUnavailable">();
   const unavailable = !!invalid || expired;
-  useEffect(() => {
-    if (!expiresAt) return;
-    const timer = window.setTimeout(
-      () => setExpired(true),
-      Math.max(0, expiresAt - Date.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [expiresAt]);
   const [query, setQuery] = useState("");
   const [verified, setVerified] = useState(true);
   const [once, setOnce] = useState(true);
@@ -79,7 +69,7 @@ export function DriveLinks({
   const checkLink = useCallback(
     async (copy: boolean) => {
       const started = visit.current;
-      if (checking.current === started) return;
+      if (!isRefreshVisible() || checking.current === started) return;
       checking.current = started;
       setVerified(false);
       working(true);
@@ -97,13 +87,14 @@ export function DriveLinks({
         ).join("");
         const suffix = ":" + (recipient ?? "*") + ":" + hash;
         for (let offset = 0; started === visit.current; offset += 50) {
+          if (!isRefreshVisible()) return;
           const page = await readWithDeadline(() =>
             invoke<{ access: [string, number | null][]; more: boolean }>(
               "owner_drive",
               { owner, action: { op: "access", id: fileId, revision, offset } },
             ),
           );
-          if (started !== visit.current) return;
+          if (started !== visit.current || !isRefreshVisible()) return;
           if (Date.now() >= expiresAt) {
             setExpired(true);
             return;
@@ -151,16 +142,18 @@ export function DriveLinks({
   );
   useEffect(() => {
     if (!link || !fileId || unavailable) return;
-    if (checked.current === link) void checkLink(false);
+    const resume = checked.current === link;
     checked.current = link;
-    return subscribeRefreshActivation(
-      () => {
-        if (isRefreshVisible()) void checkLink(false);
-        else setVerified(false);
-      },
-      { background: false },
+    const stop = watchDriveReview(
+      expiresAt,
+      () => setExpired(true),
+      () => void checkLink(false),
+      () => setVerified(false),
     );
-  }, [link, fileId, unavailable, checkLink]);
+    if (!isRefreshVisible()) setVerified(false);
+    else if (resume && expiresAt > Date.now()) void checkLink(false);
+    return stop;
+  }, [link, fileId, expiresAt, unavailable, checkLink]);
   async function submit() {
     if (busy || (entry && !canCreate)) return;
     const started = visit.current;

@@ -588,8 +588,21 @@ on a native host before claiming latency or memory improvements.
 
 While reviewing Drive permissions, read the first access page and the visible
 page together. Reuse one request on page zero. Keep at most two 50-row pages
-and one expiry timer per visible review. Defer expiry refresh during revocation.
-A generated link has one expiry timer. Hiding either view cancels its timer.
+and one [shared deadline](../frontend/src/features/chat/drive/driveScheduling.ts)
+per visible review or generated link. Defer expiry refresh during revocation.
+Hide and minimize cancel the deadline. Recompute absolute expiry on activation
+before reading. The synthetic-clock regression checks 32 reviews sharing one
+WebView timer, zero while hidden and zero after retirement.
+
+Drive creates no reader at startup. In Network resources, render the first
+page immediately and batch subsequent changes behind one fixed 80 ms deadline.
+Flush the last change on completion. Park queued reads and automatic placement
+between files while hidden. Retire waits on navigation without freeing an
+in-flight native slot early. The 20-source regression checks the first result,
+the 80 ms batch and the final result, then no extra reads over 60 idle seconds.
+These are deterministic scheduling bounds. Native CPU, memory and network
+latency still require device measurements.
+
 On foreground activation or explicit copy, check one issued grant against
 successive 50-row pages, stopping on the exact match, the last page or read
 failure. Keep only the current page for this check. Do not poll for claims.

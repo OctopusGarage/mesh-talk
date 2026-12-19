@@ -456,7 +456,9 @@ it("stops page sync at the first rejected save and leaves the page usable", asyn
 
 it("ignores stale grants and refreshes once when a live grant expires", async () => {
   await pick();
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.useFakeTimers({
+    toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
+  });
   try {
     const now = Date.now();
     bridge.invoke.mockClear().mockResolvedValue({
@@ -1455,3 +1457,135 @@ it("keeps the exact revision selected across a page boundary after a rejected tr
     document.querySelector("button[aria-pressed=true]")?.textContent,
   ).toContain(file.name);
 });
+
+it("parks the network queue while hidden and resumes once without polling", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  let finish!: (page: unknown) => void;
+  bridge.invoke.mockClear().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  try {
+    await click("network");
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      finish({ entries: [file] });
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(bridge.invoke.mock.calls.map(([, args]) => args.device)).toEqual([
+      "relay",
+      "there",
+    ]);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it("publishes the first network result immediately and batches later pages on a fixed deadline", async () => {
+  const peer = useChat.getState().peers[0];
+  await act(async () => {
+    useChat.setState({
+      peers: Array.from({ length: 20 }, (_, i) => ({
+        ...peer,
+        user_id: "office-" + i,
+      })),
+    });
+  });
+  let finish!: (page: unknown) => void;
+  bridge.invoke.mockClear().mockImplementation(async (_, { device }) => {
+    if (device === "office-19")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    return { entries: [{ ...file, name: device + ".txt" }] };
+  });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+  });
+  try {
+    await click("network");
+    expect(bridge.invoke).toHaveBeenCalledTimes(20);
+    const count = () => document.querySelectorAll("[data-drive-file]").length;
+    expect(count()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(79);
+    });
+    expect(count()).toBe(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(count()).toBe(19);
+    await act(async () => {
+      finish({ entries: [file] });
+    });
+    expect(count()).toBe(20);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(20);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])(
+  "parks placement between files and retires hidden work on navigation (%s)",
+  async (navigate) => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    let finish!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    bridge.invoke
+      .mockClear()
+      .mockResolvedValueOnce({
+        entries: [file, { ...file, id: "second" }],
+        protection: [
+          [file.id, 0],
+          ["second", 0],
+        ],
+        bytes: 84,
+      })
+      .mockImplementationOnce(() => held);
+    const operations = () =>
+      bridge.invoke.mock.calls.map(([, p]) => p.action.op);
+    try {
+      await click("files");
+      expect(operations()).toEqual(["list", "place"]);
+      visibility.mockReturnValue("hidden");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        finish();
+      });
+      expect(operations()).toEqual(["list", "place"]);
+      if (navigate) await click("bin");
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+      });
+      expect(operations()).toEqual(
+        navigate
+          ? ["list", "place", "list"]
+          : ["list", "place", "place", "list"],
+      );
+    } finally {
+      visibility.mockRestore();
+      finish();
+    }
+  },
+);

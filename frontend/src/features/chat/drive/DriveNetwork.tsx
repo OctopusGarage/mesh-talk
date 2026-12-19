@@ -1,5 +1,17 @@
+import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
+} from "@/lib/recoveryRefresh";
+import {
+  useMemo,
+  useCallback,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, RefreshCw, Network } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,6 +67,10 @@ function scopes({ origin, file }: Row, own: string | null | undefined) {
   if (mask & 4) tags.push("publicReachable");
   if (mask & 8 || file.parent?.length === 64) tags.push("group");
   return tags.length ? tags : ["legacyFiles"];
+}
+function extension(file: Entry) {
+  const dot = file.name.lastIndexOf(".");
+  return dot < 0 ? "" : file.name.slice(dot + 1).toLowerCase();
 }
 function mergeCopies(rows: Row[]) {
   const groups = new Map<string, Row[]>();
@@ -126,7 +142,7 @@ export function DriveNetwork({
   const [limit, setLimit] = useState(60);
   const further = useRef<HTMLButtonElement>(null);
   const launch = useRef<(retry?: Cursor, scan?: boolean) => void>(() => {});
-  const drain = useRef(Promise.resolve());
+  const drain = useRef<Promise<void> | null>(null);
   // The Activity owns one bounded window. Only explicit Refresh starts over.
   const session = useRef<{
     owner: string;
@@ -168,13 +184,14 @@ export function DriveNetwork({
     pane?.addEventListener("touchmove", userScroll, { passive: true });
     pane?.addEventListener("pointerdown", userScroll);
     pane?.addEventListener("keydown", scrollKey);
+    const available = sources();
     const resume =
       session.current?.owner === owner && session.current.epoch === epoch;
     if (!resume) {
       session.current = {
         owner,
         epoch,
-        queue: sources(),
+        queue: available,
         files: new Map(),
         order: new Map(),
       };
@@ -186,7 +203,7 @@ export function DriveNetwork({
     }
     const { files, order } = session.current!;
     let queue = session.current!.queue;
-    const eligible = new Map(sources().map((c) => [c.device, c]));
+    const eligible = new Map(available.map((c) => [c.device, c]));
     const reconcile = (c: Cursor) => {
       const current = eligible.get(c.device);
       return current?.source === c.source
@@ -275,6 +292,28 @@ export function DriveNetwork({
           : old,
       );
     });
+    // Publish the first result immediately. Coalesce subsequent pages without
+    // extending the first dirty deadline, and flush the tail before going idle.
+    let cancelPublish: (() => void) | undefined;
+    let dirty = false;
+    function publish() {
+      cancelPublish?.();
+      cancelPublish = undefined;
+      if (!active || !dirty) return;
+      dirty = false;
+      setPending(queue.length);
+      setRows(
+        order.size
+          ? Array.from(files.entries())
+              .sort(
+                ([a], [b]) =>
+                  (order.get(a) ?? windowSize) - (order.get(b) ?? windowSize),
+              )
+              .map(([, row]) => row)
+          : Array.from(files.values()),
+      );
+    }
+    const windowWait = new AbortController();
     const run = async (retry?: Cursor, scan?: boolean) => {
       if (reading || !active || (retry && !valid(retry))) return;
       reading = true;
@@ -308,13 +347,16 @@ export function DriveNetwork({
         i++
       ) {
         try {
-          await readWithDeadline(() => drain.current);
+          const previous = drain.current;
+          if (previous) await readWithDeadline(() => previous);
         } catch {
           if (!active) return;
           stalled.current = retry;
           setWaiting(true);
           break;
         }
+        while (active && !isRefreshVisible())
+          await waitForDriveWindow(windowWait.signal);
         if (!active) return;
         setWaiting(false);
         const cursor = retry ?? queue[0];
@@ -324,6 +366,9 @@ export function DriveNetwork({
           listRemote(owner, source, device, offset),
         );
         drain.current = read.settled;
+        void read.settled.then(() => {
+          if (drain.current === read.settled) drain.current = null;
+        });
         try {
           const page = await read.result;
           if (!active) return;
@@ -343,24 +388,20 @@ export function DriveNetwork({
               offset: offset + 20,
             });
           }
-          // Scheduling priority never changes the discovery order of known files.
-          setRows(
-            Array.from(files.entries())
-              .sort(
-                ([a], [b]) =>
-                  (order.get(a) ?? windowSize) - (order.get(b) ?? windowSize),
-              )
-              .map(([, row]) => row),
-          );
+          dirty = true;
         } catch {
           if (!active) return;
           if (!valid(cursor)) continue;
           if (!retry) setFailed((old) => [...old, cursor]);
         }
         if (!retry) queue.shift();
-        setPending(queue.length);
+        if (dirty) {
+          if (i === 0) publish();
+          else cancelPublish ??= scheduleRefreshDeadline(80, publish);
+        } else setPending(queue.length);
       }
       if (!active) return;
+      publish();
       setRestoring(queue.some((c) => c.recheck));
       reading = false;
       setRunning(false);
@@ -369,6 +410,8 @@ export function DriveNetwork({
     if (queue.length) void run();
     return () => {
       unsubscribe();
+      cancelPublish?.();
+      windowWait.abort();
       pane?.removeEventListener("wheel", userScroll);
       pane?.removeEventListener("touchmove", userScroll);
       pane?.removeEventListener("pointerdown", userScroll);
@@ -408,34 +451,58 @@ export function DriveNetwork({
     scroll.current = 0;
     resumeWorkspaceRow(pane);
   }, [running, rows, busy]);
-  const label = (o: Origin) =>
-    o.source === own ? t("meshDrive.linked") + " · " + o.label : o.label;
-  const origins = new Map(rows.map((r) => [originKey(r.origin), r.origin]));
-  const sourceCount = origins.size;
-  if (sourceFilter && !origins.has(filter)) origins.set(filter, sourceFilter);
-  const extension = (f: Entry) =>
-    f.name.match(/\.([^.]+)$/)?.[1]?.toLowerCase() ?? "";
-  const extensions = [
-    ...new Set([...rows.map((r) => extension(r.file)), ext].filter(Boolean)),
-  ].sort();
-  const term = query.trim().toLowerCase();
-  const matches = mergeCopies(
-    rows.filter(
-      ({ origin, file }) =>
-        (!access || scopes({ origin, file }, own).includes(access)) &&
-        (!filter || originKey(origin) === filter) &&
-        (!ext || extension(file) === ext) &&
-        [file.name, label(origin)].some((s) => s.toLowerCase().includes(term)),
-    ),
+  const label = useCallback(
+    (o: Origin) =>
+      o.source === own ? t("meshDrive.linked") + " · " + o.label : o.label,
+    [own, t],
   );
-  if (sort !== "found")
-    matches.sort(([{ file: a }], [{ file: b }]) =>
+  const groupsById = useMemo(
+    () => new Map(channels.map((c) => [c.channel_id, c])),
+    [channels],
+  );
+  const { origins, sourceCount } = useMemo(() => {
+    const origins = new Map(rows.map((r) => [originKey(r.origin), r.origin]));
+    const sourceCount = origins.size;
+    if (sourceFilter && !origins.has(filter)) origins.set(filter, sourceFilter);
+    return { origins, sourceCount };
+  }, [rows, sourceFilter, filter]);
+  const extensions = useMemo(
+    () =>
+      [
+        ...new Set(
+          [...rows.map((r) => extension(r.file)), ext].filter(Boolean),
+        ),
+      ].sort(),
+    [rows, ext],
+  );
+  const term = query.trim().toLowerCase();
+  const groups = useMemo(() => mergeCopies(rows), [rows]);
+  const matches = useMemo(() => {
+    // Filter copies before choosing the displayed source. Preserve discovery
+    // order when the first matching copy differs from the original one.
+    const result =
+      access || filter || ext || term
+        ? mergeCopies(
+            rows.filter(
+              ({ origin, file }) =>
+                (!access || scopes({ origin, file }, own).includes(access)) &&
+                (!filter || originKey(origin) === filter) &&
+                (!ext || extension(file) === ext) &&
+                (!term ||
+                  file.name.toLowerCase().includes(term) ||
+                  label(origin).toLowerCase().includes(term)),
+            ),
+          )
+        : groups;
+    if (sort === "found") return result;
+    return [...result].sort(([{ file: a }], [{ file: b }]) =>
       sort === "name"
         ? a.name.localeCompare(b.name)
         : sort === "size"
           ? b.size - a.size
           : b.modified - a.modified,
     );
+  }, [rows, groups, access, filter, ext, term, sort, own, label]);
   const selectStyle =
     "h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm";
   return (
@@ -600,7 +667,7 @@ export function DriveNetwork({
       <div role="status" className="text-sm text-muted-foreground">
         {t("meshDrive.results", {
           shown: Math.min(limit, matches.length),
-          total: mergeCopies(rows).length,
+          total: groups.length,
           sources: sourceCount,
           pending,
         })}{" "}
@@ -707,84 +774,82 @@ export function DriveNetwork({
                 >
                   {file.name}
                 </p>
-                {copies.map((r) => (
-                  <div
-                    key={JSON.stringify([r.origin.device, r.file.id])}
-                    className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-                  >
-                    <button
-                      disabled={busy}
-                      className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-primary hover:underline"
-                      data-workspace-row={
-                        "source:" +
-                        JSON.stringify([
-                          r.origin.source,
-                          r.origin.device,
-                          r.file.id,
-                          r.file.revision,
-                        ])
-                      }
-                      onClick={() =>
-                        leave(
-                          r.origin,
-                          r.origin.source !== "office" &&
-                            r.origin.source !== own &&
-                            r.file.parent?.length === 64 &&
-                            channels.some((c) => c.channel_id === r.file.parent)
-                            ? r.file.parent
-                            : undefined,
-                        )
-                      }
+                {copies.map((r) => {
+                  const channel =
+                    r.file.parent?.length === 64
+                      ? groupsById.get(r.file.parent)
+                      : undefined;
+                  return (
+                    <div
+                      key={JSON.stringify([r.origin.device, r.file.id])}
+                      className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
                     >
-                      <SourceAvatar
-                        source={r.origin.source}
-                        device={r.origin.device}
-                      />{" "}
-                      <span className="truncate">{label(r.origin)}</span>
-                    </button>
-                    {r.file.name !== file.name && (
-                      <bdi className="min-w-0 max-w-full [overflow-wrap:anywhere]">
-                        {r.file.name}
-                      </bdi>
-                    )}
-                    {scopes(r, own).map((tag) => (
-                      <span key={tag}>{t("meshDrive." + tag)}</span>
-                    ))}
-                    {r.file.parent?.length === 64 &&
-                      channels
-                        .filter(
-                          (c) =>
-                            c.owner_account_id &&
-                            c.channel_id === r.file.parent,
-                        )
-                        .map((c) => (
-                          <details key={c.channel_id}>
-                            <summary
-                              data-workspace-row={
-                                "pin:" +
-                                JSON.stringify([
-                                  r.origin.device,
-                                  r.file.id,
-                                  r.file.revision,
-                                  c.channel_id,
-                                ])
-                              }
-                              className="cursor-pointer text-primary"
-                            >
-                              {t("meshDrive.pin")} · {c.name}
-                            </summary>
-                            <p>{t("meshDrive.hostHint")}</p>
-                            <Button
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => transfer("pin", r.file, r.origin)}
-                            >
-                              {t("meshDrive.pin")} · {c.name}
-                            </Button>
-                          </details>
-                        ))}
-                  </div>
-                ))}
+                      <button
+                        disabled={busy}
+                        className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-primary hover:underline"
+                        data-workspace-row={
+                          "source:" +
+                          JSON.stringify([
+                            r.origin.source,
+                            r.origin.device,
+                            r.file.id,
+                            r.file.revision,
+                          ])
+                        }
+                        onClick={() =>
+                          leave(
+                            r.origin,
+                            r.origin.source !== "office" &&
+                              r.origin.source !== own &&
+                              channel
+                              ? r.file.parent
+                              : undefined,
+                          )
+                        }
+                      >
+                        <SourceAvatar
+                          source={r.origin.source}
+                          device={r.origin.device}
+                        />{" "}
+                        <span className="truncate">{label(r.origin)}</span>
+                      </button>
+                      {r.file.name !== file.name && (
+                        <bdi className="min-w-0 max-w-full [overflow-wrap:anywhere]">
+                          {r.file.name}
+                        </bdi>
+                      )}
+                      {scopes(r, own).map((tag) => (
+                        <span key={tag}>{t("meshDrive." + tag)}</span>
+                      ))}
+                      {channel?.owner_account_id && (
+                        <details key={channel.channel_id}>
+                          <summary
+                            data-workspace-row={
+                              "pin:" +
+                              JSON.stringify([
+                                r.origin.device,
+                                r.file.id,
+                                r.file.revision,
+                                channel.channel_id,
+                              ])
+                            }
+                            className="cursor-pointer text-primary"
+                          >
+                            {t("meshDrive.pin")} · {channel.name}
+                          </summary>
+                          <p>{t("meshDrive.hostHint")}</p>
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => transfer("pin", r.file, r.origin)}
+                          >
+                            {t("meshDrive.pin")} · {channel.name}
+                          </Button>
+                        </details>
+                      )}
+                    </div>
+                  );
+                })}
                 <span className="text-xs text-muted-foreground">
                   {humanSize(file.size)}
                 </span>

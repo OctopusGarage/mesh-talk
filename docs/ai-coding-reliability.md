@@ -859,7 +859,9 @@ the rendered rows and the next deadline. Storage may return an expired row
 again. [Drive access](../frontend/src/features/chat/drive/DriveAccess.tsx)
 checks both pages at one observation time. Its [regression](../frontend/src/features/chat/drive/DriveActions.test.ts)
 returns unchanged stale rows across expiry and asserts the read count after
-returning to idle.
+returning to idle. When a deadline and foreground activation coincide, handle
+expiry once before admitting a refresh. Test both events together and cancel
+queued callbacks on retirement, as in [Drive scheduling](../frontend/src/features/chat/drive/driveScheduling.test.ts).
 
 An expired retry deadline is not runnable work while all actual slots are occupied
 or its required source is unavailable. Wait for capacity release, a relevant

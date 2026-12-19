@@ -1,10 +1,7 @@
 import { DriveAvatar } from "./DriveAvatar";
-import {
-  subscribeRefreshActivation,
-  isRefreshVisible,
-} from "@/lib/recoveryRefresh";
+import { watchDriveReview } from "./driveScheduling";
 import { visibleInPane } from "@/lib/chatLayout";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { Button } from "@/components/ui/button";
@@ -57,6 +54,17 @@ export function DriveAccess({
 }: Props) {
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
+  const names = useMemo(
+    () => new Map(targets.map((x) => [x.id, x.label])),
+    [targets],
+  );
+  const offices = useMemo(
+    () =>
+      new Map(
+        peers.filter((p) => p.post_office).map((p) => [p.user_id, p.name]),
+      ),
+    [peers],
+  );
   const [offset, setOffset] = useState(position?.offset ?? 0);
   const resume = useRef(position?.recipient);
   const recipientButton = useRef<HTMLButtonElement>(null);
@@ -90,22 +98,6 @@ export function DriveAccess({
     expires: number | null;
   }>();
   const { id, revision } = entry;
-  useEffect(
-    () =>
-      subscribeRefreshActivation(
-        () => {
-          if (!isRefreshVisible() || removing.current) return;
-          returnToReview.current = !!review.current?.contains(
-            document.activeElement,
-          );
-          onReady?.(false);
-          setPage(undefined);
-          retry((n) => n + 1);
-        },
-        { background: false },
-      ),
-    [onReady],
-  );
   const reviewed = useRef(false);
   const summaryDeadline = useRef(Number.MAX_SAFE_INTEGER);
   useEffect(() => {
@@ -231,35 +223,35 @@ export function DriveAccess({
   }, [page, pending, error, forget, blocked, readOnly]);
   useEffect(() => {
     // A pending revocation owns its busy state until the command settles.
-    if (pending || !page) return;
-    const expires = Math.min(
-      summaryDeadline.current,
-      ...(first?.access ?? []).map(
-        ([, date]) => date ?? Number.MAX_SAFE_INTEGER,
-      ),
-      ...(page?.access ?? []).map(
-        ([, date]) => date ?? Number.MAX_SAFE_INTEGER,
-      ),
-    );
-    if (!expires || expires === Number.MAX_SAFE_INTEGER) return;
-    let timer: number;
-    function check() {
-      const remaining = expires - Date.now();
-      if (remaining <= 0) {
-        returnToReview.current = !!review.current?.contains(
-          document.activeElement,
-        );
-        setFirst(undefined);
-        onReady?.(false);
-        setPage(undefined);
+    if (pending || (!page && !error)) return;
+    const expires = page
+      ? Math.min(
+          summaryDeadline.current,
+          ...(page.access ?? []).map(
+            ([, date]) => date ?? Number.MAX_SAFE_INTEGER,
+          ),
+        )
+      : 0;
+    function refresh(expired: boolean) {
+      if (removing.current) return;
+      returnToReview.current = !!review.current?.contains(
+        document.activeElement,
+      );
+      setFirst(undefined);
+      onReady?.(false);
+      setPage(undefined);
+      if (expired) {
         remember?.({ offset: 0, recipient: "" });
         setOffset(0);
-        retry((n) => n + 1);
-      } else timer = window.setTimeout(check, Math.min(remaining, 2147483647));
+      }
+      retry((n) => n + 1);
     }
-    check();
-    return () => window.clearTimeout(timer);
-  }, [first, page, onReady, pending, remember]);
+    return watchDriveReview(
+      expires,
+      () => refresh(true),
+      () => refresh(false),
+    );
+  }, [page, error, onReady, pending, remember]);
   function go(next: number) {
     returnToReview.current = true;
     setPage(undefined);
@@ -391,8 +383,7 @@ export function DriveAccess({
                     t("meshDrive.createLink"),
                     scope === "*"
                       ? t("meshDrive.bearer")
-                      : (targets.find((x) => x.id === "account/" + scope)
-                          ?.label ?? scope),
+                      : (names.get("account/" + scope) ?? scope),
                     kind === "used"
                       ? t("meshDrive.used")
                       : kind === "once"
@@ -402,9 +393,9 @@ export function DriveAccess({
                     .filter(Boolean)
                     .join(" · ")
                 : office
-                  ? peers.find((p) => p.post_office && p.user_id === recipient)
-                      ?.name
-                  : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
+                  ? offices.get(recipient)
+                  : (names.get("account/" + recipient) ??
+                    names.get("group/" + recipient));
           return (
             <div
               className="flex items-center gap-3 py-3"
@@ -420,9 +411,7 @@ export function DriveAccess({
                         ? "bearer"
                         : !scope &&
                             (recipient.length === 64 ||
-                              targets.some(
-                                (t) => t.id === "group/" + recipient,
-                              ))
+                              names.has("group/" + recipient))
                           ? "group"
                           : "account"
                 }

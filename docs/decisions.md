@@ -584,6 +584,9 @@ Per-file public grants reuse authenticated device discovery and on-demand drive 
 They may last until revoked. No public listing is pushed to peers or stored at an office.
 Opening Network resources pulls authorized pages from discovered devices in
 bounded rounds. Search unseen pages locally to keep terms off the wire.
+Use peer events to retire unavailable sources. Window activation resumes
+parked work within the existing batch budget. Register grant expiry and
+batched rendering with the [shared renderer scheduler](scheduled-work.md).
 Group readable copies by digest and size. Reauthorize each candidate under
 its own source identity and revision and pin the digest before publication.
 Offline access requires an independently authorized host or a saved copy.

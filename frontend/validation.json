@@ -308,6 +308,7 @@
       "frontend": [
         "src/features/chat/drive/DriveDialog.test.ts",
         "src/features/chat/drive/DriveActions.test.ts",
+        "src/features/chat/drive/driveScheduling.test.ts",
         "src/features/chat/Sidebar.test.ts"
       ],
       "capability": {
@@ -317,6 +318,10 @@
           {
             "name": "Network search walks unseen pages without transmitting terms, preserves overlapping access scopes and groups only matching digest and size.",
             "reference": "docs/mesh-drive.md#network-resources"
+          },
+          {
+            "name": "Drive reviews share renderer deadlines. Hidden windows park queued page reads and placement between files until activation or retirement.",
+            "reference": "docs/performance-requirements.md#desktop-feature-switches"
           },
           {
             "name": "Network resources keep each device and revision on transfer, isolate failures and reject retired reads.",
