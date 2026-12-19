@@ -3094,6 +3094,11 @@ end marker and a provider returning editor bounds for a single character.
 Exercise delayed selection publication, shortcut delivery through the menu,
 and cancellation during a passive read. Reserve clipboard exclusion for explicit
 actions. A delayed observation must not suppress a newer user gesture.
+For applications that draw their own highlight, test a missing accessible
+selection and clipboard writes on either side of the key notification.
+Keep showing a local action separate from granting access to inferred text.
+Test that clicking starts only one translation and that dismissing the panel
+during capture prevents late reads from submitting text.
 Do not treat the editor's trailing edge as the text endpoint. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
 exercise cancellation and stale results. Native acceptance also requires a
 real external editor, denied access and confirmation of the resulting text.

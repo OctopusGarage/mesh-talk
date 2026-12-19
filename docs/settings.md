@@ -685,6 +685,24 @@ are excluded. Copying alone never starts a translation. Clicking the icon
 reads the same clipboard revision. If the selection cannot be verified,
 only copying the translation is available. Background clipboard writes alone
 do not trigger the icon.
+
+In Rex, dragging shows the icon immediately, even when the terminal program
+draws its own highlight. Click to use the accessible selection. If unavailable,
+Mesh Talk estimates the text between the two visible terminal cells. Clicking
+the icon starts translation with your chosen service in either case. Dragging
+alone sends nothing. If the range cannot be resolved, paste
+the text into the source field. Explicit **Select All** can also open the
+panel but never uses the entire terminal as a substitute for missing text.
+
+When the terminal program advertises **Control-C** or **Enter** as Copy,
+use that command within eight seconds of dragging. In Rex, the icon remains
+available and a click can use a single new local clipboard revision since
+the drag. Copies that match neither the accessible selection nor the estimated
+text require review before translation. In Terminal, iTerm2 and Ghostty,
+Mesh Talk checks for a new local text clipboard revision at about 90, 290
+and 1200 ms after that command. These terminal fallbacks are copy-only.
+Mesh Talk never sends the keys or pastes the result into the terminal.
+
 While signed in and unlocked, drag, double-click, press **Command-A** or
 extend a selection with Shift and arrows. Menu **Select All** also works
 when the app exposes the menu action or full range through Accessibility.

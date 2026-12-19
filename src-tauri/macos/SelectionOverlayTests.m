@@ -6,6 +6,7 @@ static bool trusted = true;
 static int reads;
 static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *value) {
     if (CFEqual(key,kAXFocusedUIElementAttribute)) *value=CFRetain(obj);
+    else if (CFEqual(key,kAXRoleAttribute)) *value=CFBridgingRetain(@"AXTextArea");
     else if (CFEqual(key,kAXSelectedTextRangeAttribute)) {
         CFRange selection=CFRangeMake(0,++reads==1?0:5);
         *value=AXValueCreate(kAXValueCFRangeType,&selection);
@@ -13,13 +14,35 @@ static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *
     else return kAXErrorNoValue;
     return kAXErrorSuccess;
 }
+static BOOL mockCells;
+static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef parameter, CFTypeRef *value) {
+    (void)obj;
+    if (!mockCells) return kAXErrorNoValue;
+    if (CFEqual(key,kAXRangeForPositionParameterizedAttribute)) {
+        CGPoint point;
+        if (!AXValueGetValue(parameter,kAXValueCGPointType,&point)) return kAXErrorNoValue;
+        CFRange cell=CFRangeMake((CFIndex)(point.x/7),1);
+        *value=AXValueCreate(kAXValueCFRangeType,&cell);
+        return kAXErrorSuccess;
+    }
+    CFRange span;
+    if (!AXValueGetValue(parameter,kAXValueCFRangeType,&span)) return kAXErrorNoValue;
+    if (CFEqual(key,kAXBoundsForRangeParameterizedAttribute)) {
+        CGRect box=CGRectMake(span.location*7,30,7,14);
+        *value=AXValueCreate(kAXValueCGRectType,&box);
+    } else if (CFEqual(key,kAXStringForRangeParameterizedAttribute) && span.location==2 && span.length==4)
+        *value=CFBridgingRetain(@"text");
+    else return kAXErrorNoValue;
+    return kAXErrorSuccess;
+}
+#define AXUIElementCopyParameterizedAttributeValue fixtureParameter
 #define AXUIElementCopyAttributeValue fixtureAttribute
 #import "SelectionOverlay.m"
 static int guides;
 bool mesh_open_accessibility_guide(void) { guides++; return true; }
 #include <assert.h>
 bool mesh_selection_unlocked(void){return true;}
-static int requests, replacements;
+static int requests, replacements, terminalRequests;
 static dispatch_semaphore_t saved;
 bool mesh_selection_remember(const char *value) {
     assert(strstr(value,"relay2") && strstr(value,"rev2") && !strstr(value,"等等等"));
@@ -27,6 +50,11 @@ bool mesh_selection_remember(const char *value) {
     return true;
 }
 void mesh_selection_translate(uint64_t request, const char *value, const char *target, uint8_t mode, const char *service){
+ if(mockCells) {
+    assert(request==translationID && !strcmp(value,"text") && !strcmp(target,"zh-Hans") && mode==0);
+    terminalRequests++;
+    return;
+ }
  if(service) assert(strstr(service,"relay2") || strstr(service,"google"));
  assert(request==translationID && !strcmp(value,"等等等") && (!strcmp(target,"en") || !strcmp(target,"de")) && mode==0);
  requests++;
@@ -46,6 +74,23 @@ void mesh_selection_translate(uint64_t request, const char *value, const char *t
 @implementation DelayedEditor
 - (NSString *)bundleIdentifier {return @"fixture.editor";}
 @end
+@interface RexEditor : OpaqueEditor
+@end
+@implementation RexEditor
+- (NSString *)bundleIdentifier {return @"com.superlogical.rex";}
+@end
+@interface RemoteTerminal : OpaqueEditor
+@end
+@implementation RemoteTerminal
+- (NSString *)bundleIdentifier {return @"com.mitchellh.ghostty";}
+@end
+
+static NSEvent *terminalKey(unsigned short code, NSUInteger flags, NSTimeInterval time) {
+    NSString *letter = code == 8 ? @"c" : @"\r";
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+        timestamp:time windowNumber:0 context:nil characters:letter charactersIgnoringModifiers:letter
+        isARepeat:NO keyCode:code];
+}
 static int offers;
 @interface HiddenBubble : NSPanel
 @end
@@ -167,19 +212,111 @@ int main(void) {
     NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
     source=(NSRunningApplication *)[DelayedEditor new];
     NSInteger baseline=board.changeCount;
-    checkCopy(board,baseline,generation,lastEditorPoint,NO);
+    checkCopy(board,baseline,generation,lastEditorPoint,0,NO);
     [board clearContents];
     assert([board setString:@"hello" forType:NSPasteboardTypeString]);
-    checkCopy(board,baseline,generation-1,lastEditorPoint,NO);
+    checkCopy(board,baseline,generation-1,lastEditorPoint,0,NO);
     assert(offers==3 && copiedRevision<0);
-    checkCopy(board,baseline,generation,lastEditorPoint,NO);
-    checkCopy(board,baseline,generation,lastEditorPoint,NO);
+    checkCopy(board,baseline,generation,lastEditorPoint,0,NO);
+    checkCopy(board,baseline,generation,lastEditorPoint,0,NO);
     assert(offers==4 && !requests && !original && !replacements);
     assert([readCopiedText(board,copiedRevision) isEqual:@"hello"]);
     [board clearContents];
     [board setString:@"changed" forType:NSPasteboardTypeString];
     assert(!readCopiedText(board,copiedRevision));
     dismiss();
+    // The remote program draws the highlight itself. Its copy can arrive
+    // after both ordinary copy checks, without an accessible selection.
+    NSEvent *interrupt=terminalKey(8,NSEventModifierFlagControl,101);
+    NSEvent *enter=terminalKey(36,0,101);
+    source=(NSRunningApplication *)[DelayedEditor new];
+    rememberTerminalDrag(lastEditorPoint,100,board);
+    assert(!terminalCopyKey(interrupt) && !terminalCopyKey(enter));
+    source=(NSRunningApplication *)[RemoteTerminal new];
+    assert(!terminalCopyKey(interrupt) && !terminalCopyKey(enter));
+    rememberTerminalDrag(lastEditorPoint,100,board);
+    assert(terminalCopyKey(interrupt) && terminalCopyKey(enter));
+    assert(terminalCopyKey(terminalKey(76,0,101)));
+    assert(!terminalCopyKey(terminalKey(36,NSEventModifierFlagShift,101)));
+    assert(!terminalCopyKey(terminalKey(8,NSEventModifierFlagCommand,101)));
+    assert(!terminalCopyKey(terminalKey(8,NSEventModifierFlagControl,109)));
+    baseline=board.changeCount;
+    checkCopy(board,baseline,generation,lastEditorPoint,2,YES);
+    assert(offers==4 && copiedRevision<0);
+    offerTerminalCopy(board);
+    assert(!terminalCopyKey(interrupt));
+    dismiss(); // cancel the first delivery before a new gesture
+    source=(NSRunningApplication *)[RemoteTerminal new];
+    rememberTerminalDrag(lastEditorPoint,100,board);
+    offerTerminalCopy(board);
+    later(420,^{
+        [board clearContents];
+        assert([board setString:@"remote text" forType:NSPasteboardTypeString]);
+    });
+    deadline=[NSDate dateWithTimeIntervalSinceNow:4];
+    while (offers<5 && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(offers==5 && copyOnly && NSEqualPoints(anchor,lastEditorPoint));
+    assert(copiedRevision==baseline+1 && !requests && !original && !replacements);
+    dismiss();
+    source=(NSRunningApplication *)[RemoteTerminal new];
+    [board clearContents];
+    [board setString:@"superseded" forType:NSPasteboardTypeString];
+    checkCopy(board,baseline,generation,lastEditorPoint,2,YES);
+    assert(offers==5 && copiedRevision<0 && !copyOnly);
+    dismiss();
+    source=(NSRunningApplication *)[RexEditor new];
+    rememberTerminalDrag(lastEditorPoint,100,board);
+    assert(offers==6 && copyOnly && !requests && copiedRevision<0);
+    assert(rexCopyRevision(board)<0);
+    [board clearContents];
+    assert([board setString:@"fast copy" forType:NSPasteboardTypeString]);
+    observe(interrupt);
+    assert(terminalDrag.copyRequested && rexCopyRevision(board)==board.changeCount);
+    [board clearContents];
+    assert(rexCopyRevision(board)<0);
+    dismiss();
+    assert(!terminalDrag.rex && !terminalDrag.copyRequested);
+    assert(matchesTerminalSelection(@"text",@"text",nil));
+    assert(matchesTerminalSelection(@"text",nil,@"text"));
+    assert(!matchesTerminalSelection(@"other",nil,@"text"));
+    assert(!matchesTerminalSelection(@"other",nil,nil));
+    mockCells=YES;
+    id focus=CFBridgingRelease(AXUIElementCreateApplication(getpid()));
+    CGPoint a=CGPointMake(15,33), b=CGPointMake(38,33);
+    assert([rexDragText(focus,a,b) isEqual:@"text"]);
+    assert([rexDragText(focus,b,a) isEqual:@"text"]);
+    assert(!rexDragText(focus,a,CGPointMake(38,65)));
+    assert(!rexDragText(focus,a,CGPointMake(50000,33)));
+    mockCells=NO;
+    // Exercise the icon click with no AXSelectedText and no clipboard copy.
+    // A click authorizes one translation, even when only the visible cells resolve.
+    mockCells=YES;
+    source=(NSRunningApplication *)[RexEditor new];
+    assistant=[HiddenPanel new];
+    down=NSMakePoint(a.x,NSMaxY(NSScreen.screens.firstObject.frame)-a.y);
+    rememberTerminalDrag(NSMakePoint(b.x,down.y),100,board);
+    int readsBeforeClick=reads;
+    [(MeshSelectionButton *)button openSelection:nil];
+    assert(busy && !assistant.inputView.editable && !assistant.runButton.enabled && !terminalRequests);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!busy && [assistant.inputView.string isEqual:@"text"] && !requests);
+    assert(assistant.applyButton.hidden && !assistant.runButton.enabled && !reviewCapture);
+    assert(assistant.inputView.editable && terminalRequests==1 && reads==readsBeforeClick);
+    dismiss();
+    source=(NSRunningApplication *)[RexEditor new];
+    rememberTerminalDrag(NSMakePoint(b.x,down.y),100,board);
+    [(MeshSelectionButton *)button openSelection:nil];
+    dismiss();
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!busy && terminalRequests==1 && !original && !assistant.inputView.string.length);
+    dismiss();
+    assistant=nil;
+    mockCells=NO;
     [board releaseGlobally];
     trusted=false;
     original=@"old selection";
@@ -274,6 +411,6 @@ int main(void) {
     assert(!assistant.resultView.string.length && !assistant.inputView.string.length && !original);
     assert(replacements == 2);
     assert(front==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
-    puts("PASS: 273 placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
+    puts("PASS: Rex drag, reverse selection, early and delayed terminal copy, 273 placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
  }
 }

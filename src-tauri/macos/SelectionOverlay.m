@@ -15,6 +15,14 @@ static BOOL dragging, busy;
 // Keep only a pasteboard revision until the user clicks the logo.
 static NSInteger copiedRevision = -1, beforeCopy = -1;
 static BOOL copyOnly;
+typedef struct {
+    pid_t pid;
+    NSPoint end;
+    NSInteger revision;
+    BOOL rex, copyRequested;
+    NSTimeInterval released;
+} TerminalDrag;
+static TerminalDrag terminalDrag;
 
 bool mesh_selection_trusted(bool request) {
     if (!request) return AXIsProcessTrusted();
@@ -25,6 +33,7 @@ bool mesh_selection_trusted(bool request) {
 
 static void dismiss(void) {
     ++generation;
+    terminalDrag = (TerminalDrag){0};
     hideAssistant();
     [bubble orderOut:nil];
     source = nil;
@@ -109,28 +118,48 @@ static NSString *readCopiedText(NSPasteboard *board, NSInteger revision) {
     return text;
 }
 
+static NSString *rexDragText(id focus, CGPoint start, CGPoint end);
+static BOOL reviewCapture;
+
+static BOOL matchesTerminalSelection(NSString *copied, NSString *selected, NSString *estimate) {
+    return copied.length && ([copied isEqual:selected] || [copied isEqual:estimate]);
+}
+
 typedef void (^ReadResult)(NSString *, id, id, id);
 static void inspect(uint64_t ticket, ReadResult done) {
     if (!current(ticket)) { done(nil,nil,nil,nil); return; }
     pid_t pid = source.processIdentifier;
+    BOOL terminal = copyOnly;
+    BOOL locate = terminalDrag.rex && terminalDrag.pid == pid && !original;
+    CGFloat top = locate ? NSMaxY(NSScreen.screens.firstObject.frame) : 0;
+    CGPoint start = CGPointMake(down.x,top-down.y);
+    CGPoint end = CGPointMake(terminalDrag.end.x,top-terminalDrag.end.y);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
         AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app, 0.2);
         id focus = attr(app, @"AXFocusedUIElement");
-        id window = attr(app, @"AXFocusedWindow");
+        id window = terminal ? nil : attr(app, @"AXFocusedWindow");
         BOOL secure = [attr(focus, @"AXSubrole") isEqual:@"AXSecureTextField"];
-        id range = secure ? nil : attr(focus, @"AXSelectedTextRange");
+        id range = secure || terminal ? nil : attr(focus, @"AXSelectedTextRange");
         id text = secure ? nil : attr(focus, @"AXSelectedText");
+        NSString *estimate = nil;
+        if (locate && !secure && (![text isKindOfClass:NSString.class] || ![text length]))
+            estimate = rexDragText(focus,start,end);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!current(ticket) || secure) { done(nil,nil,nil,nil); return; }
             if (copiedRevision >= 0 && !original) {
                 NSString *copied = readCopiedText(NSPasteboard.generalPasteboard,copiedRevision);
-                copyOnly = ![copied isEqual:text] || (!focus && !window);
+                reviewCapture = terminalDrag.rex && !matchesTerminalSelection(copied,text,estimate);
+                copyOnly = copyOnly || ![copied isEqual:text] || (!focus && !window);
                 done(copied,focus,window,range);
                 return;
             }
             if ([text isKindOfClass:NSString.class] && [text length]) {
                 done(text,focus,window,range);
+                return;
+            }
+            if (estimate.length) {
+                done(estimate,focus,window,nil);
                 return;
             }
             if (![source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"]) {
@@ -605,7 +634,7 @@ static void hideAssistant(void) {
     [assistant.resultView.undoManager removeAllActions];
 }
 
-static void showAssistant(NSString *error, BOOL replace) {
+static void prepareAssistant(BOOL replace, BOOL reading) {
     if (!assistant) assistant = [MeshSelectionPanel new];
     assistant.applyButton.hidden = copyOnly;
     [assistant loadServices];
@@ -615,25 +644,50 @@ static void showAssistant(NSString *error, BOOL replace) {
         [assistant loadLanguages];
     }
     assistant.ticket = generation;
-    assistant.inputView.string = original ?: @"";
-    [assistant resetTranslation];
-    BOOL han = [original rangeOfString:@"\\p{Han}" options:NSRegularExpressionSearch].location != NSNotFound;
-    [assistant.language selectItemAtIndex:han ? 0 : 1];
+    if (reading) {
+        assistant.inputView.editable = assistant.resultView.editable = NO;
+        assistant.language.enabled = assistant.service.enabled = NO;
+        assistant.inputView.string = @"";
+        [assistant resetTranslation];
+        assistant.statusLine.stringValue = label(@"Reading selection…",@"正在读取选区…");
+    }
     NSScreen *screen = bubble.screen ?: NSScreen.mainScreen;
     for (NSScreen *candidate in NSScreen.screens)
         if (NSPointInRect(anchor,candidate.frame)) { screen = candidate; break; }
     [assistant setFrame:panelFrame(anchor,screen.visibleFrame) display:NO];
     [assistant orderFrontRegardless];
+    uint64_t ticket = generation;
+    later(120000, ^{ if (ticket == generation) dismiss(); });
+}
+
+static void finishAssistant(NSString *error, BOOL replace) {
+    assistant.inputView.editable = assistant.resultView.editable = YES;
+    assistant.language.enabled = assistant.service.enabled = YES;
+    assistant.inputView.string = original ?: @"";
+    [assistant resetTranslation];
+    BOOL han = [original rangeOfString:@"\\p{Han}" options:NSRegularExpressionSearch].location != NSNotFound;
+    [assistant.language selectItemAtIndex:han ? 0 : 1];
     [assistant makeKeyWindow];
-    if (error) assistant.statusLine.stringValue = error;
+    if (error) {
+        assistant.statusLine.stringValue = error;
+        [assistant makeFirstResponder:assistant.inputView];
+    }
     else {
         [assistant makeFirstResponder:assistant.inputView];
         [assistant.inputView setSelectedRange:NSMakeRange(original.length,0)];
         [assistant run:nil];
         if (replace && !assistant.runButton.enabled) replaceRequest = translationID;
     }
-    uint64_t ticket = generation;
-    later(120000, ^{ if (ticket == generation) dismiss(); });
+}
+
+static void showAssistant(NSString *error, BOOL replace) {
+    prepareAssistant(replace, NO);
+    finishAssistant(error, replace);
+}
+
+static NSInteger rexCopyRevision(NSPasteboard *board) {
+    NSInteger revision = board.changeCount;
+    return revision == terminalDrag.revision + 1 && copyTypes(board.types) ? revision : -1;
 }
 
 @interface MeshSelectionButton : NSButton
@@ -646,23 +700,35 @@ static void showAssistant(NSString *error, BOOL replace) {
     [bubble orderOut:nil];
     if (!mesh_selection_unlocked()) { dismiss(); return; }
     if (!selectionAccess()) return;
+    reviewCapture = NO;
+    if (terminalDrag.rex && terminalDrag.copyRequested)
+        copiedRevision = rexCopyRevision(NSPasteboard.generalPasteboard);
     busy = YES;
     uint64_t ticket = generation;
+    BOOL reading = terminalDrag.rex; // Keep Rex focused until the asynchronous read finishes.
+    if (reading) prepareAssistant(NO, YES);
     inspect(ticket, ^(NSString *text, id focus, id window, id range) {
         busy = NO;
         if (ticket == generation && mesh_selection_unlocked() && source.active && !selectionAccess()) return;
-        if (!current(ticket)) return;
-        if (copiedRevision >= 0 && !text) { dismiss(); return; }
+        if (!current(ticket)) {
+            if (reading && ticket == generation) dismiss();
+            return;
+        }
+        if (copiedRevision >= 0 && !text && !terminalDrag.rex) { dismiss(); return; }
         if (text.length > 8000 || [text containsString:@"\0"] ||
             ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
-            showAssistant(label(@"Select text and try again",@"请重新选择文字"), NO);
+            NSString *error = copyOnly ? label(@"Paste text here to translate",@"请在原文框粘贴要翻译的文字") :
+                label(@"Select text and try again",@"请重新选择文字");
+            if (reading) finishAssistant(error, NO);
+            else showAssistant(error, NO);
             return;
         }
         original = text;
         element = focus;
         windowRef = window;
         rangeRef = range;
-        showAssistant(nil, replace && !copyOnly);
+        if (reading) finishAssistant(reviewCapture ? label(@"Check copied text, then press Translate",@"请核对复制内容后点击翻译") : nil, NO);
+        else showAssistant(nil, replace && !copyOnly);
     });
 }
 @end
@@ -691,7 +757,9 @@ static void prepareBubble(void) {
     NSString *name = @"Apple";
     for (NSDictionary *choice in serviceOptions[@"choices"])
         if ([providerForChoice(choice) isEqual:preferredService]) name = choice[@"label"];
-    button.toolTip = [NSString stringWithFormat:label(@"Mesh Talk · Translate with %@ · ⌥-click to replace on device",@"Mesh Talk · 使用 %@ 翻译 · ⌥ 点按本机翻译并替换"),name];
+    button.toolTip = terminalDrag.rex ? label(@"Mesh Talk · Translate terminal text",@"Mesh Talk · 翻译终端文字") :
+        copyOnly ? label(@"Mesh Talk · Translate copied text",@"Mesh Talk · 翻译已复制的文字") :
+        [NSString stringWithFormat:label(@"Mesh Talk · Translate with %@ · ⌥-click to replace on device",@"Mesh Talk · 使用 %@ 翻译 · ⌥ 点按本机翻译并替换"),name];
     [button setAccessibilityLabel:button.toolTip];
 }
 
@@ -777,24 +845,71 @@ static BOOL copyKey(NSEvent *event) {
     return [key isEqual:@"c"] || (event.keyCode == 8 && !key.length);
 }
 
-// A copy command may precede its pasteboard write. Check metadata twice at
-// most, never on an idle timer. A second write makes the source ambiguous.
-static void checkCopy(NSPasteboard *board, NSInteger before, uint64_t ticket, NSPoint point, BOOL retry) {
+// Some terminal programs draw their own selection and forward the copied
+// text to the Mac later. Never inject a shortcut or interpret a bare interrupt.
+static BOOL terminalApp(NSString *bundle) {
+    return [bundle isEqual:@"com.superlogical.rex"] || [bundle isEqual:@"com.apple.Terminal"] ||
+        [bundle isEqual:@"com.googlecode.iterm2"] || [bundle isEqual:@"com.mitchellh.ghostty"];
+}
+
+static void rememberTerminalDrag(NSPoint point, NSTimeInterval released, NSPasteboard *board) {
+    if (!terminalApp(source.bundleIdentifier)) return;
+    terminalDrag.pid = source.processIdentifier;
+    terminalDrag.end = point;
+    terminalDrag.released = released;
+    terminalDrag.rex = [source.bundleIdentifier isEqual:@"com.superlogical.rex"];
+    if (terminalDrag.rex) {
+        // Rex can draw the highlight entirely inside a remote TUI. Offer the
+        // icon first. Resolve text only on click, even for fast clipboard writes.
+        terminalDrag.revision = board.changeCount;
+        copyOnly = YES;
+        showBubble(point,NO);
+    }
+}
+
+static BOOL terminalCopyKey(NSEvent *event) {
+    if (!terminalDrag.pid || event.type != NSEventTypeKeyDown || event.isARepeat ||
+        source.processIdentifier != terminalDrag.pid || !source.active ||
+        event.timestamp < terminalDrag.released || event.timestamp - terminalDrag.released > 8) return NO;
+    NSEventModifierFlags flags = event.modifierFlags & (NSEventModifierFlagCommand |
+        NSEventModifierFlagOption | NSEventModifierFlagControl | NSEventModifierFlagShift);
+    if (!flags) return event.keyCode == 36 || event.keyCode == 76;
+    return flags == NSEventModifierFlagControl &&
+        [event.charactersIgnoringModifiers.lowercaseString isEqual:@"c"];
+}
+
+// Check metadata at 90 and 290 ms. A terminal copy gets one more chance at
+// 1200 ms for remote clipboard delivery. Never follow a second revision.
+static void checkCopy(NSPasteboard *board, NSInteger before, uint64_t ticket, NSPoint point,
+                      unsigned attempt, BOOL terminal) {
     if (before < 0 || !current(ticket) || busy || assistant.visible || copiedRevision >= 0) return;
     NSInteger revision = board.changeCount;
-    if (revision == before && retry) {
-        later(200, ^{ checkCopy(board,before,ticket,point,NO); });
+    if (revision == before && (attempt == 0 || (terminal && attempt == 1))) {
+        later(attempt == 0 ? 200 : 910, ^{
+            checkCopy(board,before,ticket,point,attempt+1,terminal);
+        });
         return;
     }
     if (revision != before + 1 || !copyTypes(board.types) || board.changeCount != revision) return;
     copiedRevision = revision;
     beforeCopy = revision;
+    copyOnly = terminal;
     showBubble(point,NO);
 }
 
-static void offerCopy(NSInteger before, NSPoint point) {
+static void offerCopy(NSPasteboard *board, NSInteger before, NSPoint point, BOOL terminal) {
     uint64_t ticket = generation;
-    later(90, ^{ checkCopy(NSPasteboard.generalPasteboard,before,ticket,point,YES); });
+    later(90, ^{ checkCopy(board,before,ticket,point,0,terminal); });
+}
+
+static void offerTerminalCopy(NSPasteboard *board) {
+    NSRunningApplication *app = source;
+    NSPoint point = terminalDrag.end;
+    dismiss(); // Retire any outstanding AX drag read before waiting for the write.
+    source = app;
+    beforeCopy = -1;
+    commandReleased = -1;
+    offerCopy(board,board.changeCount,point,YES);
 }
 
 static BOOL readAXValue(id value, AXValueType type, void *output) {
@@ -826,6 +941,36 @@ static BOOL usableBounds(CGRect rect) {
 static BOOL visibleGlyph(CGRect glyph, CGRect editor) {
     return usableBounds(glyph) && glyph.size.width <= 80 && glyph.size.height <= 96 &&
         (!usableBounds(editor) || CGRectIntersectsRect(glyph,editor));
+}
+
+// Both endpoints must map back to visible cells in the same terminal.
+// A drag is an estimate, never permission to upload the inferred text.
+static BOOL rexCell(id focus, CGPoint point, CFRange *cell) {
+    id position = CFBridgingRelease(AXValueCreate(kAXValueCGPointType,&point));
+    CFTypeRef result = NULL;
+    if (!position || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
+        kAXRangeForPositionParameterizedAttribute,(__bridge CFTypeRef)position,&result) != kAXErrorSuccess) return NO;
+    id range = CFBridgingRelease(result);
+    if (!readAXValue(range,kAXValueCFRangeType,cell) || cell->location < 0 ||
+        cell->length <= 0 || cell->length > 32 || cell->location > LONG_MAX-cell->length) return NO;
+    CGRect box = rangeBounds(focus,range);
+    return visibleGlyph(box,CGRectZero) && CGRectContainsPoint(CGRectInset(box,-1,-1),point);
+}
+
+static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
+    if (![attr(focus,@"AXRole") isEqual:@"AXTextArea"]) return nil;
+    CFRange a,b;
+    if (!rexCell(focus,start,&a) || !rexCell(focus,end,&b)) return nil;
+    CFIndex first = MIN(a.location,b.location);
+    CFIndex last = MAX(a.location+a.length,b.location+b.length);
+    if (last-first > 4000) return nil;
+    CFRange span = CFRangeMake(first,last-first);
+    id query = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&span));
+    CFTypeRef result = NULL;
+    if (!query || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
+        kAXStringForRangeParameterizedAttribute,(__bridge CFTypeRef)query,&result) != kAXErrorSuccess) return nil;
+    id text = CFBridgingRelease(result);
+    return [text isKindOfClass:NSString.class] && [text length] == (NSUInteger)span.length ? text : nil;
 }
 
 // Some editors return the whole field even for a one-character AX request.
@@ -862,6 +1007,7 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
     if (rangeOnly && pendingRangeTicket == ticket) return;
     if (rangeOnly) pendingRangeTicket = ticket;
     BOOL wechat = [source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"];
+    BOOL rex = explicitAction && [source.bundleIdentifier isEqual:@"com.superlogical.rex"];
     NSPoint fallback = lastEditorPID == pid ? lastEditorPoint : NSEvent.mouseLocation;
     later(retry ? 90 : 160, ^{
         if (rangeOnly && pendingRangeTicket == ticket) pendingRangeTicket = UINT64_MAX;
@@ -876,8 +1022,12 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
             BOOL hasRange = readAXValue(range,kAXValueCFRangeType,&selected);
             // A selection change or menu close alone needs a verified full range.
             if (rangeOnly && (!hasRange || !fullRange(selected,attr(focus,@"AXNumberOfCharacters")))) return;
-            if (hasRange && selected.length > 8000) return;
-            if (!wechat && (!hasRange || selected.length <= 0)) {
+            if (hasRange && selected.length > 8000) {
+                if (!rex) return;
+                hasRange = NO;
+                range = nil;
+            }
+            if (!rex && !wechat && (!hasRange || selected.length <= 0)) {
                 id text = attr(focus,@"AXSelectedText");
                 if (![text isKindOfClass:NSString.class] || ![text length]) {
                     // Some editors commit the selection after handling the command.
@@ -905,6 +1055,7 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
                 for (NSScreen *screen in NSScreen.screens)
                     if (NSPointInRect(point,screen.frame)) { visible = YES; break; }
                 dragging = NO;
+                if (rex) copyOnly = YES;
                 showBubble(visible ? point : fallback,NO);
             });
         });
@@ -925,7 +1076,7 @@ static void offerSelectionAction(id menuItem, BOOL shortcutUsed) {
         if (!copy && !selectAllItem(title,key,flags)) return;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!current(ticket) || busy || assistant.visible) return;
-            if (copy) offerCopy(baseline,point);
+            if (copy) offerCopy(NSPasteboard.generalPasteboard,baseline,point,NO);
             else probeSelectAll(YES,YES);
         });
     });
@@ -956,6 +1107,7 @@ static void watchMenus(NSRunningApplication *app) {
         menuObserver = nil;
     }
     lastEditorPID = 0;
+    terminalDrag = (TerminalDrag){0};
     commandReleased = -1;
     beforeCopy = -1;
     pid_t pid = app.processIdentifier;
@@ -997,8 +1149,20 @@ static void observe(NSEvent *event) {
     if (event.type == NSEventTypeLeftMouseUp) {
         if (!dragging || !source.active) return;
         dragging = NO;
-        if (event.clickCount >= 2 || hypot(point.x-down.x,point.y-down.y) >= 5)
-            offer(point);
+        BOOL dragged = hypot(point.x-down.x,point.y-down.y) >= 5;
+        if (dragged && terminalApp(source.bundleIdentifier))
+            rememberTerminalDrag(point,event.timestamp,NSPasteboard.generalPasteboard);
+        if (terminalDrag.rex) return;
+        if (event.clickCount >= 2 || dragged) offer(point);
+        return;
+    }
+    if (terminalDrag.rex && (terminalCopyKey(event) || copyKey(event)) &&
+        source.active && !busy && !assistant.visible) {
+        terminalDrag.copyRequested = YES;
+        return;
+    }
+    if (terminalCopyKey(event) && !busy && !assistant.visible && current(generation)) {
+        offerTerminalCopy(NSPasteboard.generalPasteboard);
         return;
     }
     BOOL lateCopy = event.type == NSEventTypeKeyUp && event.keyCode == 8 &&
@@ -1011,7 +1175,7 @@ static void observe(NSEvent *event) {
         if (beforeCopy < 0) beforeCopy = NSPasteboard.generalPasteboard.changeCount;
         dismiss();
         source = app;
-        offerCopy(beforeCopy,location);
+        offerCopy(NSPasteboard.generalPasteboard,beforeCopy,location,NO);
         return;
     }
     BOOL selectAll = selectAllKey(event);

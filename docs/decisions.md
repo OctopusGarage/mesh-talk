@@ -14,9 +14,18 @@ Handle Select All from keyboard and active-app menu events. A Command-assisted
 selection change or late key release requires a verified full range. Retry an
 empty explicit selection once. Passive drag reads never block newer gestures.
 An external Copy shortcut or menu item can offer the same icon after one
-pasteboard revision change. Check only metadata before a click, with one
-bounded retry and no idle polling. A newer write cancels the offer. Only
-a matching source selection can enable replacement.
+pasteboard revision change. Check only metadata before a click. Allow one
+retry for ordinary copies and a second for remote terminal delivery, with
+no idle polling. A newer write cancels the offer. Only a matching source
+selection can enable replacement. Treat Control-C and Return as possible
+copies only after a recent drag in a supported terminal. These gestures
+never inject input and their results are copy-only.
+In Rex, show the icon on drag even without an accessible selection. On
+click, show the panel before waiting for the terminal and translate the
+accessible selection or a bounded range between two verified visible cells.
+Require review for unmatched clipboard text. Never read the full buffer
+as a fallback. Record the clipboard revision at drag end to cover writes
+that precede the key notification.
 History selections belong to the active conversation and offer copy only.
 Prefer the last selected character for keyboard actions. A field-wide
 rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.
