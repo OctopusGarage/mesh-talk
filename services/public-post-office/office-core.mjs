@@ -901,7 +901,7 @@ export function accountClass(Base, checks) {
               sql.exec("SELECT COUNT(*) AS n FROM routes").one().n >=
               checks.accountRouteLimit
             )
-              return [429, {}];
+              return [507, {}];
           }
           if (route === "Add" || route === "Renew")
             publishRoute = () => {

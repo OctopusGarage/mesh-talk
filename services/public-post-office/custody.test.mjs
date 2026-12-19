@@ -269,6 +269,9 @@ test("custody survives process replacement, retries and account revocation", asy
     });
     assert.equal(challenge.status, 200);
     const { nonce } = await challenge.json();
+    return signChallenge(action, account, params, actor, nonce);
+  }
+  async function signChallenge(action, account, params, actor, nonce) {
     const payload =
       action === "read"
         ? "page-v1:" + params.after
@@ -1192,6 +1195,36 @@ test("custody survives process replacement, retries and account revocation", asy
       400,
     );
     assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+    // Fill only the route table. Mail capacity and rate limits are independent.
+    const storage = openOfficeStorage(":memory:");
+    try {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const office = new Account({ storage, getWebSockets: () => [] }, {});
+      await office.handle("grant", accountRule);
+      for (let i = 0; i < checks.accountRouteLimit; i++) {
+        storage.sql.exec(
+          "INSERT INTO routes VALUES(?,?)",
+          "4d544633" + (i + 1).toString(16).padStart(56, "0"),
+          Date.now() + checks.retentionMs,
+        );
+      }
+      const scope = { account: owner, device: pub, mailbox, certificate };
+      const submit = async () => {
+        const [status, challenge] = await office.handle("challenge", scope);
+        assert.equal(status, 200);
+        const proof = await signChallenge("deposit", owner, { event }, { pub, device }, challenge.nonce);
+        return office.handle("deposit", { ...scope, ...proof });
+      };
+      assert.deepEqual(await submit(), [507, {}]);
+      assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n, 0);
+      storage.sql.exec("UPDATE routes SET expires=1 WHERE mailbox=(SELECT MIN(mailbox) FROM routes)");
+      assert.equal((await submit())[0], 201);
+      assert.equal((await submit())[0], 200);
+    } finally {
+      storage.close();
+    }
     const damaged =
       event.slice(0, -2) + (event.endsWith("00") ? "01" : "00");
     const invalid = await signed("deposit", owner, { event: damaged, certificate });

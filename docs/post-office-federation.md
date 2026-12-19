@@ -402,7 +402,9 @@ the destination device. Public forwarding is explicit in the mobile UI.
 
 When a valid new deposit exceeds the current custody budget, the office
 returns HTTP 507 without a receipt. The same status is carried inside a duplex
-mailbox reply. A retry of a still-retained event keeps its original receipt
+mailbox reply. A full account route table also returns 507 when a phone
+needs a new route. Reclaim expired routes before checking capacity. A retry
+of a still-retained event keeps its original receipt
 even when the office has no room for another envelope. The indexed native
 store and public account stores enforce their own
 [custody limits](shared-client-office-architecture.md#public-custody-boundaries).
