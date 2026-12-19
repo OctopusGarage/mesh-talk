@@ -31,6 +31,27 @@
       }
     },
     {
+      "id": "desktop-selection-overlay",
+      "paths": ["src-tauri/src/selection_overlay.rs"],
+      "frontend": [
+        "src/features/chat/ComposerSelectionAction.test.ts",
+        "src/features/chat/settings/model.test.ts"
+      ],
+      "capability": {
+        "summary": "Offer text actions for a selection from another application.",
+        "guide": "docs/settings.md#desktop-chat-translation",
+        "invariants": [
+          {
+            "name": "Applying a replacement requires an explicit action and must never send a message.",
+            "reference": "docs/settings.md#desktop-chat-translation"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify native selection capture, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
+      ]
+    },
+    {
       "id": "desktop-chat-translation",
       "paths": [
         "src-tauri/src/translation.rs",
