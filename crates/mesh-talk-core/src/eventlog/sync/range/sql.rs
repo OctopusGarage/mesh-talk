@@ -141,14 +141,6 @@ impl SqlIndex {
         let mut insert = tx.prepare_cached(
                 "INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",
             )?;
-        let mut before = tx.prepare_cached(
-            "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
-        )?;
-        let mut after = tx.prepare_cached(
-            "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
-        )?;
         // All IDs are visible only inside this transaction. Sort the bounded
         // page so siblings can share one parent update, even for shuffled input.
         let mut page = ids.to_vec();
@@ -160,19 +152,39 @@ impl SqlIndex {
                 id.as_slice()
             ])?;
         }
-        let bound = |query: &str| -> Result<[u8; 32], LogError> {
-            let bytes: Vec<u8> = tx
-                .prepare_cached(query)?
-                .query_row(params![self.view.as_slice(), self.lane.as_slice()], |r| {
-                    r.get(0)
-                })?;
-            bytes.try_into().map_err(|_| LogError::StaleCursor)
+        // A fresh lane (or a fully cleared one) has no older siblings.
+        // The sorted page supplies both bounds and every nonempty sibling
+        // comes from pending. Failed transactions never advance revision.
+        let (first, last, mut neighbors) = if self.revision == 0 {
+            (page[0], page[page.len() - 1], None)
+        } else {
+            let bound = |query: &str| -> Result<[u8; 32], LogError> {
+                let bytes: Vec<u8> = tx
+                    .prepare_cached(query)?
+                    .query_row(params![self.view.as_slice(), self.lane.as_slice()], |r| {
+                        r.get(0)
+                    })?;
+                bytes.try_into().map_err(|_| LogError::StaleCursor)
+            };
+            let first = bound(
+                "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1",
+            )?;
+            let last = bound(
+                "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1",
+            )?;
+            let before = tx.prepare_cached(
+                "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
+            )?;
+            let after = tx.prepare_cached(
+                "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
+            )?;
+            (first, last, Some((before, after)))
         };
-        let first = bound(
-            "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id LIMIT 1",
-        )?;
-        let last = bound(
-            "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1",
+        let mut put = tx.prepare_cached(
+            "INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes
+             (view,lane,bits,key,count,digest) VALUES(?1,?2,?3,?4,?5,?6)",
         )?;
         let shared = Prefix::common(first, last).bits();
         // Pending left children are nested in increasing depth. Each belongs
@@ -192,16 +204,20 @@ impl SqlIndex {
                         .map(|v| v.try_into().map_err(|_| LogError::StaleCursor))
                         .transpose()
                 };
-            let closest = [neighbor(&mut before)?, neighbor(&mut after)?]
-                .into_iter()
-                .flatten()
-                .map(|n| Prefix::common(*id, n).bits())
-                .max();
+            let closest = if let Some((before, after)) = neighbors.as_mut() {
+                [neighbor(before)?, neighbor(after)?]
+                    .into_iter()
+                    .flatten()
+                    .map(|n| Prefix::common(*id, n).bits())
+                    .max()
+            } else {
+                None
+            };
             let split = page
                 .get(i + 1)
                 .map(|next| Prefix::common(*id, *next).bits());
             let mut carry = Summary::leaf(*id);
-            self.put(tx, Prefix::new(256, *id).unwrap(), carry)?;
+            self.put(&mut put, Prefix::new(256, *id).unwrap(), carry)?;
             for bits in (shared..256).rev() {
                 if split == Some(bits) {
                     pending.push((bits, carry));
@@ -224,19 +240,20 @@ impl SqlIndex {
                 };
                 // Insertions can create branches, never remove one.
                 if sibling.count != 0 {
-                    self.put(tx, Prefix::new(bits, *id).unwrap(), carry)?;
+                    self.put(&mut put, Prefix::new(bits, *id).unwrap(), carry)?;
                 }
             }
         }
         debug_assert!(pending.is_empty());
         Ok(())
     }
-    fn put(&self, c: &Connection, p: Prefix, s: Summary) -> Result<(), LogError> {
-        c.prepare_cached(
-            "INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes
-             (view,lane,bits,key,count,digest) VALUES(?1,?2,?3,?4,?5,?6)",
-        )?
-        .execute(params![
+    fn put(
+        &self,
+        stmt: &mut rusqlite::Statement<'_>,
+        p: Prefix,
+        s: Summary,
+    ) -> Result<(), LogError> {
+        stmt.execute(params![
             self.view.as_slice(),
             self.lane.as_slice(),
             p.bits(),

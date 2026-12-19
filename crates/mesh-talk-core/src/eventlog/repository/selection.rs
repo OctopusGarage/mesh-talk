@@ -1107,8 +1107,24 @@ mod sql_range_tests {
         assert!(sql.insert_page(&[[77; 32], [77; 32]]).is_err());
         assert_eq!(sql.summary(Prefix::root()).unwrap(), prior);
         assert!(!sql.contains(&[77; 32]).unwrap());
-        let second = selection.range_index(1);
+        // A failed first page leaves the lane fresh. Retry with a shuffled
+        // full page spanning both root branches and nested sibling pairs.
+        let mut second = selection.range_index(1);
+        assert!(second.insert_page(&[fresh, fresh]).is_err());
+        assert_eq!(second.revision(), 0);
         assert_eq!(second.summary(Prefix::root()).unwrap().count, 0);
+        let page: Vec<_> = (0..32u8).map(|n| [n.reverse_bits(); 32]).collect();
+        second.insert_page(&page).unwrap();
+        let mut expected = RangeIndex::default();
+        for id in &page {
+            expected.insert(*id);
+        }
+        for id in page {
+            for bits in 0..=5 {
+                let p = Prefix::new(bits, id).unwrap();
+                assert_eq!(second.summary(p).unwrap(), expected.summary(p));
+            }
+        }
         drop(selection);
         assert!(sql.summary(Prefix::root()).is_err());
     }
