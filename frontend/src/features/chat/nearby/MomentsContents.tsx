@@ -1,8 +1,12 @@
 import type { useMomentDraft } from "./useMomentDraft";
+import { useShallow } from "zustand/react/shallow";
 import { usePrivacy } from "@/store/privacy";
 import { MomentBody } from "./MomentBody";
-import { refreshMoments } from "./momentRefresh";
-import { readWithDeadline } from "@/lib/readDeadline";
+import {
+  momentActivity,
+  momentPageReader,
+  refreshMoments,
+} from "./momentRefresh";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { PersonalStatus } from "../PersonalStatus";
@@ -100,9 +104,22 @@ export default function MomentsContents({
   const { t } = useTranslation();
   const [feed, setFeed] = useState<Feed>();
   const ownName = useAuth(({ user }) => user?.display_name || user?.username);
-  const accounts = useChat((state) => state.accounts);
-  const peers = useChat((state) => state.peers);
-  const favorites = useChat((state) => state.favorites);
+  const names = useChat(
+    useShallow(
+      ({ accounts, peers, favorites }) =>
+        feed?.posts.map((post) =>
+          post.owned && ownName
+            ? ownName
+            : displayIdentity({
+                accountId: post.author,
+                deviceId: post.device,
+                accounts,
+                peers,
+                favorites,
+              }).name,
+        ) ?? [],
+    ),
+  );
   const [filter, setFilter] = useState<Filter>(null);
   const [offset, setOffset] = useState(0);
   const [draft, setDraft] = useState(false);
@@ -181,6 +198,7 @@ export default function MomentsContents({
   const [expanded, setExpanded] = useState("");
   const [revision, reload] = useState(0);
   const [localRevision, updateLocal] = useState(0);
+  const pageReader = useRef<ReturnType<typeof momentPageReader> | null>(null);
   const session = useRef<{ owner: string; view: string } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const lastScroll = useRef(0);
@@ -241,12 +259,14 @@ export default function MomentsContents({
     if (!lease.owner) return;
     const args = { owner: lease.owner, view: crypto.randomUUID() };
     session.current = args;
+    pageReader.current = momentPageReader();
     if (converting.current !== null) {
       converting.current = null;
       setProcessingImage(false);
     }
     return () => {
       session.current = null;
+      pageReader.current = null;
       void invoke("nearby_close", args).catch(() => {});
     };
   }, [sessionAttempt]);
@@ -255,7 +275,8 @@ export default function MomentsContents({
   const refreshed = useRef("");
   useEffect(() => {
     const args = session.current;
-    if (!args) {
+    const readPage = pageReader.current;
+    if (!args || !readPage) {
       setSync(false);
       setLoadFailed(true);
       return;
@@ -264,11 +285,13 @@ export default function MomentsContents({
     const key = args.view + ":" + revision;
     const manual = manualView.current === key;
     const open = !refreshed.current.startsWith(args.view);
-    const read = (open: boolean) =>
-      readWithDeadline(() =>
+    const activity = momentActivity();
+    const read = (open: boolean, includePeers = false) =>
+      readPage(activity, () =>
         invoke<Feed>("moment_feed", {
           ...args,
           open,
+          includePeers,
           offset,
           author: filter?.author ?? null,
         }),
@@ -276,12 +299,12 @@ export default function MomentsContents({
     const load = async () => {
       setAudienceReady(false);
       setLoadFailed(false);
-      // Once a pass finishes, author and page changes only filter local results.
+      // Once a pass starts, author and page changes only filter local results.
       if (refreshed.current !== key) setStatus("");
       const checkPeers =
         refreshed.current !== key && offset === 0 && filter?.author !== "me";
       setSync(checkPeers || filter?.author === "me");
-      const local = await read(open);
+      const local = await read(open, checkPeers);
       if (!alive) return;
       if (offset && !local.posts.length) {
         setOffset(offset - 8);
@@ -296,6 +319,9 @@ export default function MomentsContents({
         setSync(false);
         return;
       }
+      // Local navigation and write events cannot restart an admitted pass.
+      refreshed.current = key;
+      setStatus("moments.incomplete");
       // Routes are candidates, not proof of permission. Our own devices
       // cannot serve this account's private originals to each other.
       const { myAccountId, myId, peers } = useChat.getState();
@@ -320,10 +346,10 @@ export default function MomentsContents({
           updateLocal((v) => v + 1);
         },
         manual,
+        activity,
       );
       if (alive) {
         setStatus(!manual && status === "moments.updated" ? "" : status);
-        refreshed.current = key;
         setSync(false);
       }
     };
@@ -336,6 +362,7 @@ export default function MomentsContents({
     });
     return () => {
       alive = false;
+      activity.dispose();
     };
   }, [
     sessionAttempt,
@@ -937,17 +964,8 @@ export default function MomentsContents({
                   : t("moments.empty")}
           </p>
         )}
-        {feed?.posts.map((post) => {
-          const name =
-            post.owned && ownName
-              ? ownName
-              : displayIdentity({
-                  accountId: post.author,
-                  deviceId: post.device,
-                  accounts,
-                  peers,
-                  favorites,
-                }).name;
+        {feed?.posts.map((post, index) => {
+          const name = names[index];
           const key = post.device + post.id;
           const date = new Date(post.stamp);
 

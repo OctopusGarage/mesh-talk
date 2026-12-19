@@ -2461,7 +2461,8 @@ it("bounds Moments cooldowns and forgets retired devices without a timer", async
         true,
       );
     vi.mocked(invoke).mockRejectedValue({ kind: "authorization" });
-    await pass(Array.from({ length: 150 }, (_, i) => String(i)));
+    const devices = Array.from({ length: 150 }, (_, i) => String(i));
+    for (let i = 0; i < 9; i++) await pass(devices);
     expect(cursor.cooldowns?.size).toBe(128);
     for (let i = 0; i < 7; i++) await pass(["a"]);
     expect(cursor.cooldowns?.get("a")?.delay).toBe(60000);
@@ -2738,4 +2739,196 @@ it("lets explicit page navigation commit before a queued roster projection", asy
   await act(async () => finish());
   expect(offsets).toEqual([128, 128]);
   expect(document.body.textContent).toContain("Earlier post");
+});
+
+it("parks Moments work while hidden, drains only pending work and stays idle on focus", async () => {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const change = () => document.dispatchEvent(new Event("visibilitychange"));
+  const devices: string[] = [];
+  const reads: boolean[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "moment_feed") {
+      reads.push((args as { includePeers: boolean }).includePeers);
+      return {
+        posts: [],
+        peers: ["a", "b", "c"],
+        audience: "snapshot",
+        readers: 0,
+        more: false,
+      };
+    }
+    if (cmd === "moment_refresh") {
+      const { device } = args as { device: string };
+      devices.push(device);
+      await hold;
+      return [device === "a", false];
+    }
+  });
+  try {
+    await act(async () => {
+      button("Moments").click();
+      await import("./MomentsContents");
+    });
+    expect(reads).toEqual([]);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      change();
+      change();
+    });
+    expect(devices).toEqual(["a", "b"]);
+    visibility.mockReturnValue("hidden");
+    await act(async () => {
+      change();
+      release();
+    });
+    expect(devices).toEqual(["a", "b"]);
+    expect(reads).toEqual([true]);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      change();
+      change();
+    });
+    expect(devices).toEqual(["a", "b", "c"]);
+    expect(reads).toEqual([true, false]);
+    await act(async () => {
+      change();
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(devices).toHaveLength(3);
+    expect(reads).toHaveLength(2);
+    await click("My moments");
+    expect(reads).toEqual([true, false, false]);
+    expect(devices).toHaveLength(3);
+  } finally {
+    visibility.mockRestore();
+    release();
+  }
+});
+
+it("limits fast Moments exchanges by count and rotates without a background timer", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const devices: string[] = [];
+  const peers = Array.from({ length: 40 }, (_, i) =>
+    String(i).padStart(2, "0"),
+  );
+  const cursor = { current: "" };
+  vi.mocked(invoke).mockImplementation(async (_, args) => {
+    devices.push((args as { device: string }).device);
+    return [false, false];
+  });
+  vi.useFakeTimers();
+  try {
+    const pass = () =>
+      refreshMoments(
+        { owner: "owner", view: "visit" },
+        peers,
+        cursor,
+        () => true,
+        async () => {},
+      );
+    expect(await pass()).toBe("moments.incomplete");
+    expect(devices).toEqual(peers.slice(0, 16));
+    await pass();
+    expect(devices).toEqual(peers.slice(0, 32));
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(devices).toHaveLength(32);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("coalesces Moments privacy bursts behind one real read and drops stale pages", async () => {
+  await openMomentsPage([]);
+  const snapshot = usePrivacy.getState().snapshot;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads: boolean[] = [];
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd !== "moment_feed") return;
+    reads.push((args as { includePeers: boolean }).includePeers);
+    const stale = reads.length === 1;
+    if (stale) await hold;
+    return {
+      posts: [
+        {
+          ...post,
+          stamp: 1,
+          images: [],
+          text: stale ? "obsolete" : "current page",
+        },
+      ],
+      peers: ["a"],
+      audience: "snapshot",
+      readers: 0,
+      more: false,
+    };
+  });
+  try {
+    for (let i = 0; i < 10; i++)
+      await act(async () =>
+        usePrivacy.setState({
+          snapshot: {
+            owner: "owner",
+            version: 1,
+            invisible: i % 2 === 0,
+            allowed_accounts: [],
+          },
+        }),
+      );
+    expect(reads).toEqual([false]);
+    await act(async () => release());
+    expect(reads).toEqual([false, false]);
+    expect(document.body.textContent).toContain("current page");
+    expect(document.body.textContent).not.toContain("obsolete");
+    expect(invoke).not.toHaveBeenCalledWith(
+      "moment_refresh",
+      expect.anything(),
+    );
+  } finally {
+    release();
+    await act(async () => usePrivacy.setState({ snapshot }));
+  }
+});
+
+it("retains the Moments read slot past the watchdog and recovers after real settlement", async () => {
+  const { momentActivity, momentPageReader } = await import("./momentRefresh");
+  const read = momentPageReader();
+  const activity = momentActivity();
+  vi.useFakeTimers();
+  try {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const request = vi.fn(() => hold);
+    const first = expect(read(activity, request)).rejects.toThrow("timed out");
+    const next = expect(read(activity, request)).rejects.toThrow(
+      "still pending",
+    );
+    await vi.advanceTimersByTimeAsync(10000);
+    await Promise.all([first, next]);
+    await expect(read(activity, request)).rejects.toThrow("still pending");
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(read(activity, async () => "fresh")).resolves.toBe("fresh");
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    activity.dispose();
+    vi.useRealTimers();
+  }
 });

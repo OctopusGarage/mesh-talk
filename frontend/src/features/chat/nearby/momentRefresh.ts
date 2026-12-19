@@ -1,5 +1,89 @@
 import { invoke } from "@tauri-apps/api/core";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { readWithDeadline, startTrackedRead } from "@/lib/readDeadline";
+import {
+  isRefreshVisible,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
+
+const MAX_EXCHANGES = 16;
+
+// Register only when work actually parks. Both workers and the changed-page
+// reader share a single wake. Disposal releases waiters without starting work.
+export function momentActivity() {
+  let pending: Promise<void> | undefined;
+  let release: (() => void) | undefined;
+  let disposed = false;
+  return {
+    async ready() {
+      while (!disposed && !isRefreshVisible()) {
+        pending ??= new Promise<void>((resolve) => {
+          const stop = subscribeRefreshActivation(
+            () => {
+              if (isRefreshVisible()) release?.();
+            },
+            { background: false },
+          );
+          release = () => {
+            stop();
+            release = pending = undefined;
+            resolve();
+          };
+        });
+        await pending;
+      }
+      return !disposed;
+    },
+    dispose() {
+      disposed = true;
+      release?.();
+    },
+  };
+}
+
+// One native page read per visit. Keep only the newest invalidation while
+// another read drains, even when the UI watchdog has already expired.
+export function momentPageReader() {
+  let active: Promise<void> | undefined;
+  let expired = false;
+  let wake: ((latest: boolean) => void) | undefined;
+  function notify() {
+    wake?.(true);
+    wake = undefined;
+  }
+  return async function read<T>(
+    activity: ReturnType<typeof momentActivity>,
+    request: () => Promise<T>,
+  ): Promise<T> {
+    while (await activity.ready()) {
+      if (expired) throw new Error("Previous Moments read still pending");
+      if (active) {
+        wake?.(false);
+        const latest = await new Promise<boolean>((resolve) => {
+          wake = resolve;
+        });
+        if (!latest) break;
+        continue;
+      }
+      const { result, settled } = startTrackedRead(request);
+      active = settled;
+      void settled.then(() => {
+        active = undefined;
+        expired = false;
+        notify();
+      });
+      try {
+        return await result;
+      } catch (error) {
+        if (active === settled) {
+          expired = true;
+          notify();
+        }
+        throw error;
+      }
+    }
+    throw new Error("Retired Moments view");
+  };
+}
 
 type Visit = { owner: string; view: string };
 type Outcome = [changed: boolean, more: boolean];
@@ -51,6 +135,7 @@ export async function refreshMoments(
   reread: () => Promise<void>,
   onLate?: () => void,
   manual = false,
+  activity?: ReturnType<typeof momentActivity>,
 ) {
   const cooldowns = (cursor.cooldowns ??= new Map());
   const unique = new Set(peers);
@@ -64,7 +149,8 @@ export async function refreshMoments(
     0,
     ordered.findIndex((id) => id > cursor.current),
   );
-  const queue = ordered.slice(start).concat(ordered.slice(0, start));
+  const limit = Math.min(ordered.length, MAX_EXCHANGES);
+  let admitted = 0;
   const deadline = now + 15000;
   let checked = 0,
     fault = false,
@@ -72,8 +158,15 @@ export async function refreshMoments(
     dirty = false,
     preview: Promise<void> | undefined;
   async function worker() {
-    while (alive() && queue.length && performance.now() < deadline) {
-      const device = queue.shift()!;
+    while (alive() && admitted < limit && performance.now() < deadline) {
+      if (activity && !isRefreshVisible()) {
+        if (!(await activity.ready())) return;
+        continue;
+      }
+      const device = ordered[(start + admitted) % ordered.length];
+      const active = attempts.get(args);
+      if (active && active.size >= 2 && !active.has(device)) return;
+      admitted++;
       cursor.current = device;
       try {
         const result = await exchange(args, device, () => {
@@ -122,7 +215,7 @@ export async function refreshMoments(
   await preview;
   if (alive() && dirty) await reread();
   if (!checked && fault) return "moments.cached";
-  if (queue.length || more) return "moments.incomplete";
+  if (admitted < ordered.length || more) return "moments.incomplete";
   if (!checked) return "moments.noPeers";
   return checked < unique.size ? "moments.partial" : "moments.updated";
 }

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   Dialog,
   DialogContent,
@@ -6,7 +7,7 @@ import {
 } from "@/components/ui/dialog";
 import { useTranslation } from "react-i18next";
 
-export function MomentBody({
+export const MomentBody = memo(function MomentBody({
   post,
   name,
   postKey,
@@ -94,4 +95,4 @@ export function MomentBody({
       )}
     </div>
   );
-}
+});

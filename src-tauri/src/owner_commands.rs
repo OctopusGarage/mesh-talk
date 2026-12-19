@@ -1295,6 +1295,14 @@ mod tests {
         let initial = read(true);
         assert_eq!(initial["posts"], json!([]));
         assert_eq!(initial["recipients"], json!([]));
+        assert_eq!(initial["peers"], json!([]));
+        let local = fixture
+            .invoke(
+                "moment_feed",
+                json!({"owner":"alice","view":"moments","open":false,"offset":0,"includePeers":false}),
+            )
+            .unwrap();
+        assert_eq!(local["peers"], json!([]));
         let write = |owner: &str| {
             fixture.invoke(
                 "moment_write",

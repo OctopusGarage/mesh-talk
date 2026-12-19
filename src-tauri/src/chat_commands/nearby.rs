@@ -785,6 +785,7 @@ pub struct MomentFeed {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Preserve the existing flat IPC fields.
 pub async fn moment_feed(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
@@ -793,6 +794,7 @@ pub async fn moment_feed(
     open: bool,
     offset: usize,
     author: Option<String>,
+    include_peers: Option<bool>,
 ) -> Result<MomentFeed, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
     if open {
@@ -822,7 +824,10 @@ pub async fn moment_feed(
             Ok(MomentFeed {
                 posts,
                 more,
-                peers: if offset == 0 {
+                peers: if offset == 0
+                    && author.as_deref() != Some("me")
+                    && include_peers.unwrap_or(true)
+                {
                     node.forum_peers()
                 } else {
                     vec![]

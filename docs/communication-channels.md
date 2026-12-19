@@ -331,11 +331,20 @@ The reader requests up to four missing bodies per author per refresh, in
 16 KiB chunks under a 15-second exchange timeout including admission and
 same-device serialization. Try at most two eligible direct addresses within
 that budget. The first dial gets four seconds when a fallback exists.
-The view admits two workers for 15 seconds, rotates the starting device
+The view admits up to 16 devices through two workers for 15 seconds, rotates the starting device
 across refreshes and allows admitted work to drain (18-second IPC watchdog
 per attempt). Reload the first changed page promptly and coalesce subsequent
 changes into one final read. Indicate incomplete history or unvisited peers.
 Further refreshes fill older history.
+
+Only request route enumeration when starting a contact pass. Page navigation,
+privacy changes, write results and changed-page reads use local data. Keep
+one native page read and one latest pending request per visit. An expired
+watchdog cannot free the native slot. Hide stale private rows immediately.
+When minimized or hidden, park new admissions on the shared activation
+event. Let existing calls drain. Resume only pending work within the original
+exchange window and discard parked requests on close. Focus alone starts
+no reads. Use the shared renderer deadline scheduler for read watchdogs.
 
 Candidate routes do not establish permission. Missing grants, unsupported
 probes and unreachable routes can all produce the same authorization result.
