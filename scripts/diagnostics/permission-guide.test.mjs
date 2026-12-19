@@ -56,6 +56,29 @@ static void recordRequest(int kind) {
 #define AXIsProcessTrusted() false
 #import "src-tauri/macos/PermissionGuide.m"
 #include <assert.h>
+static int repairs, drags;
+@interface FixturePanel : MeshPermissionPanel
+@end
+@implementation FixturePanel
+- (void)repairAccess:(id)sender {
+    repairs++;
+    self.repairDrag = self.repair.motion != nil;
+    self.row.repairing = YES;
+    [self instructions];
+}
+@end
+@interface FixtureRow : MeshAppDrag
+@end
+@implementation FixtureRow
+- (void)startBundleDrag:(NSEvent *)event {
+    assert(event.locationInWindow.y == 80);
+    drags++;
+}
+@end
+static NSEvent *mouse(NSEventType type, CGFloat x, CGFloat y) {
+    return [NSEvent mouseEventWithType:type location:NSMakePoint(x,y) modifierFlags:0
+        timestamp:0 windowNumber:guide.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+}
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc == 2) {
@@ -144,7 +167,7 @@ int main(int argc, char **argv) {
         guide.dropped=YES;
         [guide instructions];
         assert(!guide.repair.hidden && !repairTask);
-        assert([guide.repair.title isEqual:guideText(guide.language,GuideRepair)]);
+        assert([guide.repair.title hasPrefix:guideText(guide.language,GuideRepair)]);
         assert(guide.repair.action==@selector(repairAccess:));
         guide.pid=0;
         [guide finishRepair:NO];
@@ -188,6 +211,41 @@ int main(int argc, char **argv) {
         assert(guide.ignoresMouseEvents && NSHeight(guide.frame)==40);
         [guide close];
         assert(!guide);
+        guide = [[FixturePanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
+            styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+            backing:NSBackingStoreBuffered defer:NO];
+        guide.kind=3;
+        [guide build];
+        guide.pid=42;
+        guide.seenMissing=YES;
+        FixtureRow *fixtureRow = [[FixtureRow alloc] initWithFrame:guide.row.frame];
+        [guide.contentView replaceSubview:guide.row with:fixtureRow];
+        guide.row = fixtureRow;
+        CGFloat x=width-80;
+        [guide instructions];
+        [guide.repair mouseDown:mouse(NSEventTypeLeftMouseDown,x,32)];
+        [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x-20,33)];
+        [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x-20,33)];
+        assert(!repairs && !guide.repair.press);
+        for (int mode=0;mode<5;mode++) {
+            guide.manual=guide.resetDone=NO;
+            [guide instructions];
+            [guide.repair mouseDown:mouse(NSEventTypeLeftMouseDown,x,32)];
+            [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x,35)];
+            assert(repairs==mode);
+            [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x,48)];
+            [guide.repair mouseDragged:mouse(NSEventTypeLeftMouseDragged,x,80)];
+            assert(repairs==mode+1);
+            if (mode==1) [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x,80)];
+            [guide finishRepair:mode!=2 buttons:mode==3?0:1 foreground:mode==4?43:42];
+            assert(drags==1 && !guide.repair.press && !guide.repair.motion);
+        }
+        guide.resetDone=NO;
+        [guide instructions];
+        [guide.repair mouseDown:mouse(NSEventTypeLeftMouseDown,x,32)];
+        [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x,32)];
+        assert(repairs==6 && !guide.repairDrag && drags==1);
+        [guide close];
         for (int kind=4; kind<=9; kind++) {
             guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel

@@ -102,15 +102,20 @@ fall back to the screen bottom without an arrow. A missing sample after
 docking leaves the card in place. Move the card by its heading if needed.
 
 Drag the Mesh Talk row at least two points or turn on the existing entry.
-Right-click to reveal the app in Finder. For a stale entry, choose
-**Replace old entry** before dragging. The same action remains available
-after an unsuccessful drop. It targets only this installed bundle and
-ScreenCapture or Accessibility via `tccutil`. Accessibility is shared by
-selection and input. Stay in the open Accessibility pane and drag the
-current app once after replacement. Only Screen Recording requests access
-again after a reset. The OS owns approval. If reset fails,
+Right-click to reveal the app in Finder. If Mesh Talk is already on but
+access is missing, drag **Replace old entry ↑** upward. Moving at least six
+points primarily upward from that control explicitly starts a reset of
+only this bundle and service. This step cannot be undone by cancelling
+the drag. Hold until the app preview appears, then drop it into the list.
+Only continue a successful reset with the original press still held in
+the same foreground Settings visit. An early release leaves the ordinary
+row available. No new timer or synthetic input is used.
+
+Clicking **Replace old entry** still works separately. Only a standalone
+Screen Recording replacement issues a new system request. Accessibility
+is shared by selection and input. The OS owns approval. If reset fails,
 remove the old entry with the minus button and drag again. Never infer a
-stale entry from a drop, access another app's decisions or reset on drag.
+stale entry from a drop, access another app's decisions or reset on ordinary drag or drop.
 Cross-app selection explicitly opens this guide before reading text if
 Accessibility is missing. Select the text again after granting access.
 Review pending permissions in Settings one at a time. Skipping and moving

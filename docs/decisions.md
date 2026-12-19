@@ -71,7 +71,9 @@ grant with its platform owner before notifying visible views to refresh.
 Dismiss cross-app selection before guiding Accessibility, including WeChat
 and quick replacement. A stale entry can be reset only after the explicit
 replace action scoped to the current bundle and service. Never reset on drop.
-Offer replacement before the first drag. Stay in the open Accessibility
+An upward drag from the labelled replacement control explicitly starts
+replacement. Continue with the same held gesture only on success. Ordinary
+row drags never reset access. Stay in the open Accessibility
 pane after reset, without issuing another prompt to open it. Wait for
 stable Settings bounds before presenting the guide, with a bounded fallback.
 A reset does not grant access or resume the original action.

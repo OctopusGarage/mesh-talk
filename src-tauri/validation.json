@@ -1821,7 +1821,7 @@
         "guide": "docs/help/topics/screenshots.md#platform-behavior",
         "invariants": [
           {
-            "name": "Only an explicit permission request arms the Mac guide. A drop never resets access. Offer explicit bundle-scoped replacement before dragging. Only Screen Recording re-requests access after reset. Wait for stable bounds or a bounded fallback before presenting. Advertise bundle dragging only for packaged Mac apps on Screen Recording and Accessibility, including remote input. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
+            "name": "Only an explicit permission request arms the Mac guide. A drop never resets access. Only the explicit replacement control or menu can reset this bundle. Continue its upward drag only on success while held in the same Settings visit. Only standalone Screen Recording replacement re-requests access. Wait for stable bounds or a bounded fallback before presenting. Advertise bundle dragging only for packaged Mac apps on Screen Recording and Accessibility, including remote input. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
           {

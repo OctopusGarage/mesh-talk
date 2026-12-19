@@ -112,7 +112,7 @@ static NSUInteger languageIndex(NSString *tag) {
 }
 
 typedef NS_ENUM(NSUInteger, GuideText) {
-    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideAgain
+    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideDragRepair, GuideAgain
 };
 
 static NSString *guideText(NSUInteger language, GuideText key) {
@@ -134,6 +134,7 @@ static NSString *guideText(NSUInteger language, GuideText key) {
             @[@"✓  %@ enabled", @"✓  %@ activado", @"✓  %@ ativado", @"✓  %@を許可しました", @"✓  %@ 허용됨", @"✓  已允许%@", @"✓  已允許%@", @"✓  已允許%@"], // SuccessToast
             @[@"Replace old entry", @"Reemplazar", @"Substituir", @"古い項目を置換", @"기존 항목 교체", @"替换旧项", @"替換舊項目", @"替換舊項目"],
             @[@"Remove the old entry with −, then drag again", @"Elimina la entrada con − y vuelve a arrastrar", @"Remova com − e arraste de novo", @"古い項目を − で削除し再度ドラッグ", @"−로 기존 항목을 지운 후 다시 드래그하세요", @"选中旧条目点 − 移除，再重新拖入", @"選取舊項目按 − 移除，再重新拖入", @"揀舊項目撳 − 移除，再拖入"],
+            @[@"Already on? Drag Replace old entry ↑", @"¿Ya está activo? Arrastra Reemplazar ↑", @"Já ativo? Arraste Substituir ↑", @"オンでも使えない場合は「古い項目を置換」を上へ ↑", @"이미 켜져 있나요? 기존 항목 교체를 위로 드래그 ↑", @"开关已开仍不可用？向上拖动「替换旧项」", @"已開啟仍無法使用？向上拖移「替換舊項目」", @"開咗都用唔到？向上拖「替換舊項目」"],
             @[@"Allow Mesh Talk", @"Permite Mesh Talk", @"Permita o Mesh Talk", @"Mesh Talk を許可", @"Mesh Talk 허용", @"请允许 Mesh Talk", @"請允許 Mesh Talk", @"請允許 Mesh Talk"],
         ];
     });
@@ -323,6 +324,10 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 - (void)mouseDragged:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (!self.pressed || !shouldDrag(self.start, p)) return;
+    [self startBundleDrag:event];
+}
+- (void)startBundleDrag:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     self.pressed = NO;
     self.dragging = YES;
     self.hover = NO;
@@ -384,10 +389,51 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 }
 @end
 
+// Only this explicitly labelled control may initiate a reset. Keep the latest
+// real drag event while the process runs, never synthesize or replay a release.
+@interface MeshRepairButton : MeshGuideButton
+@property(strong) NSEvent *press, *motion;
+- (void)cancelGesture;
+@end
+@implementation MeshRepairButton
+- (void)cancelGesture {
+    self.press = self.motion = nil;
+    [self highlight:NO];
+}
+- (void)resetCursorRects {
+    if (self.enabled) [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled || self.hidden || self.motion) return;
+    self.press = event;
+    [self highlight:YES];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!self.press) return;
+    if (self.motion) { self.motion = event; return; }
+    NSPoint start = self.press.locationInWindow, p = event.locationInWindow;
+    if (MAX(fabs(p.x-start.x),fabs(p.y-start.y)) < 6) return;
+    if (p.y - start.y < fabs(p.x - start.x)) {
+        [self cancelGesture];
+        return;
+    }
+    self.motion = event;
+    [self sendAction:self.action to:self.target];
+    if (self.enabled) [self cancelGesture];
+}
+- (void)mouseUp:(NSEvent *)event {
+    BOOL click = self.press && !self.motion && self.enabled && !self.hidden &&
+        NSPointInRect([self convertPoint:event.locationInWindow fromView:nil],self.bounds);
+    [self cancelGesture];
+    if (click) [self sendAction:self.action to:self.target];
+}
+@end
+
 // Main thread owns all transitions. The two workers return observations only.
 @interface MeshPermissionPanel : NSPanel
 @property(strong) NSTimer *expiry, *track, *check, *retry;
-@property(strong) NSButton *repair;
+@property(strong) MeshRepairButton *repair;
+@property BOOL repairDrag;
 @property BOOL manual, resetDone;
 - (void)probe;
 - (void)instructions;
@@ -418,6 +464,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 
 @implementation MeshPermissionPanel
 - (void)pause {
+    [self.repair cancelGesture];
     self.visit++;
     self.offset = NSZeroPoint;
     self.candidateBounds = CGRectZero;
@@ -454,34 +501,50 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     // Let the user choose replacement before spending a drag on a stale entry.
     self.repair.hidden = !self.seenMissing || self.row.switchOnly || self.row.dragging ||
         self.resetDone || self.manual;
-    self.repair.enabled = !self.row.repairing;
-    self.repair.title = self.row.repairing ? @"…" : guideText(self.language,GuideRepair);
+    if (self.repair && self.repair.enabled == self.row.repairing) {
+        self.repair.enabled = !self.row.repairing;
+        [self invalidateCursorRectsForView:self.repair];
+    }
+    self.repair.title = self.row.repairing ? @"…" :
+        [guideText(self.language,GuideRepair) stringByAppendingString:@" ↑"];
     self.row.hasRepair = self.repair && !self.repair.hidden;
     self.row.needsDisplay = YES;
-    BOOL screenRequest = self.resetDone && self.kind == 1;
+    BOOL screenRequest = self.resetDone && self.kind == 1 && !self.repairDrag;
     GuideText key = self.manual ? GuideManual :
         screenRequest ? GuideAgain :
         !dragTarget(self.kind) ? GuideAllow :
+        self.row.hasRepair && !self.row.repairing ? GuideDragRepair :
         self.dropped ? GuideRestart : GuideInstructions;
     self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
     CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
     self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
-    if (!self.manual && !screenRequest && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
+    if (!self.manual && !screenRequest && key != GuideDragRepair && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
         self.hint.stringValue = !dragTarget(self.kind) ? permissionName(self.language,self.kind) :
             guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
 - (void)finishRepair:(BOOL)success {
+    [self finishRepair:success buttons:NSEvent.pressedMouseButtons
+        foreground:NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier];
+}
+- (void)finishRepair:(BOOL)success buttons:(NSUInteger)buttons foreground:(pid_t)foreground {
     self.row.repairing = NO;
     self.manual = !success;
     self.resetDone = success;
     self.dropped = NO;
-    self.arrow.hidden = (success && self.kind == 1) || !self.docked;
+    NSEvent *motion = self.repair.motion;
+    NSEvent *press = self.repair.press;
+    [self.repair cancelGesture];
+    self.arrow.hidden = (success && self.kind == 1 && !self.repairDrag) || !self.docked;
     [self instructions];
     if (success && self.pid && self == guide && !self.completed && !self.row.switchOnly) {
         // Accessibility is already open. Prompting again only asks the user
         // to open that same pane. A single drop registers the current bundle.
-        if (self.kind == 1) {
+        if (self.repairDrag && motion && press && motion.window == self &&
+            (buttons & 1) && foreground == self.pid) {
+            self.row.start = [self.row convertPoint:press.locationInWindow fromView:nil];
+            [self.row startBundleDrag:motion];
+        } else if (self.kind == 1 && !self.repairDrag) {
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
                 if (@available(macOS 10.15, *)) CGRequestScreenCaptureAccess();
             });
@@ -493,11 +556,13 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 - (void)repairAccess:(id)sender {
     if (self != guide || self.completed || self.row.switchOnly || self.row.repairing ||
         !self.seenMissing || !self.pid || self.row.dragging || self.resetDone || repairTask) return;
+    self.repairDrag = sender == self.repair && self.repair.motion != nil;
     NSArray *args = repairArguments(self.kind, NSBundle.mainBundle.bundleIdentifier);
     if (!args) { [self finishRepair:NO]; return; }
     // Only reset an unconfirmed entry. Input and Accessibility share a pane.
     if (statusFor(self.kind) != Unconfirmed ||
         (self.kind == 2 && statusFor(3) == Allowed)) {
+        [self.repair cancelGesture];
         self.dropped = NO;
         [self instructions];
         [self probe];
@@ -546,7 +611,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     }];
 }
 - (NSButton *)button:(NSString *)label x:(CGFloat)x width:(CGFloat)w action:(SEL)action {
-    MeshGuideButton *button = [MeshGuideButton new];
+    MeshGuideButton *button = action == @selector(repairAccess:) ? [MeshRepairButton new] : [MeshGuideButton new];
     button.title = label;
     button.target = self;
     button.action = action;
@@ -605,7 +670,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.row.accessibilityLabel = self.row.switchOnly ? @"Mesh Talk" : guideText(self.language,GuideShort);
     [surface addSubview:self.row];
     if (!self.row.switchOnly) {
-        self.repair = [self button:@"" x:width-157 width:138 action:@selector(repairAccess:)];
+        self.repair = (MeshRepairButton *)[self button:@"" x:width-157 width:138 action:@selector(repairAccess:)];
         self.repair.frame = NSMakeRect(width-157,20,138,28);
         self.repair.hidden = YES;
     }
@@ -663,7 +728,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.row.destination = window;
     if (self.visible && NSEqualRects(frame,self.frame) && self.docked == docked) return;
     self.docked = docked;
-    self.arrow.hidden = !docked || self.dropped || (self.resetDone && self.kind == 1) || self.row.switchOnly;
+    self.arrow.hidden = !docked || self.dropped || (self.resetDone && self.kind == 1 && !self.repairDrag) || self.row.switchOnly;
     [self setFrame:frame display:YES];
     [self instructions];
     [self.pointer setFrameOrigin:NSMakePoint(NSMinX(frame)+16,NSMaxY(frame)-7)];
@@ -708,7 +773,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 }
 - (void)follow {
     static BOOL locating;
-    if (locating || self.row.dragging || self.completed || !self.pid) return;
+    if (locating || self.row.dragging || self.repair.press || self.completed || !self.pid) return;
     // Follow a moving window at interactive speed, then back off while stationary.
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
     BOOL pressed = (NSEvent.pressedMouseButtons & 1) != 0;
@@ -726,7 +791,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         CGRect bounds = settingsBounds(pid);
         dispatch_async(dispatch_get_main_queue(), ^{
             locating = NO;
-            if (guide != self || visit != self.visit || self.row.dragging || self.completed) return;
+            if (guide != self || visit != self.visit || self.row.dragging || self.repair.press || self.completed) return;
             NSTimeInterval sample = NSProcessInfo.processInfo.systemUptime;
             if ([self canPlace:bounds at:sample]) [self place:bounds];
         });
