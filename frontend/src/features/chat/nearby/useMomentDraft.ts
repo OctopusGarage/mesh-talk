@@ -1,4 +1,5 @@
-import { useState } from "react";
+import type { RefreshCursor } from "./momentRefresh";
+import { useRef, useState } from "react";
 
 export type Publication =
   "alreadyPublished" | "published" | "changed" | "full" | "publishFailed";
@@ -16,6 +17,7 @@ function emptyDraft(): Draft {
 // The session owns the outcome even when the editor has been unmounted.
 // A later edit has its own request and cannot consume the old acknowledgement.
 export function useMomentDraft() {
+  const refreshCursor = useRef<RefreshCursor>({ current: "" });
   const [draft, setDraft] = useState(emptyDraft);
   const [interruptedImage, setInterruptedImage] = useState<{
     name: string;
@@ -42,6 +44,7 @@ export function useMomentDraft() {
   }
   return {
     ...draft,
+    refreshCursor,
     interruptedImage,
     setInterruptedImage,
     pendingWrite,

@@ -1085,6 +1085,7 @@ it("reports local read, partial refresh and recovery separately and scopes a kep
       (args as { device: string }).device === "b"
     )
       throw new Error("unreachable");
+    if (cmd === "moment_refresh") return [false, false];
   });
   await act(async () => {
     button("Moments").click();
@@ -1372,6 +1373,16 @@ it("does not read or publish Moments without an active owner", async () => {
     expect(invoke).not.toHaveBeenCalled();
     await click("New moment");
     expect(button("New moment").disabled).toBe(true);
+    expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+    await click("Refresh");
+    expect(button("Refresh").disabled).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
+    capture.mockReturnValue(lease);
+    await click("Retry");
+    expect(button("New moment").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain(
+      i18n.t("common.loadFailed"),
+    );
   } finally {
     capture.mockRestore();
   }
@@ -1410,6 +1421,7 @@ it.each(["initial", "failed", "refresh", "reread", "write"])(
         (stage === "write" && cmd === "moment_write")
       )
         return pending;
+      if (cmd === "moment_refresh") return [true, false];
     });
     await act(async () =>
       root.render(createElement(MomentsDialog, { ready: true })),
@@ -2392,6 +2404,147 @@ it("shows changed Moments before a slow peer drains and skips unchanged page rea
   finish();
   expect(await pass).toBe("moments.incomplete");
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("keeps unavailable Moments neutral, backs off on return and allows immediate manual recovery", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const cursor = { current: "" };
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  const read = vi.fn(async () => {});
+  const pass = (manual = false, peers = ["a", "a"]) =>
+    refreshMoments(
+      { owner: "owner", view: crypto.randomUUID() },
+      peers,
+      cursor,
+      () => true,
+      read,
+      undefined,
+      manual,
+    );
+  try {
+    vi.mocked(invoke).mockRejectedValue({
+      kind: "authorization",
+      message: "unavailable",
+    });
+    expect(await pass()).toBe("moments.noPeers");
+    expect(await pass()).toBe("moments.noPeers");
+    expect(invoke).toHaveBeenCalledTimes(1);
+    now.mockReturnValue(5000);
+    await pass();
+    now.mockReturnValue(10000);
+    await pass();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    vi.mocked(invoke).mockResolvedValue([false, false]);
+    expect(await pass(false, ["a", "b"])).toBe("moments.partial");
+    expect(await pass(true)).toBe("moments.updated");
+    expect(await pass()).toBe("moments.updated");
+    expect(invoke).toHaveBeenCalledTimes(5);
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("bounds Moments cooldowns and forgets retired devices without a timer", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const cursor: import("./momentRefresh").RefreshCursor = { current: "" };
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    const pass = (devices: string[]) =>
+      refreshMoments(
+        { owner: "owner", view: "visit" },
+        devices,
+        cursor,
+        () => true,
+        async () => {},
+        undefined,
+        true,
+      );
+    vi.mocked(invoke).mockRejectedValue({ kind: "authorization" });
+    await pass(Array.from({ length: 150 }, (_, i) => String(i)));
+    expect(cursor.cooldowns?.size).toBe(128);
+    for (let i = 0; i < 7; i++) await pass(["a"]);
+    expect(cursor.cooldowns?.get("a")?.delay).toBe(60000);
+    await pass([]);
+    expect(cursor.cooldowns?.size).toBe(0);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("does not present an unavailable empty cache as a completed Moments refresh", async () => {
+  const { MomentsDialog } = await import("./MomentsDialog");
+  let outcome = "authorization";
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "moment_feed")
+      return {
+        posts: [],
+        peers: ["remote"],
+        more: false,
+        readers: 0,
+        audience: "snapshot",
+      };
+    if (cmd === "moment_refresh") {
+      if (outcome === "success") return [false, false];
+      throw { kind: outcome };
+    }
+  });
+  await act(async () =>
+    root.render(createElement(MomentsDialog, { ready: true })),
+  );
+  await click("Moments");
+  expect(document.body.textContent).toContain(i18n.t("moments.emptyLocal"));
+  expect(document.body.textContent).not.toContain(i18n.t("moments.empty"));
+  expect(document.body.textContent).not.toContain(i18n.t("moments.cached"));
+  outcome = "io";
+  await click("Refresh");
+  expect(document.body.textContent).toContain(i18n.t("moments.cached"));
+  outcome = "success";
+  await click("Refresh");
+  expect(document.body.textContent).toContain(i18n.t("moments.empty"));
+  expect(document.body.textContent).not.toContain(i18n.t("moments.emptyLocal"));
+  expect(document.body.textContent).toContain(i18n.t("moments.updated"));
+  await act(async () =>
+    usePrivacy.setState({
+      snapshot: {
+        owner: "owner",
+        version: 1,
+        invisible: true,
+        allowed_accounts: [],
+      },
+    }),
+  );
+  expect(document.body.textContent).not.toContain(i18n.t("moments.updated"));
+  expect(document.body.textContent).toContain(i18n.t("moments.emptyLocal"));
+  await click("My moments");
+  let release!: () => void;
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      release = () =>
+        resolve({
+          posts: [],
+          peers: ["remote"],
+          more: false,
+          readers: 0,
+          audience: "snapshot",
+        });
+    }),
+  );
+  await click("Refresh");
+  expect(button("Refresh").disabled).toBe(true);
+  expect(document.body.textContent).toContain(i18n.t("moments.refreshing"));
+  await act(async () => release());
+  expect(button("Refresh").disabled).toBe(false);
+  expect(document.body.textContent).toContain(i18n.t("moments.emptyMine"));
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("local read"));
+  await click("Refresh");
+  expect(button("Refresh").disabled).toBe(false);
+  expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+  await click("Retry");
+  await click("Back");
+  expect(
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "moment_refresh"),
+  ).toHaveLength(3);
 });
 
 it("rotates Moment peers after the admission window and shares overlapping requests", async () => {

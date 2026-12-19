@@ -335,8 +335,20 @@ The view admits two workers for 15 seconds, rotates the starting device
 across refreshes and allows admitted work to drain (18-second IPC watchdog
 per attempt). Reload the first changed page promptly and coalesce subsequent
 changes into one final read. Indicate incomplete history or unvisited peers.
-Further refreshes fill older
-history. Validate the digest, text and up to two managed JPEGs before replacing
+Further refreshes fill older history.
+
+Candidate routes do not establish permission. Missing grants, unsupported
+probes and unreachable routes can all produce the same authorization result.
+Describe local availability without identifying a peer or inferring trust.
+Keep local read errors separate from refresh failures. An unchecked empty
+cache is not proof that no posts exist. My moments reads only local originals.
+
+On automatic return, defer failed devices for 5 seconds, doubling to 60
+seconds. Keep at most 128 cooldowns per runtime session, prune absent devices
+on the next pass and clear successes immediately. Manual refresh bypasses
+the delay. No timer wakes a hidden page or retries in the background.
+
+Validate the digest, text and up to two managed JPEGs before replacing
 cached state. Only a complete successful exchange reconciles deletions.
 An offline or no-longer-authorized reader can retain previous copies.
 

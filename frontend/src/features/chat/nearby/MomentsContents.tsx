@@ -77,6 +77,7 @@ function Recipient({ account, device }: { account: string; device: string }) {
 }
 
 export default function MomentsContents({
+  refreshCursor,
   text,
   images,
   setText,
@@ -152,6 +153,7 @@ export default function MomentsContents({
   const awaitingLocal = useRef(true);
   useLayoutEffect(() => {
     awaitingLocal.current = true;
+    setStatus("moments.noPeers");
     setFeed(undefined);
     setPhoto("");
     setAudienceReady(false);
@@ -233,6 +235,7 @@ export default function MomentsContents({
       awaitingFeed.current = false;
     }
   }, [feed]);
+  const [sessionAttempt, retrySession] = useState(0);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!lease.owner) return;
@@ -246,15 +249,20 @@ export default function MomentsContents({
       session.current = null;
       void invoke("nearby_close", args).catch(() => {});
     };
-  }, []);
-  const cursor = useRef("");
+  }, [sessionAttempt]);
+  const manualView = useRef("");
   const writing = useRef(false);
   const refreshed = useRef("");
   useEffect(() => {
     const args = session.current;
-    if (!args) return;
+    if (!args) {
+      setSync(false);
+      setLoadFailed(true);
+      return;
+    }
     let alive = true;
     const key = args.view + ":" + revision;
+    const manual = manualView.current === key;
     const open = !refreshed.current.startsWith(args.view);
     const read = (open: boolean) =>
       readWithDeadline(() =>
@@ -270,8 +278,9 @@ export default function MomentsContents({
       setLoadFailed(false);
       // Once a pass finishes, author and page changes only filter local results.
       if (refreshed.current !== key) setStatus("");
-      const checkPeers = refreshed.current !== key && offset === 0;
-      setSync(checkPeers);
+      const checkPeers =
+        refreshed.current !== key && offset === 0 && filter?.author !== "me";
+      setSync(checkPeers || filter?.author === "me");
       const local = await read(open);
       if (!alive) return;
       if (offset && !local.posts.length) {
@@ -283,11 +292,22 @@ export default function MomentsContents({
       awaitingLocal.current = false;
       setFeed(local);
       setAudienceReady(true);
-      if (!checkPeers) return;
+      if (!checkPeers) {
+        setSync(false);
+        return;
+      }
+      // Routes are candidates, not proof of permission. Our own devices
+      // cannot serve this account's private originals to each other.
+      const { myAccountId, myId, peers } = useChat.getState();
+      const own = new Set(
+        peers
+          .filter((p) => myAccountId && p.account_id === myAccountId)
+          .map((p) => p.user_id),
+      );
       const status = await refreshMoments(
         args,
-        local.peers,
-        cursor,
+        local.peers.filter((id) => id !== myId && !own.has(id)),
+        refreshCursor.current,
         () => alive,
         async () => {
           const next = await read(false);
@@ -299,9 +319,10 @@ export default function MomentsContents({
           setStatus("moments.incomplete");
           updateLocal((v) => v + 1);
         },
+        manual,
       );
       if (alive) {
-        setStatus(status);
+        setStatus(!manual && status === "moments.updated" ? "" : status);
         refreshed.current = key;
         setSync(false);
       }
@@ -316,7 +337,15 @@ export default function MomentsContents({
     return () => {
       alive = false;
     };
-  }, [filter, offset, revision, localRevision, privacy]);
+  }, [
+    sessionAttempt,
+    refreshCursor,
+    filter,
+    offset,
+    revision,
+    localRevision,
+    privacy,
+  ]);
   const navigate = useCallback(
     (next: Filter, page = 0, focus = true) => {
       anchor.current = null;
@@ -492,7 +521,17 @@ export default function MomentsContents({
       : t("moments.mine"),
   );
   const refresh = () => {
+    if (!session.current) {
+      retrySession((v) => v + 1);
+      return;
+    }
     setSync(true);
+    if (filter?.author === "me") {
+      if (offset) navigate(filter);
+      else updateLocal((v) => v + 1);
+      return;
+    }
+    manualView.current = session.current?.view + ":" + (revision + 1);
     if (offset) navigate(filter);
     else rememberPost();
     reload((v) => v + 1);
@@ -841,9 +880,18 @@ export default function MomentsContents({
               ? t("common.loading")
               : sync
                 ? t("moments.refreshing")
-                : status && (
-                    <span>
-                      {t("moments.last")} · {t(status)}
+                : filter?.author !== "me" &&
+                  status && (
+                    <span
+                      className={
+                        status === "moments.noPeers" &&
+                        !filter &&
+                        !feed.posts.length
+                          ? "sr-only"
+                          : undefined
+                      }
+                    >
+                      {t(status)}
                     </span>
                   )}
           {loadFailed && returnPage && (
@@ -867,6 +915,10 @@ export default function MomentsContents({
               variant="outline"
               onClick={() => {
                 heading.current?.focus();
+                if (!session.current) {
+                  retrySession((v) => v + 1);
+                  return;
+                }
                 updateLocal((v) => v + 1);
               }}
             >
@@ -876,9 +928,13 @@ export default function MomentsContents({
         </div>
         {feed && !feed.posts.length && !loadFailed && !sync && (
           <p className="py-16 text-center text-sm text-muted-foreground [overflow-wrap:anywhere]">
-            {filter
-              ? t("moments.emptyBy", { name: filterName })
-              : t("moments.empty")}
+            {filter?.author === "me"
+              ? t("moments.emptyMine")
+              : filter
+                ? t("moments.emptyBy", { name: filterName })
+                : status && status !== "moments.updated"
+                  ? t("moments.emptyLocal")
+                  : t("moments.empty")}
           </p>
         )}
         {feed?.posts.map((post) => {

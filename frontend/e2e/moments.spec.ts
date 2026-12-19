@@ -51,7 +51,9 @@ for (const [theme, width, height] of [
         text: "Finished the first chapter today.",
         images: [] as string[],
       };
-      let pageReads = 0;
+      let pageReads = 0,
+        checks = 0,
+        authorReads = 0;
       let deleted = false,
         fail = true;
       api.invoke = async (cmd, args) => {
@@ -76,13 +78,22 @@ for (const [theme, width, height] of [
             recipients: [[other.author, other.device]],
             more: !args.author && !deleted,
             peers: ["bob"],
-            posts: [...(deleted ? [] : [own]), other].filter(
-              (p) =>
-                !args.author ||
-                (args.author === "me" ? p.owned : p.author === args.author),
-            ),
+            posts:
+              args.author === other.author && ++authorReads === 1
+                ? []
+                : [...(deleted ? [] : [own]), other].filter(
+                    (p) =>
+                      !args.author ||
+                      (args.author === "me"
+                        ? p.owned
+                        : p.author === args.author),
+                  ),
           };
-        if (cmd === "moment_refresh") throw new Error("offline");
+        if (cmd === "moment_refresh") {
+          if (++checks === 1)
+            throw { kind: "authorization", message: "unavailable" };
+          return [false, false];
+        }
         if (cmd === "moment_write") {
           if (args.remove) deleted = true;
           else {
@@ -121,6 +132,9 @@ for (const [theme, width, height] of [
       });
     await expect(dialog.getByRole("article")).toHaveCount(2);
     await expect(dialog.getByText(/Showing local posts/)).toBeVisible();
+    await expect(
+      dialog.getByText(/Couldn’t refresh from contacts|Last refresh/),
+    ).toHaveCount(0);
     await shot("feed");
     const photo = dialog.getByRole("button", { name: /^Photo 1 · bob · /i });
     await photo.focus();
@@ -134,7 +148,15 @@ for (const [theme, width, height] of [
     await page.keyboard.press("Enter");
     await expect(dialog.getByRole("heading")).toBeFocused();
     await expect(dialog.getByText(/Showing local posts/)).toBeVisible();
+    await expect(dialog.getByText("No local posts from bob.")).toBeVisible();
+    await expect(dialog.getByText("Showing local posts.")).not.toHaveClass(
+      /sr-only/,
+    );
     await button("Back").click();
+    await expect(dialog.getByRole("article")).toHaveCount(2);
+    await button("Refresh").click();
+    await expect(dialog.getByText("Refresh complete")).toBeVisible();
+    await expect(dialog.getByText("Showing local posts.")).toHaveCount(0);
     await button("Next page").focus();
     await page.keyboard.press("Enter");
     await expect(button("Retry")).toBeVisible();
@@ -225,7 +247,7 @@ for (const [theme, width, height] of [
     await expect(button("Delete moment")).toHaveCount(0);
     await button("My moments").click();
     await expect(
-      dialog.getByText("No posts available for My moments."),
+      dialog.getByText("You haven’t posted on this device yet."),
     ).toBeVisible();
     await button("Back").click();
     await expect(dialog.getByRole("article")).toHaveCount(1);
