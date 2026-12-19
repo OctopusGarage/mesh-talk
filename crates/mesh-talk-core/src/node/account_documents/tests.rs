@@ -2693,14 +2693,17 @@ async fn account_worker_retries_local_authentication_contention_without_a_false_
     let target = node(&dir.path().join("target"), &account);
     let trace = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let started = Instant::now();
-    let draft_attempts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let draft_attempts = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     {
         let trace = trace.clone();
         let draft_attempts = draft_attempts.clone();
         *target.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |_, event| {
                 if event.starts_with("page_begin domain=Draft ") {
-                    draft_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    draft_attempts.lock().unwrap().push((
+                        started.elapsed(),
+                        event.contains("deferred=true retry_ms=0 "),
+                    ));
                 }
                 if event.starts_with("channel_recovery")
                     || event.starts_with("control_queue")
@@ -2758,7 +2761,7 @@ async fn account_worker_retries_local_authentication_contention_without_a_false_
     }
     assert!(!target.device_sync_status().is_empty());
     assert!(target.account_document(&key()).unwrap().is_none());
-    let attempts_while_held = draft_attempts.load(std::sync::atomic::Ordering::SeqCst);
+    let attempts_while_held = draft_attempts.lock().unwrap().clone();
     drop(held);
     let recovered = tokio::time::timeout(Duration::from_secs(15), async {
         while target.account_document(&key()).unwrap().is_none() {
@@ -2786,10 +2789,12 @@ async fn account_worker_retries_local_authentication_contention_without_a_false_
         "statuses={statuses:?}; trace={:?}",
         trace.lock().unwrap()
     );
-    assert_eq!(
-        attempts_while_held, 1,
-        "repeated local wakes must not spin before the admission retry deadline"
-    );
+    // The initial attempt and one due early retry exhaust this window.
+    // The 50 ms wakes must neither preempt the retry nor restart the page.
+    let [(initial, false), (retry, true)] = attempts_while_held.as_slice() else {
+        panic!("expected one initial Draft page and its due continuation: {attempts_while_held:?}");
+    };
+    assert!(*retry >= *initial + Duration::from_millis(250));
     assert_eq!(
         target.account_document(&key()).unwrap().unwrap().payload(),
         b"automatic retry"
