@@ -45,8 +45,8 @@ apps use UDP 47474; routed inventories probe both role ports. Different hosts
 are distinguished by IP, so their post offices do not need different ports.
 The raw CLI permits custom ports for isolated test networks; those endpoints
 require explicit discovery and are outside the managed deployment contract.
-The signed discovery response advertises TCP 47479. Optional legacy gateways
-use a separate TCP listener; their port must differ from the main listener.
+The signed discovery response advertises TCP 47479. Federated offices use
+that same listener for authenticated exchanges.
 
 Example for the Intel relay on LAN X (paths and addresses are deployment-specific):
 
@@ -118,7 +118,7 @@ relay's membership on the offline enrollment workstation using the
 Keep its existing device identity and password. Prepare with `--relay-network
 /path/network.policy --relay-membership /path/relay.membership`, optionally
 repeating `--relay-seed <fingerprint>@<ip>:47478` for routed sites. These replace
-`--federation-config`/`--federation-peer` and a legacy gateway; no explicit
+`--federation-config`/`--federation-peer`; no explicit
 `--bridge` is needed. Preparation verifies public approval before changing
 installation state and persists both public files beside the relay keystore.
 The daemon uses their absolute paths after staging files are removed. Use the

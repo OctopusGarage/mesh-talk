@@ -5,11 +5,6 @@ param(
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$')]
     [string]$Name = 'post-office',
     [switch]$Bridge,
-    [string]$BridgePeer,
-    [ValidatePattern('^[0-9A-Fa-f]{32}$')]
-    [string]$BridgePeerId,
-    [ValidateRange(1, 65535)]
-    [int]$BridgeProxyPort = 47476,
     [ValidateRange(1, 65535)]
     [int]$DiscoveryPort = 47478,
     [ValidateRange(1, 65535)]
@@ -33,12 +28,6 @@ $data = Join-Path $Root 'data'
 $serviceLogs = Join-Path $Root 'logs'
 $passwordFile = Join-Path $data 'password'
 
-if ([bool]$BridgePeer -ne [bool]$BridgePeerId) {
-    throw 'BridgePeer and BridgePeerId must be supplied together'
-}
-if ($BridgePeer -and $BridgeProxyPort -eq 47479) {
-    throw 'The bridge proxy port must differ from the local relay port 47479'
-}
 foreach ($seed in $FederationPeer) {
     if ($seed -notmatch '^[0-9A-Fa-f]{32}@.+:[0-9]+$') {
         throw "Invalid federation peer: $seed"
@@ -65,8 +54,8 @@ if ($FederationConfig) {
 }
 
 if ($RelayNetwork -or $RelayMembership -or $RelaySeed.Count -gt 0) {
-    if (-not $RelayNetwork -or -not $RelayMembership -or $FederationConfig -or $FederationPeer.Count -gt 0 -or $BridgePeer) {
-        throw 'Network mode needs policy and membership and conflicts with federation pins or a bridge gateway'
+    if (-not $RelayNetwork -or -not $RelayMembership -or $FederationConfig -or $FederationPeer.Count -gt 0) {
+        throw 'Network mode needs policy and membership and conflicts with federation pins'
     }
     foreach ($seed in $RelaySeed) {
         if ($seed -notmatch '^[0-9A-Fa-f]{32}@.+:[0-9]+$') { throw "Invalid relay seed: $seed" }
@@ -160,9 +149,7 @@ if ($existing) {
 Copy-Item -LiteralPath $StagedBinary -Destination $binary -Force
 
 $arguments = '--keystore "{0}" --password-file "{1}" --name "{2}" --post-office --service-log-dir "{5}" --port 47479 --discovery-port {3} --lan-announce-port {4}' -f (Join-Path $data 'identity.keystore'), $passwordFile, $Name, $DiscoveryPort, $LanAnnouncePort, $serviceLogs
-if ($BridgePeer) {
-    $arguments += ' --bridge --bridge-peer "{0}" --bridge-peer-id "{1}" --bridge-proxy-port {2}' -f $BridgePeer, $BridgePeerId.ToLowerInvariant(), $BridgeProxyPort
-} elseif ($Bridge -or $FederationConfig -or $FederationPeer.Count -gt 0) {
+if ($Bridge -or $FederationConfig -or $FederationPeer.Count -gt 0) {
     $arguments += ' --bridge'
 }
 if ($FederationConfig) {
@@ -187,9 +174,6 @@ $firewallRules = @(
     @{ Name = 'MeshTalk PostOffice TCP 47479'; Protocol = 'TCP'; Port = 47479 },
     @{ Name = "MeshTalk PostOffice UDP $DiscoveryPort"; Protocol = 'UDP'; Port = $DiscoveryPort }
 )
-if ($BridgePeer) {
-    $firewallRules += @{ Name = "MeshTalk PostOffice Bridge TCP $BridgeProxyPort"; Protocol = 'TCP'; Port = $BridgeProxyPort }
-}
 foreach ($rule in $firewallRules) {
     if (-not (Get-NetFirewallRule -DisplayName $rule.Name -ErrorAction SilentlyContinue)) {
         New-NetFirewallRule -DisplayName $rule.Name -Direction Inbound -Action Allow -Protocol $rule.Protocol -LocalPort $rule.Port -RemoteAddress LocalSubnet -Profile Any | Out-Null
@@ -209,19 +193,6 @@ do {
 } while ((Get-Date) -lt $deadline)
 if (-not $listener -or (Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
     throw 'Post-office task did not start a TCP 47479 listener within 30 seconds'
-}
-if ($BridgePeer) {
-    $proxyDeadline = (Get-Date).AddSeconds(45)
-    do {
-        $proxy = Get-NetTCPConnection -State Listen -LocalPort $BridgeProxyPort -ErrorAction SilentlyContinue |
-            Where-Object { $_.OwningProcess -eq $listener.OwningProcess } |
-            Select-Object -First 1
-        if ($proxy) { break }
-        Start-Sleep -Milliseconds 500
-    } while ((Get-Date) -lt $proxyDeadline)
-    if (-not $proxy) {
-        throw "Bridge gateway did not bind TCP $BridgeProxyPort within 45 seconds"
-    }
 }
 Write-Output "Installed $binary"
 Write-Output "Data $data"

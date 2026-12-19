@@ -349,6 +349,25 @@ test(
 );
 
 test(
+  "macOS rejects a legacy proxy installation before changing private state",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const result = f.run(
+      "--bridge-peer",
+      "127.0.0.1:47478",
+      "--bridge-peer-id",
+      "a".repeat(32),
+      "--bridge-proxy-port",
+      "47476",
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /usage:/);
+    assert.ok(!existsSync(path.join(f.home, ".local")));
+  },
+);
+
+test(
   "macOS rejects nonstandard service discovery ports before changing private state",
   { skip: process.platform === "win32" },
   (t) => {
@@ -369,7 +388,7 @@ test(
 );
 
 test(
-  "Windows rejects nonstandard discovery ports before creating service state",
+  "Windows excludes proxy parameters and rejects nonstandard discovery ports before installation",
   { skip: process.platform !== "win32" },
   (t) => {
     const dir = mkdtempSync(path.join(tmpdir(), "relay-standard-ports-"));
@@ -382,6 +401,11 @@ test(
     const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
     const command = `
 $ErrorActionPreference = 'Stop'
+$parameters = (Get-Command ${quote(installer)}).Parameters
+foreach ($name in @('BridgePeer','BridgePeerId','BridgeProxyPort')) {
+  if ($parameters.ContainsKey($name)) { throw "Unexpected proxy parameter $name" }
+}
+if (!$parameters.ContainsKey('FederationPeer')) { throw 'Missing federation pins' }
 foreach ($ports in @(@(47479,47474), @(47478,47480))) {
   try {
     & ${quote(installer)} -StagedBinary ${quote(process.execPath)} -Root ${quote(target)} -DiscoveryPort $ports[0] -LanAnnouncePort $ports[1]
