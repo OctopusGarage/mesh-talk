@@ -232,6 +232,7 @@ export default function NearbyContents({
     const lease = captureRuntimeOwner();
     if (!lease.owner) return;
     setBusy(writing.current);
+    attempts.current.clear();
     setFetching(false);
     setPreparing(false);
     running.current = writing.current;
@@ -539,8 +540,7 @@ export default function NearbyContents({
           if (context.current()) setFailedRead(post.author + ":" + post.id);
           return null;
         });
-      if (!result) return;
-      if (!context.current()) return;
+      if (!result || !context.current()) return;
       setRead((previous) => {
         const next = new Map(previous);
         const id = post.author + ":" + post.id;
@@ -676,7 +676,14 @@ export default function NearbyContents({
   );
   const [read, setRead] = useState(new Map<string, number>());
   const [author, setAuthor] = useState<string | null>(null);
-  const normalized = query.trim().toLocaleLowerCase();
+  const normalized = query.trim().normalize("NFKC").toLocaleLowerCase();
+  const terms = normalized.split(/\s+/);
+  const matchesText = (post: NearbyPost) => {
+    const text = (post.preview + " " + authorName(post))
+      .normalize("NFKC")
+      .toLocaleLowerCase();
+    return terms.every((term) => text.includes(term));
+  };
   const matches = (p: NearbyPost) =>
     (!author || p.author === author) &&
     (filter === "all" ||
@@ -684,10 +691,7 @@ export default function NearbyContents({
       (filter === "offline" && (p.owned || p.cached)) ||
       (filter === "unread" &&
         read.get(p.author + ":" + p.id) !== p.revision)) &&
-    (!normalized ||
-      (p.preview + " " + authorName(p))
-        .toLocaleLowerCase()
-        .includes(normalized));
+    (!normalized || matchesText(p));
   const visible = board?.posts.filter(matches) ?? [];
   const seek =
     normalized || author || filter !== "all"
@@ -705,7 +709,12 @@ export default function NearbyContents({
   if (recent) visible.sort((a, b) => b.updated - a.updated);
   const candidate =
     prefetch && !refreshing && !busy && !fetching && screen === "board" && board
-      ? prefetchCandidate(visible, board.peers, attempts.current)
+      ? prefetchCandidate(
+          visible,
+          board.peers,
+          attempts.current,
+          useChat.getState().peers,
+        )
       : undefined;
   useEffect(() => {
     const c = view.current;
@@ -1210,11 +1219,23 @@ export default function NearbyContents({
                       )}
                   </p>
                   {!currentBody && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      {t("nearby.stale")}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                      <span role="status">
+                        {failedRead === post.author + ":" + post.id
+                          ? t("nearby.postUnavailable")
+                          : t("nearby.stale")}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void openPost(post)}
+                      >
+                        {t("nearby.fetchLatest")}
+                      </Button>
+                    </div>
                   )}
-                  <article className="min-w-0 [overflow-wrap:anywhere] [&>div]:gap-3 [&>div]:text-base [&>div]:leading-8 [&_h2]:text-2xl [&_pre]:p-4">
+                  <article className="min-w-0 max-w-[72ch] [overflow-wrap:anywhere] [&>p]:text-base [&>p]:leading-8 [&>h2]:mb-3 [&>div]:gap-3 [&>div]:text-base [&>div]:leading-8 [&_h2]:text-2xl [&_pre]:p-4">
                     <ForumBody
                       body={selected.body}
                       images={selected.images}
@@ -1639,6 +1660,7 @@ export default function NearbyContents({
                 data-workspace-row="forum-search"
                 type="search"
                 className="w-full rounded-lg border bg-background px-3 py-2 text-sm"
+                maxLength={256}
                 value={query}
                 aria-label={t("nearby.search")}
                 placeholder={t("nearby.search")}

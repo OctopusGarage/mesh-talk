@@ -234,14 +234,17 @@ available. At 960 CSS pixels or wider a user can place one page alongside
 chat and resize the divider. Hidden pages keep local navigation state and
 release their active effects. Changing runtime owner discards these pages. The list
 stays mounted beside the reader on wide screens and is hidden during narrow
-reading. Search matches local author names and signed previews. Enter and
+reading. Search matches all whitespace-separated terms across local author names and
+signed previews after Unicode compatibility normalization and lowercasing.
+It never downloads a body to find a match. Enter and
 filtered page navigation scan at most eight local pages per action and retain
 only the resulting page. The encrypted index applies author selection and
 recent-update ordering across originals and received posts before the 128-row
 page boundary. Update time comes from the signed revision and is not a
-trusted global clock. Tags come from the preview. Every four successful
-author refreshes can project intermediate results without starting a second
-summary exchange.
+trusted global clock. Tags come from the preview. Show intermediate results
+after the first success and every fourth success while more sources remain. Prioritize new devices over failed routes. After
+one retry on a subsequent discovery event, wait for a route change, index
+invalidation or full refresh. No timer drives retries.
 
 The participant database owns one explicitly saved draft (640 KiB serialized,
 including local images) and the last 2,048 opened post revisions per account
@@ -249,7 +252,9 @@ and device. These survive a restart and clearing browser or browsing caches.
 A draft update compares the previous saved value. Publishing remains subject
 to the original revision, even after moving off the page. Reading records
 stay private. Opt-in smart offline reading attempts at most two uncached
-visible entries per visit, sequentially after summary refresh, under the
+visible entries or older cached revisions per visit. Prefer missing bodies,
+then older copies. A reachable author device or a carrier for the exact
+revision can qualify a post when its original device is absent. Read sequentially after summary refresh, under the
 existing body, media and reader limits. Prefetch sends no read marker and
 does not create a favorite. Closing the page retires its network requests.
 
@@ -280,7 +285,10 @@ Peers that close after the existing exchange still supply their own posts.
 Each device can offer up to 32 entries, including withdrawals reclaimed
 when space is needed, and retain up to 2,048 inactive permission records.
 The local participant database owns permissions and the last observed
-provider. A reader can carry a saved version between networks without
+provider. Body retrieval considers up to three eligible devices, preferring
+the recorded author source, then a known carrier, then other author devices.
+The serving device must still pass live authorization and revision checks.
+A reader can carry a saved version between networks without
 the author online. Offline nodes learn changes only after another exchange.
 There is no post-office custody or automatic scope expansion.
 

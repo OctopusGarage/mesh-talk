@@ -81,7 +81,18 @@ export function ForumPostList({
                   )}
                 {!p.owned && (
                   <span>
-                    {t(p.cached ? "nearby.available" : "nearby.index")}
+                    {t(
+                      p.stale
+                        ? "nearby.olderCopy"
+                        : p.cached
+                          ? "nearby.available"
+                          : "nearby.index",
+                    )}
+                  </span>
+                )}
+                {p.carry === true && (
+                  <span>
+                    {t(p.owned ? "nearby.mayRelay" : "nearby.helping")}
                   </span>
                 )}
               </span>

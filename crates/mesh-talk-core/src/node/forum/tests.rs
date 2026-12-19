@@ -770,6 +770,8 @@ async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
         let post = c.nearby_page(0).unwrap().0.remove(0);
         assert_eq!(post.author, a.account_id());
         assert_eq!(post.revision, rev);
+        assert_eq!(post.carrier, Some(b.user_id()));
+        assert!(!c.forum_peers().contains(&post.device));
         assert_eq!(
             c.nearby_read_author(&post.author, id).await.unwrap().body,
             text

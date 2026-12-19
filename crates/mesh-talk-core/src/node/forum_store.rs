@@ -47,6 +47,7 @@ pub(crate) struct ForumStore {
 
 #[derive(Debug, Clone)]
 pub struct ForumEntry {
+    pub carrier: Option<String>,
     pub carry: Option<bool>,
     pub markdown: bool,
     pub summary: ForumSummary,

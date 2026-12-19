@@ -460,7 +460,10 @@ impl ForumStore {
                 } else {
                     revision
                 };
-                entries.push(ForumEntry {carry:self.carry_choice_on(db,&summary,&raw)?,
+                let (carry, carrier) = self.carry_choice_on(db, &summary, &raw)?;
+                entries.push(ForumEntry {
+                    carry,
+                    carrier,
                     markdown: false,
                     summary,
                     body_revision,
@@ -480,6 +483,7 @@ impl ForumStore {
         if device_id == PublicIdentity::user_id_from(&self.device) {
             return Ok(self.record(id)?.and_then(|(summary, body)| {
                 body.map(|body| ForumEntry {
+                    carrier: None,
                     carry: None,
                     markdown: mesh_talk_protocol::forum::is_signed_markdown(&summary, &body),
                     body_revision: Some(summary.revision),
@@ -510,6 +514,7 @@ impl ForumStore {
                 .optional()?;
             row.map(|(raw, body, body_revision, markdown)| {
                 Ok(ForumEntry {
+                    carrier: None,
                     carry: None,
                     markdown,
                     summary: decode(&raw)?,

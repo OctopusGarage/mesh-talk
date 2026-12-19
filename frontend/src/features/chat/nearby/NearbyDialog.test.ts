@@ -1665,3 +1665,97 @@ it("reports both unconfirmed redistribution and retained draft after a hidden wr
     i18n.t("nearby.savedDraftRemains"),
   );
 });
+
+it("prefetches reachable signed copies before stale revisions without changing authorship", async () => {
+  board.peers = ["relay"];
+  board.posts = [
+    { ...post, stale: true, carrier: "relay" },
+    { ...post, id: "lost", cached: false, carrier: "offline" },
+    { ...post, id: "new", cached: false, carrier: "relay", carry: true },
+  ];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  expect(document.body.textContent).toContain("Older copy offline");
+  expect(document.body.textContent).toContain("Helping distribute");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  const requests = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "nearby_read");
+  expect(requests.map(([, args]) => (args as { id: string }).id)).toEqual([
+    "new",
+    post.id,
+  ]);
+  expect(requests[0][1]).toMatchObject({
+    author: post.author,
+    device: post.device,
+  });
+  expect(invoke).not.toHaveBeenCalledWith("nearby_personal", expect.anything());
+});
+
+it("matches reordered full-width words in the local preview without downloading", async () => {
+  await click("Forum");
+  const search = document.querySelector<HTMLInputElement>(
+    'input[type="search"]',
+  )!;
+  await setText(search, "ＰＲＥＶＩＥＷ   latest");
+  expect(button(post.preview)).toBeDefined();
+  await setText(search, "preview missing");
+  expect(document.body.textContent).not.toContain(post.preview);
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("keeps the old article while retrying the latest version in place", async () => {
+  await click("Forum");
+  await click(post.preview);
+  read = async () => {
+    throw unavailable;
+  };
+  await click("Get latest version");
+  expect(document.body.textContent).toContain("Last verified copy");
+  read = async () => ({ body: "New version", revision: post.revision });
+  await click("Get latest version");
+  expect(document.body.textContent).toContain("New version");
+  expect(document.body.textContent).not.toContain("Last verified copy");
+  expect(document.body.textContent).not.toContain("Get latest version");
+});
+
+it("allows a reachable sibling as a prefetch candidate only for the same account", async () => {
+  useChat.setState({
+    peers: [
+      {
+        user_id: "sibling",
+        name: "Other device",
+        account_id: post.author,
+        addr: "127.0.0.1:8888",
+        post_office: false,
+      },
+    ],
+  });
+  board.peers = ["sibling"];
+  board.posts = [
+    { ...post, id: "someone-else", author: "Other", cached: false },
+    { ...post, cached: false },
+  ];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  const reads = vi
+    .mocked(invoke)
+    .mock.calls.filter(([cmd]) => cmd === "nearby_read");
+  expect(reads).toHaveLength(1);
+  expect(reads[0][1]).toMatchObject({ author: post.author, id: post.id });
+});

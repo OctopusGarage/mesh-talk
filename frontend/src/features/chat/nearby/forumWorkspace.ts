@@ -1,3 +1,4 @@
+import type { PeerInfo } from "@/lib/types";
 import type { ForumDraft } from "./ForumEditor";
 import type { NearbyPost } from "@/lib/api/nearby";
 import { maxImageBytes, maxImages } from "./forumContent";
@@ -38,14 +39,28 @@ export function prefetchCandidate(
   posts: NearbyPost[],
   peers: string[],
   attempts: Set<string>,
+  roster: PeerInfo[],
 ) {
   if (attempts.size >= 2) return;
   const online = new Set(peers);
-  return posts.find(
+  const accounts = new Set(
+    roster
+      .filter(
+        (peer) =>
+          !peer.post_office &&
+          peer.online !== false &&
+          online.has(peer.user_id),
+      )
+      .map((peer) => peer.account_id),
+  );
+  const eligible = posts.filter(
     (p) =>
       !p.owned &&
-      !p.cached &&
-      online.has(p.device) &&
+      (!p.cached || p.stale) &&
+      (accounts.has(p.author) ||
+        online.has(p.device) ||
+        (!!p.carrier && online.has(p.carrier))) &&
       !attempts.has(p.author + ":" + p.id),
   );
+  return eligible.find((p) => !p.cached) ?? eligible[0];
 }

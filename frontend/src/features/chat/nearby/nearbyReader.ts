@@ -7,6 +7,7 @@ export function createNearbyReader(
   onPeerError = onError,
 ) {
   let known = new Set<string>();
+  const failed = new Set<string>();
   let pending: Promise<void> | undefined;
   let rosterChanged = false;
   let fullRefreshRequested = false;
@@ -15,7 +16,12 @@ export function createNearbyReader(
       rosterChanged = false;
       const peers = new Set(await snapshot());
       if (!current()) return;
+      for (const device of failed)
+        if (!peers.has(device)) failed.delete(device);
+      // New routes go ahead of retries. One automatic retry per failed route,
+      // then wait for an invalidation, reconnection or explicit refresh.
       const wanted = [...peers].filter((device) => all || !known.has(device));
+      wanted.sort((a, b) => Number(failed.has(a)) - Number(failed.has(b)));
       known = peers;
       let completed = 0;
       for (const device of wanted) {
@@ -23,13 +29,19 @@ export function createNearbyReader(
         try {
           await refresh(device);
         } catch (error) {
-          known.delete(device);
+          if (!failed.has(device)) known.delete(device);
+          failed.add(device);
           if (current()) onPeerError(error);
           continue;
         }
+        failed.delete(device);
         // Show early results without taking another network reader slot.
         completed++;
-        if (completed % 4 === 0 && completed < wanted.length && current())
+        if (
+          (completed === 1 || completed % 4 === 0) &&
+          device !== wanted[wanted.length - 1] &&
+          current()
+        )
           await snapshot().catch((error) => {
             if (current()) onError(error);
           });
@@ -41,6 +53,7 @@ export function createNearbyReader(
   }
   return {
     forget(device: string) {
+      failed.delete(device);
       known.delete(device);
     },
     run(all: boolean) {

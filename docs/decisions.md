@@ -1727,7 +1727,10 @@ can publish it under their own explicit sharing scopes. LAN opt-ins retain
 their original audience on upgrade. Readers retain private offline copies.
 A reader can distribute an exact signed revision only with a separate
 author signature and explicit device-local consent. A withdrawn saved
-copy remains private. A carrier can relay the signed withdrawal. See [Nearby posts](communication-channels.md#nearby-posts).
+copy remains private. A carrier can relay the signed withdrawal.
+A known carrier is a retrieval hint only. Keep author identity, read markers
+and the live permission check independent of the device supplying the bytes.
+See [Nearby posts](communication-channels.md#nearby-posts).
 
 ## Keep local GUI validation off the developer’s foreground desktop
 

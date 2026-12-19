@@ -19,23 +19,36 @@ impl ForumStore {
         db: &Connection,
         s: &ForumSummary,
         raw: &[u8],
-    ) -> Result<Option<bool>> {
+    ) -> Result<(Option<bool>, Option<String>)> {
         let author = s.certificate.account_ed25519_pub;
-        let row: Option<(bool, bool)> = db
+        let row: Option<(bool, bool, Option<String>)> = db
             .prepare_cached(
-                "SELECT enabled,summary IS ?5 FROM nearby_forum_carry WHERE account=?1 AND device=?2
+                "SELECT enabled,summary IS ?5,provider FROM nearby_forum_carry WHERE account=?1 AND device=?2
                  AND author=?3 AND id=?4",
             )?
             .query_row(
                 params![self.account, self.device, author, s.post_id, raw],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         if author == self.account {
-            return Ok((s.certificate.device_ed25519_pub == self.device)
-                .then_some(row.is_some_and(|r| r.0)));
+            return Ok((
+                (s.certificate.device_ed25519_pub == self.device)
+                    .then_some(row.is_some_and(|r| r.0)),
+                None,
+            ));
         }
-        Ok(row.and_then(|(enabled, current)| (enabled || current).then_some(enabled)))
+        let Some((enabled, current, provider)) = row else {
+            return Ok((None, None));
+        };
+        Ok((
+            (enabled || current).then_some(enabled),
+            if current {
+                provider.filter(|id| !id.is_empty())
+            } else {
+                None
+            },
+        ))
     }
     pub(crate) fn disable_carry(&self, author: &[u8; 32], id: [u8; 16]) -> Result<()> {
         self.write(|db| {
@@ -50,7 +63,7 @@ impl ForumStore {
     }
 
     pub(crate) fn saved_carry_enabled(&self, s: &ForumSummary) -> Result<bool> {
-        self.read(|db| Ok(self.carry_choice_on(db, s, &encode(s)?)? == Some(true)))
+        self.read(|db| Ok(self.carry_choice_on(db, s, &encode(s)?)?.0 == Some(true)))
     }
 
     pub(crate) fn choose_carry(

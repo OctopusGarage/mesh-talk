@@ -103,7 +103,7 @@ it("projects a batch before waiting for the last author and stops on retirement"
   let live = true;
   const snapshot = vi.fn(async () => {
     order.push("local");
-    if (order.length > 1) live = false;
+    if (order.length > 3) live = false;
     return ["a", "b", "c", "d", "e"];
   });
   const reader = createNearbyReader(
@@ -115,7 +115,7 @@ it("projects a batch before waiting for the last author and stops on retirement"
     vi.fn(),
   );
   await reader.run(true);
-  expect(order).toEqual(["local", "a", "b", "c", "d", "local"]);
+  expect(order).toEqual(["local", "a", "local", "b", "c", "d", "local"]);
 });
 
 it("retries a failed source on the next reconciliation without refetching healthy peers", async () => {
@@ -132,4 +132,27 @@ it("retries a failed source on the next reconciliation without refetching health
   await reader.run(false);
   await reader.run(false);
   expect(refresh.mock.calls.flat()).toEqual(["cold", "ready", "cold"]);
+});
+
+it("prioritizes new peers and bounds repeated failures until a route changes", async () => {
+  let peers = ["slow"];
+  const order: string[] = [];
+  const reader = createNearbyReader(
+    async () => peers,
+    async (device) => {
+      order.push(device);
+      if (device === "slow") throw new Error("offline");
+    },
+    () => true,
+    vi.fn(),
+  );
+  await reader.run(true);
+  peers = ["slow", "new"];
+  await reader.run(false);
+  await reader.run(false);
+  expect(order).toEqual(["slow", "new", "slow"]);
+  reader.forget("slow");
+  await reader.run(false);
+  await reader.run(true);
+  expect(order.slice(3)).toEqual(["slow", "new", "slow"]);
 });

@@ -5,6 +5,8 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct NearbyPost {
+    pub carrier: Option<String>,
+    pub stale: bool,
     pub digest: String,
     pub carry: Option<bool>,
     pub id: String,
@@ -34,6 +36,10 @@ impl From<ForumEntry> for NearbyPost {
         Self {
             digest: hex::encode(s.digest),
             carry: entry.carry,
+            carrier: entry.carrier,
+            stale: entry
+                .body_revision
+                .is_some_and(|revision| revision != s.revision),
             id: hex::encode(s.post_id),
             device: PublicIdentity::user_id_from(&s.certificate.device_ed25519_pub),
             author: s.certificate.account_id(),
@@ -169,23 +175,25 @@ impl Node {
         if cached.as_ref().is_some_and(|copy| copy.current) {
             return Ok(cached.unwrap());
         }
-        let mut candidates = self.forum_peers();
-        candidates.sort_by_key(|device| device != &source);
-        let candidates: Vec<_> = {
+        // Keep a slot for a reachable signed copy even with many sibling devices.
+        // The live exchange still verifies the exact grant and network scope.
+        let eligible = self.forum_peers();
+        let carrier = self
+            .forum_store
+            .carry_source(author, id)?
+            .map(|(_, provider)| provider)
+            .filter(|provider| eligible.contains(provider));
+        let mut candidates: Vec<_> = {
             let roster = self.roster.lock().expect("roster lock");
-            candidates
+            eligible
                 .into_iter()
                 .filter(|device| {
-                    roster.get(device).and_then(|p| p.account_id.as_deref()) == Some(author)
+                    carrier.as_ref() == Some(device)
+                        || roster.get(device).and_then(|p| p.account_id.as_deref()) == Some(author)
                 })
                 .collect()
         };
-        let mut candidates = candidates;
-        if let Some((_, carrier)) = self.forum_store.carry_source(author, id)?
-            && !candidates.contains(&carrier)
-        {
-            candidates.insert(0, carrier);
-        }
+        candidates.sort_by_key(|device| (device != &source, carrier.as_ref() != Some(device)));
         for device in candidates.into_iter().take(3) {
             if self
                 .fetch_forum_body_for(&device, id, Some(author), false)
@@ -508,6 +516,7 @@ impl Node {
             row.latest
         };
         let mut post = NearbyPost::from(ForumEntry {
+            carrier: None,
             carry: None,
             markdown,
             summary,

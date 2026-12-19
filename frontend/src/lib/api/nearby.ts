@@ -10,6 +10,8 @@ export interface NearbyPost {
   preview: string;
   owned: boolean;
   cached: boolean;
+  stale?: boolean;
+  carrier?: string | null;
   updated: number;
 }
 export type ForumScope = "off" | "lan" | "all_eligible";
