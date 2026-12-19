@@ -1402,8 +1402,9 @@ mod tests {
         fixture.invoke("nearby_bookmark", read.clone()).unwrap();
         let saved = json!({"owner":"alice","author":post["author"],"id":post["id"]});
         let mut note = saved.clone();
+        note["expected"] = json!("");
         note["note"] = json!("read later");
-        fixture.invoke("nearby_set_saved_note", note).unwrap();
+        assert_eq!(fixture.invoke("nearby_set_saved_note", note).unwrap(), true);
         assert_eq!(board()["sharing"], true);
         fixture
             .invoke(
@@ -1418,7 +1419,13 @@ mod tests {
         assert_eq!(copy["withdrawn"], true);
         assert_eq!(copy["body"], "edited");
         assert_eq!(copy["note"], "read later");
-        fixture.invoke("nearby_remove_bookmark", saved).unwrap();
+        let mut remove = saved;
+        remove["expectedNote"] = copy["note"].clone();
+        remove["expectedCopy"] = json!([copy["saved_revision"], copy["saved_digest"]]);
+        assert_eq!(
+            fixture.invoke("nearby_remove_bookmark", remove).unwrap(),
+            true
+        );
         assert!(board()["posts"].as_array().unwrap().is_empty());
         assert!(fixture.invoke("nearby_read", read).is_err());
         fixture.invoke("nearby_close", open).unwrap();
