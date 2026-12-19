@@ -89,12 +89,17 @@
         "src/features/chat/settings/NotificationSettings.test.ts",
         "src/features/chat/ChatAppIdle.test.ts",
         "src/features/chat/PersonalDevices.test.ts",
+        "src/features/chat/DevicePermissions.test.ts",
         "src/store/calls.test.ts"
       ],
       "capability": {
         "summary": "View a linked screen and separately authorize experimental Mac and Windows control.",
         "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
+          {
+            "name": "Only the local host offers screen or input recovery after a failed visit. Permission changes never retry a visit or approve control.",
+            "reference": "specifications/platform_permissions.md#device-permissions"
+          },
           {
             "name": "Saved access is explicitly authorized. Restart restores policy only. A new visit must validate membership and the selected display. Revocation discards pending frames.",
             "reference": "docs/remote-control-requirements.md#saved-access-and-monitor-switching"
@@ -3133,6 +3138,10 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {
+            "name": "A video call using audio fallback offers camera recovery only on confirmed denial. Granting access never starts a camera track.",
+            "reference": "specifications/platform_permissions.md#device-permissions"
+          },
           {
             "name": "Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"

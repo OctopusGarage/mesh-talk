@@ -1,4 +1,4 @@
-import { PermissionLink } from "../DevicePermissions";
+import { HostPermissionRecovery, PermissionLink } from "../DevicePermissions";
 import { LinkedClipboard } from "../LinkedClipboard";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -764,12 +764,7 @@ function AccessSetup({
           {failure && (
             <p role="alert">
               {t(`linkedView.${failure}`)}{" "}
-              {failure === "hostControlFailed" && (
-                <PermissionLink target="input" />
-              )}
-              {failure === "prepareFailed" && (
-                <PermissionLink target="screen" />
-              )}
+              <HostPermissionRecovery reason={failure} />
             </p>
           )}
         </>

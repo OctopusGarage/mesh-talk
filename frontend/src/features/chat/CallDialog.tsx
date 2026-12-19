@@ -541,6 +541,15 @@ export function CallDialog() {
                   )}
                 </p>
               )}
+            {phase === "connected" &&
+              video &&
+              localStream &&
+              !hasVideo &&
+              isMacOverlay() && (
+                <div className="flex justify-center empty:hidden">
+                  <PermissionLink target="camera" onlyWhenDenied />
+                </div>
+              )}
             {windowShareError === "shareNotStarted" ? (
               <div className="flex flex-wrap items-center justify-center gap-2 px-4 pt-3 text-center text-sm text-muted-foreground">
                 <p role="status">

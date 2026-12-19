@@ -111,6 +111,7 @@ export function PermissionLink({
   speechAction,
   status: supplied,
   dragGuide,
+  onlyWhenDenied = false,
   "aria-describedby": description,
 }: {
   target: Device | "keyboard";
@@ -118,6 +119,7 @@ export function PermissionLink({
   compact?: boolean;
   status?: Status;
   dragGuide?: boolean;
+  onlyWhenDenied?: boolean;
   "aria-describedby"?: string;
 }) {
   const { t, i18n } = useTranslation();
@@ -128,6 +130,8 @@ export function PermissionLink({
   const { allowed } = usePermissions(inline);
   const status =
     supplied ?? (target === "keyboard" ? undefined : allowed?.[target]);
+  // A missing camera track can also mean no camera or a busy device.
+  if (onlyWhenDenied && status !== "denied") return null;
   const label = speechAction?.label ?? t(deviceLabel(target));
   const request = status === "prompt";
 
@@ -435,6 +439,12 @@ export function PermissionsPage({ controller }: SettingsPageProps) {
       </SettingsSection>
     </>
   );
+}
+
+export function HostPermissionRecovery({ reason }: { reason?: string }) {
+  if (reason === "hostControlFailed") return <PermissionLink target="input" />;
+  if (reason === "prepareFailed") return <PermissionLink target="screen" />;
+  return null;
 }
 
 export function ScreenPermissionDialog({

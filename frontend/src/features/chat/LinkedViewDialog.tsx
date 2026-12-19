@@ -1,3 +1,4 @@
+import { HostPermissionRecovery } from "./DevicePermissions";
 import { LinkedClipboard } from "./LinkedClipboard";
 import { supportsLinkedInputHost } from "@/lib/platform";
 import { captureInput } from "./linkedInputEvents";
@@ -238,6 +239,9 @@ export function LinkedViewDialog({
           )}
           {phase === "viewing" && resolution && <> · {resolution}</>}
         </p>
+        {host && allowed && phase === "failed" && (
+          <HostPermissionRecovery reason={endReason} />
+        )}
         {((requested && supportsLinkedInputHost()) ||
           phase === "verify" ||
           (requestInput &&

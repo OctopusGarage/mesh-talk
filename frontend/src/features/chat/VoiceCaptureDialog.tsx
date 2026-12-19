@@ -523,7 +523,8 @@ export function VoiceCaptureDialog({
       if (clip) reviewTake(clip);
       setPhase("review");
       setError(
-        e instanceof DOMException && e.name === "NotAllowedError"
+        e instanceof DOMException &&
+          (e.name === "NotAllowedError" || e.name === "SecurityError")
           ? "voiceCapture.permission"
           : "voiceCapture.failed",
       );

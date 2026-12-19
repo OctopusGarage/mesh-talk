@@ -731,3 +731,31 @@ it("unmounts call controls as soon as a call ends in a hidden webview", async ()
   await act(async () => useCalls.getState().teardown());
   expect(host.querySelector(hangup)).toBeNull();
 });
+
+it.each([
+  [true, "denied", true],
+  [true, "granted", false],
+  [true, "unknown", false],
+  [false, "denied", false],
+] as const)(
+  "shows camera recovery only for denied video fallback (%s, %s)",
+  async (video, camera, show) => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockImplementation(async (cmd: string) =>
+      cmd === "device_permissions" ? { camera } : undefined,
+    );
+    useCalls.setState({
+      video,
+      hasVideo: false,
+      localStream: remoteStream(false),
+      windowShareError: null,
+    });
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(!!host.querySelector('[aria-label*="permissions.camera"]')).toBe(
+      show,
+    );
+    vi.mocked(invoke).mockResolvedValue(undefined);
+  },
+);

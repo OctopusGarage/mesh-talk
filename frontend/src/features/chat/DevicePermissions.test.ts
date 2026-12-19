@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { LinkedViewDialog } from "./LinkedViewDialog";
 import { LaunchAtLogin } from "./settings/primitives";
 import type { SettingsController } from "./settings/useSettingsController";
 import { useNotificationPermission } from "@/lib/notify";
@@ -16,6 +17,7 @@ const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/platform", () => ({
   isMacOverlay: () => true,
+  supportsLinkedInputHost: () => true,
   isTauri: () => true,
 }));
 vi.mock("react-i18next", () => ({
@@ -344,3 +346,68 @@ it("offers drag guidance for capture and waits for a separate retry after grant"
   expect(retry).toHaveBeenCalledOnce();
   await act(async () => root.unmount());
 });
+
+const visit = vi.hoisted(() => ({ reason: "", start: vi.fn() }));
+vi.mock("@/store/linkedView", () => ({
+  LinkedView: class {
+    constructor(
+      _peer: string,
+      _owner: string,
+      _host: boolean,
+      private update: (s: unknown) => void,
+    ) {}
+    start() {
+      visit.start();
+      this.update({ phase: "failed", endReason: visit.reason });
+      return true;
+    }
+    close() {}
+  },
+}));
+it.each([
+  [true, "hostControlFailed", "input"],
+  [true, "prepareFailed", "screen"],
+  [true, "monitorRequired", null],
+  [true, "connectionLost", null],
+  [false, "prepareFailed", null],
+] as const)(
+  "routes only local host failures to their guide (%s, %s)",
+  async (host, reason, target) => {
+    visit.reason = reason;
+    visit.start.mockClear();
+    invoke.mockReset().mockResolvedValue({
+      drag_targets: ["screen", "input"],
+      screen: "unconfirmed",
+      input: "unconfirmed",
+    });
+    const root = createRoot(document.createElement("div"));
+    await act(async () =>
+      root.render(
+        createElement(LinkedViewDialog, {
+          owner: "me",
+          peer: "other",
+          host,
+          allowed: true,
+          dismiss: vi.fn(),
+        }),
+      ),
+    );
+    const guide = [...document.querySelectorAll("button")].find((b) =>
+      b.textContent?.includes("permissions.dragGuide"),
+    );
+    if (target) {
+      expect(guide).toBeDefined();
+      expect(invoke).toHaveBeenCalledTimes(1);
+      await act(async () => guide!.click());
+      expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+        target,
+        zh: true,
+      });
+    } else {
+      expect(guide).toBeUndefined();
+      expect(invoke).not.toHaveBeenCalled();
+    }
+    expect(visit.start).toHaveBeenCalledOnce();
+    await act(async () => root.unmount());
+  },
+);

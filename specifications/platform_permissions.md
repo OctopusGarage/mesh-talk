@@ -85,6 +85,15 @@ back to ordinary settings navigation. The guide opens on click. Drag the
 native row inside System Settings, keeping the initial grab point under
 the pointer as the preview shrinks.
 
+During an attended or prepared visit, offer screen capture recovery on
+the local host after display preparation fails and input recovery after
+control approval fails. A viewer, disconnected visit or invalid monitor
+selection needs no local privacy action. Retry and control approval stay
+explicit. For a video call that falls back to audio, offer camera settings
+only on confirmed system denial. Do not open a camera after a grant.
+Voice recording treats both NotAllowedError and SecurityError as blocked
+microphone access.
+
 The nonactivating guide follows the foreground System Settings process
 and uses window bounds to estimate the inside bottom of the detail pane.
 Missing geometry falls back to the screen bottom without an arrow. Drag the

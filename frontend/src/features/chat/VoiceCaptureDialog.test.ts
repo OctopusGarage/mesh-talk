@@ -35,6 +35,16 @@ function button(label: string) {
     (b) => b.getAttribute("aria-label") === label || b.textContent === label,
   )!;
 }
+it("shows microphone recovery when the WebView blocks recording", async () => {
+  recording.mockRejectedValueOnce(new DOMException("blocked", "SecurityError"));
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, { onCancel: vi.fn(), onSend: vi.fn() }),
+    ),
+  );
+  expect(host.textContent).toContain("voiceCapture.permission");
+  expect(recording).toHaveBeenCalledOnce();
+});
 it("stops recording, previews, retries a refused send, and revokes the preview", async () => {
   let finish!: (file: File) => void;
   const file = new File(["audio"], "voice.m4a");
