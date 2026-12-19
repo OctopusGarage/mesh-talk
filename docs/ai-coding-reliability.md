@@ -854,6 +854,13 @@ When an online transition is consumed once, retain the selected device and scan
 cursor across transient local errors. Exercise recovery with the original device
 still online and two pending items. Reconnecting the fixture can hide lost work.
 
+When a read refreshes an expiry timer, apply the same live-entry filter to
+the rendered rows and the next deadline. Storage may return an expired row
+again. [Drive access](../frontend/src/features/chat/drive/DriveAccess.tsx)
+checks both pages at one observation time. Its [regression](../frontend/src/features/chat/drive/DriveActions.test.ts)
+returns unchanged stale rows across expiry and asserts the read count after
+returning to idle.
+
 An expired retry deadline is not runnable work while all actual slots are occupied
 or its required source is unavailable. Wait for capacity release, a relevant
 change or a future deadline; repeatedly selecting a past timer can otherwise spin

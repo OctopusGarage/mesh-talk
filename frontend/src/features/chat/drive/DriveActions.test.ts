@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { DriveDialog } from "./DriveDialog";
 
@@ -40,8 +41,10 @@ const stores = [
   ["east", "east@host:1"],
   ["west", "west@host:2"],
 ];
+const initialLocal = useSettings.getState().local;
 const initial = useChat.getState();
 const owner = "profile";
+let grantExpiry: number;
 const host = document.createElement("div");
 let root: ReturnType<typeof createRoot>;
 const key = (name: string) =>
@@ -112,6 +115,13 @@ function office(device: string, action: object) {
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
+  useSettings.setState({
+    local: {
+      ...initialLocal,
+      features: { ...initialLocal.features, driveSharing: true },
+    },
+  });
+  grantExpiry = Date.now() + 60_000;
   document.body.append(host);
   root = createRoot(host);
   const peer = {
@@ -157,13 +167,13 @@ beforeEach(async () => {
         return {};
       case "access":
         return action.offset
-          ? { access: [] }
+          ? { access: [["later", grantExpiry]], more: false }
           : {
               access: [
-                ["bob", 123],
-                ["once:*:id", 234],
-                ["used:bob:id", 345],
-                ["link:unknown:id", 456],
+                ["bob", grantExpiry],
+                ["once:*:id", grantExpiry + 1],
+                ["used:bob:id", grantExpiry + 2],
+                ["link:unknown:id", grantExpiry + 3],
                 ["relay", null],
                 ["public:reachable", Number.MAX_SAFE_INTEGER],
               ].filter(([id]) => !revoked.has(String(id))),
@@ -199,6 +209,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   useChat.setState(initial);
+  useSettings.setState({ local: initialLocal });
   vi.unstubAllGlobals();
 });
 
@@ -278,6 +289,11 @@ it("keeps grant revocation, trash, restore and confirmed permanent deletion dist
   await click("revoke");
   local("revoke", ref);
   await pick();
+  await click("trash");
+  expect(bridge.invoke).not.toHaveBeenCalledWith("owner_drive", {
+    owner,
+    action: expect.objectContaining({ op: "trash" }),
+  });
   await click("trash");
   local("trash", ref);
   await click("bin");
@@ -367,6 +383,10 @@ it("registers a trimmed pin and keeps storage device IDs separate from office do
   await click("addStore");
   local("addStore", { pin: "new@host:3" });
   await click("removeStore");
+  const confirmStore = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === key("removeStore") + " · east",
+  )!;
+  await act(async () => confirmStore.click());
   local("removeStore", { device: "east" });
   await change("incoming", "office/west");
   await click("next");
@@ -411,6 +431,38 @@ it("stops page sync at the first rejected save and leaves the page usable", asyn
   });
 });
 
+it("ignores stale grants and refreshes once when a live grant expires", async () => {
+  await pick();
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    const now = Date.now();
+    bridge.invoke.mockClear().mockResolvedValue({
+      access: [
+        ["old", now - 1],
+        ["bob", now + 1000],
+        ["relay", null],
+      ],
+      more: false,
+    });
+    await click("access");
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('span[title="old"]')).toBeNull();
+    expect(document.querySelector('span[title="bob"]')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('span[title="bob"]')).toBeNull();
+    expect(document.querySelector('span[title="relay"]')).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60000);
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("shows link scopes, pages grants and retries revocation with the displayed expiry", async () => {
   await pick();
   await click("access");
@@ -436,12 +488,22 @@ it("shows link scopes, pages grants and retries revocation with the displayed ex
   bridge.invoke.mockRejectedValueOnce(new Error("stale grant"));
   await click("remove");
   await confirmRemoval();
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    "stale grant",
-  );
+  expect(
+    [...document.querySelectorAll('[role="alert"]')].some((el) =>
+      el.textContent?.includes("stale grant"),
+    ),
+  ).toBe(true);
+  const refresh = [...document.querySelectorAll('[role="alert"] button')].find(
+    (b) => b.textContent === i18n.t("nearby.refresh"),
+  ) as HTMLButtonElement;
+  await act(async () => refresh.click());
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+    owner,
+    action: { op: "access", ...ref, offset: 0 },
+  });
   await click("remove");
   await confirmRemoval();
-  local("removeGrant", { ...ref, account: "bob", expires: 123 });
+  local("removeGrant", { ...ref, account: "bob", expires: grantExpiry });
   expect(document.querySelector('span[title="bob"]')).toBeNull();
 });
 it.each(["access", "versions"])(
@@ -574,6 +636,7 @@ it("retries failed listings and keeps the selected revision available after a re
   await click("files");
   await pick();
   bridge.invoke.mockRejectedValueOnce(new Error("not authorized"));
+  await click("trash");
   await click("trash");
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     "not authorized",

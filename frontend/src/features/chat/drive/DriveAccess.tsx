@@ -89,9 +89,19 @@ export function DriveAccess({
       .then(([head, result]) => {
         if (!active) return;
         const now = Date.now();
+        const current = (data: AccessPage) => ({
+          ...data,
+          access: data.access?.filter(
+            ([, until]) => until === null || until > now,
+          ),
+        });
+        // An expired grant can still be returned by storage. Only visible
+        // grants can require a future refresh, even on a repeated response.
+        const visibleHead = current(head);
+        const visiblePage = offset ? current(result) : visibleHead;
         const nextDeadline = Math.min(
           Number.MAX_SAFE_INTEGER,
-          ...(head.access ?? []).map(
+          ...(visibleHead.access ?? []).map(
             ([, until]) => until ?? Number.MAX_SAFE_INTEGER,
           ),
         );
@@ -105,23 +115,17 @@ export function DriveAccess({
         summaryDeadline.current = offset
           ? Math.min(summaryDeadline.current, nextDeadline)
           : nextDeadline;
-        const current = (data: AccessPage) => ({
-          ...data,
-          access: data.access?.filter(
-            ([, until]) => until === null || until > now,
-          ),
-        });
-        if (offset && !current(result).access?.length) {
+        if (offset && !visiblePage.access?.length) {
           resume.current = undefined;
           remember?.({ offset: 0, recipient: "" });
           setOffset(0);
           return;
         }
-        setFirst(current(head));
-        setPage(current(result));
+        setFirst(visibleHead);
+        setPage(visiblePage);
         onReady?.(
           true,
-          JSON.stringify([current(head).access, head.more]),
+          JSON.stringify([visibleHead.access, head.more]),
           head.more,
         );
       })

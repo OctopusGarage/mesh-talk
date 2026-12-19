@@ -890,6 +890,11 @@ desktop budgets.
    Keep one next-wake decision in the existing owner, derived from eligible work,
    actual capacity, expiry and fixed repair. A due retry behind held capacity must
    wait for completion rather than spin on its past deadline.
+   Derive refresh deadlines from entries still live at the read's observation
+   time. In Drive access review, a repeated stale response must settle after
+   one read at expiry. The fake-clock DriveActions test observes one initial
+   read, one at expiry and no additional reads over the next minute. This
+   bounds renderer requests, leaving native I/O cost to separate measurement.
    Retained terminal records do not justify fast observation. Use actionable
    demand and unfinished cursors, retain failed or capacity-deferred work and
    changes arriving during reads, then fall back to sparse discovery when quiet.
