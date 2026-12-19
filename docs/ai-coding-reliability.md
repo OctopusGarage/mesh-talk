@@ -1457,6 +1457,10 @@ When a shared retry floor and a longer advisory pause coexist, fill the
 inventory with mixed ages. Verify that reclaiming an expired slot preserves
 longer active pauses when possible, as in
 `historical_churn_reclaims_expired_before_extended_probe_backoff`.
+Also rotate more distinct keys than fit in the active budget. Verify the
+second visit can learn a longer delay and returning dormant keys cannot
+bypass active admission. See
+`historical_rotation_keeps_first_failure_until_extended_pacing_starts`.
 Settled maintenance needs an explicit outcome, distinct from unfinished pages,
 blocked dependencies and failed cleanup. Subscribe before the first pass and
 retire only observations captured before admitted work; changes during that work

@@ -981,6 +981,11 @@ separately on a populated profile.
    Exercise 5/10/20-minute pacing, cancellation, receive admission after the
    shared floor and immediate recovery on fresh discovery. Compare completed
    attempts and CPU over multiple intervals. A skipped scan is not a saved dial.
+   Exercise a rotation longer than the shared cooldown. With 384 unchanged
+   failing endpoints spaced 1.5 seconds apart, six rotations admit 1,152
+   attempts. Keep at most 256 active slots and 1,024 total historical entries.
+   Check full-table admission cost separately from startup and quiet reads.
+   No periodic sweep should run just to reclaim these in-memory hints.
    Reject exact peer-known IDs before per-item export lookup or body hydration;
    still validate the current view/owner and charge examined rows/cursor progress.
    Use the existing bounded SQLite statement cache for fixed hot queries. Rebind

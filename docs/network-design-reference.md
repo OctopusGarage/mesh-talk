@@ -3874,8 +3874,13 @@ This exceptional repair can read the captured mailbox prefix;
 it is not part of unchanged ordinary polling.
 
 Historical authentication failure pacing is shared by all background producers in
-`node/session_pool.rs`, using the existing bounded retry owner. At most 256 hints
-match the complete signing/key-agreement identity and canonical endpoint, with
+`node/session_pool.rs`, using the existing bounded retry owner. At most 256
+reservations and unexpired shared deadlines may be active in total. Retain up
+to 1,024 entries including those active slots, enough for four five-minute
+cohorts during the longest speculative pause. A returning expired entry needs
+a free active slot just like an unseen endpoint. Count active slots only at
+admission once the table reaches 256 entries. No timer or disk work is added.
+Hints match the complete signing/key-agreement identity and canonical endpoint, with
 privacy and network generations as recovery inputs. Only an actual failed
 TCP/Noise attempt parks the unchanged historical endpoint for five minutes.
 Ordinary speculative probes use 5, 10 and then 20 minutes from the last

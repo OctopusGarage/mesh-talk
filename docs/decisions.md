@@ -169,6 +169,10 @@ Separate commit and release timing from whole database operations. Yield
 causal ordering only at resumable boundaries. Observe mailbox source and
 repair revisions together. Keep the longer speculative delay when another
 expired retry slot can be reclaimed without blocking current delivery.
+Retain expired historical failures separately from the active admission
+budget within the same [bounded schedule](network-design-reference.md).
+A rotation larger than one cooldown cohort otherwise forgets every first
+failure before the next visit and never reaches longer delays.
 
 Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 and CPU stacks to distinguish repeated computation from disk activity.

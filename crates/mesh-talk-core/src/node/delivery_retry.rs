@@ -151,7 +151,7 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
     /// Reserve before spawning cancellable work. Unexpired hints cannot be
     /// displaced by inventory churn; callers defer admission when full.
     pub(super) fn reserve(&mut self, key: K, routes: R, now: Instant) -> Option<(u64, Option<K>)> {
-        self.reserve_preferring(key, routes, now, |_, _| false)
+        self.reserve_preferring(key, routes, now, CAPACITY, |_, _| false)
     }
 
     /// Prefer keeping advisory streaks only among otherwise reclaimable slots.
@@ -160,13 +160,31 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
         key: K,
         routes: R,
         now: Instant,
+        retained_capacity: usize,
         keep: impl Fn(u32, Instant) -> bool,
     ) -> Option<(u64, Option<K>)> {
         if !self.ready(&key, &routes, now) {
             return None;
         }
+        // Retain failure streaks across longer route rotations without raising
+        // the number of simultaneous reservations and shared cooldowns. An
+        // expired key coming back also needs a free active slot. Replacing a
+        // live key on a new generation merely reuses its own slot.
+        let active = |entry: &Entry<R>| entry.reservation.is_some() || entry.next > now;
+        if retained_capacity > CAPACITY
+            && self.entries.len() >= CAPACITY
+            && !self.entries.get(&key).is_some_and(active)
+            && self
+                .entries
+                .values()
+                .filter(|entry| active(entry))
+                .nth(CAPACITY - 1)
+                .is_some()
+        {
+            return None;
+        }
         let mut evicted = None;
-        if !self.entries.contains_key(&key) && self.entries.len() >= CAPACITY {
+        if !self.entries.contains_key(&key) && self.entries.len() >= retained_capacity {
             let oldest = self
                 .entries
                 .iter()
@@ -321,6 +339,39 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retained_streaks_do_not_expand_active_admission_or_revive_old_tokens() {
+        let mut retries =
+            RetrySchedule::with_failure_bounds(Duration::from_secs(5), Duration::from_secs(5));
+        let start = Instant::now();
+        let reserve = |schedule: &mut RetrySchedule<usize, u8>, key, generation, at| {
+            schedule.reserve_preferring(key, generation, at, CAPACITY * 2, |_, _| false)
+        };
+        let (first, _) = reserve(&mut retries, 0, 1, start).unwrap();
+        retries.complete(&0, first, false, start);
+        let now = start + Duration::from_secs(6);
+        for key in 1..=CAPACITY {
+            let (token, _) = reserve(&mut retries, key, 1, now).unwrap();
+            retries.complete(&key, token, false, now);
+        }
+        assert!(reserve(&mut retries, 0, 1, now).is_none());
+        assert!(reserve(&mut retries, CAPACITY + 1, 1, now).is_none());
+        let (new, _) = reserve(&mut retries, 1, 2, now).unwrap();
+        retries.complete(&1, new, true, now);
+        let (resumed, _) = reserve(&mut retries, 0, 1, now).unwrap();
+        retries.complete(&0, first, true, now);
+        assert!(retries.owns(&0, resumed));
+        retries.complete(&0, resumed, false, now);
+        assert_eq!(retries.failure_history(&0, &1), Some((2, now)));
+        for key in CAPACITY + 1..=CAPACITY * 3 {
+            let at = now + Duration::from_secs(key as u64);
+            let (token, _) = reserve(&mut retries, key, 1, at).unwrap();
+            retries.complete(&key, token, false, at);
+        }
+        assert_eq!(retries.entries.len(), CAPACITY * 2);
+        assert!(!retries.previously_failed(&0, &1));
+    }
+
     #[test]
     fn capped_retry_spreads_keys_without_shortening_fixed_cooldowns() {
         let cap = Duration::from_secs(60);

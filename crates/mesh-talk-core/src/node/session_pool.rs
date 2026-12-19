@@ -252,6 +252,8 @@ type HistoricalRouteKey = ([u8; 32], [u8; 32], SocketAddr);
 type HistoricalAuthenticationRetries =
     super::delivery_retry::RetrySchedule<HistoricalRouteKey, (u64, u64)>;
 
+// Up to four five-minute cohorts can still inform the twenty-minute pause.
+const HISTORICAL_HINTS: usize = 1024;
 const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -608,7 +610,7 @@ impl SessionPool {
             .map_or(0, |(count, _)| count);
         let changed = prior_failures == 0 && retries.routes_changed(&route, &generations);
         let (token, evicted) = retries
-            .reserve_preferring(route, generations, now, |count, at| {
+            .reserve_preferring(route, generations, now, HISTORICAL_HINTS, |count, at| {
                 speculative_pause_active(count, at, now)
             })
             .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
@@ -2207,6 +2209,27 @@ mod tests {
     }
 
     #[test]
+    fn historical_rotation_keeps_first_failure_until_extended_pacing_starts() {
+        let pool = SessionPool::default();
+        let mut key = historical_key();
+        let start = Instant::now();
+        let mut attempts = [0; 6];
+        for i in 0..384 * attempts.len() {
+            key.address.set_port(1 + (i % 384) as u16);
+            let at = start + Duration::from_millis(i as u64 * 1500);
+            if pool.historical_probe_deferred(&key, 1, at) {
+                continue;
+            }
+            attempts[i / 384] += 1;
+            pool.historical_authentication(&key, 1, Speculative, at)
+                .unwrap()
+                .complete(false, at);
+        }
+        assert_eq!(attempts, [384, 384, 0, 384, 0, 0]);
+        assert!(!pool.historical_probe_deferred(&key, 2, start + Duration::from_secs(3500)));
+    }
+
+    #[test]
     fn historical_churn_reclaims_expired_before_extended_probe_backoff() {
         let pool = SessionPool::default();
         let now = Instant::now();
@@ -2217,16 +2240,24 @@ mod tests {
                 .complete(false, at);
         }
         let mut other = key.clone();
-        for port in 1..=255 {
+        for port in 1..HISTORICAL_HINTS as u16 {
             other.address.set_port(port);
-            let at = now + HISTORICAL_REPAIR + Duration::from_secs(1);
-            pool.historical_authentication(&other, 1, Speculative, at)
-                .unwrap()
-                .complete(false, at);
+            // Local deferrals fill the retained inventory in small cohorts
+            // without exceeding the separate limit on active cooldowns.
+            let at = now + HISTORICAL_REPAIR + Duration::from_secs(1 + u64::from(port / 200) * 10);
+            let attempt = pool
+                .historical_authentication(&other, 1, Speculative, at)
+                .unwrap();
+            attempt.retries.lock().unwrap().defer(
+                &attempt.key,
+                attempt.token,
+                Duration::from_secs(5),
+                at,
+            );
         }
         // All shared deadlines expired. Only the oldest still has a longer pause.
         let at = now + HISTORICAL_REPAIR * 2 + Duration::from_secs(2);
-        other.address.set_port(256);
+        other.address.set_port(HISTORICAL_HINTS as u16);
         pool.historical_authentication(&other, 1, Speculative, at)
             .unwrap()
             .complete(false, at);
