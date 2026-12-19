@@ -2951,9 +2951,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 // The controlled tail was seeded directly into storage while
                 // preparing A's read. Advertise that fixture publication only
                 // after A's receipt, before opening the protected paid page.
-                owner.note_account_local_change();
                 super::cold_account_setup(async {
                     assert_eq!(paid_dispatch_wait.await.expect("A paid resume reaches preparation"), id);
+                    // B must consume both publishers' operation inputs. Advertise
+                    // their current revisions while the paid read is still held.
+                    owner.note_account_local_change();
+                    send_boundary_wake(&owner, other).await;
+                    send_boundary_wake(&reference, other).await;
                     assert_eq!(held_pages.lock().unwrap().len(), 1, "B preparation precedes the second wire hold");
                     while !scope.lock().unwrap().ready_for(expected)
                         || other.account_document_meta(&tail.key).as_ref() != Some(&tail)
