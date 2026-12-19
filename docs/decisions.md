@@ -13,6 +13,10 @@ Selection gestures, typing and settings refreshes never trigger uploads.
 Handle Select All from keyboard and active-app menu events. A Command-assisted
 selection change or late key release requires a verified full range. Retry an
 empty explicit selection once. Passive drag reads never block newer gestures.
+An external Copy shortcut or menu item can offer the same icon after one
+pasteboard revision change. Check only metadata before a click, with one
+bounded retry and no idle polling. A newer write cancels the offer. Only
+a matching source selection can enable replacement.
 History selections belong to the active conversation and offer copy only.
 Prefer the last selected character for keyboard actions. A field-wide
 rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.

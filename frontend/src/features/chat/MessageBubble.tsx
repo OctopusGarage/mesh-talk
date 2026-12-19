@@ -1122,10 +1122,23 @@ export function MessageBubble({
     const lease = captureChatOwnership();
     if (!m.text || m.protection) return;
     try {
-      await copySensitiveText(
+      const owner = translation.ref.current?.querySelector(
+        "[data-selection-source]",
+      );
+      const copied = await copySensitiveText(
         translationText ?? codeBlock?.code ?? displayedText,
         t("settings.confirmCopyPrompt"),
       );
+      if (
+        copied &&
+        translationText === undefined &&
+        owner?.isConnected &&
+        lease.current() &&
+        owner.textContent === displayedText
+      )
+        owner.dispatchEvent(
+          new Event("mesh-message-copied", { bubbles: true }),
+        );
     } catch (e) {
       if (lease.current()) setError(errorMessage(e));
     }

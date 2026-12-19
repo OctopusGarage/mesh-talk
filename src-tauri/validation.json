@@ -53,13 +53,13 @@
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
           {
-            "name": "Keep the external assistant at the source without activating the main window. Restore the last service per device profile without changing chat defaults. Use the active theme. Translate on opening and on service or target change. Never upload on selection, typing or profile refresh alone. Applying a replacement requires an explicit action and must never send a message.",
+            "name": "Keep the external assistant at the source without activating the main window. Restore the last service per device profile without changing chat defaults. Use the active theme. Translate on opening and on service or target change. Never upload on selection, copy, typing or profile refresh alone. Only read copied text on click for the observed pasteboard revision. Reject stale or concealed copies and require a matching selection for replacement. Applying a replacement requires an explicit action and must never send a message.",
             "reference": "docs/settings.md#desktop-chat-translation"
           }
         ]
       },
       "escalation": [
-        "Verify copy-only selection inside a visible history message and rejection of stale selections. Verify native selection capture including delayed selection, keyboard and menu Select All with short text in a wide editor, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
+        "Check Command-C and menu Copy with an isolated pasteboard, stale revisions, duplicate notifications and concealed formats. Verify copy-only selection inside a visible history message and rejection of stale selections. Verify native selection capture including delayed selection, keyboard and menu Select All with short text in a wide editor, denied permission, explicit replacement and shutdown on disable. Composer tests alone do not exercise the cross-app overlay."
       ]
     },
     {

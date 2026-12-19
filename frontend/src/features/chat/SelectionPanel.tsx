@@ -390,6 +390,7 @@ export function HistorySelectionAction({
     top: number;
     range: Range;
     owner: Element;
+    messageCopy: boolean;
   }>();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -397,11 +398,23 @@ export function HistorySelectionAction({
     const root = surface.current;
     if (!root || open) return;
     const clear = () => setSelection(undefined);
-    const update = () => {
-      const current = window.getSelection();
-      if (!current || current.isCollapsed || current.rangeCount !== 1)
-        return clear();
-      const range = current.getRangeAt(0);
+    const update = (event: Event) => {
+      if (event.defaultPrevented) return;
+      const messageCopy = event.type === "mesh-message-copied";
+      let range: Range;
+      if (
+        messageCopy &&
+        event.target instanceof HTMLElement &&
+        event.target.hasAttribute("data-selection-source")
+      ) {
+        range = document.createRange();
+        range.selectNodeContents(event.target);
+      } else {
+        const current = window.getSelection();
+        if (!current || current.isCollapsed || current.rangeCount !== 1)
+          return clear();
+        range = current.getRangeAt(0);
+      }
       const start = range.startContainer;
       const owner = (
         start instanceof Element ? start : start.parentElement
@@ -419,6 +432,7 @@ export function HistorySelectionAction({
       if (!rect) return clear();
       setSelection({
         text,
+        messageCopy,
         range: range.cloneRange(),
         owner,
         left: Math.max(6, Math.min(rect.right - 24, window.innerWidth - 38)),
@@ -439,10 +453,13 @@ export function HistorySelectionAction({
     };
     const changed = () => {
       const current = window.getSelection();
-      if (!current || current.isCollapsed) clear();
+      if (!current || current.isCollapsed)
+        setSelection((prev) => (prev?.messageCopy ? prev : undefined));
     };
     document.addEventListener("selectionchange", changed);
     root.addEventListener("mouseup", update);
+    root.addEventListener("copy", update);
+    root.addEventListener("mesh-message-copied", update);
     document.addEventListener("keyup", escape);
     document.addEventListener("pointerdown", outside, true);
     root.addEventListener("scroll", clear, true);
@@ -450,6 +467,8 @@ export function HistorySelectionAction({
     return () => {
       document.removeEventListener("selectionchange", changed);
       root.removeEventListener("mouseup", update);
+      root.removeEventListener("copy", update);
+      root.removeEventListener("mesh-message-copied", update);
       document.removeEventListener("keyup", escape);
       document.removeEventListener("pointerdown", outside, true);
       root.removeEventListener("scroll", clear, true);
@@ -477,11 +496,12 @@ export function HistorySelectionAction({
           const active =
             current?.rangeCount === 1 ? current.getRangeAt(0) : null;
           if (
-            !active ||
-            active.startContainer !== range.startContainer ||
-            active.startOffset !== range.startOffset ||
-            active.endContainer !== range.endContainer ||
-            active.endOffset !== range.endOffset ||
+            (!selection.messageCopy &&
+              (!active ||
+                active.startContainer !== range.startContainer ||
+                active.startOffset !== range.startOffset ||
+                active.endContainer !== range.endContainer ||
+                active.endOffset !== range.endOffset)) ||
             !surface.current?.contains(owner) ||
             !owner.hasAttribute("data-selection-source") ||
             !owner.contains(range.commonAncestorContainer) ||

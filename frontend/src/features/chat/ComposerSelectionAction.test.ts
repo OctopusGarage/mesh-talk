@@ -487,3 +487,63 @@ it("offers copy-only translation for a drag inside one visible history message",
   expect(panel.textContent).toMatch(/Copy|复制/);
   expect(message.textContent).toBe("hello world");
 });
+
+it("offers a history translation after copy without reading the system clipboard", async () => {
+  const { HistorySelectionAction } = await import("./SelectionPanel");
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.mocked(invoke).mockReset().mockResolvedValue([0, "translated"]);
+  await act(async () =>
+    root.render(
+      createElement(HistorySelectionAction, {
+        surface: { current: container },
+      }),
+    ),
+  );
+  const message = document.createElement("span");
+  message.dataset.selectionSource = "";
+  message.textContent = "copied message";
+  container.append(message);
+  const range = document.createRange();
+  range.selectNodeContents(message);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  const old = Range.prototype.getClientRects;
+  Range.prototype.getClientRects = () =>
+    [message.getBoundingClientRect()] as unknown as DOMRectList;
+  const icon = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="history-selection-action"]',
+    );
+  try {
+    const cancelled = new Event("copy", { bubbles: true, cancelable: true });
+    cancelled.preventDefault();
+    await act(async () => {
+      message.dispatchEvent(cancelled);
+    });
+    expect(icon()).toBeNull();
+    await act(async () => {
+      message.dispatchEvent(new Event("copy", { bubbles: true }));
+    });
+    expect(icon()).not.toBeNull();
+    await act(async () => {
+      container.dispatchEvent(new Event("scroll"));
+      window.getSelection()!.removeAllRanges();
+    });
+    expect(icon()).toBeNull();
+    await act(async () => {
+      message.dispatchEvent(
+        new Event("mesh-message-copied", { bubbles: true }),
+      );
+    });
+    expect(icon()).not.toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    await act(async () => icon()!.click());
+    expect(
+      document.querySelector<HTMLTextAreaElement>(
+        '[data-testid="composer-selection-panel"] textarea',
+      )!.value,
+    ).toBe("copied message");
+  } finally {
+    Range.prototype.getClientRects = old;
+  }
+});

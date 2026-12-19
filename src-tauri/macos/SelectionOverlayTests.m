@@ -85,6 +85,9 @@ int main(void) {
                 timestamp:0 windowNumber:0 context:nil characters:letter charactersIgnoringModifiers:letter
                 isARepeat:NO keyCode:0];
         };
+        assert(copyKey(key(@"c",NSEventModifierFlagCommand)));
+        assert(!copyKey(key(@"c",0)) && !copyKey(key(@"c",NSEventModifierFlagControl)));
+        assert(!copyKey(key(@"c",NSEventModifierFlagCommand|NSEventModifierFlagShift)));
         assert(selectAllKey(key(@"a",NSEventModifierFlagCommand)));
         assert(!selectAllKey(key(@"a",0)));
         assert(!selectAllKey(key(@"a",NSEventModifierFlagCommand | NSEventModifierFlagShift)));
@@ -130,10 +133,10 @@ int main(void) {
     source=(NSRunningApplication *)[OpaqueEditor new];
     lastEditorPID=getpid();
     lastEditorPoint=NSMakePoint(NSMidX(NSScreen.mainScreen.frame),NSMidY(NSScreen.mainScreen.frame));
-    offerSelectAll(nil,YES);
+    offerSelectionAction(nil,YES);
     dismiss(); // retire the first delayed probe before it runs
     source=(NSRunningApplication *)[OpaqueEditor new];
-    offerSelectAll(nil,YES);
+    offerSelectionAction(nil,YES);
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:3];
     while (!offers && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
@@ -142,20 +145,42 @@ int main(void) {
     dismiss();
     reads=0;
     source=(NSRunningApplication *)[DelayedEditor new];
-    offerSelectAll(nil,YES);
+    offerSelectionAction(nil,YES);
     deadline=[NSDate dateWithTimeIntervalSinceNow:3];
     while (offers<2 && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(offers==2 && reads==2);
     dismiss();
     source=(NSRunningApplication *)[DelayedEditor new];
-    offerSelectAll(nil,NO);
-    offerSelectAll(nil,NO);
+    offerSelectionAction(nil,NO);
+    offerSelectionAction(nil,NO);
     deadline=[NSDate dateWithTimeIntervalSinceNow:3];
     while (offers<3 && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(offers==3 && reads==3 && !requests && !replacements);
     dismiss();
+    assert(copyItem(@"拷贝",nil,nil) && copyItem(@"复制",nil,nil) && copyItem(nil,@"C",@0));
+    assert(!copyItem(@"Copy Link",nil,nil) && !copyItem(@"Cut",@"X",@0));
+    assert(!copyTypes(@[NSPasteboardTypeString,@"org.nspasteboard.ConcealedType"]));
+    assert(!copyTypes(@[NSPasteboardTypeString,NSPasteboardTypeFileURL]));
+    assert(!copyTypes(@[NSPasteboardTypePNG]));
+    NSPasteboard *board=[NSPasteboard pasteboardWithUniqueName];
+    source=(NSRunningApplication *)[DelayedEditor new];
+    NSInteger baseline=board.changeCount;
+    checkCopy(board,baseline,generation,lastEditorPoint,NO);
+    [board clearContents];
+    assert([board setString:@"hello" forType:NSPasteboardTypeString]);
+    checkCopy(board,baseline,generation-1,lastEditorPoint,NO);
+    assert(offers==3 && copiedRevision<0);
+    checkCopy(board,baseline,generation,lastEditorPoint,NO);
+    checkCopy(board,baseline,generation,lastEditorPoint,NO);
+    assert(offers==4 && !requests && !original && !replacements);
+    assert([readCopiedText(board,copiedRevision) isEqual:@"hello"]);
+    [board clearContents];
+    [board setString:@"changed" forType:NSPasteboardTypeString];
+    assert(!readCopiedText(board,copiedRevision));
+    dismiss();
+    [board releaseGlobally];
     trusted=false;
     original=@"old selection";
     [(MeshSelectionButton *)button openSelection:nil];
@@ -179,6 +204,11 @@ int main(void) {
     mesh_selection_translated(translationID,0,"Wait, wait, wait.");
     drainReplies();
     assert([assistant.resultView.string isEqual:@"Wait, wait, wait."] && assistant.applyButton.enabled);
+    copyOnly=YES;
+    [assistant updateButtons];
+    assert(!assistant.applyButton.enabled && assistant.clipboardButton.enabled);
+    copyOnly=NO;
+    [assistant updateButtons];
     assert(replacements == 0);
     [assistant.applyButton performClick:nil];
     assert(replacements == 1);

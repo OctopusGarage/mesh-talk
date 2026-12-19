@@ -674,11 +674,17 @@ With Google or an AI profile, these actions send the source to that service.
 Editing the source alone does not upload it. Press **Translate** to retry
 or translate edited text. No selection changes chat defaults.
 
-In chat history, drag inside a single visible, unprotected text message and click
+In chat history, copy a message or drag inside a single visible, unprotected text message and click
 the Mesh Talk icon to translate. The result can be copied. Only editable inputs
 support replacement. Scrolling dismisses the history icon.
 
-On macOS, Integrations controls the cross-app button.
+On macOS, Integrations controls the cross-app button. **Command-C** and
+accessible **Copy** menu actions can also show it after a text copy. File
+copies and concealed, transient or automatically generated clipboard formats
+are excluded. Copying alone never starts a translation. Clicking the icon
+reads the same clipboard revision. If the selection cannot be verified,
+only copying the translation is available. Background clipboard writes alone
+do not trigger the icon.
 While signed in and unlocked, drag, double-click, press **Command-A** or
 extend a selection with Shift and arrows. Menu **Select All** also works
 when the app exposes the menu action or full range through Accessibility.

@@ -1642,6 +1642,7 @@ export function Composer({
               draft.selectionChanged(event.currentTarget);
               updateSelectionAction();
             }}
+            onCopy={updateSelectionAction}
             onMouseUp={updateSelectionAction}
             onKeyUp={updateSelectionAction}
             onBlur={() => {
