@@ -103,7 +103,7 @@ function subscriptionValid(s) {
   }
 }
 const random = () => crypto.randomUUID();
-export async function mobile(ctx, env, b, p, allowed) {
+export async function mobile(ctx, env, b, p, allowed, checks) {
   const sql = ctx.storage.sql,
     device = b.device,
     box = b.mailbox;
@@ -131,29 +131,38 @@ export async function mobile(ctx, env, b, p, allowed) {
       box,
     ),
   });
-  if (p.op === "status") return [200, info()];
+  const step = checks.mobileStep(
+    p.op, !!existing, !!capabilities(env).pushKey, Object.hasOwn(p, "response"),
+  );
+  switch (step) {
+    case "Status": return [200, info()];
+    case "Conflict": return [409, {}];
+    case "Unavailable": return [404, {}];
+    case "Forbidden": return [403, {}];
+    case "Apply":
+    case "Challenge":
+    case "Verify": break;
+    default: return [400, {}];
+  }
   if (p.op === "unsubscribe") {
     sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", device, box);
     return [200, { ok: true }];
   }
-  if (!["register", "remove", "subscribe", "test"].includes(p.op))
-    return [400, {}];
-  if ((p.op === "register" && existing) || (p.op === "remove" && !existing))
-    return [409, {}];
   if (
     p.op === "subscribe" &&
-    (!capabilities(env).pushKey ||
-      !subscriptionValid(p.subscription) ||
+    (!subscriptionValid(p.subscription) ||
       typeof p.token !== "string" ||
       !/^[a-f0-9]{32}$/.test(p.token))
   )
     return [400, {}];
   let key;
-  if (p.op === "register" || existing) {
-    if (!p.response) {
-      sql.exec("DELETE FROM ceremony WHERE expires<=?", Date.now());
-      if (first(sql, "SELECT COUNT(*) AS n FROM ceremony").n >= 256)
-        return [429, {}];
+  if (step !== "Apply") {
+    if (step === "Challenge") {
+      const now = Date.now();
+      sql.exec("DELETE FROM ceremony WHERE expires<=?", now);
+      const active = first(sql, "SELECT COUNT(*) AS n FROM ceremony").n;
+      const replacing = !!first(sql, "SELECT 1 FROM ceremony WHERE device=?", device);
+      if (!checks.ceremonyAllows(active, replacing)) return [429, {}];
       const challenge = btoa(
         String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))),
       )
@@ -166,7 +175,7 @@ export async function mobile(ctx, env, b, p, allowed) {
         box,
         purpose,
         challenge,
-        Date.now() + 120000,
+        now + checks.ceremonyLifetimeMs,
       );
       return [200, { ...info(), challenge }];
     }

@@ -148,6 +148,66 @@ pub fn public_deposit(
     }
 }
 
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobileStep {
+    Status,
+    Apply,
+    Challenge,
+    Verify,
+    BadRequest,
+    Conflict,
+    Forbidden,
+    Unavailable,
+}
+
+/// Determine the next step only after authenticating the phone. The host
+/// validates subscription data and consumes the exact one-use challenge.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn mobile_step(op: &str, registered: bool, push: bool, response: bool) -> MobileStep {
+    use MobileStep::*;
+    match op {
+        "status" => return Status,
+        "register" if registered => return Conflict,
+        "remove" if !registered => return Conflict,
+        "subscribe" if !push => return BadRequest,
+        "test" if !push => return Unavailable,
+        "register" | "remove" | "subscribe" | "test" | "unsubscribe" => {}
+        _ => return BadRequest,
+    }
+    let proof = op == "register" || (registered && op != "unsubscribe");
+    match (proof, response) {
+        (true, false) => Challenge,
+        (true, true) => Verify,
+        (false, false) => Apply,
+        (false, true) => Forbidden,
+    }
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn ceremony_lifetime_ms() -> u32 {
+    120_000
+}
+
+/// The pending challenge is keyed by account and device. Replacing it
+/// invalidates the previous proof without taking another slot.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn ceremony_allows(active: u32, replacing: bool) -> bool {
+    replacing || active < 256
+}
+
 /// A gone endpoint retires the subscription (None). Zero finishes this
 /// alert. A positive delay schedules the next attempt in milliseconds.
 #[cfg_attr(
@@ -330,6 +390,28 @@ mod tests {
         assert!(super::reuse_public_receipt(deadline - 1, deadline));
         assert!(!super::reuse_public_receipt(deadline, deadline));
         assert!(!super::reuse_public_receipt(deadline + 1, deadline));
+    }
+
+    #[test]
+    fn mobile_steps_require_current_proof_and_bound_new_challenges() {
+        use super::{MobileStep::*, ceremony_allows, mobile_step};
+        assert_eq!(mobile_step("register", false, false, false), Challenge);
+        assert_eq!(mobile_step("register", true, true, false), Conflict);
+        assert_eq!(mobile_step("remove", false, true, false), Conflict);
+        assert_eq!(mobile_step("remove", true, false, true), Verify);
+        assert_eq!(mobile_step("unsubscribe", true, false, false), Apply);
+        assert_eq!(mobile_step("unsubscribe", true, true, true), Forbidden);
+        assert_eq!(mobile_step("subscribe", true, false, false), BadRequest);
+        assert_eq!(mobile_step("test", false, false, false), Unavailable);
+        for op in ["test", "subscribe"] {
+            assert_eq!(mobile_step(op, false, true, false), Apply);
+            assert_eq!(mobile_step(op, false, true, true), Forbidden);
+            assert_eq!(mobile_step(op, true, true, false), Challenge);
+            assert_eq!(mobile_step(op, true, true, true), Verify);
+        }
+        assert!(ceremony_allows(255, false));
+        assert!(!ceremony_allows(256, false));
+        assert!(ceremony_allows(256, true));
     }
 
     #[test]

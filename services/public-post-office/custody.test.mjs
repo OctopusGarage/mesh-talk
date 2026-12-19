@@ -2969,7 +2969,22 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
       },
     },
   };
-  const call = () => mobile(ctx, env, b, p, () => true);
+  const request = (op, extra = {}) => mobile(ctx, env, b, { op, ...extra }, () => true, checks);
+  assert.equal((await request("unsubscribe", { response: {} }))[0], 403);
+  assert.equal((await request("test", { response: {} }))[0], 403);
+  assert.equal((await request("remove"))[0], 409);
+  const [, initial] = await request("register");
+  assert.ok(initial.challenge);
+  const fill = db.prepare("INSERT INTO ceremony VALUES(?,?,?,?,?)");
+  for (let i = 1; i < 256; ++i)
+    fill.run("other-" + i, "box", "register", "pending", Date.now() + 120000);
+  const [replacementStatus, replaced] = await request("register");
+  assert.equal(replacementStatus, 200);
+  assert.notEqual(replaced.challenge, initial.challenge);
+  assert.equal((await mobile(ctx, env, { ...b, device: "new" }, { op: "register" }, () => true, checks))[0], 429);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 256);
+  db.exec("DELETE FROM ceremony");
+  const call = () => mobile(ctx, env, b, p, () => true, checks);
   assert.equal((await call())[0], 400);
   p.subscription.endpoint = "https://web.push.apple.com/fake";
   assert.equal((await call())[0], 200);
@@ -3011,7 +3026,7 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal(send.mock.callCount(), 3);
 
   await call();
-  assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true))[0], 200);
+  assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true, checks))[0], 200);
   assert.equal(get().attempts, -1);
   status = 503;
   for (const delay of [5000, 10000, 20000, 40000, 0]) {

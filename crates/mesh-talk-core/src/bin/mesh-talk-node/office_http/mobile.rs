@@ -2,6 +2,9 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use mesh_talk_core::postoffice::public_custody::alerts::{AlertId, Change};
+use mesh_talk_protocol::mailbox::browser::{
+    MobileStep, ceremony_allows, ceremony_lifetime_ms, mobile_step,
+};
 use webauthn_rs::prelude::{
     Passkey, PasskeyAuthentication, PasskeyRegistration, Uuid, Webauthn, WebauthnBuilder,
 };
@@ -78,12 +81,20 @@ impl Office {
         let mut info = json!({"version":1,"passkeys":true,
             "enabled":provider.is_some() && public.alert_enabled(id).map_err(public_rejection)?,"pushKey":provider,
             "id": passkey.as_ref().map(|k| URL_SAFE_NO_PAD.encode(k.cred_id()))});
+        let response = request.get("response");
+        let step = mobile_step(op, saved.is_some(), provider.is_some(), response.is_some());
+        match step {
+            MobileStep::Status => return Ok(Json(info)),
+            MobileStep::Conflict => return Err(StatusCode::CONFLICT),
+            MobileStep::BadRequest => return Err(StatusCode::BAD_REQUEST),
+            MobileStep::Unavailable => return Err(StatusCode::NOT_FOUND),
+            MobileStep::Forbidden => return Err(StatusCode::FORBIDDEN),
+            MobileStep::Apply | MobileStep::Challenge | MobileStep::Verify => {}
+        }
         let registration;
         let change = match op {
-            "status" => return Ok(Json(info)),
             "unsubscribe" => Some(Change::Unsubscribe),
-            "test" if provider.is_some() => Some(Change::Test),
-            "test" => return Err(StatusCode::NOT_FOUND),
+            "test" => Some(Change::Test),
             "subscribe" => {
                 let provider = provider.ok_or(StatusCode::BAD_REQUEST)?;
                 registration = push::registration(&request)?;
@@ -93,9 +104,7 @@ impl Office {
                     token: registration.1,
                 })
             }
-            "register" if saved.is_none() => None,
-            "remove" if saved.is_some() => None,
-            "register" | "remove" => return Err(StatusCode::CONFLICT),
+            "register" | "remove" => None,
             _ => return Err(StatusCode::BAD_REQUEST),
         };
         let apply = |change, proof| {
@@ -107,13 +116,8 @@ impl Office {
             }
             Ok(Json(json!({"ok":true})))
         };
-        if let Some(change) = change.as_ref()
-            && (op == "unsubscribe" || saved.is_none())
-        {
-            if request.get("response").is_some() {
-                return Err(StatusCode::FORBIDDEN);
-            }
-            return apply(*change, None);
+        if step == MobileStep::Apply {
+            return apply(change.ok_or(StatusCode::BAD_REQUEST)?, None);
         }
         let purpose = match &change {
             Some(Change::Subscribe {
@@ -128,8 +132,8 @@ impl Office {
         pending.retain(|_, v| v.expires > now);
         let key = (account, device);
         let verifier = &mobile.verifier;
-        let Some(response) = request.get("response") else {
-            if pending.len() >= 256 && !pending.contains_key(&key) {
+        let Some(response) = response else {
+            if !ceremony_allows(pending.len() as u32, pending.contains_key(&key)) {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
             }
             let (challenge, purpose) = if let (Some(passkey), Some(saved)) = (passkey, saved) {
@@ -154,7 +158,7 @@ impl Office {
             pending.insert(
                 key,
                 Pending {
-                    expires: now + Duration::from_secs(120),
+                    expires: now + Duration::from_millis(ceremony_lifetime_ms().into()),
                     mailbox: scope.mailbox.clone(),
                     purpose,
                 },

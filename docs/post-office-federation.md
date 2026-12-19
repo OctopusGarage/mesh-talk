@@ -1297,6 +1297,14 @@ host as RP ID, a single-use challenge and user verification. Muting remains
 available with the device signature. A passkey grants no mailbox access on
 its own. Revoke a lost phone through office administration.
 
+The shared Rust mobile policy selects an immediate change, challenge or
+verification after authorization. Reject an unexpected proof for a change
+that requires no challenge. Each pending challenge lasts 120 seconds.
+At the 256-entry limit an existing account-device pair may replace its own
+challenge, invalidating the previous one. A new pair receives HTTP 429.
+The native process bounds its in-memory map across accounts. Each Worker
+account object bounds its own table. Neither host exports pending challenges.
+
 For the Node office, run `npm ci --omit=dev` in `services/public-post-office`
 with Node 24. Build the [shared Rust verifier](#office-envelope-verifier).
 Run `node server.mjs /private/bindings.json /private/mail 8787` under a

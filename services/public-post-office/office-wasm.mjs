@@ -13,6 +13,9 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_deposit !== "function" ||
     typeof binding.public_writer !== "function" ||
+    typeof binding.mobile_step !== "function" ||
+    typeof binding.ceremony_allows !== "function" ||
+    typeof binding.ceremony_lifetime_ms !== "function" ||
     typeof binding.alert_retry_ms !== "function" ||
     typeof binding.phone_route !== "function" ||
     typeof binding.public_retention_ms !== "function" ||
@@ -36,6 +39,14 @@ export function officeVerifier(binding, module) {
     },
     retentionMs: binding.public_retention_ms(),
     alertRetryMs: binding.alert_retry_ms,
+    mobileStep(op, registered, push, response) {
+      if (typeof op !== "string") return "BadRequest";
+      return binding.MobileStep[binding.mobile_step(op, registered, push, response)];
+    },
+    ceremonyAllows(active, replacing) {
+      return uint32(active) && binding.ceremony_allows(active, replacing);
+    },
+    ceremonyLifetimeMs: binding.ceremony_lifetime_ms(),
     phoneRoute(now, expiry, active) {
       if (active != null && !uint32(active)) return "Full";
       const action = binding.phone_route(

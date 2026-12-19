@@ -1122,7 +1122,7 @@ export function accountClass(Base, checks) {
           return [400, {}];
         }
         if (!data || typeof data !== "object") return [400, {}];
-        return mobile(this.ctx, this.config, b, data, allowed);
+        return mobile(this.ctx, this.config, b, data, allowed, checks);
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {
