@@ -128,9 +128,7 @@ impl AccountDevices {
         {
             self.metadata_rebuilds += 1;
         }
-        let mut devices: Vec<_> = self.by_user.iter().collect();
-        devices.sort_by_key(|(a, _)| *a);
-        let devices: Vec<_> = devices.into_iter().map(|(_, device)| device).collect();
+        let devices: Vec<_> = self.ordered_devices().collect();
         let bytes = bincode::serialize(&(&self.own_account_id, devices))
             .map_err(|error| LogError::Serialization(error.to_string()))?;
         let digest = Sha256::digest(bytes).into();
@@ -138,11 +136,16 @@ impl AccountDevices {
         Ok(digest)
     }
 
+    fn ordered_devices(&self) -> impl Iterator<Item = &AccountDevice> {
+        // Open and insert already key every validated device by its unique ID.
+        let mut devices: Vec<_> = self.by_user.iter().collect();
+        devices.sort_unstable_by_key(|(id, _)| *id);
+        devices.into_iter().map(|(_, device)| device)
+    }
+
     /// Return all linked devices in stable device-ID order.
     pub fn devices(&self) -> Vec<AccountDevice> {
-        let mut devices: Vec<_> = self.by_user.values().cloned().collect();
-        devices.sort_by_key(|device| device.public.user_id());
-        devices
+        self.ordered_devices().cloned().collect()
     }
 }
 
@@ -197,8 +200,11 @@ mod tests {
         assert!(devices.insert(next).unwrap());
         let changed = devices.metadata_digest().unwrap();
         assert_ne!(original, changed);
+        let mut expected: Vec<_> = devices.by_user.values().cloned().collect();
+        expected.sort_by_key(|device| device.public.user_id());
+        assert_eq!(devices.devices(), expected);
         let oracle: [u8; 32] =
-            Sha256::digest(bincode::serialize(&(&owner, devices.devices())).unwrap()).into();
+            Sha256::digest(bincode::serialize(&(&owner, expected)).unwrap()).into();
         assert_eq!(changed, oracle);
         drop(devices);
         let mut reopened = AccountDevices::open(&path, "pw", &owner).unwrap();
