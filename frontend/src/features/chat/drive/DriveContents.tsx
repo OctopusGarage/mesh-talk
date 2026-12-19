@@ -1,3 +1,5 @@
+import { DriveNetwork, type Origin } from "./DriveNetwork";
+import { listRemote, type Entry } from "./driveRemote";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { visibleInPane, resumeWorkspaceRow } from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
@@ -25,6 +27,7 @@ import {
   File,
   ChevronLeft,
   ChevronRight,
+  Network,
   HardDrive,
   Send,
   Download,
@@ -54,17 +57,6 @@ type NameRange = {
   end: number;
   direction: "forward" | "backward" | "none";
 };
-interface Entry {
-  shared: boolean;
-  replicas: number;
-  id: string;
-  name: string;
-  parent: string;
-  folder: boolean;
-  size: number;
-  revision: number;
-  modified: number;
-}
 function sameFile(candidate: Entry, previous: Entry) {
   return (
     candidate.id === previous.id && candidate.revision === previous.revision
@@ -130,6 +122,7 @@ export default function Contents({
   const [myShares, setMyShares] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
+  const [network, setNetwork] = useState(false);
   const [remote, setRemote] = useState("");
   const [source, device] = remote.split("/");
   const sibling = !!remote && source === ownAccount;
@@ -341,19 +334,18 @@ export default function Contents({
     };
   }, []);
   useEffect(() => {
+    if (network) {
+      setChecking(false);
+      return;
+    }
     let active = true;
     setChecking(true);
     setPlacing(undefined);
     let cancelWaiting: (() => void) | undefined;
     const readPage = (offset: number) =>
-      readWithDeadline(() =>
+      readWithDeadline<Page>(() =>
         remote
-          ? invoke<Page>("owner_drive_remote", {
-              owner,
-              source,
-              device,
-              action: { op: "list", offset, ...(group ? { group } : {}) },
-            })
+          ? listRemote(owner, source, device, offset, group)
           : invoke<Page>("owner_drive", {
               owner,
               action: archive
@@ -517,6 +509,7 @@ export default function Contents({
       cancelWaiting?.();
     };
   }, [
+    network,
     myShares,
     step,
     moving,
@@ -677,7 +670,12 @@ export default function Contents({
         (mode === "rename" ? (selected?.name ?? "") : ""),
     );
   };
-  async function run(op: string, item = selected, store?: string) {
+  async function run(
+    op: string,
+    item = selected,
+    store?: string,
+    origin?: Origin,
+  ) {
     if (
       checking ||
       (!page && (op === "rename" || op === "folder")) ||
@@ -795,12 +793,12 @@ export default function Contents({
           device: value,
           action: { op: "replica", operation: op, ...ref },
         });
-      } else if (remote) {
+      } else if (remote || origin) {
         if (op !== "export" && op !== "save" && op !== "pin") return;
         await invoke("owner_drive_remote", {
           owner,
-          source,
-          device,
+          source: origin?.source ?? source,
+          device: origin?.device ?? device,
           action:
             op === "pin"
               ? { op: "save", ...ref, name: item?.name, group }
@@ -809,7 +807,9 @@ export default function Contents({
                     op,
                     ...ref,
                     name: item?.name,
-                    ...(sibling ? { sync: true } : {}),
+                    ...((origin ? origin.source === ownAccount : sibling)
+                      ? { sync: true }
+                      : {}),
                   }
                 : { op: "download", ...ref, path },
         });
@@ -833,7 +833,7 @@ export default function Contents({
       if (op === "rename" || op === "folder") changeName(editingKey.current);
       if (op === "grant") recipientFilter.current = { key: "", query: "" };
       if (op === "move") move(undefined);
-      reset(op === "rename" || op === "folder");
+      if (!origin) reset(op === "rename" || op === "folder");
       if (op !== "export" && op !== "save" && op !== "pin" && op !== "grant")
         setOffset(0);
       if (["trash", "restore", "purge"].includes(op) && item)
@@ -962,6 +962,21 @@ export default function Contents({
             reset();
             notify(t("meshDrive.saved"));
           }
+        }}
+      />
+    );
+  if (network)
+    return (
+      <DriveNetwork
+        owner={owner}
+        busy={busy}
+        error={actionError}
+        notice={notice}
+        transfer={(op, file, origin) => void run(op, file, undefined, origin)}
+        leave={(origin) => {
+          setNetwork(false);
+          visit([]);
+          if (origin) setRemote(origin.source + "/" + origin.device);
         }}
       />
     );
@@ -1312,6 +1327,19 @@ export default function Contents({
               >
                 <Users />
                 {t("meshDrive.archive")}
+              </Button>
+            )}
+            {!moving && !archive && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  visit([]);
+                  setNetwork(true);
+                }}
+              >
+                <Network />
+                {t("meshDrive.network")}
               </Button>
             )}
             {!moving && !archive && (

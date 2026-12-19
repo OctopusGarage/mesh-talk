@@ -71,6 +71,24 @@ on this device. Delete versions explicitly when the limit is reached.
 Trashing retains history. Permanent deletion queues every retained body for
 reclamation. The personal byte count includes trash and historical bodies.
 
+## Network resources
+
+Open **Network resources** in My drive to ask discovered devices for files
+you can read. Each contacted device can observe the request. Only discovered
+sources participate automatically. Use the device picker for a manually
+pinned server or to browse one source directly. Select the source below a
+file to open that device, including its group filters or linked-device sync.
+
+Results appear as each device replies. Search, extension filters and sorting
+apply to loaded results. A failed source can be retried separately. Refresh
+starts over with the current devices. Access is checked again on download.
+
+A visit requests one page per source, up to 20 requests in sequence. Load
+more continues unvisited devices before additional pages. The view keeps
+at most 2,000 file rows in memory and labels the next batch when it will
+replace that window. Leaving stops further requests. An already admitted
+read may finish. No resource list is persisted or polled while idle.
+
 ## Sharing
 
 **Send to chat** queues an ordinary independent encrypted chat attachment.

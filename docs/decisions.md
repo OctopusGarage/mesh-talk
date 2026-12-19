@@ -562,6 +562,8 @@ conversation must release its selection and staged copies.
 
 Per-file public grants reuse authenticated device discovery and on-demand drive reads.
 They may last until revoked. No public listing is pushed to peers or stored at an office.
+Opening Network resources pulls authorized pages from discovered devices in
+bounded rounds. Keep source identity on each row and reauthorize transfers.
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
 Members can explicitly retain a separately encrypted group file. Each host

@@ -755,3 +755,138 @@ async function confirmRemoval() {
   expect(button).toBeTruthy();
   await act(async () => button!.click());
 }
+
+it("browses discovered sources before continuations and keeps identical file IDs scoped to their device", async () => {
+  const calls: string[] = [];
+  bridge.invoke.mockImplementation(async (_, { device, action }) => {
+    if (action.op !== "list") return {};
+    calls.push(device + "/" + action.offset);
+    return {
+      entries: [
+        { ...file, name: action.offset ? "next.pdf" : device + ".txt" },
+      ],
+      more: device === "relay" && !action.offset,
+    };
+  });
+  await click("network");
+  expect(calls).toEqual(["relay/0", "there/0"]);
+  expect(document.body.textContent).toContain("relay.txt");
+  expect(document.body.textContent).toContain("there.txt");
+  await change("findLoaded", "THERE");
+  expect(document.body.textContent).not.toContain("relay.txt");
+  await click("saveIn");
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+    owner,
+    source: "self",
+    device: "there",
+    action: { op: "save", ...ref, name: "there.txt", sync: true },
+  });
+  await change("findLoaded", "");
+  await click("moreFiles");
+  expect(calls).toEqual(["relay/0", "there/0", "relay/20"]);
+  await change("types", "pdf");
+  expect(document.body.textContent).toContain("next.pdf");
+  expect(document.body.textContent).not.toContain("there.txt");
+  bridge.save.mockResolvedValue("/tmp/download.pdf");
+  await click("export");
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+    owner,
+    source: "office",
+    device: "relay",
+    action: { op: "download", ...ref, path: "/tmp/download.pdf" },
+  });
+});
+it("isolates a failed source and retries only that cursor", async () => {
+  bridge.invoke
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ entries: [file] })
+    .mockResolvedValueOnce({ entries: [{ ...file, name: "retry.pdf" }] });
+  await click("network");
+  expect(document.body.textContent).toContain(file.name);
+  const retry = Array.from(document.querySelectorAll("button")).find((b) =>
+    b.textContent?.includes(i18n.t("common.retry")),
+  )!;
+  await act(async () => retry.click());
+  expect(document.body.textContent).toContain("retry.pdf");
+  expect(document.body.textContent).toContain(file.name);
+  expect(
+    bridge.invoke.mock.calls
+      .filter(([cmd]) => cmd === "owner_drive_remote")
+      .map(([, args]) => args.device),
+  ).toEqual(["relay", "there", "relay"]);
+});
+it("retires a listing on refresh, waits for native completion and drops late rows", async () => {
+  let finish!: (value: unknown) => void;
+  bridge.invoke
+    .mockClear()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({ entries: [] });
+  await click("network");
+  await click("reload");
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+  await act(async () => finish({ entries: [file] }));
+  expect(document.body.textContent).not.toContain(file.name);
+  expect(bridge.invoke).toHaveBeenCalledTimes(3);
+});
+
+it("bounds network reads and visits fresh devices before loading another page", async () => {
+  const peer = useChat.getState().peers[0];
+  await act(async () =>
+    useChat.setState({
+      peers: [
+        { ...peer, user_id: "here" },
+        { ...peer, user_id: "offline", online: false },
+        { ...peer, user_id: "indirect", directly_reachable: false },
+        ...Array.from({ length: 21 }, (_, index) => ({
+          ...peer,
+          user_id: "device-" + index,
+        })),
+      ],
+    }),
+  );
+  bridge.invoke
+    .mockClear()
+    .mockImplementation(async (_, { device, action }) => ({
+      entries: [{ ...file, name: device + ".txt" }],
+      more: device === "device-0" && !action.offset,
+    }));
+  await click("network");
+  expect(bridge.invoke).toHaveBeenCalledTimes(20);
+  expect(document.body.textContent).not.toContain("device-20.txt");
+  await click("moreFiles");
+  expect(
+    bridge.invoke.mock.calls
+      .slice(-2)
+      .map(([, args]) => [args.device, args.action.offset]),
+  ).toEqual([
+    ["device-20", 0],
+    ["device-0", 20],
+  ]);
+  await change("sources", "device-20");
+  expect(document.body.textContent).not.toContain("device-1.txt");
+  expect(document.body.textContent).toContain("device-20.txt");
+});
+
+it("stops querying other devices when leaving the network view", async () => {
+  let finish!: (value: unknown) => void;
+  bridge.invoke.mockClear().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("network");
+  await click("back");
+  await act(async () =>
+    finish({ entries: [{ ...file, name: "retired.txt" }] }),
+  );
+  expect(document.body.textContent).not.toContain("retired.txt");
+  expect(
+    bridge.invoke.mock.calls.filter(([cmd]) => cmd === "owner_drive_remote"),
+  ).toHaveLength(1);
+});

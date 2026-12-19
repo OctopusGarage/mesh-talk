@@ -315,6 +315,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Network resources keep each device and revision on transfer, isolate failures and reject retired reads.",
+            "reference": "docs/mesh-drive.md#network-resources"
+          },
+          {
             "name": "Late personal results cannot replace a remote listing.",
             "reference": "docs/mesh-drive.md#sharing"
           },
