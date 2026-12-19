@@ -1010,7 +1010,7 @@ mod sql_range_tests {
         let started = std::time::Instant::now();
         for page in ids.chunks(32) {
             let page_start = std::time::Instant::now();
-            sql.insert_page(page).unwrap();
+            sql.insert_page(page, page.last() != ids.last()).unwrap();
             page_times.push(page_start.elapsed());
         }
         let elapsed = started.elapsed();
@@ -1054,7 +1054,7 @@ mod sql_range_tests {
             })
             .collect();
         for page in ids.chunks(32) {
-            sql.insert_page(page).unwrap();
+            sql.insert_page(page, true).unwrap();
             for id in page {
                 memory.insert(*id);
             }
@@ -1077,10 +1077,10 @@ mod sql_range_tests {
         let prior = sql.summary(Prefix::root()).unwrap();
         let mut fresh = [9; 32];
         fresh[0] = 7;
-        assert!(sql.insert_page(&[fresh, ids[0]]).is_err());
+        assert!(sql.insert_page(&[fresh, ids[0]], true).is_err());
         assert!(!sql.contains(&fresh).unwrap());
         assert_eq!(sql.summary(Prefix::root()).unwrap(), prior);
-        sql.insert_page(&[fresh]).unwrap();
+        sql.insert_page(&[fresh], true).unwrap();
         memory.insert(fresh);
         assert_eq!(
             sql.summary(Prefix::root()).unwrap(),
@@ -1092,7 +1092,7 @@ mod sql_range_tests {
             let page: Vec<[u8; 32]> = (0..width)
                 .map(|n| Sha256::digest([width, n]).into())
                 .collect();
-            sql.insert_page(&page).unwrap();
+            sql.insert_page(&page, true).unwrap();
             for id in &page {
                 memory.insert(*id);
             }
@@ -1104,17 +1104,17 @@ mod sql_range_tests {
             }
         }
         let prior = sql.summary(Prefix::root()).unwrap();
-        assert!(sql.insert_page(&[[77; 32], [77; 32]]).is_err());
+        assert!(sql.insert_page(&[[77; 32], [77; 32]], true).is_err());
         assert_eq!(sql.summary(Prefix::root()).unwrap(), prior);
         assert!(!sql.contains(&[77; 32]).unwrap());
         // A failed first page leaves the lane fresh. Retry with a shuffled
         // full page spanning both root branches and nested sibling pairs.
         let mut second = selection.range_index(1);
-        assert!(second.insert_page(&[fresh, fresh]).is_err());
+        assert!(second.insert_page(&[fresh, fresh], true).is_err());
         assert_eq!(second.revision(), 0);
         assert_eq!(second.summary(Prefix::root()).unwrap().count, 0);
         let page: Vec<_> = (0..32u8).map(|n| [n.reverse_bits(); 32]).collect();
-        second.insert_page(&page).unwrap();
+        second.insert_page(&page, true).unwrap();
         let mut expected = RangeIndex::default();
         for id in &page {
             expected.insert(*id);
@@ -1154,7 +1154,7 @@ mod sql_range_tests {
                     id
                 })
                 .collect();
-            sql.insert_page(&ids).unwrap();
+            sql.insert_page(&ids, true).unwrap();
         }
         assert_eq!(sql.summary(Prefix::root()).unwrap().count, 32769);
     }
@@ -1186,20 +1186,42 @@ mod sql_range_reset_tests {
         let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
         let mut build = RangeBuild::<usize>::default();
         build.bind_sql(selection.range_index(0)).unwrap();
+        let baseline = build.retained_heap_bytes();
+        let mut other = *event.id.as_bytes();
+        other[0] ^= 128;
+        let mut expected = crate::eventlog::sync::range::index::RangeIndex::default();
+        expected.insert(*event.id.as_bytes());
+        expected.insert(other);
         build
-            .advance(None, |_, _| {
+            .advance_with_page_limit(None, 1, |_, _| {
                 Ok(SyncPage {
                     items: vec![event.id],
+                    next: Some(1),
+                    examined: 1,
+                })
+            })
+            .unwrap();
+        assert_eq!(build.retained_heap_bytes() - baseline, 256 * 65);
+        build
+            .advance(None, |after, _| {
+                assert_eq!(after, Some(&1));
+                Ok(SyncPage {
+                    items: vec![EventId::new(other)],
                     next: None,
                     examined: 1,
                 })
             })
             .unwrap();
+        assert_eq!(build.retained_heap_bytes(), baseline);
         let snapshot = build.snapshot().unwrap();
         let before = snapshot
             .index()
             .summary(crate::eventlog::sync::range::index::Prefix::root())
             .unwrap();
+        assert_eq!(
+            before,
+            expected.summary(crate::eventlog::sync::range::index::Prefix::root())
+        );
         build.bind_sql(selection.range_index(0)).unwrap();
         assert!(matches!(
             build.bind_sql(selection.range_index(1)),
@@ -1442,7 +1464,7 @@ mod sdk_reader_contract_tests {
         let view = repository.open_view(&first.conversation_id).unwrap();
         let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         let mut local = selection.range_index(0);
-        local.insert_page(&[*first.id.as_bytes()]).unwrap();
+        local.insert_page(&[*first.id.as_bytes()], true).unwrap();
         let mut remote = RangeIndex::default();
         remote.insert(*first.id.as_bytes());
         remote.insert(*second.id.as_bytes());

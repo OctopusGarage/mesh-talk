@@ -133,7 +133,14 @@ impl<C> RangeBuild<C> {
     /// SQL page caches belong to the shared encrypted pager, not this lease.
     /// Memory-backend reservations remain conservatively charged to the owner.
     pub(crate) fn retained_heap_bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + std::mem::size_of::<OwnedIndex>() + self.owned.reservation.0
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<OwnedIndex>()
+            + self.owned.reservation.0
+            + self
+                .owned
+                .sql
+                .as_ref()
+                .map_or(0, sql::SqlIndex::scratch_bytes)
     }
 
     pub(crate) fn bind_sql(&mut self, index: sql::SqlIndex) -> Result<(), LogError> {
@@ -245,6 +252,7 @@ impl<C> RangeBuild<C> {
                             .iter()
                             .map(|id| *id.as_bytes())
                             .collect::<Vec<_>>(),
+                        next.next.is_some(),
                     )?;
                 } else {
                     owned.reservation.grow_by(next.items.len())?;

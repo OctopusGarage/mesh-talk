@@ -1473,6 +1473,9 @@ Disk-spilling encrypted SQL range summaries remove the full-history RAM index
 barrier. They remain derived scoped data under selection lifetime, not cached
 permission authority across restart. All local reads succeed before a checkpoint
 frontier is advanced; storage errors are neither empty sets nor equality.
+An unfinished builder may reuse a [bounded singleton digest](performance-requirements.md#indexed-range-preparation-and-continuation)
+after reading the live edges and leaf. This avoids repeating up to 240
+levels of SDK lifting without storing extra rows or changing the wire format.
 
 Group range repair negotiates a v2 ordered dependency lane. Random ID discovery
 can encounter children before parents; ascending qualified source ranks repair

@@ -1472,11 +1472,23 @@ Production authorized range indexes now live in encrypted, disk-spilling
 participant SQL scratch, using its existing 8 MiB page cache instead of a full
 Rust ID tree. Canonical compressed branching/leaf rows are bounded by 2*N-1.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
-unchanged. Sort only the incoming page, insert its IDs and read both lane
-bounds once inside the transaction. Use final neighbors and a page-local
+unchanged. Sort only the incoming page and insert its IDs. A fresh lane
+gets both bounds from that page and needs no neighbor queries. Otherwise
+read both lane bounds once inside the transaction. Use final neighbors and a page-local
 stack of at most 31 left summaries to combine each touched branch once.
 Only query untouched siblings. Reuse the canonical empty digest within the
-page and discard all temporary state at exit. Validate shuffled pages,
+page and discard the stack at exit.
+
+For a nonterminal page, stage at most 32 singleton results and publish them
+only after commit. Each unfinished SQL lane can retain 256 direct-mapped
+slots (16,640 bytes of element storage) charged to the prepared view.
+Reuse the depth-16 digest only after both live edges identify the same
+full ID and the stored leaf matches the SDK leaf. Use the SDK's checked
+lift for the remaining path. Deeper requests, collisions and changed rows
+take the original path. Release the slots at the final page, reset or drop.
+Check accounting and snapshot equality with
+`sql_range_rebind_with_live_snapshot_preserves_binding_and_summary`.
+Validate shuffled pages,
 duplicate rollback and prefix equality against the SDK tree with
 `sql_range_matches_canonical_tree_and_rolls_back_failed_pages`.
 Compare `measure_sql_range_insert_pages` under the same compiler profile.

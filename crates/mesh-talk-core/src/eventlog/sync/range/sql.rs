@@ -4,11 +4,20 @@ use super::index::{self, Prefix, RangeRead, Summary, SummaryFrame};
 use crate::eventlog::{LogError, repository::RepositoryOwner};
 use rusqlite::{Connection, OptionalExtension, params};
 
+// Keep only pure singleton computations, never a claim about lane contents.
+// A collision replaces one entry. The live SQL edges and leaf remain authoritative.
+const SINGLETON_DEPTH: u16 = 16;
+struct Singleton {
+    id: [u8; 32],
+    digest: [u8; 32],
+}
+
 pub(crate) struct SqlIndex {
     database: RepositoryOwner,
     view: [u8; 16],
     lane: [u8; 16],
     revision: u64,
+    singletons: Vec<Option<Singleton>>,
 }
 impl SqlIndex {
     pub(crate) fn same_selection_lane(&self, other: &Self) -> bool {
@@ -25,9 +34,18 @@ impl SqlIndex {
                 view,
                 lane: generation,
                 revision: 0,
+                singletons: Vec::new(),
             }
         }
     }
+    pub(super) fn scratch_bytes(&self) -> usize {
+        self.singletons.capacity() * std::mem::size_of::<Option<Singleton>>()
+    }
+
+    fn release_scratch(&mut self) {
+        self.singletons = Vec::new();
+    }
+
     fn validate(&self, c: &Connection) -> Result<(), LogError> {
         let active:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE id=?1 AND retired=0)",[self.view.as_slice()],|r|r.get(0))?;
         if active {
@@ -71,10 +89,26 @@ impl SqlIndex {
         };
         let last = edge(LAST)?.ok_or(LogError::StaleCursor)?;
         let base = Prefix::common(first, last);
-        self.stored_summary(c, base)?
-            .ok_or(rusqlite::Error::QueryReturnedNoRows)?
-            .lift(base, p)
-            .ok_or(LogError::StaleCursor)
+        let stored = self
+            .stored_summary(c, base)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        // A deeper request or a branch needs the full stored path. Even for
+        // one ID, never let an optimization hide a changed or malformed row.
+        if first == last
+            && p.bits() <= SINGLETON_DEPTH
+            && let Some(Some(saved)) = self.singletons.get(usize::from(first[0]))
+            && saved.id == first
+            && stored == Summary::leaf(first)
+        {
+            let anchor = Prefix::new(SINGLETON_DEPTH, first).unwrap();
+            return Summary {
+                count: 1,
+                digest: saved.digest,
+            }
+            .lift(anchor, p)
+            .ok_or(LogError::StaleCursor);
+        }
+        stored.lift(base, p).ok_or(LogError::StaleCursor)
     }
 
     fn stored_summary(&self, c: &Connection, prefix: Prefix) -> Result<Option<Summary>, LogError> {
@@ -104,6 +138,7 @@ impl SqlIndex {
     /// Reuse a failed builder's namespace only after bounded retirement. A
     /// partial clear is never exposed as an authorized summary.
     pub(crate) fn clear_step(&mut self) -> Result<bool, LogError> {
+        self.release_scratch();
         let complete=self.database.selection_work_transaction(|tx|{
             self.validate(tx)?;
             let mut remaining=128i64;
@@ -119,7 +154,7 @@ impl SqlIndex {
         }
         Ok(complete)
     }
-    pub(crate) fn insert_page(&mut self, ids: &[[u8; 32]]) -> Result<(), LogError> {
+    pub(crate) fn insert_page(&mut self, ids: &[[u8; 32]], more: bool) -> Result<(), LogError> {
         if ids.len() > 32 {
             return Err(LogError::InvalidPageBudget);
         }
@@ -127,17 +162,33 @@ impl SqlIndex {
             .revision
             .checked_add(ids.len() as u64)
             .ok_or(LogError::RepositoryCounterExhausted)?;
+        let mut computed = more.then(|| Vec::with_capacity(ids.len()));
         self.database.selection_work_transaction(|tx| {
             self.validate(tx)?;
             if ids.is_empty() {
                 return Ok(());
             }
-            self.insert_sorted_page(tx, ids)
+            self.insert_sorted_page(tx, ids, computed.as_mut())
         })?;
+        // Publish only after commit. A failed page cannot displace earlier hits.
+        if !more {
+            self.release_scratch();
+        } else if !ids.is_empty() && self.singletons.is_empty() {
+            self.singletons.resize_with(256, || None);
+        }
+        for saved in computed.into_iter().flatten() {
+            let slot = usize::from(saved.id[0]);
+            self.singletons[slot] = Some(saved);
+        }
         self.revision = next;
         Ok(())
     }
-    fn insert_sorted_page(&self, tx: &Connection, ids: &[[u8; 32]]) -> Result<(), LogError> {
+    fn insert_sorted_page(
+        &self,
+        tx: &Connection,
+        ids: &[[u8; 32]],
+        mut computed: Option<&mut Vec<Singleton>>,
+    ) -> Result<(), LogError> {
         let mut insert = tx.prepare_cached(
                 "INSERT INTO participant_work.participant_sync_range_ids(view,lane,id) VALUES(?1,?2,?3)",
             )?;
@@ -238,6 +289,15 @@ impl SqlIndex {
                 } else {
                     index::combine(bits, carry, sibling)
                 };
+                if bits == SINGLETON_DEPTH
+                    && carry.count == 1
+                    && let Some(computed) = &mut computed
+                {
+                    computed.push(Singleton {
+                        id: *id,
+                        digest: carry.digest,
+                    });
+                }
                 // Insertions can create branches, never remove one.
                 if sibling.count != 0 {
                     self.put(&mut put, Prefix::new(bits, *id).unwrap(), carry)?;
