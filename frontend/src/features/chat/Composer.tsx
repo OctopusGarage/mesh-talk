@@ -1818,18 +1818,20 @@ export function Composer({
             data-testid="composer-input"
             value={codeBlock ? codeBlock.code : text}
             onChange={onInput}
-            onSelect={updateSelectionAction}
+            onSelect={(event) => {
+              draft.selectionChanged(event.currentTarget);
+              updateSelectionAction();
+            }}
             onMouseUp={updateSelectionAction}
             onKeyUp={updateSelectionAction}
             onBlur={() => {
+              draft.blur();
               if (!selectionPanelOpen)
                 setSelectionAction((value) =>
                   value.visible ? { ...value, visible: false } : value,
                 );
             }}
             onKeyDown={onKeyDown}
-            onBlur={draft.blur}
-            onSelect={(event) => draft.selectionChanged(event.currentTarget)}
             onCompositionStart={() => draft.composition(true)}
             onCompositionEnd={() => draft.composition(false)}
             onPaste={onPaste}
