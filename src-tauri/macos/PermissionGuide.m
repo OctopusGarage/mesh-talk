@@ -132,7 +132,7 @@ static NSString *guideText(NSUInteger language, GuideText key) {
             @[@"Drag up or turn on Mesh Talk", @"Arrastra o activa Mesh Talk", @"Arraste ou ative Mesh Talk", @"上にドラッグするかオンにします", @"위로 드래그하거나 켜세요", @"拖入上方列表，已有则开启", @"拖入上方列表，已有則開啟", @"拖入上面列表，已有就開啟"], // Short
             @[@"✓  %@ · Limited access", @"✓  %@ · Acceso limitado", @"✓  %@ · Acesso limitado", @"✓  %@ · 一部のみ", @"✓  %@ · 제한된 접근", @"✓  %@ · 有限访问", @"✓  %@ · 有限取用", @"✓  %@ · 有限存取"], // LimitedToast
             @[@"✓  %@ enabled", @"✓  %@ activado", @"✓  %@ ativado", @"✓  %@を許可しました", @"✓  %@ 허용됨", @"✓  已允许%@", @"✓  已允許%@", @"✓  已允許%@"], // SuccessToast
-            @[@"Replace & continue", @"Reemplazar", @"Substituir", @"置き換えて続行", @"교체하고 계속", @"替换并继续", @"替換並繼續", @"替換並繼續"],
+            @[@"Replace old entry", @"Reemplazar", @"Substituir", @"古い項目を置換", @"기존 항목 교체", @"替换旧项", @"替換舊項目", @"替換舊項目"],
             @[@"Remove the old entry with −, then drag again", @"Elimina la entrada con − y vuelve a arrastrar", @"Remova com − e arraste de novo", @"古い項目を − で削除し再度ドラッグ", @"−로 기존 항목을 지운 후 다시 드래그하세요", @"选中旧条目点 − 移除，再重新拖入", @"選取舊項目按 − 移除，再重新拖入", @"揀舊項目撳 − 移除，再拖入"],
             @[@"Allow Mesh Talk", @"Permite Mesh Talk", @"Permita o Mesh Talk", @"Mesh Talk を許可", @"Mesh Talk 허용", @"请允许 Mesh Talk", @"請允許 Mesh Talk", @"請允許 Mesh Talk"],
         ];
@@ -311,11 +311,13 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
     [@"Mesh Talk" drawAtPoint:NSMakePoint(51,14) withAttributes:@{
         NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName:NSColor.whiteColor}];
-    if (preview || self.hasRepair) return;
+    if (preview) return;
     NSString *action = guideText(self.language,self.switchOnly ? GuideEnable : GuideDrag);
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
         NSForegroundColorAttributeName:highlight ? blue : NSColor.lightGrayColor};
-    [action drawAtPoint:NSMakePoint(NSWidth(rect)-[action sizeWithAttributes:attrs].width-14,15) withAttributes:attrs];
+    CGFloat right = NSWidth(rect) - (self.hasRepair ? 154 : 14);
+    CGFloat x = right - [action sizeWithAttributes:attrs].width;
+    if (x >= 134) [action drawAtPoint:NSMakePoint(x,15) withAttributes:attrs];
 }
 - (void)drawRect:(NSRect)dirty { [self paint:self.bounds preview:NO]; }
 - (void)mouseDragged:(NSEvent *)event {
@@ -399,7 +401,9 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 @property BOOL completed, seenMissing, dropped, docked;
 @property pid_t pid;
 @property NSUInteger visit;
-@property NSTimeInterval nextSample;
+@property NSTimeInterval nextSample, placementDeadline, candidateSince;
+@property CGRect candidateBounds;
+- (BOOL)canPlace:(CGRect)bounds at:(NSTimeInterval)now;
 @property BOOL followingMouse;
 @end
 static MeshPermissionPanel *guide;
@@ -416,6 +420,8 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 - (void)pause {
     self.visit++;
     self.offset = NSZeroPoint;
+    self.candidateBounds = CGRectZero;
+    self.docked = NO;
     [self.retry invalidate];
     self.retry = nil;
     self.pid = 0;
@@ -444,17 +450,24 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 }
 - (void)instructions {
     if (self.completed) return;
-    self.repair.hidden = !self.dropped || !self.seenMissing || self.row.switchOnly || self.row.dragging;
+    // A duplicate cannot be distinguished from first use by the permission probe.
+    // Let the user choose replacement before spending a drag on a stale entry.
+    self.repair.hidden = !self.seenMissing || self.row.switchOnly || self.row.dragging ||
+        self.resetDone || self.manual;
     self.repair.enabled = !self.row.repairing;
     self.repair.title = self.row.repairing ? @"…" : guideText(self.language,GuideRepair);
     self.row.hasRepair = self.repair && !self.repair.hidden;
     self.row.needsDisplay = YES;
-    GuideText key = self.manual ? GuideManual : self.resetDone ? GuideAgain : !dragTarget(self.kind) ? GuideAllow : self.dropped ? GuideRestart : GuideInstructions;
+    BOOL screenRequest = self.resetDone && self.kind == 1;
+    GuideText key = self.manual ? GuideManual :
+        screenRequest ? GuideAgain :
+        !dragTarget(self.kind) ? GuideAllow :
+        self.dropped ? GuideRestart : GuideInstructions;
     self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
     CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
     self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
-    if (!self.manual && !self.resetDone && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
+    if (!self.manual && !screenRequest && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
         self.hint.stringValue = !dragTarget(self.kind) ? permissionName(self.language,self.kind) :
             guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
@@ -463,35 +476,23 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.manual = !success;
     self.resetDone = success;
     self.dropped = NO;
-    self.arrow.hidden = success || !self.docked;
+    self.arrow.hidden = (success && self.kind == 1) || !self.docked;
     [self instructions];
     if (success && self.pid && self == guide && !self.completed && !self.row.switchOnly) {
-        // Re-register the currently running binary. Only macOS can grant
-        // access. Never start capture, post input, or replay a selection.
-        int kind = self.kind;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
-            if (@available(macOS 10.15, *)) {
-                if (kind == 1) CGRequestScreenCaptureAccess();
-                else if (kind == 2) CGRequestPostEventAccess();
-                else if (kind == 3) AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{
-                    (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES
-                });
-            }
-        });
+        // Accessibility is already open. Prompting again only asks the user
+        // to open that same pane. A single drop registers the current bundle.
+        if (self.kind == 1) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                if (@available(macOS 10.15, *)) CGRequestScreenCaptureAccess();
+            });
+        }
         [self checkSoon];
     }
     [self probe];
 }
-- (void)offerRepair:(id)sender {
-    if (self != guide || self.completed || self.row.switchOnly || self.row.repairing ||
-        !self.seenMissing || !self.pid || self.row.dragging) return;
-    self.dropped = YES;
-    self.arrow.hidden = YES;
-    [self repairAccess:nil];
-}
 - (void)repairAccess:(id)sender {
-    if (self != guide || self.completed || !self.pid || self.row.dragging || self.row.switchOnly ||
-        !self.seenMissing || !self.dropped || repairTask) return;
+    if (self != guide || self.completed || self.row.switchOnly || self.row.repairing ||
+        !self.seenMissing || !self.pid || self.row.dragging || self.resetDone || repairTask) return;
     NSArray *args = repairArguments(self.kind, NSBundle.mainBundle.bundleIdentifier);
     if (!args) { [self finishRepair:NO]; return; }
     // Only reset an unconfirmed entry. Input and Accessibility share a pane.
@@ -503,6 +504,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         return;
     }
     self.visit++;
+    self.arrow.hidden = YES;
     self.row.repairing = YES;
     [self instructions];
     NSTask *task = [NSTask new];
@@ -595,7 +597,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         [menu addItemWithTitle:guideText(self.language,GuideFinder)
             action:@selector(reveal:) keyEquivalent:@""].target = self;
         [menu addItemWithTitle:guideText(self.language,GuideRepair)
-            action:@selector(offerRepair:) keyEquivalent:@""].target = self;
+            action:@selector(repairAccess:) keyEquivalent:@""].target = self;
         self.row.menu = menu;
     }
     [self.row setAccessibilityElement:YES];
@@ -632,7 +634,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         MeshPermissionPanel *panel = weak;
         if (!panel || panel != guide) return;
         panel.arrow.hidden = active || attempted || !panel.docked;
-        panel.manual = panel.resetDone = NO;
+        if (attempted) panel.manual = NO;
         if (!active) {
             panel.dropped = attempted;
             [panel checkSoon];
@@ -661,7 +663,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.row.destination = window;
     if (self.visible && NSEqualRects(frame,self.frame) && self.docked == docked) return;
     self.docked = docked;
-    self.arrow.hidden = !docked || self.dropped || self.resetDone || self.row.switchOnly;
+    self.arrow.hidden = !docked || self.dropped || (self.resetDone && self.kind == 1) || self.row.switchOnly;
     [self setFrame:frame display:YES];
     [self instructions];
     [self.pointer setFrameOrigin:NSMakePoint(NSMinX(frame)+16,NSMaxY(frame)-7)];
@@ -689,6 +691,21 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.track = [NSTimer scheduledTimerWithTimeInterval:pressed ? 1.0/60 : .1
         repeats:YES block:^(__unused NSTimer *timer) { [weak follow]; }];
 }
+// During launch Settings may have no window yet, then animate its bounds.
+// Keep the panel offscreen until a stable sample or a bounded fallback.
+// A missing sample must never detach an already docked panel.
+- (BOOL)canPlace:(CGRect)bounds at:(NSTimeInterval)now {
+    if (self.docked) return !CGRectIsEmpty(bounds);
+    if (CGRectIsEmpty(bounds)) {
+        self.candidateBounds = CGRectZero;
+        return !self.visible && now >= self.placementDeadline;
+    }
+    if (!CGRectEqualToRect(bounds, self.candidateBounds)) {
+        self.candidateBounds = bounds;
+        self.candidateSince = now;
+    }
+    return now - self.candidateSince >= .08 || (!self.visible && now >= self.placementDeadline);
+}
 - (void)follow {
     static BOOL locating;
     if (locating || self.row.dragging || self.completed || !self.pid) return;
@@ -701,7 +718,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         self.nextSample = 0;
     }
     if (!pressed && now < self.nextSample) return;
-    self.nextSample = now + .4;
+    self.nextSample = !self.docked && now < self.placementDeadline ? now : now + .4;
     locating = YES;
     pid_t pid = self.pid;
     NSUInteger visit = self.visit;
@@ -709,8 +726,9 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
         CGRect bounds = settingsBounds(pid);
         dispatch_async(dispatch_get_main_queue(), ^{
             locating = NO;
-            if (guide == self && visit == self.visit && !self.row.dragging && !self.completed)
-                [self place:bounds];
+            if (guide != self || visit != self.visit || self.row.dragging || self.completed) return;
+            NSTimeInterval sample = NSProcessInfo.processInfo.systemUptime;
+            if ([self canPlace:bounds at:sample]) [self place:bounds];
         });
     });
 }
@@ -789,6 +807,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     if (self.pid == front.processIdentifier || self.completed) return;
     [self pause];
     self.pid = front.processIdentifier;
+    self.placementDeadline = NSProcessInfo.processInfo.systemUptime + 1.5;
     self.nextSample = 0;
     __weak MeshPermissionPanel *weak = self;
     [self scheduleFollow:NO];

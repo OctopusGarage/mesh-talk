@@ -96,15 +96,19 @@ microphone access.
 
 The nonactivating guide follows the foreground System Settings process
 and uses window bounds to estimate the inside bottom of the detail pane.
-Missing geometry falls back to the screen bottom without an arrow. Drag the
-whole row at least two points or turn on the existing entry. The empty row
-shows the drop instruction until release. Right-click to reveal the app in
-Finder or choose **Replace & continue**. Move the card by its heading if it
-covers an entry. When a bundle is dropped over the list but access remains unconfirmed,
-the same repair action appears on the row. One click targets
-the installed Mesh Talk bundle and ScreenCapture or Accessibility via
-`tccutil`. Accessibility is shared by selection and input. After a successful reset the app requests the selected permission again
-without an intermediate confirmation. The OS owns approval. If reset fails,
+While initially hidden, reuse the 100 ms follow timer to wait for matching
+window bounds at least 80 ms apart. After 1.5 seconds with no bounds,
+fall back to the screen bottom without an arrow. A missing sample after
+docking leaves the card in place. Move the card by its heading if needed.
+
+Drag the Mesh Talk row at least two points or turn on the existing entry.
+Right-click to reveal the app in Finder. For a stale entry, choose
+**Replace old entry** before dragging. The same action remains available
+after an unsuccessful drop. It targets only this installed bundle and
+ScreenCapture or Accessibility via `tccutil`. Accessibility is shared by
+selection and input. Stay in the open Accessibility pane and drag the
+current app once after replacement. Only Screen Recording requests access
+again after a reset. The OS owns approval. If reset fails,
 remove the old entry with the minus button and drag again. Never infer a
 stale entry from a drop, access another app's decisions or reset on drag.
 Cross-app selection explicitly opens this guide before reading text if

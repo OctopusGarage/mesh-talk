@@ -49,8 +49,8 @@ static void recordRequest(int kind) {
     dispatch_semaphore_signal(requested);
 }
 #define CGRequestScreenCaptureAccess() recordRequest(1)
-#define CGRequestPostEventAccess() recordRequest(2)
-#define AXIsProcessTrustedWithOptions(...) recordRequest(3)
+#define CGRequestPostEventAccess() _Static_assert(0, "do not reopen Accessibility")
+#define AXIsProcessTrustedWithOptions(...) _Static_assert(0, "do not reopen Accessibility")
 #define CGPreflightScreenCaptureAccess() false
 #define CGPreflightPostEventAccess() false
 #define AXIsProcessTrusted() false
@@ -116,12 +116,30 @@ int main(int argc, char **argv) {
             assert(guide.hint.intrinsicContentSize.width <= NSWidth(guide.hint.frame));
         }
         assert(!guide.visible);
+        guide.dropped=NO;
+        guide.placementDeadline=11.5;
+        assert(![guide canPlace:CGRectZero at:10]);
+        assert(![guide canPlace:CGRectZero at:10.6]);
+        assert(![guide canPlace:settings at:10.7]);
+        NSRect moved=NSOffsetRect(settings,30,15);
+        assert(![guide canPlace:moved at:10.8]);
+        assert([guide canPlace:moved at:10.9]);
+        guide.docked=YES;
+        assert(![guide canPlace:CGRectZero at:12]);
+        assert([guide canPlace:settings at:12]);
+        [guide pause];
+        assert(!guide.docked && CGRectIsEmpty(guide.candidateBounds));
+        assert([guide canPlace:CGRectZero at:12]);
         guide.seenMissing=YES;
+        [guide instructions];
+        assert(!guide.dropped && !guide.repair.hidden && !repairTask);
+        assert([guide.contentView hitTest:NSMakePoint(50,32)]==guide.row);
+        assert([guide.contentView hitTest:NSMakePoint(width-80,32)]==guide.repair);
         guide.row.destination=NSMakeRect(0,0,800,650);
         [guide.row finishDrag:NSMakePoint(300,300) operation:NSDragOperationNone];
         assert(guide.dropped && !guide.repair.hidden && !guide.completed && !repairTask);
         [guide.row finishDrag:NSMakePoint(-20,10) operation:NSDragOperationNone];
-        assert(!guide.dropped && guide.repair.hidden && !guide.completed && !repairTask);
+        assert(!guide.dropped && !guide.repair.hidden && !guide.completed && !repairTask);
         assert(guide.row.menu.numberOfItems==2);
         guide.dropped=YES;
         [guide instructions];
@@ -138,9 +156,19 @@ int main(int argc, char **argv) {
         for (int k=1;k<=3;k++) {
             guide.kind=k;
             [guide finishRepair:YES];
-            assert(dispatch_semaphore_wait(requested,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC))==0);
-            assert(requestedKind==k && !guide.completed);
+            if (k==1) {
+                assert(dispatch_semaphore_wait(requested,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC))==0);
+                assert(requestedKind==1);
+            } else {
+                assert(guide.resetDone && guide.repair.hidden && !guide.row.switchOnly);
+                [guide.row finishDrag:NSMakePoint(-20,10) operation:NSDragOperationNone];
+                assert(guide.resetDone && guide.repair.hidden);
+                [guide.row finishDrag:NSMakePoint(300,300) operation:NSDragOperationCopy];
+                assert(guide.dropped && guide.repair.hidden && !repairTask);
+            }
+            assert(!guide.completed);
         }
+        assert(requestedKind==1);
         [guide checkSoon];
         NSTimer *retry=guide.retry;
         [guide checkSoon];
