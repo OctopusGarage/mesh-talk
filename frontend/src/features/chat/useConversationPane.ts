@@ -80,6 +80,7 @@ export function useConversationPane(
       if (
         !(event.target instanceof Element) ||
         !(
+          event.target === document.body ||
           event.target.closest(".sidebar-container") ||
           trigger.current?.contains(event.target)
         )

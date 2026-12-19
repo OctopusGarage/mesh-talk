@@ -140,7 +140,18 @@ it("opens on demand and never shows stale personal entries over a remote listing
         .querySelector<HTMLButtonElement>("button[aria-pressed]")!
         .click(),
     );
-    await click("meshDrive.pin");
+    const summary = Array.from(document.querySelectorAll("summary")).find(
+      (el) => el.textContent?.includes(i18n.t("meshDrive.pin")),
+    )!;
+    expect(summary.textContent).toContain("Design");
+    const calls = bridge.invoke.mock.calls.length;
+    await act(async () => summary.click());
+    await act(async () => summary.click());
+    expect(bridge.invoke).toHaveBeenCalledTimes(calls);
+    await act(async () => summary.click());
+    const confirm = summary.parentElement!.querySelector("button")!;
+    expect(confirm.textContent).toContain("Design");
+    await act(async () => confirm.click());
     expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
       owner: "me",
       source: "account",
@@ -246,9 +257,13 @@ it("requires a second click to forget a trashed file's receipt without sending a
   document.body.append(host);
   const root = createRoot(host);
   const changed = vi.fn();
-  bridge.invoke
-    .mockReset()
-    .mockResolvedValue({ access: [["office-id", null]], more: false });
+  bridge.invoke.mockReset().mockResolvedValue({
+    access: [
+      ["office-id", Number.MAX_SAFE_INTEGER],
+      ["office-id", null],
+    ],
+    more: false,
+  });
   try {
     await act(async () =>
       root.render(

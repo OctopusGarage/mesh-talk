@@ -2237,6 +2237,10 @@ with the second device offline and verify reply and reload in the
 
 ### Reset creation intent together
 
+Filtering recipient choices must preserve the selected identity. Keep unset
+and explicit bearer access distinct through submission. See the nonmatching
+link search regression in [DriveActions.test.ts](../frontend/src/features/chat/drive/DriveActions.test.ts).
+
 A creation form owns its audience, title and retention choice together.
 Cancel or restore all three as a unit. Recheck the selected accounts before
 submission so a disappearing contact cannot silently change the audience or

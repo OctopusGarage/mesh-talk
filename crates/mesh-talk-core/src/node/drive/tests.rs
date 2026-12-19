@@ -131,7 +131,7 @@ fn denies_stale_publication_and_directory_cycles() {
     run(&n, folder(String::new(), "Parent")).unwrap();
     let id = list(&n, false).remove(0).id;
     run(&n, folder(id.clone(), "Child")).unwrap();
-    let child = run(
+    let mut children = run(
         &n,
         List {
             parent: id.clone(),
@@ -140,10 +140,20 @@ fn denies_stale_publication_and_directory_cycles() {
             trash: false,
         },
     )
-    .unwrap()
-    .entries
-    .remove(0)
-    .id;
+    .unwrap();
+    assert_eq!(children.trail, vec![(id.clone(), "Parent".to_owned())]);
+    let child = children.entries.remove(0).id;
+    let results = run(
+        &n,
+        List {
+            parent: String::new(),
+            query: "Child".into(),
+            offset: 0,
+            trash: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(results.folders[&id], "Parent");
     assert!(
         run(
             &n,
@@ -813,6 +823,39 @@ fn public_grant_precedes_paginated_individual_access() {
     .unwrap();
     let id = list(&node, false).remove(0).id;
     let expires = super::super::node::now_millis() as i64 + 60_000;
+    let url = run(
+        &node,
+        CreateLink {
+            id: id.clone(),
+            revision: 1,
+            recipient: None,
+            once: true,
+            expires,
+        },
+    )
+    .unwrap()
+    .link
+    .unwrap();
+    assert!(list(&node, false)[0].shared);
+    let secret = url.split_once('#').unwrap().1;
+    node.claim_link(&id, &"b".repeat(32), secret).unwrap();
+    assert!(!list(&node, false)[0].shared);
+    assert!(
+        run(&node, SharedList { offset: 0 })
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let history = run(
+        &node,
+        Access {
+            id: id.clone(),
+            revision: 1,
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert!(history.access[0].0.starts_with("used:"));
     for account in (1..=50)
         .map(|i| format!("{i:032x}"))
         .chain(["public:lan".to_owned()])

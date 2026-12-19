@@ -230,7 +230,7 @@
             "reference": "docs/mesh-drive.md#sharing"
           },
           {
-            "name": "A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
+            "name": "Consumed links remain reviewable but do not count as active shares. A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
             "reference": "docs/mesh-drive.md#temporary-links"
           },
           {

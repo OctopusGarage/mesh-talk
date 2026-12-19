@@ -1585,6 +1585,12 @@ it("restores reader scroll after rechecking the selected post", async () => {
   await show("hidden");
   await show("visible");
   expect(reader().scrollTop).toBe(246);
+  await click("Back to posts");
+  await click("Latest preview");
+  expect(reader().scrollTop).toBe(0);
+  await show("hidden");
+  await show("visible");
+  expect(reader().scrollTop).toBe(0);
 });
 
 it("hides the retained body when a new visit cannot verify visibility", async () => {

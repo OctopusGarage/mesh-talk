@@ -1,7 +1,8 @@
+import { DriveAvatar } from "./DriveAvatar";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { DriveAudience } from "./DriveAudience";
 import { DriveAccess } from "./DriveAccess";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { useTranslation } from "react-i18next";
@@ -12,6 +13,11 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@/components/ui/dialog";
+import {
+  subscribeRefreshActivation,
+  isRefreshVisible,
+} from "@/lib/recoveryRefresh";
+import { readWithDeadline } from "@/lib/readDeadline";
 import { errorMessage } from "@/lib/error";
 
 interface Props {
@@ -34,6 +40,8 @@ export function DriveLinks({
   const [link, setLink] = useState("");
   const [expiresAt, setExpiresAt] = useState(0);
   const [expired, setExpired] = useState(false);
+  const [invalid, setInvalid] = useState<"used" | "linkUnavailable">();
+  const unavailable = !!invalid || expired;
   useEffect(() => {
     if (!expiresAt) return;
     const timer = window.setTimeout(
@@ -42,12 +50,16 @@ export function DriveLinks({
     );
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
+  const [query, setQuery] = useState("");
+  const [verified, setVerified] = useState(true);
   const [once, setOnce] = useState(true);
   const [hours, setHours] = useState(24);
-  const [recipient, setRecipient] = useState<string>();
+  const [recipient, setRecipient] = useState<string | null>();
   const valid =
-    recipient === "" ||
-    targets.some((item) => item.id === "account/" + recipient);
+    recipient === null ||
+    (typeof recipient === "string" &&
+      recipient.length > 0 &&
+      targets.some((item) => item.id === "account/" + recipient));
   const [copied, setCopied] = useState(false);
   const [busy, working] = useState(false);
   const [accessReady, setAccessReady] = useState(false);
@@ -59,6 +71,96 @@ export function DriveLinks({
       visit.current = Symbol();
     };
   }, []);
+  // Match the publisher's exact grant without sending the URL to a read command.
+  const fileId = entry?.id;
+  const revision = entry?.revision;
+  const checking = useRef<symbol | null>(null);
+  const checked = useRef("");
+  const checkLink = useCallback(
+    async (copy: boolean) => {
+      const started = visit.current;
+      if (checking.current === started) return;
+      checking.current = started;
+      setVerified(false);
+      working(true);
+      setCopied(false);
+      fail("");
+      try {
+        const secret = link.split("#")[1];
+        if (!secret) throw Error(t("meshDrive.linkUnavailable"));
+        const bytes = await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(secret),
+        );
+        const hash = Array.from(new Uint8Array(bytes), (b) =>
+          b.toString(16).padStart(2, "0"),
+        ).join("");
+        const suffix = ":" + (recipient ?? "*") + ":" + hash;
+        for (let offset = 0; started === visit.current; offset += 50) {
+          const page = await readWithDeadline(() =>
+            invoke<{ access: [string, number | null][]; more: boolean }>(
+              "owner_drive",
+              { owner, action: { op: "access", id: fileId, revision, offset } },
+            ),
+          );
+          if (started !== visit.current) return;
+          if (Date.now() >= expiresAt) {
+            setExpired(true);
+            return;
+          }
+          const match = page.access?.find(
+            ([key]) =>
+              key === (once ? "once" : "link") + suffix ||
+              key === "used" + suffix,
+          );
+          if (match) {
+            if (match[0].startsWith("used:")) {
+              setInvalid("used");
+              return;
+            }
+            if (match[1] === null || match[1] <= Date.now()) {
+              setExpired(true);
+              return;
+            }
+            setVerified(true);
+            if (copy) {
+              try {
+                await navigator.clipboard.writeText(link);
+                if (started === visit.current) setCopied(true);
+              } catch {
+                if (started === visit.current) fail(t("lanReview.copyFailed"));
+              }
+            }
+            return;
+          }
+          if (!page.more || !page.access?.length) {
+            setInvalid("linkUnavailable");
+            return;
+          }
+        }
+      } catch {
+        if (started === visit.current) fail(t("common.loadFailed"));
+      } finally {
+        if (checking.current === started) {
+          checking.current = null;
+          working(false);
+        }
+      }
+    },
+    [owner, fileId, revision, expiresAt, link, once, recipient, t],
+  );
+  useEffect(() => {
+    if (!link || !fileId || unavailable) return;
+    if (checked.current === link) void checkLink(false);
+    checked.current = link;
+    return subscribeRefreshActivation(
+      () => {
+        if (isRefreshVisible()) void checkLink(false);
+        else setVerified(false);
+      },
+      { background: false },
+    );
+  }, [link, fileId, unavailable, checkLink]);
   async function submit() {
     if (busy || (entry && !canCreate)) return;
     const started = visit.current;
@@ -73,12 +175,13 @@ export function DriveLinks({
             op: "createLink",
             id: entry.id,
             revision: entry.revision,
-            recipient: recipient || null,
+            recipient,
             once,
             expires,
           },
         });
         // Only this keyed editor retains the issued URL across Activity visits.
+        setVerified(true);
         setLink(result.link);
         setExpiresAt(expires);
         setExpired(expires <= Date.now());
@@ -124,7 +227,19 @@ export function DriveLinks({
       </WorkspacePanel>
     );
   return (
-    <WorkspacePanel frame="wide" className="mx-auto max-w-2xl overflow-y-auto">
+    <WorkspacePanel
+      frame="wide"
+      className="mx-auto max-w-2xl overflow-y-auto"
+      onEscapeKeyDown={(event) => {
+        if (
+          busy ||
+          (event.target instanceof HTMLInputElement &&
+            event.target.type === "search" &&
+            event.target.value)
+        )
+          event.preventDefault();
+      }}
+    >
       <DialogHeader>
         <DialogTitle>
           {t(entry ? "meshDrive.createLink" : "meshDrive.openLink")}
@@ -138,9 +253,38 @@ export function DriveLinks({
             <strong className="break-all" title={entry.name}>
               {entry.name}
             </strong>
-            {!expired && link && <p>{t("meshDrive.shared")}</p>}
+            {unavailable && link && (
+              <div role="status">
+                <p>{t("meshDrive." + (invalid ?? "linkExpired"))}</p>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setLink("");
+                    setExpired(false);
+                    setInvalid(undefined);
+                    checked.current = "";
+                    setExpiresAt(0);
+                    setCopied(false);
+                    setAccessReady(false);
+                    fail("");
+                  }}
+                >
+                  {t("meshDrive.createLink")}
+                </Button>
+              </div>
+            )}
+            {verified && !unavailable && !busy && !error && link && (
+              <p>{t("meshDrive.shared")}</p>
+            )}
+            {link && verified && !copied && !unavailable && (
+              <p>{t("meshDrive.linkLeave")}</p>
+            )}
             {link && (
               <p className="break-all" role="status">
+                <DriveAvatar
+                  kind={recipient ? "account" : "bearer"}
+                  id={recipient ?? "*"}
+                />{" "}
                 {recipient
                   ? (targets.find((t) => t.id === "account/" + recipient)
                       ?.label ?? recipient) +
@@ -174,6 +318,8 @@ export function DriveLinks({
         {entry && !link ? (
           <>
             <DriveAudience
+              query={query}
+              onQuery={setQuery}
               value={
                 recipient === undefined
                   ? ""
@@ -182,7 +328,13 @@ export function DriveLinks({
                     : "bearer/*"
               }
               onChange={(id) =>
-                setRecipient(id.startsWith("account/") ? id.slice(8) : "")
+                setRecipient(
+                  id === "bearer/*"
+                    ? null
+                    : id.startsWith("account/")
+                      ? id.slice(8)
+                      : undefined,
+                )
               }
               choices={[
                 { id: "bearer/*", label: t("meshDrive.bearer") },
@@ -222,33 +374,32 @@ export function DriveLinks({
             spellCheck={false}
             autoFocus
             readOnly={!!entry}
-            disabled={expired}
-            value={expired ? "" : link}
+            disabled={unavailable || !verified}
+            value={unavailable || !verified ? "" : link}
             onChange={(e) => setLink(e.target.value)}
             onFocus={(e) => e.target.select()}
           />
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && !unavailable && <p role="alert">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {entry && link && (
             <Button
-              disabled={expired}
+              disabled={unavailable}
               onClick={async () => {
                 if (Date.now() >= expiresAt) {
                   setExpired(true);
                   return;
                 }
-                try {
-                  await navigator.clipboard.writeText(link);
-                  setCopied(true);
-                  fail("");
-                } catch {
-                  setCopied(false);
-                  fail(t("lanReview.copyFailed"));
-                }
+                await checkLink(verified);
               }}
             >
-              {t(copied && !expired ? "lanReview.copied" : "lanReview.copy")}
+              {t(
+                !verified && error
+                  ? "common.retry"
+                  : copied && !unavailable
+                    ? "lanReview.copied"
+                    : "lanReview.copy",
+              )}
             </Button>
           )}
           {(!entry || !link) && (

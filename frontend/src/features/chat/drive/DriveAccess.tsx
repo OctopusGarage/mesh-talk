@@ -1,3 +1,8 @@
+import { DriveAvatar } from "./DriveAvatar";
+import {
+  subscribeRefreshActivation,
+  isRefreshVisible,
+} from "@/lib/recoveryRefresh";
 import { visibleInPane } from "@/lib/chatLayout";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -23,6 +28,7 @@ interface Props {
   targets: { id: string; label: string }[];
   onChange: (revision: number) => void;
   onInterruptedFailure?: (message: string) => void;
+  onRecheck?: () => void;
   onReady?: (ready: boolean, summary?: string, more?: boolean) => void;
   onClose: () => void;
   working: (busy: boolean) => void;
@@ -43,6 +49,7 @@ export function DriveAccess({
   trash,
   targets,
   onReady,
+  onRecheck,
   onChange,
   onInterruptedFailure,
   onClose,
@@ -69,22 +76,46 @@ export function DriveAccess({
   const returnToReview = useRef(false);
   const done = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
-  // Public grants sort first. Keep the first page and the visible page only,
+  // The local catalog orders public and all active grants before used links or receipts. Keep the first page and the visible page only,
   // so later storage receipts cannot mask access or cancel an expiry deadline.
   const [first, setFirst] = useState<AccessPage>();
+  const hasGrant = [...(first?.access ?? []), ...(page?.access ?? [])].some(
+    ([who, until]) => until !== null && !who.startsWith("used:"),
+  );
   const publicGrant = first?.access?.find(([who]) => who.startsWith("public:"));
   const trigger = useRef<HTMLButtonElement>(null);
   const [audience, setAudience] = useState("");
-  const [forget, confirm] = useState("");
+  const [forget, confirm] = useState<{
+    account: string;
+    expires: number | null;
+  }>();
   const { id, revision } = entry;
+  useEffect(
+    () =>
+      subscribeRefreshActivation(
+        () => {
+          if (!isRefreshVisible() || removing.current) return;
+          returnToReview.current = !!review.current?.contains(
+            document.activeElement,
+          );
+          onReady?.(false);
+          setPage(undefined);
+          retry((n) => n + 1);
+        },
+        { background: false },
+      ),
+    [onReady],
+  );
+  const reviewed = useRef(false);
   const summaryDeadline = useRef(Number.MAX_SAFE_INTEGER);
   useEffect(() => {
     let active = true;
+    if (reviewed.current) onRecheck?.();
     onReady?.(false);
     setFirst(undefined);
     setPage(undefined);
     setPending(false);
-    confirm("");
+    confirm(undefined);
     fail("");
     const load = (start: number) =>
       readWithDeadline(() =>
@@ -132,6 +163,7 @@ export function DriveAccess({
           setOffset(0);
           return;
         }
+        reviewed.current = true;
         setFirst(visibleHead);
         setPage(visiblePage);
         onReady?.(
@@ -148,7 +180,7 @@ export function DriveAccess({
       onReady?.(false);
       visit.current = Symbol();
     };
-  }, [attempt, owner, id, revision, offset, onReady, remember]);
+  }, [attempt, owner, id, revision, offset, onReady, onRecheck, remember]);
   useEffect(() => {
     if (blocked) return;
     if (error && !forget && document.activeElement === document.body)
@@ -232,15 +264,15 @@ export function DriveAccess({
     returnToReview.current = true;
     setPage(undefined);
     fail("");
-    confirm("");
+    confirm(undefined);
     remember?.({ offset: next, recipient: "" });
     setOffset(next);
   }
   async function remove(account: string, expires: number | null) {
     if (removing.current) return;
     fail("");
-    if (forget !== account) {
-      confirm(account);
+    if (forget?.account !== account || forget.expires !== expires) {
+      confirm({ account, expires });
       return;
     }
     fail("");
@@ -256,7 +288,7 @@ export function DriveAccess({
           : { op: "removeGrant", id, revision, account, expires };
       await invoke("owner_drive", { owner, action });
       // The enclosing Drive workspace owns the command across Activity visits.
-      if (started === visit.current) confirm("");
+      if (started === visit.current) confirm(undefined);
       onChange(expires === null ? revision : revision + 1);
     } catch (e) {
       if (started === visit.current) {
@@ -270,18 +302,23 @@ export function DriveAccess({
     }
   }
   function cancelRemoval() {
+    if (error) {
+      setPage(undefined);
+      returnToReview.current = true;
+      retry((n) => n + 1);
+    }
     setRemoveFailure("");
-    confirm("");
+    confirm(undefined);
     fail("");
     trigger.current?.focus();
   }
   return (
     <section
+      data-drive-confirming={forget ? "" : undefined}
       onKeyDown={(e) => {
         if (
           forget &&
           e.key === "Escape" &&
-          !e.defaultPrevented &&
           !e.nativeEvent.isComposing &&
           e.nativeEvent.keyCode !== 229
         ) {
@@ -305,13 +342,7 @@ export function DriveAccess({
       )}
       {readOnly && page && (
         <strong role="status">
-          {t(
-            (entry.shared && first?.more) ||
-              first?.access?.some(([, until]) => until !== null) ||
-              page.access?.some(([, until]) => until !== null)
-              ? "meshDrive.shared"
-              : "workspace.private",
-          )}
+          {t(hasGrant ? "meshDrive.shared" : "workspace.private")}
         </strong>
       )}
       {readOnly && page && publicGrant && (
@@ -331,6 +362,9 @@ export function DriveAccess({
       )}
       <div
         ref={accessList}
+        tabIndex={readOnly ? 0 : undefined}
+        role={readOnly ? "group" : undefined}
+        aria-label={readOnly ? t("meshDrive.access") : undefined}
         onScroll={(e) => {
           if (page && scroll) {
             const positions = scroll.current;
@@ -376,6 +410,24 @@ export function DriveAccess({
               className="flex items-center gap-3 py-3"
               key={(office ? "office" : "grant") + recipient}
             >
+              <DriveAvatar
+                kind={
+                  office
+                    ? "office"
+                    : kind === "public"
+                      ? "public"
+                      : scope === "*"
+                        ? "bearer"
+                        : !scope &&
+                            (recipient.length === 64 ||
+                              targets.some(
+                                (t) => t.id === "group/" + recipient,
+                              ))
+                          ? "group"
+                          : "account"
+                }
+                id={office ? recipient : (scope ?? recipient)}
+              />
               <span className="min-w-0 flex-1 break-words" title={recipient}>
                 {office ? t("meshDrive.stores") + " · " : ""}
                 {kind === "public"
@@ -389,7 +441,7 @@ export function DriveAccess({
                     : expires !== null && new Date(expires).toLocaleString()}
                 </small>
               </span>
-              {!readOnly && (!office || trash) && (
+              {!readOnly && kind !== "used" && (!office || trash) && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -406,6 +458,10 @@ export function DriveAccess({
                       : undefined
                   }
                   onFocus={() => remember?.({ offset, recipient })}
+                  disabled={
+                    !!forget &&
+                    (forget.account !== recipient || forget.expires !== expires)
+                  }
                   aria-disabled={!!forget}
                   onClick={(e) => {
                     if (forget) return;
@@ -426,12 +482,16 @@ export function DriveAccess({
             className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]"
           >
             {t(
-              page?.access?.some(([r, e]) => r === forget && e === null)
+              forget.expires === null
                 ? "meshDrive.forgetWarning"
                 : "meshDrive.remove",
             )}{" "}
             <span className="min-w-0 break-all">
-              · {audience} {forget}
+              · {audience} · …{forget.account.slice(-8)}{" "}
+              {forget.expires !== null &&
+                (forget.expires === Number.MAX_SAFE_INTEGER
+                  ? t("meshDrive.untilRevoked")
+                  : new Date(forget.expires).toLocaleString())}
             </span>
             <Button
               autoFocus
@@ -446,10 +506,12 @@ export function DriveAccess({
               data-skip-restore=""
               variant="destructive"
               onClick={() => {
-                const grant = page?.access?.find(([r]) => r === forget);
+                const grant = page?.access?.find(
+                  ([r, e]) => r === forget.account && e === forget.expires,
+                );
                 if (error && grant && grant[1] !== null) {
                   setRemoveFailure("");
-                  confirm("");
+                  confirm(undefined);
                   remember?.({ offset: 0, recipient: "" });
                   setOffset(0);
                   retry((n) => n + 1);
@@ -458,9 +520,7 @@ export function DriveAccess({
             >
               {t(
                 error
-                  ? page?.access?.some(
-                      ([who, until]) => who === forget && until !== null,
-                    )
+                  ? forget.expires !== null
                     ? "nearby.refresh"
                     : "common.retry"
                   : "common.remove",

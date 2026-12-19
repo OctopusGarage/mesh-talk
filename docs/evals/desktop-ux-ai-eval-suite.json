@@ -680,12 +680,21 @@
         "Keep location, version, transfer and trash actions distinguishable and recoverable."
       ],
       "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "crates/mesh-talk-core/src/node/drive/catalog.rs",
+        "frontend/src/features/chat/drive/DriveActions.test.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "docs/mesh-drive.md",
         "frontend/src/features/chat/drive/DriveContents.tsx",
         "frontend/src/features/chat/drive/DriveNetwork.tsx",
         "frontend/src/features/chat/drive/driveRemote.ts",
         "frontend/src/features/chat/drive/DriveVersions.tsx",
-        "frontend/src/features/chat/drive/DriveBackup.tsx"
-      ]
+        "frontend/src/features/chat/drive/DriveBackup.tsx",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["meshDrive", "workspace", "common", "help"]
+      }
     },
     {
       "id": "MT-UX-045",
@@ -697,6 +706,10 @@
         "Keep selected recipients visible during filtering and distinguish private, shared and public access before confirmation."
       ],
       "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "crates/mesh-talk-core/src/node/drive/links.rs",
+        "frontend/src/features/chat/drive/DriveActions.test.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
         "crates/mesh-talk-core/src/node/drive/catalog.rs",
         "crates/mesh-talk-core/src/node/drive/tests.rs",
         "frontend/src/features/chat/drive/DriveAudience.tsx",
@@ -1258,6 +1271,8 @@
         "Check the split view at its minimum width, mouse and keyboard resizing, collapse on narrow windows and native drop routing to the visible pane."
       ],
       "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "frontend/src/features/chat/drive/DriveNetwork.tsx",
         "frontend/src/features/chat/nearby/MomentBody.tsx",
         "frontend/src/features/chat/nearby/useMomentDraft.ts",
         "frontend/src/features/chat/nearby/momentRefresh.ts",

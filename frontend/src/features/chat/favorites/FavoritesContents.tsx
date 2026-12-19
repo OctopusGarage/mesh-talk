@@ -173,6 +173,10 @@ export default function FavoritesContents({
     (selected?.messages.filter((message) => message.file).length ?? 0) >
     FILE_PAGE;
   const [editing, setEditing] = useState<MessageFavorite | null>(null);
+  const removeTrigger = useRef<HTMLButtonElement>(null);
+  const cancelRemoval = useRef<HTMLButtonElement>(null);
+  const failedRemoval = useRef(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
   const searchAfterRemove = useRef(false);
   const detailBack = useRef<HTMLButtonElement>(null);
@@ -223,25 +227,47 @@ export default function FavoritesContents({
       (region === active ||
         region.querySelector("[data-workspace-panel]") === active)
     ) {
+      if (confirmRemove && cancelRemoval.current) {
+        cancelRemoval.current.focus({ preventScroll: true });
+        return;
+      }
       resumeWorkspaceRow(container);
       if (active === document.activeElement)
         detailBack.current?.focus({ preventScroll: true });
     }
-  }, [loading, readError, selected, storedItems, editing, removing]);
+  }, [
+    loading,
+    readError,
+    selected,
+    storedItems,
+    editing,
+    removing,
+    confirmRemove,
+  ]);
   useEffect(() => {
     if (itemId && lastItem.current !== itemId) {
       lastItem.current = itemId;
       detailBack.current?.focus({ preventScroll: true });
-    } else if (!itemId && lastItem.current && !reading) {
-      if (!document.activeElement?.closest("[data-chat-pane]"))
-        originRow.current?.focus();
-      lastItem.current = null;
+    } else if (!itemId && lastItem.current && !loading) {
+      const active = document.activeElement;
+      const target = error
+        ? results.current?.querySelector<HTMLElement>('[role="alert"] button')
+        : (originRow.current ??
+          results.current?.querySelector<HTMLElement>("[data-workspace-row]") ??
+          results.current);
+      const region = target?.closest(
+        '[data-workspace="favorites"],[role="dialog"]',
+      );
+      if (
+        active === document.body ||
+        active === region ||
+        active === results.current ||
+        (active?.matches("[data-workspace-panel]") && region?.contains(active))
+      )
+        target?.focus();
+      if (!error) lastItem.current = null;
     }
-  }, [itemId, reading]);
-  const removeTrigger = useRef<HTMLButtonElement>(null);
-  const cancelRemoval = useRef<HTMLButtonElement>(null);
-  const failedRemoval = useRef(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
+  }, [itemId, loading, error]);
   const [actionError, setActionError] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
   const lease = useRef(captureRuntimeOwner()).current;
@@ -575,6 +601,8 @@ export default function FavoritesContents({
                   onClick={() => {
                     retireDetailActions();
                     setSelected(null);
+                    setActionError(null);
+                    setConfirmRemove(false);
                   }}
                 >
                   {t("messageFavorites.back")}
@@ -602,6 +630,8 @@ export default function FavoritesContents({
                     onClick={() => {
                       retireDetailActions();
                       setSelected(null);
+                      setActionError(null);
+                      setConfirmRemove(false);
                     }}
                   >
                     {t("messageFavorites.back")}
@@ -811,6 +841,7 @@ export default function FavoritesContents({
                       size="sm"
                       variant="ghost"
                       disabled={removing}
+                      data-workspace-row={"cancel-remove:" + selected.id}
                       ref={cancelRemoval}
                       autoFocus
                       onClick={() => {

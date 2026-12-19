@@ -11,6 +11,7 @@ import { WorkspaceNavigation } from "./WorkspaceNavigation";
 import { ControlHint } from "@/components/ui/control-hint";
 import {
   Activity,
+  useId,
   useState,
   useRef,
   useLayoutEffect,
@@ -107,6 +108,7 @@ export function DesktopWorkspaces({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const workspaceId = useId();
   const momentDraft = useMomentDraft();
   const unread = useChat((s) =>
     Object.values(s.unread).reduce((a, b) => a + b, 0),
@@ -367,6 +369,7 @@ export function DesktopWorkspaces({
       {split && (
         <div
           role="separator"
+          aria-controls={workspaceId + active}
           onFocus={() => {
             dividerHadFocus.current = true;
           }}
@@ -466,6 +469,7 @@ export function DesktopWorkspaces({
           <Activity key={k} mode={active === k ? "visible" : "hidden"}>
             <div
               role="region"
+              id={workspaceId + k}
               aria-label={titles[k]}
               data-active-workspace={active === k}
               onFocusCapture={(event) => {
@@ -504,7 +508,9 @@ export function DesktopWorkspaces({
                   ) &&
                   list.layout !== "overlay" &&
                   !(
-                    e.target === e.currentTarget &&
+                    (e.target === e.currentTarget ||
+                      (e.target instanceof HTMLElement &&
+                        e.target.matches("[data-workspace-panel]"))) &&
                     e.currentTarget.querySelector("[data-revalidating-editor]")
                   ) &&
                   (k !== "forum" || e.target === e.currentTarget) &&

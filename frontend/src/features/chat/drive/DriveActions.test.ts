@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { useAvatars } from "@/store/avatars";
+import { useAuth } from "@/store/auth";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { DriveDialog } from "./DriveDialog";
@@ -140,6 +142,14 @@ beforeEach(async () => {
       { ...peer, user_id: "there", account_id: "self", post_office: false },
     ],
   });
+  vi.stubGlobal(
+    "crypto",
+    Object.create(crypto, {
+      subtle: {
+        value: { digest: async () => new Uint8Array([17, 34]).buffer },
+      },
+    }),
+  );
   const revoked = new Set<string>();
   bridge.invoke.mockImplementation(async (_, { action }) => {
     switch (action?.op) {
@@ -157,10 +167,13 @@ beforeEach(async () => {
       case "generateKey":
         return { recovery_key: "abc" };
       case "createLink":
-        return { link: "meshdrive://secret" };
+        return { link: "meshdrive://publisher/report#secret" };
       case "versions":
         return {
-          entries: [{ id: "old", revision: 3, size: 11, modified: 200 }],
+          entries: [
+            { id: "old", revision: 3, size: 11, modified: 200 },
+            { id: "older", revision: 2, size: 9, modified: 100 },
+          ],
         };
       case "removeGrant":
         revoked.add(action.account);
@@ -172,6 +185,7 @@ beforeEach(async () => {
               access: [
                 ["bob", grantExpiry],
                 ["once:*:id", grantExpiry + 1],
+                ["once:bob:1122", grantExpiry],
                 ["used:bob:id", grantExpiry + 2],
                 ["link:unknown:id", grantExpiry + 3],
                 ["relay", null],
@@ -213,7 +227,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("scopes folder moves to the destination and resets navigation on search", async () => {
+it("scopes folder moves to the destination and supports cancellation", async () => {
   await pick(1);
   await click("open");
   local("list", { parent: "dir" });
@@ -227,6 +241,8 @@ it("scopes folder moves to the destination and resets navigation on search", asy
   await pick();
   await click("move");
   await click("cancel");
+});
+it("creates a folder and renames the selected file", async () => {
   await click("folder");
   await change("folder", "Docs");
   await click("folder");
@@ -236,6 +252,8 @@ it("scopes folder moves to the destination and resets navigation on search", asy
   await change("rename", "new.txt");
   await click("rename");
   local("rename", { ...ref, name: "new.txt" });
+});
+it("keeps the applied search while paging back and forth", async () => {
   await change("search", "  report  ");
   await click("search");
   local("list", { query: "report", offset: 0 });
@@ -298,6 +316,11 @@ it("keeps grant revocation, trash, restore and confirmed permanent deletion dist
   local("trash", ref);
   await click("bin");
   await pick();
+  expect(button("purge").disabled).toBe(true);
+  expect(document.body.textContent).toContain(key("purgeCopies"));
+  bridge.invoke
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ entries: [{ ...file, replicas: 0 }] });
   await click("restore");
   local("restore", ref);
   await pick();
@@ -528,6 +551,14 @@ it("distinguishes canceled replacement from confirmed deletion and keeps the old
   await click("replace");
   expect(bridge.invoke).toHaveBeenCalledTimes(2);
   await click("cancel");
+  for (const op of ["deleteVersion", "restoreVersion"]) {
+    expect(
+      Array.from(
+        document.querySelectorAll(`[data-operation="${op}"]`),
+        (el) => el.ariaLabel,
+      ),
+    ).toEqual([key(op) + " #3", key(op) + " #2"]);
+  }
   await click("deleteVersion");
   expect(document.body.textContent).toContain("#3");
   bridge.invoke.mockRejectedValueOnce(new Error("stale revision"));
@@ -606,7 +637,7 @@ it("creates a short-lived reusable bearer link only after explicit selection", a
 it("opens trimmed links only after path selection and reports rejected downloads", async () => {
   await click("openLink");
   expect(button("openLink").disabled).toBe(true);
-  await change("openLink", "  meshdrive://secret  ");
+  await change("openLink", "  meshdrive://publisher/report#secret  ");
   bridge.save.mockResolvedValueOnce(null).mockResolvedValue("/out");
   await click("openLink");
   expect(bridge.invoke).toHaveBeenCalledTimes(1);
@@ -633,6 +664,11 @@ it("retries failed listings and keeps the selected revision available after a re
     "catalog busy",
   );
   expect(document.querySelector("button[aria-pressed]")).toBeNull();
+  for (const op of ["import", "directory", "folder"]) {
+    expect(button(op).disabled).toBe(true);
+    button(op).click();
+  }
+  expect(bridge.open).not.toHaveBeenCalled();
   await click("files");
   await pick();
   bridge.invoke.mockRejectedValueOnce(new Error("not authorized"));
@@ -741,8 +777,8 @@ it("explains denied clipboard access and copies the same restricted link on retr
   );
   await act(async () => copyButton().click());
   expect(writeText.mock.calls).toEqual([
-    ["meshdrive://secret"],
-    ["meshdrive://secret"],
+    ["meshdrive://publisher/report#secret"],
+    ["meshdrive://publisher/report#secret"],
   ]);
   expect(document.body.textContent).toContain(i18n.t("lanReview.copied"));
   expect(document.querySelector("[role=alert]")).toBeNull();
@@ -786,7 +822,11 @@ it("browses discovered sources before continuations and keeps identical file IDs
   expect(calls).toEqual(["relay/0", "there/0", "relay/20"]);
   await change("types", "pdf");
   expect(document.body.textContent).toContain("next.pdf");
-  expect(document.body.textContent).not.toContain("there.txt");
+  expect(document.querySelector("ul")?.textContent).toContain("next.pdf");
+  expect(document.querySelector("ul")?.textContent).not.toContain("there.txt");
+  expect(document.querySelector("[role=status]")?.textContent).toContain(
+    "there.txt",
+  );
   bridge.save.mockResolvedValue("/tmp/download.pdf");
   await click("export");
   expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
@@ -867,7 +907,7 @@ it("bounds network reads and visits fresh devices before loading another page", 
     ["device-20", 0],
     ["device-0", 20],
   ]);
-  await change("sources", "device-20");
+  await change("sources", "office/device-20");
   expect(document.body.textContent).not.toContain("device-1.txt");
   expect(document.body.textContent).toContain("device-20.txt");
 });
@@ -989,4 +1029,429 @@ it("does not merge names and lengths with conflicting or missing digests", async
   expect(document.querySelectorAll("li").length).toBe(4);
   await change("allAccess", "linked");
   expect(document.querySelectorAll("li").length).toBe(2);
+});
+
+it("keeps a selected account through a nonmatching link search without granting bearer access", async () => {
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  await change("audienceSearch", "unmatched-name");
+  expect(document.body.textContent).toContain(key("audienceEmpty"));
+  expect(
+    document.querySelector<HTMLInputElement>('input[value="account/bob"]')
+      ?.checked,
+  ).toBe(true);
+  expect(document.querySelector('input[value="bearer/*"]:checked')).toBeNull();
+  await click("createLink");
+  local("createLink", { ...ref, recipient: "bob", once: true });
+});
+
+it("preserves the exact grant while filtering, clearing and escaping the search", async () => {
+  await pick();
+  await click("grant");
+  await choose("account/bob");
+  const search = document.querySelector<HTMLInputElement>(
+    'input[data-workspace-row="drive-recipient-search"]',
+  )!;
+  for (const query of ["missing", "", "missing"]) {
+    await change("audienceSearch", query);
+    expect(
+      document.querySelector<HTMLInputElement>('input[value="account/bob"]')
+        ?.checked,
+    ).toBe(true);
+  }
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(search.value).toBe("");
+  await click("grant");
+  local("grant", { ...ref, account: "bob" });
+});
+
+it("announces link expiry and requires review before a new link", async () => {
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  vi.useFakeTimers();
+  try {
+    await click("createLink");
+    await act(async () => {
+      vi.advanceTimersByTime(86400001);
+    });
+    expect(document.body.textContent).toContain(key("linkExpired"));
+    expect(
+      document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+    ).toBe("");
+    await click("createLink");
+    expect(
+      document.querySelector<HTMLInputElement>('input[value="account/bob"]')
+        ?.checked,
+    ).toBe(true);
+    expect(
+      bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "createLink"),
+    ).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("restores the filtered library selection after network Back", async () => {
+  await change("search", "report");
+  await click("search");
+  await pick();
+  await click("network");
+  await click("back");
+  local("list", { query: "report" });
+  expect(
+    document.querySelector("button[aria-pressed=true]")?.textContent,
+  ).toContain(file.name);
+  expect(document.activeElement).toBe(button("network"));
+});
+it("retains import success when only the listing fails and retries just that read", async () => {
+  bridge.open.mockResolvedValueOnce("/example");
+  bridge.invoke
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(Error("refresh failed"));
+  await click("import");
+  expect(document.body.textContent).toContain(key("importDone"));
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    "refresh failed",
+  );
+  const retry = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === i18n.t("common.retry"),
+  )!;
+  await act(async () => retry.click());
+  expect(bridge.invoke.mock.calls.map(([, p]) => p.action.op)).toEqual([
+    "list",
+    "import",
+    "list",
+    "list",
+  ]);
+});
+it("returns keyboard focus to the version action after a failed restore is cancelled", async () => {
+  await pick();
+  await click("versions");
+  await click("restoreVersion");
+  bridge.invoke.mockRejectedValueOnce(Error("stale"));
+  await click("restoreVersion");
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    "stale",
+  );
+  await act(async () => {
+    button("cancel").dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(button("restoreVersion"));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("refuses to copy an already consumed grant even when a different link is live", async () => {
+  const writeText = vi.fn();
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  await click("createLink");
+  bridge.invoke
+    .mockResolvedValueOnce({
+      access: [["once:bob:other", grantExpiry]],
+      more: true,
+    })
+    .mockResolvedValueOnce({
+      access: [["used:bob:1122", grantExpiry]],
+      more: false,
+    });
+  const copy = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === i18n.t("lanReview.copy"),
+  )!;
+  await act(async () => copy.click());
+  expect(copy.disabled).toBe(true);
+  expect(writeText).not.toHaveBeenCalled();
+  expect(document.body.textContent).toContain(key("used"));
+  expect(
+    document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+  ).toBe("");
+});
+
+it("recovers an unfinished folder name after closing the compact dialog", async () => {
+  await click("folder");
+  await change("folder", "Draft");
+  const close = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === i18n.t("common.close"),
+  )!;
+  await act(async () => close.click());
+  await act(async () => host.querySelector("button")!.click());
+  await click("folder");
+  expect(
+    document.querySelector<HTMLInputElement>(
+      'input[aria-label="' + key("folder") + '"]',
+    )?.value,
+  ).toBe("Draft");
+});
+
+it("hides an unverified link on read failure and rechecks revocation before clipboard retry", async () => {
+  const writeText = vi.fn();
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  await click("createLink");
+  bridge.invoke
+    .mockRejectedValueOnce(Error("timeout"))
+    .mockResolvedValueOnce({ access: [], more: false });
+  const action = (key: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === i18n.t(key),
+    )!;
+  await act(async () => action("lanReview.copy").click());
+  expect(
+    document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+  ).toBe("");
+  expect(document.body.textContent).not.toContain(
+    i18n.t("lanReview.copyFailed"),
+  );
+  await act(async () => action("common.retry").click());
+  expect(document.body.textContent).toContain(key("linkUnavailable"));
+  expect(writeText).not.toHaveBeenCalled();
+});
+it("keeps the disconnected source identified until a fresh listing succeeds", async () => {
+  const peers = useChat.getState().peers;
+  await change("incoming", "self/there");
+  await pick();
+  await act(async () => {
+    useChat.setState({ peers: peers.map((p) => ({ ...p, online: false })) });
+  });
+  expect(document.querySelector("button[aria-pressed]")).toBeNull();
+  await act(async () => {
+    useChat.setState({ peers: [] });
+  });
+  expect(document.querySelector<HTMLSelectElement>("select")?.value).toBe(
+    "self/there",
+  );
+  expect(document.querySelector("button[aria-pressed]")).toBeNull();
+  expect(document.body.textContent).toContain(i18n.t("presence.offline"));
+  bridge.invoke.mockClear();
+  await act(async () => {
+    useChat.setState({ peers });
+  });
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "owner_drive_remote",
+    expect.objectContaining({
+      device: "there",
+      action: expect.objectContaining({ op: "list" }),
+    }),
+  );
+  expect(
+    document.querySelector("button[aria-pressed=true]")?.textContent,
+  ).toContain(file.name);
+});
+it("clears local search on Escape before closing the dialog", async () => {
+  await change("search", "report");
+  const field = document.querySelector<HTMLInputElement>(
+    '[data-workspace-row="drive-search"]',
+  )!;
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(field.isConnected).toBe(true);
+  expect(field.value).toBe("");
+});
+
+it("uses the catalog parent in both search and destructive confirmation", async () => {
+  bridge.invoke.mockResolvedValueOnce({
+    entries: [
+      { ...file, parent: "p1" },
+      { ...file, id: "other", parent: "p2" },
+    ],
+    folders: { p1: "Design", p2: "Finance" },
+    more: false,
+    bytes: 84,
+  });
+  await change("search", "report");
+  await click("search");
+  const rows = document.querySelectorAll("button[aria-pressed]");
+  expect(rows[0].textContent).toContain("Design");
+  expect(rows[1].textContent).toContain("Finance");
+  await pick(1);
+  await click("trash");
+  expect(document.body.textContent).toContain("Finance · #p2 / report.txt");
+});
+it("revokes the displayed URL on foreground revalidation after an external claim", async () => {
+  await pick();
+  await click("createLink");
+  await choose("account/bob");
+  await click("createLink");
+  const input = document.querySelector<HTMLInputElement>("input[readonly]")!;
+  expect(input.value).toContain("#secret");
+  bridge.invoke.mockResolvedValueOnce({
+    access: [["used:bob:1122", grantExpiry]],
+    more: false,
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(input.value).toBe("");
+  expect(input.disabled).toBe(true);
+  expect(document.body.textContent).toContain(key("used"));
+});
+
+it("drops a rejected trash confirmation when the refreshed file revision changed", async () => {
+  await pick();
+  await click("trash");
+  bridge.invoke.mockRejectedValueOnce(Error("stale")).mockResolvedValueOnce({
+    entries: [{ ...file, revision: 8 }],
+    more: false,
+    bytes: 42,
+  });
+  await click("trash");
+  expect(document.querySelector("button[aria-pressed=true]")).toBeNull();
+  expect(document.body.textContent).toContain(i18n.t("workspace.changedFile"));
+  await pick();
+  await click("trash");
+  await click("trash");
+  local("trash", { id: file.id, revision: 8 });
+});
+
+it("uses the account photo for a network copy and follows avatar ownership changes", async () => {
+  const auth = useAuth.getState(),
+    avatars = useAvatars.getState();
+  const picture = "data:image/png;base64,YWJj";
+  const replacement = "data:image/png;base64,ZGVm";
+  try {
+    await act(async () => {
+      useAuth.setState({
+        user: { ...auth.user, id: owner } as NonNullable<typeof auth.user>,
+      });
+      useAvatars.setState({
+        owner,
+        local: { there: "wrong-device" },
+        received: { self: picture },
+      });
+    });
+    await click("network");
+    const photo = () =>
+      document.querySelector<HTMLImageElement>(
+        'li [data-drive-avatar="account"] img',
+      );
+    expect(photo()?.getAttribute("src")).toBe(picture);
+    expect(
+      document.querySelector('li [data-drive-avatar="office"] svg'),
+    ).toBeTruthy();
+    await act(async () => {
+      useAvatars.setState({ local: { self: replacement } });
+    });
+    expect(photo()?.getAttribute("src")).toBe(replacement);
+    await act(async () => {
+      useAvatars.setState({ owner: "other" });
+    });
+    expect(photo()).toBeNull();
+    expect(
+      document.querySelector('li [data-drive-avatar="account"] svg'),
+    ).toBeTruthy();
+  } finally {
+    await act(async () => {
+      useAuth.setState(auth);
+      useAvatars.setState(avatars);
+    });
+  }
+});
+
+it("keeps the current page after trash and falls back when its last file leaves", async () => {
+  bridge.invoke.mockResolvedValueOnce({ entries: [file, folder], more: false });
+  await click("next");
+  await pick();
+  await click("trash");
+  bridge.invoke
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ entries: [folder] });
+  await click("trash");
+  expect(bridge.invoke.mock.calls.slice(-1)[0]?.[1].action.offset).toBe(100);
+  await pick();
+  await click("trash");
+  bridge.invoke
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce({ entries: [] });
+  await click("trash");
+  expect(
+    bridge.invoke.mock.calls.slice(-2).map(([, p]) => p.action.offset),
+  ).toEqual([100, 0]);
+});
+
+it("keeps a network filter bound to its account when a device changes owners", async () => {
+  await click("network");
+  await change("sources", "self/there");
+  expect(
+    document.querySelector('li [data-drive-avatar="account"]'),
+  ).toBeTruthy();
+  await act(async () => {
+    useChat.setState({
+      peers: useChat
+        .getState()
+        .peers.map((peer) =>
+          peer.user_id === "there"
+            ? { ...peer, account_id: "bob", name: "Bob" }
+            : peer,
+        ),
+    });
+  });
+  expect(document.querySelector('li [data-drive-avatar="account"]')).toBeNull();
+  await click("reload");
+  const source = document.querySelector<HTMLSelectElement>(
+    'select[aria-label="' + key("sources") + '"]',
+  )!;
+  expect(source.value).toBe("self/there");
+  expect(source.selectedOptions[0].textContent).toContain(
+    i18n.t("presence.offline"),
+  );
+  expect(document.querySelector('li [data-drive-avatar="account"]')).toBeNull();
+  await change("sources", "bob/there");
+  expect(
+    document.querySelector('li [data-drive-avatar="account"]'),
+  ).toBeTruthy();
+});
+
+it("keeps the exact revision selected across a page boundary after a rejected trash", async () => {
+  await pick();
+  await click("trash");
+  bridge.invoke
+    .mockClear()
+    .mockRejectedValueOnce(Error("busy"))
+    .mockResolvedValueOnce({ entries: [folder], more: true })
+    .mockResolvedValueOnce({ entries: [file] })
+    .mockResolvedValueOnce({ entries: [file] });
+  await click("trash");
+  expect(
+    bridge.invoke.mock.calls.map(([, p]) => [p.action.op, p.action.offset]),
+  ).toEqual([
+    ["trash", undefined],
+    ["list", 0],
+    ["list", 100],
+    ["list", 100],
+  ]);
+  expect(
+    document.querySelector("button[aria-pressed=true]")?.textContent,
+  ).toContain(file.name);
 });

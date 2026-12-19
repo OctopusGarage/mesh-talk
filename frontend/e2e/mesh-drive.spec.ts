@@ -1,5 +1,9 @@
 import { test, expect } from "./helpers/portable-evidence";
-import { enterChat } from "./helpers/session";
+import {
+  enterChat,
+  enterChatShell,
+  seedThemeBeforeLoad,
+} from "./helpers/session";
 
 test("Drive isolates library listings and resumes a local object from its receipts", async ({
   page,
@@ -316,6 +320,13 @@ test("Manage one file from import through sharing, recovery and trash", async ({
         recipient?: string;
       };
       switch (action.op) {
+        case "export":
+          return new Promise((resolve) => {
+            window.addEventListener("complete-export", () => resolve({}), {
+              once: true,
+            });
+            document.body.dataset.exporting = "true";
+          });
         case "import":
           name = "design.pdf";
           return {};
@@ -369,11 +380,16 @@ test("Manage one file from import through sharing, recovery and trash", async ({
           if (action.recipient !== "acc_carol_cccc3333")
             throw Error("Unexpected link audience");
           linked = true;
-          return { link: "meshdrive://fixture-only" };
+          return { link: "meshdrive://fixture-only/file#secret" };
         case "access":
           return {
             access: linked
-              ? [["once:acc_carol_cccc3333:fixture", Date.now() + 86400000]]
+              ? [
+                  [
+                    "once:acc_carol_cccc3333:2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b",
+                    Date.now() + 86400000,
+                  ],
+                ]
               : [],
             more: false,
           };
@@ -381,7 +397,6 @@ test("Manage one file from import through sharing, recovery and trash", async ({
           return { recovery_key: "fixture-key" };
         case "backup":
         case "recover":
-        case "export":
           return {};
         default:
           throw Error("Unexpected drive operation " + action.op);
@@ -430,6 +445,7 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await button("Version history").click();
   await button("Upload a new version").click();
   await button("Cancel").click();
+  await expect(button("Upload a new version")).toBeFocused();
   await button("Cancel").click();
   await more();
   await button("Temporary link").click();
@@ -439,16 +455,23 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   await expect(filter).toHaveValue("");
   await expect(filter).toBeFocused();
   await filter.fill("carol");
-  await dialog.getByRole("radio", { name: /carol/i }).check();
+  const carol = dialog.getByRole("radio", { name: /carol/i });
+  await carol.check();
+  await filter.fill("missing");
+  await expect(carol).toBeChecked();
+  await filter.press("Escape");
+  await expect(filter).toHaveValue("");
+  await expect(carol).toBeChecked();
+  await dialog.screenshot({ path: test.info().outputPath("sharing.png") });
   await button("Temporary link").click();
   await expect(dialog.getByRole("textbox")).toHaveValue(
-    "meshdrive://fixture-only",
+    "meshdrive://fixture-only/file#secret",
   );
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await button("Copy link").click();
   await expect(button("Link copied")).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-    "meshdrive://fixture-only",
+    "meshdrive://fixture-only/file#secret",
   );
   await button("Back").click();
   await expect(
@@ -459,6 +482,10 @@ test("Manage one file from import through sharing, recovery and trash", async ({
   ).toBeVisible();
   await button("Done").click();
   await button("Export to device").click();
+  await expect(page.locator("body")).toHaveAttribute("data-exporting", "true");
+  await rail.getByRole("button", { name: "Chat", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("complete-export")));
+  await rail.getByRole("button", { name: "My drive", exact: true }).click();
   await expect(dialog.getByRole("status")).toContainText("/fixture/export.pdf");
   await file.click();
   await more();
@@ -602,3 +629,103 @@ test("Browse group files and manage storage nodes from the file library", async 
   await button("Delete forever").click();
   await expect(file).toHaveCount(0);
 });
+
+for (const [width, height, theme] of [
+  [420, 640, "dark"],
+  [1280, 800, "light"],
+] as const) {
+  test(`Drive network resources keep search, source and transfer controls reachable at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    if (width === 420) await page.emulateMedia({ reducedMotion: "reduce" });
+    await seedThemeBeforeLoad(page, theme);
+    await enterChatShell(page);
+    await page.evaluate(() => {
+      const api = (
+        window as unknown as {
+          __TAURI_INTERNALS__: {
+            invoke: (
+              cmd: string,
+              args: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).__TAURI_INTERNALS__;
+      const invoke = api.invoke;
+      api.invoke = async (cmd, args) => {
+        if (cmd === "owner_drive")
+          return { entries: [], bytes: 0, more: false };
+        if (cmd !== "owner_drive_remote") return invoke(cmd, args);
+        const action = args.action as { op: string; offset: number };
+        if (action.op !== "list") throw Error("Storage unavailable");
+        const bob = args.device === "device_bob_2222";
+        return {
+          entries: [
+            {
+              id: "file",
+              name: action.offset
+                ? "Quarterly report.pdf"
+                : bob
+                  ? "Product design documentation — December.pdf"
+                  : "Release notes.txt",
+              size: 245760,
+              revision: 1,
+              modified: 10,
+              access_mask: bob ? 1 : 4,
+            },
+          ],
+          more: bob && !action.offset,
+        };
+      };
+    });
+    await page.getByRole("button", { name: "My drive", exact: true }).click();
+    const pane = page.locator('[data-workspace="drive"]');
+    const network = pane.getByRole("button", {
+      name: "Network resources",
+      exact: true,
+    });
+    await network.focus();
+    await page.keyboard.press("Enter");
+    await expect(pane.getByText("Release notes.txt")).toBeVisible();
+    await expect(
+      pane.locator('li button [data-drive-avatar="account"]'),
+    ).toHaveCount(2);
+    await expect(
+      pane.locator('li button [data-drive-avatar="account"]').first(),
+    ).toBeVisible();
+    await test.info().attach(`network-${theme}`, {
+      body: await pane.screenshot({
+        path: test.info().outputPath("network.png"),
+      }),
+      contentType: "image/png",
+    });
+    const search = pane.getByRole("searchbox");
+    await expect(search).toBeFocused();
+    await search.fill("Quarterly");
+    await search.press("Enter");
+    await expect(pane.getByText("Quarterly report.pdf")).toBeVisible();
+    if (width === 1280) {
+      const rail = page.getByTestId("sidebar-shortcuts");
+      await rail.getByRole("button", { name: "Chat", exact: true }).click();
+      await rail.getByRole("button", { name: "My drive", exact: true }).click();
+      await expect(search).toHaveValue("Quarterly");
+      await expect(pane.getByText("Quarterly report.pdf")).toBeVisible();
+    }
+    const save = pane.getByRole("button", { name: "Save to My drive" });
+    const download = pane.getByRole("button", { name: "Export to device" });
+    const buttons = await Promise.all([
+      save.boundingBox(),
+      download.boundingBox(),
+    ]);
+    expect(buttons[0]?.y).toBe(buttons[1]?.y);
+    await save.click();
+    await expect(pane.getByRole("alert")).toContainText("Storage unavailable");
+    await expect(search).toHaveValue("Quarterly");
+    await expect(
+      pane.getByRole("button", { name: "Export to device" }),
+    ).toBeInViewport();
+    await pane.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(network).toBeFocused();
+  });
+}

@@ -91,6 +91,10 @@ Authorized listings can include a SHA-256 digest and an access mask. Bits
 identifies an enrolled office publication. These describe the current
 reader's matching grants only. They grant no access themselves.
 
+Each source shows the account avatar and a device suffix. An office uses
+its device icon. A disconnected or reassigned device loses its displayed
+rows and pending reads. Refresh to include newly reachable devices.
+
 Matching digest and size group visible copies while preserving each name
 and source. Downloads and independent saves can try up to eight matching
 sources within one five-minute deadline. Each source checks its own grant
@@ -107,7 +111,11 @@ alone creates no replica. Vault ciphertext is never a public download source.
 A visit requests one page per source, up to 20 requests in sequence. Load
 more continues unvisited devices before additional pages. The view keeps
 at most 2,000 file rows in memory and labels the next batch when it will
-replace that window. Leaving stops further requests. An already admitted
+replace that window. At capacity, queue a failed page for the next batch
+without clearing the current results. Switching to Chat parks the queue.
+Returning rechecks previously displayed source pages before making those
+files actionable, with the same request limit. Back closes the network view
+and returns to the previous library location. An already admitted
 read may finish. No resource list is persisted or polled while idle.
 
 ## Sharing
@@ -123,7 +131,10 @@ device can appear before it has shared any files. Discovery advertises devices;
 file names and content are requested over the authenticated drive connection.
 A routed discovery observation alone cannot satisfy a physical-LAN grant.
 Search by contact or group name when sending a copy. Confirm the selected conversation before sending. After granting access, the file opens directly in **Sharing details**.
-**My shares** lists active grants across folders. Select a file to open
+**My shares** lists active grants across folders. Consumed single-use links
+remain visible in sharing history until expiry, but do not count as active
+access. Public grants appear first, followed by other active grants, then
+consumed links and storage receipts. Select a file to open
 **Sharing details** to revoke individual grants. Access without an expiry
 still requires the publishing device to be reachable and unlocked.
 On a contact device, select a group to restrict the list to that group's grants.
@@ -295,6 +306,9 @@ stored ciphertext in place. Release replicas separately before replacement.
 
 Select a personal file and choose **Temporary link**. Select a recipient
 account or allow any authenticated Mesh Talk peer who holds the link.
+Filtering keeps the selected account. Granting access to anyone with the
+link requires an explicit selection. **Copy link** checks the exact grant
+again and hides the URL if the check fails or the link is no longer usable.
 Links expire after one hour, one day or seven days. The default single-use
 setting consumes access when the publisher accepts the request. A failed
 or interrupted download requires another link. Clear the checkbox for

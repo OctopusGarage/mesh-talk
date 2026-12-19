@@ -645,6 +645,8 @@ export default function NearbyContents({
         return next;
       });
       returnTarget.current = post.author + ":" + post.id;
+      position.current.panel = 0;
+      position.current.key = returnTarget.current;
       setSelected({ post, ...result });
       setWithdraw(false);
       await context.api.markRead(post.author, post.id, result.revision);
@@ -1325,7 +1327,9 @@ export default function NearbyContents({
                     <p className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1.5">
                         <Globe2 size={14} />
-                        {scopeLabel}
+                        {board
+                          ? scopeLabel
+                          : t(error ? "common.loadFailed" : "common.loading")}
                       </span>
                       <span
                         className={
@@ -1354,7 +1358,7 @@ export default function NearbyContents({
                         </span>
                       </label>
                     )}
-                    {scope === "off" && !draft.revision && (
+                    {board && scope === "off" && !draft.revision && (
                       <p className="text-sm text-muted-foreground">
                         {t("nearby.audience")}
                       </p>

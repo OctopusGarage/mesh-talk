@@ -590,6 +590,12 @@ While reviewing Drive permissions, read the first access page and the visible
 page together. Reuse one request on page zero. Keep at most two 50-row pages
 and one expiry timer per visible review. Defer expiry refresh during revocation.
 A generated link has one expiry timer. Hiding either view cancels its timer.
+On foreground activation or explicit copy, check one issued grant against
+successive 50-row pages, stopping on the exact match, the last page or read
+failure. Keep only the current page for this check. Do not poll for claims.
+Local file listings return the validated breadcrumb and resolve at most 100
+distinct parent names for search, trash or shared rows. These labels stay
+off remote entry advertisements.
 Check public-grant ordering across pages and revalidation before link creation.
 
 ### Device assistance settings

@@ -192,7 +192,12 @@ export default function MomentsContents({
       setPhoto("");
       retired = true;
     }
-    if (retired) heading.current?.focus({ preventScroll: true });
+    if (
+      retired &&
+      (document.activeElement === document.body ||
+        panel.current?.contains(document.activeElement))
+    )
+      heading.current?.focus({ preventScroll: true });
   }, [feed, remove, photo]);
 
   const [expanded, setExpanded] = useState("");
