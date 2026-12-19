@@ -2112,6 +2112,24 @@ More opens group settings directly. Keep shared information and history
 before device preferences and activity. Put confirmed departure and dissolution
 at the end, outside the roster. See [channels](help/topics/channels.md).
 
+## Keep Chrome translation separate from messaging
+
+The independent Chrome client uses Native Messaging and a same-user Unix
+socket on macOS. Start a development desktop with `MESH_TALK_CHROME=1` to
+enable the listener for that process. Without this flag there is no listener.
+One explicit request translates text into Simplified Chinese using only
+installed Apple language pairs. Require the same unlocked desktop session
+at admission and delivery. The bridge has no agent, chat, online provider
+or credential access. Browser translation remains a separate user choice.
+
+The socket trusts the local OS user, including other processes running as
+that user. Restrict Chrome registration to the companion ID. Do not extend
+this trust boundary to online calls or automatic subtitle sessions.
+The listener sleeps on accept, handles one 32 KiB frame at a time and
+limits input to 4,000 characters. Allow one second for input and twenty
+seconds overall. No polling, transcript storage or startup model downloads.
+The companion repository MeshGrove/mesh-talk-chrome owns PROTOCOL.md.
+
 ## Require explicit selection for online chat translation
 
 Use Apple on supported Macs and leave translation off elsewhere by default.

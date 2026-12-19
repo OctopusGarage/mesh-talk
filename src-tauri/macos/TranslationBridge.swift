@@ -33,6 +33,9 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
     let id: UInt64
     var callback: Completion?
     var selectionHost: NSWindow?
+    // Chrome owns the foreground. A detached host lets macOS 15 run its
+    // SwiftUI translation task without activating or restoring a chat window.
+    var backgroundWindow: NSWindow?
     var host: NSView?
     var work: Task<Void, Never>?
     var deadline: Task<Void, Never>?
@@ -49,11 +52,13 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
         work?.cancel()
         host?.removeFromSuperview()
         host = nil
+        backgroundWindow = nil
         if let text { text.withCString { callback(id, $0, status) } }
         else { callback(id, nil, status) }
     }
 
     // 0 translates installed pairs only, 1 lists targets, 2 explicitly prepares a pair.
+    // 3 translates installed pairs for the browser without requiring a main window.
     func start(_ text: String, _ code: String, _ mode: UInt8) {
         deadline = Task {
             do { try await Task.sleep(nanoseconds: mode == 2 ? 300_000_000_000 : 15_000_000_000) }
@@ -116,6 +121,10 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
                 return
             }
             #endif
+            if mode == 3 {
+                backgroundWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1, height: 1),
+                                            styleMask: .borderless, backing: .buffered, defer: false)
+            }
             attach(source, target, text)
         }
     }
@@ -123,7 +132,7 @@ public func translate(_ id: UInt64, _ input: UnsafePointer<CChar>, _ language: U
     func attach(_ source: Locale.Language, _ target: Locale.Language, _ text: String?, prepare: Bool = false) {
         // A nonactivating selection panel can be key while the chat window is hidden.
         if selectionHost?.isVisible == false { finish(3); return }
-        guard let content = (selectionHost ?? NSApp.mainWindow)?.contentView else { finish(3); return }
+        guard let content = (backgroundWindow ?? selectionHost ?? NSApp.mainWindow)?.contentView else { finish(3); return }
         let view = NSHostingView(rootView: Color.clear.frame(width: 1, height: 1)
             .allowsHitTesting(false)
             .translationTask(source: source, target: target) { session in

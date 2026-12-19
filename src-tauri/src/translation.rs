@@ -1,4 +1,6 @@
 //! Per-device translation preferences. Neither source text nor translations go to disk.
+#[cfg(target_os = "macos")]
+pub(crate) mod chrome;
 mod google;
 mod online;
 pub(crate) mod relay;

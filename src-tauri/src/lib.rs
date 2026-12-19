@@ -267,6 +267,8 @@ pub fn run_tauri_configured(
             #[cfg(target_os = "macos")]
             permissions::install(app.handle());
             #[cfg(target_os = "macos")]
+            translation::chrome::start(app.state::<AppState>().inner());
+            #[cfg(target_os = "macos")]
             desktop_exit::mac::install(
                 app.state::<crate::chat_commands::NodeState>()
                     .inner()

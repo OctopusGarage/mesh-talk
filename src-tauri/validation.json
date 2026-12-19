@@ -66,6 +66,7 @@
       "id": "desktop-chat-translation",
       "paths": [
         "src-tauri/src/translation.rs",
+        "src-tauri/src/translation/chrome.rs",
         "src-tauri/src/translation/online.rs",
         "src-tauri/src/translation/relay.rs",
         "src-tauri/src/translation/google.rs",
@@ -80,9 +81,7 @@
           "package": "mesh-talk",
           "filters": [
             "settings::tests::draft_shortcut_is_local_and_cannot_override_capture_or_undo",
-            "translation::tests::",
-            "translation::google::tests::",
-            "translation::relay::tests::"
+            "translation::"
           ]
         }
       ],
@@ -93,6 +92,10 @@
         "summary": "Offer on-device Apple translation and opt-in Google Translate or up to ten OpenAI-compatible AI translation profiles on desktop.",
         "guide": "docs/settings.md#desktop-chat-translation",
         "invariants": [
+          {
+            "name": "The opt-in macOS Chrome bridge uses installed Apple pairs only and rejects results after the desktop session or lock revision changes.",
+            "reference": "docs/decisions.md#keep-chrome-translation-separate-from-messaging"
+          },
           {
             "name": "Omit blank relay models on the wire. Resolve advertised automatic aliases only on explicit setup. Online services require explicit selection. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan offscreen history. Keep drafts on the primary service. A draft target follows the message target unless overridden. Off hides the button and permits explicit shortcuts. Manual reveals the button without enabling preview. Preserve existing preview grants on upgrade. Tab accepts only a ready preview. Never send on replacement or overwrite a later edit.",
             "reference": "docs/settings.md#desktop-chat-translation"
