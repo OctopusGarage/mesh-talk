@@ -38,7 +38,7 @@ directories and temporary files belong on drive D.
 | `e2e-easytier-macos.py`                    | EasyTier automatic desktop inventory/discovery, bidirectional DMs/group events and consented file integrity on two Macs. |
 | `e2e-tailnet-bridge.py`                    | One bridge introduces clients across isolated discovery scopes.                                                          |
 | `e2e-tailnet-two-bridges.py`               | Legacy reciprocal gateway compatibility; not equal-federation acceptance.                                                |
-| `e2e-four-machine-tailnet.py`              | Four-host gateway/federation/installed-relay modes and consented cross-site files.                                       |
+| `e2e-four-machine-tailnet.py`              | Four-host federation with temporary or installed relays, group delivery and consented files.                                       |
 | `e2e-four-machine-hub.py`                  | Explicit selected-hub compatibility with another local relay; not a mandatory global-hub architecture.                   |
 | `e2e-network-handoff.py`                   | Real Linux interface/IP handoff, queued/new DM receipts and relocated post-office custody; separate from Wi-Fi hardware. |
 | `e2e-post-office-lan.py`                   | Directly consented offline custody/restart and optional mailbox-only local alternative.                                  |
