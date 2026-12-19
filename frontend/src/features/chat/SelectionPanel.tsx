@@ -1,11 +1,13 @@
 import {
+  type ComponentProps,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { Logo } from "@/components/Logo";
+import classicIcon from "@/assets/default-icons/classic.png";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/store/auth";
@@ -15,6 +17,29 @@ import {
   useSelectionServices,
 } from "./useSelectionServices";
 import { nativeRequest } from "./useConversationTranslation";
+
+// Match the native selection bubble even when a theme supplies a separate brand mark.
+export function SelectionActionButton({
+  className,
+  ...props
+}: ComponentProps<"button">) {
+  const desktop = useAppBrand((state) => state.desktop);
+  return (
+    <button
+      {...props}
+      type="button"
+      className={`${className} grid size-8 place-items-center rounded-lg hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring`}
+      onMouseDown={(event) => event.preventDefault()}
+    >
+      <img
+        alt=""
+        draggable={false}
+        src={desktop ? `data:image/png;base64,${desktop}` : classicIcon}
+        className="pointer-events-none size-8 object-contain drop-shadow-sm"
+      />
+    </button>
+  );
+}
 
 export function SelectionPanel({
   anchor,
@@ -478,18 +503,16 @@ export function HistorySelectionAction({
   if (!selection) return null;
   return createPortal(
     <>
-      <button
-        type="button"
+      <SelectionActionButton
         ref={button}
         data-testid="history-selection-action"
         aria-label={t("smartAssistant.ariaAction")}
-        className="fixed z-[105] grid h-8 w-8 place-items-center rounded-full border bg-popover shadow-elevation hover:bg-accent"
+        className="fixed z-[105]"
         style={{
           left: selection.left,
           top: selection.top,
           visibility: open ? "hidden" : "visible",
         }}
-        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
           const { owner, range, text } = selection;
           const current = window.getSelection();
@@ -510,9 +533,7 @@ export function HistorySelectionAction({
             return setSelection(undefined);
           setOpen(true);
         }}
-      >
-        <Logo size={24} />
-      </button>
+      />
       {open && (
         <SelectionPanel
           anchor={button.current}

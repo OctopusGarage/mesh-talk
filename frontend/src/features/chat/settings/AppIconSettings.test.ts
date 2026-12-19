@@ -86,7 +86,12 @@ const defaults = {
 };
 
 afterEach(() => {
-  useAppBrand.setState({ png: null, text: null, imageWait: null });
+  useAppBrand.setState({
+    desktop: null,
+    png: null,
+    text: null,
+    imageWait: null,
+  });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   native.invoke.mockReset();
@@ -613,6 +618,7 @@ it("discards a stale icon theme load after a newer selection updates the brand",
     brandText: "Stale Brand",
   });
   await pendingLoad;
+  expect(useAppBrand.getState().desktop).toBe("YXVyb3Jh");
   expect(useAppBrand.getState().png).toBe("YXVyb3Jh");
   expect(useAppBrand.getState().text).toBe("Aurora Brand");
 });

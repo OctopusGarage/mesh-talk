@@ -55,11 +55,10 @@ import {
   Timer,
   Scissors,
   Shield,
-  Languages,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isMacOverlay } from "@/lib/platform";
-import { SelectionPanel } from "./SelectionPanel";
+import { SelectionActionButton, SelectionPanel } from "./SelectionPanel";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { ReplyPreview } from "./ReplyPreview";
@@ -1558,22 +1557,18 @@ export function Composer({
           )}
         >
           {selectionAction.visible && (
-            <button
-              type="button"
+            <SelectionActionButton
               data-testid="composer-selection-action"
               aria-label="Selection actions"
-              className="absolute z-40 flex h-8 w-8 items-center justify-center rounded-full border bg-popover text-foreground shadow-elevation hover:bg-accent"
+              className="absolute z-40"
               style={{
                 left: selectionAction.x,
                 top: selectionAction.y,
               }}
-              onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setSelectionPanelOpen((open) => !open);
               }}
-            >
-              <Languages className="h-4 w-4" />
-            </button>
+            />
           )}
           {selectionPanelOpen && selectionAction.visible && (
             <SelectionPanel

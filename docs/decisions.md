@@ -13,6 +13,9 @@ Selection gestures, typing and settings refreshes never trigger uploads.
 Handle Select All from keyboard and active-app menu events. A Command-assisted
 selection change or late key release requires a verified full range. Retry an
 empty explicit selection once. Passive drag reads never block newer gestures.
+Composer and history selection buttons share the current desktop icon with
+the native selection overlay. Keep it separate from optional in-app brand
+artwork and use the classic icon when no desktop image is supplied.
 All cross-app icon offers use the same placement rule. Keep a clear icon
 stationary and prefer the closest unobstructed position off the selected
 line on the same display. Check nearby window bounds off the main thread

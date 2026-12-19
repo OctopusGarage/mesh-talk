@@ -26,10 +26,12 @@ export interface IconPresentation {
 
 export const useAppBrand = create<{
   imageWait: ImageWaitArtwork | null;
+  desktop: string | null;
   png: string | null;
   text: string | null;
 }>(() => ({
   imageWait: null,
+  desktop: null,
   png: null,
   text: null,
 }));
@@ -41,6 +43,7 @@ export function useAppDisplayName() {
 function publishBrand(value: IconPresentation) {
   useAppBrand.setState({
     imageWait: value.imageWait ?? null,
+    desktop: value.desktop,
     png: value.brand ?? value.desktop,
     text: value.brandText ?? null,
   });

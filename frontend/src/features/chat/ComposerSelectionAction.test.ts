@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Composer } from "./Composer";
+import classicIcon from "@/assets/default-icons/classic.png";
+import { useAppBrand } from "@/lib/appIconTheme";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -35,6 +37,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  useAppBrand.setState({ desktop: null, png: null });
   vi.unstubAllGlobals();
 });
 
@@ -69,6 +72,15 @@ it("shows a selection action button and applies replacement text", async () => {
     '[data-testid="composer-selection-action"]',
   );
   expect(action).not.toBeNull();
+  const artwork = action!.querySelector("img")!;
+  expect(artwork.getAttribute("src")).toBe(classicIcon);
+  expect(artwork.draggable).toBe(false);
+  await act(async () =>
+    useAppBrand.setState({ desktop: "ZG9jaw==", png: "YnJhbmQ=" }),
+  );
+  expect(artwork.getAttribute("src")).toBe("data:image/png;base64,ZG9jaw==");
+  await act(async () => useAppBrand.setState({ desktop: null }));
+  expect(artwork.getAttribute("src")).toBe(classicIcon);
 
   const api = await import("@tauri-apps/api/core");
   vi.mocked(api.invoke).mockResolvedValue([0, "translated"]);
@@ -465,6 +477,12 @@ it("offers copy-only translation for a drag inside one visible history message",
   message.dataset.selectionSource = "";
   await select();
   expect(icon()).not.toBeNull();
+  await act(async () =>
+    useAppBrand.setState({ desktop: "ZG9jaw==", png: "YnJhbmQ=" }),
+  );
+  expect(icon()?.querySelector("img")?.getAttribute("src")).toBe(
+    "data:image/png;base64,ZG9jaw==",
+  );
   expect(invoke).not.toHaveBeenCalled();
   await act(async () => {
     container.dispatchEvent(new Event("scroll"));

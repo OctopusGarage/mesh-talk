@@ -2836,6 +2836,7 @@
       ],
       "frontend": [
         "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/ComposerSelectionAction.test.ts",
         "src/features/chat/AboutDialog.test.ts",
         "src/features/auth/LoginScreen.test.ts",
         "src/lib/marketplace.test.ts",
