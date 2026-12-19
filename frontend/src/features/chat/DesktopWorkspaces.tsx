@@ -1,3 +1,4 @@
+import { useMomentDraft } from "./nearby/useMomentDraft";
 import {
   visibleInPane,
   rememberWorkspaceRow,
@@ -106,10 +107,7 @@ export function DesktopWorkspaces({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const [momentDraft, setMomentDraft] = useState({
-    text: "",
-    images: [] as string[],
-  });
+  const momentDraft = useMomentDraft();
   const unread = useChat((s) =>
     Object.values(s.unread).reduce((a, b) => a + b, 0),
   );
@@ -535,23 +533,7 @@ export function DesktopWorkspaces({
                     {k === "drive" ? (
                       <Files owner={owner!} back={back} />
                     ) : k === "moments" ? (
-                      <Moments
-                        {...momentDraft}
-                        setText={(text) =>
-                          setMomentDraft((current) => ({ ...current, text }))
-                        }
-                        setImages={(images) =>
-                          setMomentDraft((current) => ({ ...current, images }))
-                        }
-                        onPublished={() =>
-                          setMomentDraft((current) =>
-                            current === momentDraft
-                              ? { text: "", images: [] }
-                              : current,
-                          )
-                        }
-                        cancelLoad={back}
-                      />
+                      <Moments {...momentDraft} cancelLoad={back} />
                     ) : (
                       <Favorites onClose={back} cancelLoad={back} />
                     )}

@@ -60,6 +60,7 @@ for (const [theme, width, height] of [
             throw new Error("local read interrupted");
           }
           return {
+            audience: "snapshot",
             readers: 1,
             more: false,
             peers: [],
@@ -68,6 +69,7 @@ for (const [theme, width, height] of [
         }
         if (cmd === "moment_feed")
           return {
+            audience: "snapshot",
             readers: 1,
             more: !args.author && !deleted,
             peers: ["bob"],

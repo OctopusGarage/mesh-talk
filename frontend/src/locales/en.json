@@ -117,6 +117,9 @@
     "dream": "Daydreaming"
   },
   "moments": {
+    "changed": "The audience changed. Check who can read this before publishing again.",
+    "full": "You have 64 posts on this device. Delete an older post in My moments, then retry. Your draft is saved for this session.",
+    "incomplete": "Refresh again to check for more posts.",
     "noPeers": "No contacts available. Showing local posts.",
     "last": "Last refresh",
     "emptyBy": "No posts available for {{name}}.",

@@ -436,7 +436,9 @@ existing wire formats. A reader can enforce expiry while offline.
 Use one-way, publication-time grants with a live check on every disclosure.
 Keep originals on the publishing device because verification is installation
 local. Only a verified reader's current grant can retrieve a post. A grant
-change cannot recall previously downloaded copies. Keep the content out of
+change cannot recall previously downloaded copies. Bind publication to the displayed
+grant set and retain a local retry receipt with its original. Keep eviction
+hints local so the MTMO v1 wire format stays unchanged. Keep the content out of
 the public forum and its replication paths. See [Personal Moments](communication-channels.md#personal-moments).
 
 ## Keep conversations usable during history refresh

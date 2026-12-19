@@ -180,3 +180,13 @@ CREATE INDEX IF NOT EXISTS nearby_forum_carry_enabled ON nearby_forum_carry(acco
 CREATE TRIGGER IF NOT EXISTS nearby_forum_forget_carry AFTER DELETE ON nearby_forum_favorite
 BEGIN DELETE FROM nearby_forum_carry WHERE account=OLD.account AND author=OLD.author
  AND id=OLD.id AND author<>account; END;
+
+-- Local retry receipts live exactly as long as their published original.
+CREATE TABLE IF NOT EXISTS moment_submission(
+ owner TEXT NOT NULL, local TEXT NOT NULL, request TEXT NOT NULL, id TEXT NOT NULL,
+ PRIMARY KEY(owner,local,request)) WITHOUT ROWID;
+-- Only ordering keys, never a substitute for having the body.
+CREATE TABLE IF NOT EXISTS moment_eviction(
+ owner TEXT NOT NULL, local TEXT NOT NULL, author TEXT NOT NULL, device TEXT NOT NULL,
+ id TEXT NOT NULL, stamp INTEGER NOT NULL,
+ UNIQUE(owner,local,author,device,id));

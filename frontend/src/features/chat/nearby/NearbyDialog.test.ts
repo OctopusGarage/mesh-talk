@@ -988,6 +988,7 @@ it("keeps Moments separate, read-only for visitors and scoped to the open view",
   vi.mocked(invoke).mockImplementation(async (cmd) => {
     if (cmd === "moment_feed")
       return {
+        audience: "snapshot",
         readers: 1,
         more: false,
         peers: ["peer"],
@@ -1035,7 +1036,13 @@ it("reports local read, partial refresh and recovery separately and scopes a kep
   vi.mocked(invoke).mockImplementation(async (cmd, args) => {
     if (cmd === "moment_feed") {
       if (failRead) throw new Error("unavailable");
-      return { readers: 0, more: false, peers: ["a", "b"], posts: [] };
+      return {
+        audience: "snapshot",
+        readers: 0,
+        more: false,
+        peers: ["a", "b"],
+        posts: [],
+      };
     }
     if (
       cmd === "moment_refresh" &&
@@ -1066,7 +1073,13 @@ it("reports local read, partial refresh and recovery separately and scopes a kep
   expect(document.body.textContent).toContain(i18n.t("moments.refreshing"));
   expect(document.body.textContent).not.toContain(i18n.t("moments.updated"));
   await act(async () =>
-    finish({ readers: 0, more: false, peers: [], posts: [] }),
+    finish({
+      audience: "snapshot",
+      readers: 0,
+      more: false,
+      peers: [],
+      posts: [],
+    }),
   );
   expect(button("Refresh").disabled).toBe(false);
   expect(document.body.textContent).toContain(i18n.t("moments.noPeers"));
@@ -1091,6 +1104,7 @@ async function openMomentsPage(posts: object[]) {
     if (cmd !== "moment_feed") return;
     const { offset } = args as { offset: number };
     return {
+      audience: "snapshot",
       readers: 1,
       peers: [],
       posts: offset ? [] : posts,
@@ -1240,7 +1254,13 @@ it.each(["initial", "failed", "refresh", "reread", "write"])(
   async (stage) => {
     const { MomentsDialog } = await import("./MomentsDialog");
     let finish!: () => void;
-    const feed = { posts: [], peers: ["peer"], readers: 1, more: false };
+    const feed = {
+      posts: [],
+      peers: ["peer"],
+      audience: "snapshot",
+      readers: 1,
+      more: false,
+    };
     const pending = new Promise((resolve, reject) => {
       finish = () =>
         stage === "failed" ? reject(new Error("retired")) : resolve(feed);
@@ -2164,4 +2184,134 @@ it("opens local saved posts even if the first board read fails", async () => {
   await click("Back to posts");
   expect(document.activeElement).toBe(button("Saved posts"));
   expect(button("Refresh")).toBeDefined();
+});
+
+it("keeps a Moment after audience replacement or capacity refusal and retries the same submission", async () => {
+  await openMomentsPage([]);
+  await click("New moment");
+  await setText(document.querySelector("textarea")!, "keep me");
+  const writes: Record<string, unknown>[] = [];
+  vi.mocked(invoke).mockImplementation(async (cmd, args) => {
+    if (cmd === "moment_feed")
+      return {
+        audience: "replacement",
+        readers: 1,
+        posts: [],
+        peers: [],
+        more: false,
+      };
+    if (cmd === "moment_write") {
+      writes.push(args as Record<string, unknown>);
+      return writes.length === 1 ? "changed" : "full";
+    }
+  });
+  await click("Publish");
+  expect(document.body.textContent).toContain(i18n.t("moments.changed"));
+  expect(writes).toHaveLength(1);
+  await click("Publish");
+  expect(document.body.textContent).toContain(i18n.t("moments.full"));
+  expect(document.querySelector("textarea")?.value).toBe("keep me");
+  expect(writes.map((w) => w.audience)).toEqual(["snapshot", "replacement"]);
+  expect(writes[0].request).toBeTruthy();
+  expect(writes[1].request).toBe(writes[0].request);
+});
+
+it("shows changed Moments before a slow peer drains and skips unchanged page reads", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const read = vi.fn(async () => {});
+  const cursor = { current: "" };
+  let finish!: () => void;
+  const slow = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (_, args) => {
+    if ((args as { device: string }).device === "b") {
+      await slow;
+      return [false, false];
+    }
+    return [true, true];
+  });
+  const pass = refreshMoments(
+    { owner: "owner", view: "view" },
+    ["a", "b"],
+    cursor,
+    () => true,
+    read,
+  );
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  finish();
+  expect(await pass).toBe("moments.incomplete");
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("rotates Moment peers after the admission window and shares overlapping requests", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const now = vi.spyOn(performance, "now").mockReturnValue(0);
+  try {
+    const cursor = { current: "" };
+    const view = { owner: "owner", view: "visit" };
+    const read = vi.fn(async () => {});
+    const devices: string[] = [];
+    vi.mocked(invoke).mockImplementation(async (_, args) => {
+      devices.push((args as { device: string }).device);
+      await Promise.resolve();
+      now.mockReturnValue(16000);
+      return [false, false];
+    });
+    const pass = () =>
+      refreshMoments(view, ["a", "b", "c"], cursor, () => true, read);
+    const first = pass();
+    const same = refreshMoments(
+      view,
+      ["a", "b"],
+      { current: "" },
+      () => true,
+      read,
+    );
+    expect(await first).toBe("moments.incomplete");
+    await same;
+    expect(devices).toEqual(["a", "b"]);
+    await pass();
+    expect(devices[2]).toBe("c");
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("waits through a 12-second Moment transfer and observes a late commit only for a live view", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  vi.useFakeTimers();
+  try {
+    const late = vi.fn();
+    const read = vi.fn(async () => {});
+    for (const delay of [12000, 19000, 19000]) {
+      let alive = true;
+      vi.mocked(invoke).mockImplementationOnce(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(() => resolve([true, false]), delay),
+          ),
+      );
+      const pass = refreshMoments(
+        { owner: "owner", view: "v" },
+        ["a"],
+        { current: "" },
+        () => alive,
+        read,
+        late,
+      );
+      await vi.advanceTimersByTimeAsync(18000);
+      expect(await pass).toBe(
+        delay === 12000 ? "moments.updated" : "moments.cached",
+      );
+      if (late.mock.calls.length) alive = false;
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });

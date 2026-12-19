@@ -1,3 +1,6 @@
+import { usePrivacy } from "@/store/privacy";
+import { MomentBody } from "./MomentBody";
+import { refreshMoments } from "./momentRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { WorkspacePanel } from "../WorkspacePanel";
@@ -43,6 +46,7 @@ interface Feed {
   posts: Post[];
   more: boolean;
   readers: number;
+  audience: string;
   peers: string[];
 }
 type Filter = { author: string } | null;
@@ -62,7 +66,8 @@ function nameOf(post: Post) {
 interface DraftProps {
   text: string;
   images: string[];
-  onPublished?: () => void;
+  request: string;
+  onPublished: () => void;
   setText: (text: string) => void;
   setImages: (images: string[]) => void;
 }
@@ -71,6 +76,7 @@ export default function MomentsContents({
   images,
   setText,
   setImages,
+  request,
   onPublished,
 }: DraftProps) {
   const { t } = useTranslation();
@@ -120,6 +126,7 @@ export default function MomentsContents({
   const [sync, setSync] = useState(false);
   const [failedDelete, setFailedDelete] = useState("");
   const [error, setError] = useState("");
+  const privacy = usePrivacy((state) => state.snapshot);
   const awaitingLocal = useRef(true);
   useLayoutEffect(() => {
     awaitingLocal.current = true;
@@ -127,7 +134,7 @@ export default function MomentsContents({
     setPhoto("");
     setAudienceReady(false);
     setRemove("");
-  }, []);
+  }, [privacy]);
   const [remove, setRemove] = useState("");
   useEffect(() => {
     let retired = false;
@@ -214,6 +221,8 @@ export default function MomentsContents({
       void invoke("nearby_close", args).catch(() => {});
     };
   }, []);
+  const cursor = useRef("");
+  const writing = useRef(false);
   const refreshed = useRef("");
   useEffect(() => {
     const args = session.current;
@@ -230,10 +239,10 @@ export default function MomentsContents({
           author: filter?.author ?? null,
         }),
       );
-    async function load() {
+    const load = async () => {
       setAudienceReady(false);
       setLoadFailed(false);
-      // Refresh covers every peer for this visit. Author and page changes only filter local results.
+      // Once a pass finishes, author and page changes only filter local results.
       if (refreshed.current !== key) setStatus("");
       const checkPeers = refreshed.current !== key && offset === 0;
       setSync(checkPeers);
@@ -248,39 +257,28 @@ export default function MomentsContents({
       setFeed(local);
       setAudienceReady(true);
       if (!checkPeers) return;
-      let failed = 0;
-      const peers = [...local.peers];
-      async function worker() {
-        while (alive && peers.length) {
-          const device = peers.shift();
-          try {
-            await readWithDeadline(() =>
-              invoke("moment_refresh", { ...args, device }),
-            );
-          } catch {
-            failed++;
-          }
-        }
-      }
-      await Promise.all([worker(), worker()]);
-      if (!alive) return;
-      const next = failed === local.peers.length ? local : await read(false);
+      const status = await refreshMoments(
+        args,
+        local.peers,
+        cursor,
+        () => alive,
+        async () => {
+          const next = await read(false);
+          if (!alive) return;
+          if (!awaitingFeed.current) rememberPost();
+          setFeed(next);
+        },
+        () => {
+          setStatus("moments.incomplete");
+          updateLocal((v) => v + 1);
+        },
+      );
       if (alive) {
-        setStatus(
-          !local.peers.length
-            ? "moments.noPeers"
-            : failed === local.peers.length
-              ? "moments.cached"
-              : failed
-                ? "moments.partial"
-                : "moments.updated",
-        );
+        setStatus(status);
         refreshed.current = key;
-        if (next !== local && !awaitingFeed.current) rememberPost();
-        setFeed(next);
         setSync(false);
       }
-    }
+    };
     void load().catch(() => {
       if (alive) {
         setSync(false);
@@ -291,7 +289,7 @@ export default function MomentsContents({
     return () => {
       alive = false;
     };
-  }, [filter, offset, revision, localRevision]);
+  }, [filter, offset, revision, localRevision, privacy]);
   function navigate(next: Filter, page = 0, focus = true) {
     anchor.current = null;
     if (next !== filter || page !== offset) {
@@ -316,52 +314,59 @@ export default function MomentsContents({
   }
   async function write(id?: string) {
     const args = session.current;
-    if (!args || busy || (!id && !audienceReady)) return;
+    if (
+      !args ||
+      busy ||
+      writing.current ||
+      (!id && (!audienceReady || !feed?.audience || !request))
+    )
+      return;
+    writing.current = true;
     setBusy(true);
     setNotice("");
     setError("");
     try {
-      await invoke("moment_write", {
+      const outcome = await invoke<string>("moment_write", {
+        request: id ? null : request,
+        audience: id ? null : feed?.audience,
         ...args,
         body: id ? null : { text: text.trim(), images },
         remove: id ?? null,
       });
-      // Activity disconnects effects when parked. The parent compares the submitted draft by identity.
-      restoreFeed.current = !!id && session.current === args;
+      if (outcome === "changed" || outcome === "full") {
+        if (session.current === args) {
+          setError(outcome === "changed" ? "moments.changed" : "moments.full");
+          if (outcome === "changed") {
+            setAudienceReady(false);
+            updateLocal((v) => v + 1);
+          }
+        }
+        return;
+      }
+      if (!id) onPublished();
+      if (session.current !== args) {
+        if (session.current) updateLocal((v) => v + 1);
+        return;
+      }
+      restoreFeed.current = !!id;
       if (!id) {
         setDraft(false);
         setInterruptedImage("");
-        if (onPublished) onPublished();
-        else {
-          setText("");
-          setImages([]);
-        }
       }
-      if (session.current === args) {
-        const ownsFocus =
-          document.activeElement === document.body ||
-          !!panel.current?.contains(document.activeElement);
-        navigate(id ? filter : null, 0, ownsFocus);
-        setFeed(undefined);
-      }
-      if (id) {
-        setFailedDelete("");
-        setFeed(
-          (previous) =>
-            previous && {
-              ...previous,
-              posts: previous.posts.filter(
-                (post) => !post.owned || post.id !== id,
-              ),
-            },
-        );
-      }
+      const ownsFocus =
+        document.activeElement === document.body ||
+        !!panel.current?.contains(document.activeElement);
+      navigate(id ? filter : null, 0, ownsFocus);
+      setFeed(undefined);
+      if (id) setFailedDelete("");
       setNotice(id ? "moments.deleted" : "moments.published");
       updateLocal((v) => v + 1);
     } catch {
+      if (session.current !== args) return;
       if (id) setFailedDelete(id);
       else setError("moments.publishFailed");
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -695,7 +700,7 @@ export default function MomentsContents({
           const name = nameOf(post);
           const key = post.device + post.id;
           const date = new Date(post.stamp);
-          const chars = Array.from(post.text);
+
           return (
             <article key={key} data-post={key} className="border-t py-4">
               <div className="flex items-center gap-2">
@@ -806,68 +811,15 @@ export default function MomentsContents({
                   </button>
                 </p>
               )}
-              <div className="ml-12 mt-2 space-y-2">
-                {post.text && (
-                  <p dir="auto" className="whitespace-pre-wrap break-words">
-                    {chars.length > 320 && expanded !== key
-                      ? chars.slice(0, 320).join("") + "…"
-                      : post.text}
-                  </p>
-                )}
-                {chars.length > 320 && (
-                  <button
-                    data-workspace-row={"expand:" + key}
-                    aria-expanded={expanded === key}
-                    className="text-sm text-primary"
-                    onClick={() => setExpanded(expanded === key ? "" : key)}
-                  >
-                    {t(expanded === key ? "moments.less" : "moments.more")}
-                  </button>
-                )}
-                {post.images.length > 0 && (
-                  <div className="flex gap-2">
-                    {post.images.map((image, i) => {
-                      const src = "data:image/jpeg;base64," + image;
-                      const label = t("moments.photo", { number: i + 1 });
-                      return (
-                        <Dialog
-                          key={i}
-                          open={photo === key + ":" + i}
-                          onOpenChange={(open) =>
-                            setPhoto(open ? key + ":" + i : "")
-                          }
-                        >
-                          <DialogTrigger asChild>
-                            <button
-                              data-workspace-row={"photo:" + key + ":" + i}
-                              className="min-w-0 cursor-zoom-in rounded-lg"
-                            >
-                              <img
-                                alt={label}
-                                className="max-h-60 rounded-lg object-contain"
-                                src={src}
-                              />
-                            </button>
-                          </DialogTrigger>
-                          <DialogContent
-                            aria-describedby={undefined}
-                            className="max-w-3xl"
-                          >
-                            <DialogTitle className="break-words pr-8 [overflow-wrap:anywhere]">
-                              {name} · {label}
-                            </DialogTitle>
-                            <img
-                              alt={label}
-                              className="mx-auto max-h-[65dvh] w-full object-contain"
-                              src={src}
-                            />
-                          </DialogContent>
-                        </Dialog>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
+              <MomentBody
+                post={post}
+                name={name}
+                postKey={key}
+                expanded={expanded}
+                setExpanded={setExpanded}
+                photo={photo}
+                setPhoto={setPhoto}
+              />
             </article>
           );
         })}

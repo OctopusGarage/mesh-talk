@@ -341,20 +341,28 @@ impl Node {
             .get(device)
             .cloned()
             .ok_or_else(unavailable)?;
-        let address = self
-            .forum_destinations(&peer, &self.forum_scope(), scope)
-            .into_iter()
-            .next()
-            .ok_or_else(unavailable)?;
-        let channel = self
-            .forum_dial(address, &peer.public, serving)
-            .await
-            .map_err(|_| unavailable())?;
-        let link = ForumLink::new(self, &channel, true)?;
-        if link.generation != generation {
-            return Err(unavailable());
+        let routes = self.forum_destinations(&peer, &self.forum_scope(), scope);
+        for (index, address) in routes.iter().copied().take(2).enumerate() {
+            if *self.network_changes.borrow() != generation {
+                break;
+            }
+            let dial = self.forum_dial(address, &peer.public, serving);
+            let channel = if index == 0 && routes.len() > 1 {
+                let Ok(result) = tokio::time::timeout(Duration::from_secs(4), dial).await else {
+                    continue;
+                };
+                result
+            } else {
+                dial.await
+            };
+            let Ok(channel) = channel else { continue };
+            let link = ForumLink::new(self, &channel, true)?;
+            if link.generation != generation {
+                return Err(unavailable());
+            }
+            return Ok((link, channel));
         }
-        Ok((link, channel))
+        Err(unavailable())
     }
 
     fn forum_serve_summary(&self, summary: &mut forum::ForumSummary) -> Result<(), NodeError> {

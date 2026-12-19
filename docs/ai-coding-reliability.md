@@ -1598,6 +1598,13 @@ read failure recovery, replica opt-out, membership removal and source rotation.
 
 ### Repeated preparation and finite recovery
 
+When bounded retention evicts a body, distinguish it from unseen work while
+the same capacity boundary still excludes it. Exercise repeated inventory,
+then free a slot and prove eligibility returns. Apply visibility before
+offset and page counts. Include a whole hidden page between visible rows.
+See `moments_visible_pages_evictions_and_submission_receipts` in
+[forum tests](../crates/mesh-talk-core/src/node/forum/tests.rs).
+
 Force simultaneous eviction of the heavy owner and optional disk hint when
 testing repeated work. The mailbox regression
 `completed_publication_survives_view_and_checkpoint_eviction` opens a fresh

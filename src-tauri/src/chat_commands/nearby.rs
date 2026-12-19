@@ -779,6 +779,7 @@ pub struct MomentFeed {
     posts: Vec<mesh_talk_core::node::Moment>,
     peers: Vec<String>,
     readers: usize,
+    audience: String,
     more: bool,
 }
 
@@ -816,6 +817,7 @@ pub async fn moment_feed(
             }
             let node = runtime.handle();
             let (posts, more) = node.moment_page(offset, author.as_deref())?;
+            let (readers, audience) = node.moment_audience();
             Ok(MomentFeed {
                 posts,
                 more,
@@ -824,7 +826,8 @@ pub async fn moment_feed(
                 } else {
                     vec![]
                 },
-                readers: node.moment_reader_count(),
+                readers,
+                audience,
             })
         })
         .await
@@ -838,7 +841,9 @@ pub async fn moment_write(
     view: String,
     body: Option<mesh_talk_core::node::MomentBody>,
     remove: Option<String>,
-) -> Result<(), CommandError> {
+    audience: Option<String>,
+    request: Option<String>,
+) -> Result<&'static str, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
         .await?;
@@ -849,12 +854,16 @@ pub async fn moment_write(
                 return Err(closed());
             }
             let node = runtime.handle();
-            match (body, remove) {
-                (Some(body), None) => node.publish_moment(body)?,
-                (None, Some(id)) => node.delete_moment(&id)?,
-                _ => return Err(CommandError::InvalidInput("invalid moment action".into())),
+            match (body, remove, audience, request) {
+                (Some(body), None, Some(expected), Some(request)) => {
+                    Ok(node.submit_moment(body, &expected, &request)?)
+                }
+                (None, Some(id), _, _) => {
+                    node.delete_moment(&id)?;
+                    Ok("deleted")
+                }
+                _ => Err(CommandError::InvalidInput("invalid moment action".into())),
             }
-            Ok(())
         })
         .await
 }
@@ -866,7 +875,7 @@ pub async fn moment_refresh(
     owner: String,
     view: String,
     device: String,
-) -> Result<(), CommandError> {
+) -> Result<(bool, bool), CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?
         .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
         .await?;
@@ -876,8 +885,8 @@ pub async fn moment_refresh(
             Box::pin(async move {
                 lifetime
                     .during(async {
-                        runtime.handle().refresh_moments(&device).await?;
-                        admission.checked(runtime, || Ok(()))
+                        let outcome = runtime.handle().refresh_moments(&device).await?;
+                        admission.checked(runtime, || Ok(outcome))
                     })
                     .await
             })

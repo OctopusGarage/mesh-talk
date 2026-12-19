@@ -279,7 +279,7 @@
             "reference": "docs/communication-channels.md#nearby-posts"
           },
           {
-            "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
+            "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time. Check the displayed grants at submission, paginate visible rows and skip evictions below the full cache boundary.",
             "reference": "docs/communication-channels.md#personal-moments"
           },
           {

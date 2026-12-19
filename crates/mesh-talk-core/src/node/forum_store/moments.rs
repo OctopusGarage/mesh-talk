@@ -60,6 +60,17 @@ pub(in crate::node) fn decode_payload(bytes: &[u8]) -> Result<Payload> {
     serde_json::from_slice(bytes).map_err(|_| LogError::CorruptId)
 }
 
+fn audience(grants: &std::collections::BTreeMap<(String, String), String>) -> String {
+    let mut hash = Sha256::new();
+    for ((account, device), grant) in grants {
+        for field in [account, device, grant] {
+            hash.update((field.len() as u64).to_be_bytes());
+            hash.update(field.as_bytes());
+        }
+    }
+    hex::encode(hash.finalize())
+}
+
 impl Node {
     pub fn replace_moment_grants(
         &self,
@@ -69,6 +80,25 @@ impl Node {
     }
 
     pub fn publish_moment(&self, body: MomentBody) -> std::result::Result<(), NodeError> {
+        match self.submit_moment(
+            body,
+            &self.moment_audience().1,
+            &hex::encode(crate::node::node::random_msg_id()),
+        )? {
+            "published" => Ok(()),
+            _ => Err(reject("Moment audience changed or storage full").into()),
+        }
+    }
+
+    pub fn submit_moment(
+        &self,
+        body: MomentBody,
+        expected: &str,
+        request: &str,
+    ) -> std::result::Result<&'static str, NodeError> {
+        if request.is_empty() || request.len() > 64 {
+            return Err(reject("Invalid submission").into());
+        }
         let payload = Payload {
             stamp: now_ms(),
             body,
@@ -78,8 +108,22 @@ impl Node {
         let id = hex::encode(Sha256::digest(&content));
         let owner = self.account_id();
         let local = self.user_id();
-        self.forum_store.write(|db| {
+        let result = self.forum_store.write(|db| {
+            let prior: Option<Vec<u8>> = db.query_row(
+              "SELECT content FROM moment_submission JOIN personal_moment USING(owner,local,id)
+              WHERE owner=?1 AND local=?2 AND request=?3 AND author=owner AND device=local",
+              params![owner,local,request], |r|r.get(0)).optional()?;
+            if let Some(bytes) = prior {
+                let prior = decode_payload(&bytes)?.body;
+                if prior.text != payload.body.text || prior.images != payload.body.images {
+                    return Err(reject("Conflicting submission"));
+                }
+                return Ok("published");
+            }
             let grants = self.moment_grants.lock().expect("moment grants");
+            if audience(&grants) != expected {
+                return Ok("changed");
+            }
             let count: i64 = db.query_row(
                 "SELECT count(*) FROM personal_moment
                 WHERE owner=?1 AND local=?2
@@ -89,25 +133,33 @@ impl Node {
                 |r| r.get(0),
             )?;
             if count >= 64 {
-                return Err(reject("Delete an older moment before publishing more"));
+                return Ok("full");
             }
             db.execute(
                 "INSERT INTO personal_moment VALUES(?1,?2,?1,?2,?3,?4,?5)",
                 params![owner, local, id, payload.stamp as i64, content],
             )?;
+            db.execute(
+                "INSERT INTO moment_submission VALUES(?1,?2,?3,?4)",
+                params![owner, local, request, id],
+            )?;
             let mut insert = db.prepare("INSERT INTO moment_reader VALUES(?1,?2,?3,?4)")?;
             for grant in grants.values() {
                 insert.execute(params![owner, local, id, grant])?;
             }
-            Ok(())
+            Ok("published")
         })?;
-        Ok(())
+        Ok(result)
     }
 
     pub fn delete_moment(&self, id: &str) -> std::result::Result<(), NodeError> {
         let owner = self.account_id();
         let local = self.user_id();
         self.forum_store.write(|db| {
+            db.execute(
+                "DELETE FROM moment_submission WHERE owner=?1 AND local=?2 AND id=?3",
+                params![owner, local, id],
+            )?;
             db.execute(
                 "DELETE FROM moment_reader WHERE owner=?1 AND local=?2 AND id=?3",
                 params![owner, local, id],
@@ -124,8 +176,9 @@ impl Node {
         Ok(())
     }
 
-    pub fn moment_reader_count(&self) -> usize {
-        self.moment_grants.lock().expect("moment grants").len()
+    pub fn moment_audience(&self) -> (usize, String) {
+        let grants = self.moment_grants.lock().expect("moment grants");
+        (grants.len(), audience(&grants))
     }
 
     pub fn moment_page(
@@ -136,38 +189,64 @@ impl Node {
         let owner = self.account_id();
         let local = self.user_id();
         let filter = filter.map(|id| if id == "me" { owner.as_str() } else { id });
-        let mut rows = self.forum_store.read(|db| {
+        // Never nest the privacy lock and the participant database mutex.
+        // At most 64 originals + 128 copies. Never decode skipped images.
+        let mut keys = self.forum_store.read(|db| {
             let mut query = db.prepare(
-                "SELECT author,device,id,content FROM personal_moment
-                WHERE owner=?1 AND local=?2
-                AND (?4 IS NULL OR author=?4)
-                ORDER BY stamp DESC,id,author,device
-                LIMIT 9 OFFSET ?3",
+                "SELECT author,device,id FROM personal_moment
+                 WHERE owner=?1 AND local=?2 AND (?3 IS NULL OR author=?3)
+                 ORDER BY stamp DESC,id,author,device",
             )?;
-            let mut rows = query.query(params![owner, local, offset as i64, filter])?;
+            Ok(query
+                .query_map(params![owner, local, filter], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        {
+            let privacy = self.privacy.state.read().expect("privacy lock");
+            keys.retain(|(author, device, _)| {
+                (author == &owner && device == &local)
+                    || privacy
+                        .as_ref()
+                        .is_some_and(|s| s.policy.allows_personal(Some(author)))
+            });
+        }
+        let more = keys.len().saturating_sub(offset) > 8;
+        let rows = self.forum_store.read(|db| {
+            let mut body = db.prepare(
+                "SELECT content FROM personal_moment
+                 WHERE owner=?1 AND local=?2 AND author=?3 AND device=?4 AND id=?5",
+            )?;
             let mut result = Vec::new();
-            while let Some(row) = rows.next()? {
-                let author: String = row.get(0)?;
-                let device: String = row.get(1)?;
+            for (author, device, id) in keys.into_iter().skip(offset).take(8) {
+                let bytes: Option<Vec<u8>> = body
+                    .query_row(params![owner, local, author, device, id], |r| r.get(0))
+                    .optional()?;
+                let Some(bytes) = bytes else { continue };
                 result.push(Moment {
                     owned: author == owner && device == local,
                     author,
                     device,
-                    id: row.get(2)?,
-                    payload: decode_payload(&row.get::<_, Vec<u8>>(3)?)?,
+                    id,
+                    payload: decode_payload(&bytes)?,
                 });
             }
             Ok(result)
         })?;
-        let more = rows.len() > 8;
-        rows.truncate(8);
         let privacy = self.privacy.state.read().expect("privacy lock");
-        rows.retain(|r| {
-            r.owned
-                || privacy
+        if rows.iter().any(|r| {
+            !r.owned
+                && !privacy
                     .as_ref()
                     .is_some_and(|s| s.policy.allows_personal(Some(&r.author)))
-        });
+        }) {
+            return Err(reject("Visibility changed while reading moments").into());
+        }
         Ok((rows, more))
     }
 
@@ -209,13 +288,16 @@ impl Node {
         author: &str,
         device: &str,
         ids: &[String],
-    ) -> Result<Vec<String>> {
+    ) -> Result<(Vec<String>, bool)> {
         self.forum_store.read(|db| {
             let mut query = db.prepare(
                 "SELECT id FROM personal_moment
                 WHERE owner=?1 AND local=?2
                 AND author=?3
-                AND device=?4",
+                AND device=?4
+                UNION ALL SELECT id FROM moment_eviction WHERE owner=?1 AND local=?2 AND author=?3 AND device=?4
+                AND (-stamp,id,author,device) > (SELECT -stamp,id,author,device FROM personal_moment
+                  WHERE owner=?1 AND local=?2 AND author!=owner ORDER BY stamp DESC,id,author,device LIMIT 1 OFFSET 127)",
             )?;
             let cached = query
                 .query_map(
@@ -223,12 +305,15 @@ impl Node {
                     |r| r.get::<_, String>(0),
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(ids
+            let mut missing = ids
                 .iter()
                 .filter(|id| !cached.contains(id))
-                .take(4)
+                .take(5)
                 .cloned()
-                .collect())
+                .collect::<Vec<_>>();
+            let more = missing.len() > 4;
+            missing.truncate(4);
+            Ok((missing, more))
         })
     }
 
@@ -238,7 +323,7 @@ impl Node {
         device: &str,
         ids: &[String],
         items: Vec<(String, u64, Vec<u8>)>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let owner = self.account_id();
         let local = self.user_id();
         self.forum_store.write(|db| {
@@ -253,6 +338,10 @@ impl Node {
                     r.get::<_, String>(0)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            let changed = !items.is_empty() || cached.iter().any(|id| !ids.contains(id));
+            if !changed {
+                return Ok(false);
+            }
             for id in cached.iter().filter(|id| !ids.contains(id)) {
                 db.execute(
                     "DELETE FROM personal_moment
@@ -268,16 +357,25 @@ impl Node {
                     params![owner, local, author, device, id, stamp as i64, bytes],
                 )?;
             }
+            db.execute("INSERT OR REPLACE INTO moment_eviction(owner,local,author,device,id,stamp)
+                SELECT owner,local,author,device,id,stamp FROM personal_moment WHERE owner=?1 AND local=?2 AND author!=owner
+                ORDER BY stamp DESC,id,author,device LIMIT -1 OFFSET 128",params![owner,local])?;
+            db.execute(
+                "DELETE FROM moment_eviction WHERE rowid IN (
+                   SELECT rowid FROM moment_eviction WHERE owner=?1 AND local=?2
+                   ORDER BY rowid DESC LIMIT -1 OFFSET 4096)",
+                params![owner, local],
+            )?;
             db.execute(
                 "DELETE FROM personal_moment
                 WHERE rowid IN (SELECT rowid FROM personal_moment
                 WHERE owner=?1 AND local=?2
                 AND author!=owner
-                ORDER BY stamp DESC,id
+                ORDER BY stamp DESC,id,author,device
                 LIMIT -1 OFFSET 128)",
                 params![owner, local],
             )?;
-            Ok(())
+            Ok(true)
         })
     }
 }

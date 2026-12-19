@@ -827,3 +827,81 @@ fn multi_chunk_forum_photo() -> (Vec<u8>, String) {
     );
     (jpeg, body)
 }
+
+#[test]
+fn moments_visible_pages_evictions_and_submission_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = DeviceIdentity::generate();
+    let account = Account::generate();
+    let own = Announce::new_with_account(&key, &account, "owner", 1234);
+    let peer = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "peer",
+        1235,
+    );
+    let (node, _guard) = participant(dir.path(), key, account, &own, &peer);
+    let blocked = peer.account_id().unwrap();
+    node.privacy
+        .state
+        .write()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .policy
+        .set_blocked(&blocked, true)
+        .unwrap();
+    let seed = |author: &str, range: std::ops::Range<u64>| {
+        let ids = range.clone().map(|n| n.to_string()).collect::<Vec<_>>();
+        let items = range
+            .map(|n| {
+                (
+                    n.to_string(),
+                    n,
+                    format!(r#"{{"stamp":{n},"text":"ok","images":[]}}"#).into_bytes(),
+                )
+            })
+            .collect();
+        node.cache_moments(author, author, &ids, items).unwrap();
+        ids
+    };
+    seed("one", 100..108);
+    seed(&blocked, 108..116);
+    seed("two", 116..124);
+    assert!(node.moment_page(0, None).unwrap().1);
+    let (last, more) = node.moment_page(8, None).unwrap();
+    assert_eq!(last.len(), 8);
+    assert!(!more);
+    seed("three", 124..176);
+    seed("four", 176..228);
+    let old = seed("old", 1..5);
+    assert!(
+        node.missing_moments("old", "old", &old)
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    node.cache_moments("four", "four", &[], vec![]).unwrap();
+    assert_eq!(node.missing_moments("old", "old", &old).unwrap().0, old);
+    let body = crate::node::MomentBody {
+        text: "private".into(),
+        images: vec![],
+    };
+    let key = ("a".into(), "d".into());
+    node.replace_moment_grants([(key.clone(), "first".into())].into());
+    let stale = node.moment_audience().1;
+    node.replace_moment_grants([(key, "second".into())].into());
+    assert_eq!(
+        node.submit_moment(body.clone(), &stale, "r").unwrap(),
+        "changed"
+    );
+    assert!(node.moment_page(0, Some("me")).unwrap().0.is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            node.submit_moment(body.clone(), &node.moment_audience().1, "r")
+                .unwrap(),
+            "published"
+        );
+    }
+    assert_eq!(node.moment_page(0, Some("me")).unwrap().0.len(), 1);
+}

@@ -1292,11 +1292,12 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert_eq!(read(true)["posts"], json!([]));
+        let initial = read(true);
+        assert_eq!(initial["posts"], json!([]));
         let write = |owner: &str| {
             fixture.invoke(
                 "moment_write",
-                json!({"owner":owner,"view":"moments","body":{"text":"private","images":[]}}),
+                json!({"owner":owner,"view":"moments","request":"op","audience":initial["audience"],"body":{"text":"private","images":[]}}),
             )
         };
         assert!(write("bob").is_err());

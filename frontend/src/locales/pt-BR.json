@@ -117,6 +117,9 @@
     "dream": "Sonhando"
   },
   "moments": {
+    "changed": "O público mudou. Confira antes de publicar novamente.",
+    "full": "Há 64 publicações neste dispositivo. Exclua uma antiga e tente novamente. O rascunho fica salvo nesta sessão.",
+    "incomplete": "Atualize novamente para buscar mais publicações.",
     "noPeers": "Nenhum contato disponível. Mostrando publicações locais.",
     "last": "Última atualização",
     "emptyBy": "Nenhuma publicação disponível de {{name}}.",

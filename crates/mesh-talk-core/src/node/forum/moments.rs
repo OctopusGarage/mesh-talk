@@ -78,14 +78,18 @@ impl Node {
         .await;
     }
 
-    pub async fn refresh_moments(&self, device: &str) -> Result<(), NodeError> {
-        let _reader = self
-            .forum_readers
-            .acquire()
-            .await
-            .map_err(|_| unavailable())?;
-        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
+    pub async fn refresh_moments(&self, device: &str) -> Result<(bool, bool), NodeError> {
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            // Same-device exchanges serialize through commit. Fixed stripes bound lock storage.
+            let stripe =
+                usize::from(Sha256::digest(device.as_bytes())[0]) % self.moment_refresh_locks.len();
+            let _device = self.moment_refresh_locks[stripe].lock().await;
+            let _reader = self
+                .forum_readers
+                .acquire()
+                .await
+                .map_err(|_| unavailable())?;
+            let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
             let (link, mut channel) = self.forum_open(device, false).await?;
             let author = link.announce.account_id().ok_or_else(unavailable)?;
             if author == self.account_id() || device != link.announce.user_id {
@@ -94,7 +98,7 @@ impl Node {
             link.send(self, &mut channel, forum::MOMENTS_PROBE, false)
                 .await?;
             let ids = parse_ids(&channel.recv().await.map_err(|_| unavailable())?, 64)?;
-            let wanted = self.missing_moments(&author, device, &ids)?;
+            let (wanted, more) = self.missing_moments(&author, device, &ids)?;
             link.send(
                 self,
                 &mut channel,
@@ -130,8 +134,8 @@ impl Node {
             if !link.authorized(self, false) {
                 return Err(unavailable());
             }
-            self.cache_moments(&author, device, &ids, items)?;
-            Ok(())
+            let changed = self.cache_moments(&author, device, &ids, items)?;
+            Ok((changed, more))
         })
         .await
         .map_err(|_| unavailable())?

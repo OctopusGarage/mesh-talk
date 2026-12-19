@@ -328,10 +328,29 @@ existing eligible direct routes, authenticated channel and two reader slots.
 The dedicated MTMO v1 probe has no public fallback. Check the exact current
 grant before disclosing the complete digest list and at every frame commit.
 The reader requests up to four missing bodies per author per refresh, in
-16 KiB chunks under a 15-second exchange timeout. Further refreshes fill older
+16 KiB chunks under a 15-second exchange timeout including admission and
+same-device serialization. Try at most two eligible direct addresses within
+that budget. The first dial gets four seconds when a fallback exists.
+The view admits two workers for 15 seconds, rotates the starting device
+across refreshes and allows admitted work to drain (18-second IPC watchdog
+per attempt). Reload the first changed page promptly and coalesce subsequent
+changes into one final read. Indicate incomplete history or unvisited peers.
+Further refreshes fill older
 history. Validate the digest, text and up to two managed JPEGs before replacing
 cached state. Only a complete successful exchange reconciles deletions.
 An offline or no-longer-authorized reader can retain previous copies.
+
+The publisher checks the displayed grant set again when taking the publication
+snapshot. A mismatch requires another user submission. An unchanged draft
+keeps its request ID across retries. The original and its local receipt share
+one transaction and deletion lifetime. A receipt with different content is
+rejected. Drafts stay in the desktop session.
+
+Filter author and visibility before counting pages. Resolve only visible page
+bodies and recheck privacy before returning them. The participant database
+keeps up to 4,096 evicted ordering keys per local account and device. Skip a
+known body only while it falls below the current full cache boundary. Free
+space makes it eligible again. Hints have no authority over deletion or access.
 
 The participant database separates originals and copies by local device and
 account. Keep at most 64 originals (delete to make room), 128 received posts
