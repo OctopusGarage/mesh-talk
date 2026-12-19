@@ -1023,10 +1023,13 @@ impl Node {
             cursor.operation_digest = operation_digest;
             cursor.up_to_date = false;
             // A sibling wake can race a short authentication reservation.
-            // Give Control and Directory one early retry before the normal delay.
+            // One early retry also keeps a deferred Draft page from blocking
+            // later custody observations in the same optional sweep.
             let delay = if matches!(
                 cursor.scope,
-                DocumentSyncScope::Control | DocumentSyncScope::Directory
+                DocumentSyncScope::Control
+                    | DocumentSyncScope::Directory
+                    | DocumentSyncScope::Optional
             ) && !retrying_admission
             {
                 Duration::from_millis(250)
@@ -2077,35 +2080,42 @@ mod group_control_tests {
         let delay = Duration::from_millis(250);
         assert!((before + delay..=Instant::now() + delay).contains(&cursor.retry_at.unwrap()));
         assert!(!cursor.begin_refresh());
-        let mut cursor = DocumentSyncCursor::directory();
-        let domain = cursor.domain;
-        cursor.digests[domain] = [7; 32];
-        for millis in [250, 5000, 5000] {
-            let before = Instant::now();
-            let error = target
-                .pull_account_documents_page(peer, &mut cursor)
-                .await
-                .unwrap_err();
-            assert!(super::super::super::account_sync::local_sync_capacity_busy(
-                &error
-            ));
-            let delay = Duration::from_millis(millis);
-            let deadline = cursor.retry_at.unwrap();
-            assert!((before + delay..=Instant::now() + delay).contains(&deadline));
-            assert_eq!(cursor.domain, domain);
-            assert_eq!(cursor.digests[domain], [7; 32]);
-            assert!(!cursor.begin_refresh());
-            assert!(!cursor.pending);
-            // Exercise the next due turn without sleeping through sustained pressure.
-            cursor.retry_at = Some(Instant::now());
+        let mut cursors = [
+            DocumentSyncCursor::directory(),
+            DocumentSyncCursor::optional(),
+        ];
+        for cursor in &mut cursors {
+            let domain = cursor.domain;
+            cursor.digests[domain] = [7; 32];
+            for millis in [250, 5000, 5000] {
+                let before = Instant::now();
+                let error = target
+                    .pull_account_documents_page(peer, cursor)
+                    .await
+                    .unwrap_err();
+                assert!(super::super::super::account_sync::local_sync_capacity_busy(
+                    &error
+                ));
+                let delay = Duration::from_millis(millis);
+                let deadline = cursor.retry_at.unwrap();
+                assert!((before + delay..=Instant::now() + delay).contains(&deadline));
+                assert_eq!(cursor.domain, domain);
+                assert_eq!(cursor.digests[domain], [7; 32]);
+                assert!(!cursor.begin_refresh());
+                assert!(!cursor.pending);
+                // Exercise the next due turn without sleeping through sustained pressure.
+                cursor.retry_at = Some(Instant::now());
+            }
         }
         drop(held);
-        target
-            .pull_account_documents_page(peer, &mut cursor)
-            .await
-            .unwrap();
-        assert!(!cursor.admission_deferred());
-        assert!(cursor.page_completed);
+        for cursor in &mut cursors {
+            target
+                .pull_account_documents_page(peer, cursor)
+                .await
+                .unwrap();
+            assert!(!cursor.admission_deferred());
+            assert!(cursor.page_completed);
+        }
         fixture.stop_provider().await;
     }
 
