@@ -68,8 +68,7 @@ connection nor a software-integrity verdict.
 For another reachable site, optionally repeat `--relay-seed
 <full-fingerprint>@<ip>:<discovery-udp-port>`. Seeds use the existing signed,
 nonce-bound discovery probe; they locate a route and do not replace membership.
-Network mode cannot be combined with `--federation-config`, `--federation-peer`
-or a legacy `--bridge-peer` gateway. Existing pin mode remains supported separately.
+Network mode cannot be combined with `--federation-config` or `--federation-peer`.
 A membership failure closes the exchange without retrying legacy federation.
 Normal mailbox clients continue to use the same opaque-only relay protocol and
 need no relay membership certificate.

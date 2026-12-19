@@ -247,7 +247,7 @@ async fn ordinary_exchange(root: &Path, relay: &DeviceIdentity, port: u16) {
 }
 #[tokio::test]
 async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releasing_lease() {
-    for mode in ["plain", "bridge", "gateway", "pinned", "network"] {
+    for mode in ["plain", "bridge", "seed", "pinned", "network"] {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("relay");
         std::fs::create_dir(&profile).unwrap();
@@ -255,14 +255,10 @@ async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releas
         let mut extras = Vec::new();
         match mode {
             "bridge" => extras.push("--bridge".into()),
-            "gateway" => extras.extend([
+            "seed" => extras.extend([
                 "--bridge".into(),
-                "--bridge-peer".into(),
-                "127.0.0.1:1".into(),
-                "--bridge-peer-id".into(),
-                DeviceIdentity::generate().user_id(),
-                "--bridge-proxy-port".into(),
-                "0".into(),
+                "--federation-peer".into(),
+                format!("{}@127.0.0.1:1", DeviceIdentity::generate().user_id()),
             ]),
             "pinned" => {
                 let config = root.path().join("federation.conf");

@@ -940,8 +940,7 @@ Both modes exchange short-lived signed opt-in presence and reconcile version-3
 pairwise opaque mailboxes over Noise. The original mailbox arrival time follows
 each federated copy, preserving the 30-day maximum. Clients can prefer a local
 relay and fall back to another reachable relay. New clients also read and write
-legacy relay-specific mailboxes during migration. A legacy `--bridge-peer`
-gateway remains available for old clients. Cross-site continuity requires a
+legacy relay-specific mailboxes during migration. Cross-site continuity requires a
 physical routed path through at least one reachable relay chain.
 The sender's retry worker independently attempts direct delivery before relay
 replication, so either side can initiate recovery when a route returns.

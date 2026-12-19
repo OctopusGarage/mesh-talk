@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Use federation for cross-site post offices
+
+A managed office serves its directory and federated exchanges through its
+own authenticated listener. Route to a pinned peer or an approved network
+member using signed discovery. Do not expose another office through a
+local TCP proxy. A client preference selects among reachable offices and
+grants no forwarding authority. Verify both directions and consented file
+bytes with the [four-machine rig](../scripts/e2e-four-machine-tailnet.py).
+
 ## Keep cross-app selection separate from chat drafts
 
 A nonactivating AppKit panel owns external selection and translation at the

@@ -55,7 +55,6 @@ pub(super) async fn drive_only(
 #[derive(Default)]
 pub(super) struct BackgroundTasks {
     pub handles: FuturesUnordered<JoinHandle<()>>,
-    pub gateway: Option<(watch::Sender<bool>, JoinHandle<()>)>,
     pub office_http: Option<(watch::Sender<bool>, JoinHandle<()>)>,
     pub office_upstream: Option<(watch::Sender<bool>, JoinHandle<()>)>,
 }
@@ -64,7 +63,7 @@ impl Drop for BackgroundTasks {
         for task in self.handles.iter() {
             task.abort();
         }
-        for (stop, task) in [&self.gateway, &self.office_http, &self.office_upstream]
+        for (stop, task) in [&self.office_http, &self.office_upstream]
             .into_iter()
             .flatten()
         {
@@ -78,7 +77,7 @@ impl BackgroundTasks {
         for task in self.handles.iter() {
             task.abort();
         }
-        for (stop, _) in [&self.gateway, &self.office_http, &self.office_upstream]
+        for (stop, _) in [&self.office_http, &self.office_upstream]
             .into_iter()
             .flatten()
         {
@@ -101,10 +100,6 @@ impl BackgroundTasks {
                 self.office_upstream.take();
                 std::io::Error::other(match result {Ok(())=>"office upstream owner exited unexpectedly".into(),Err(error)=>format!("office upstream owner failed: {error}")})
             }
-            result=async {match self.gateway.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
-                self.gateway.take();
-                std::io::Error::other(match result {Ok(())=>"gateway owner exited unexpectedly".into(),Err(error)=>format!("gateway owner failed: {error}")})
-            }
         }
     }
     async fn shutdown(&mut self) -> std::io::Result<()> {
@@ -124,12 +119,6 @@ impl BackgroundTasks {
                     });
                 }
             }
-        }
-        if let Some((_, task)) = self.gateway.take()
-            && let Err(error) = task.await
-        {
-            failure
-                .get_or_insert_with(|| std::io::Error::other(format!("gateway shutdown: {error}")));
         }
         if let Some((_, task)) = self.office_http.take()
             && let Err(error) = task.await

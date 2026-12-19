@@ -6,10 +6,9 @@ relay as `SYSTEM` at boot. The default installer path is
 `D:\ProgramData\MeshTalk\PostOffice\mesh-talk-node.exe`; its keystore, password
 file, indexed `profile.db`, and `node.lock` are in the `data` subdirectory. TCP 47479
 serves peers; its dedicated signed-query UDP port is 47478 (the managed post-office port on every platform) and it announces
-to clients on the shared LAN port 47474. The optional legacy gateway listens
-on TCP 47476. The equal-relay federation uses the same trusted seed list as
-mac2015 and mac-mini. The installer allows inbound TCP 47479, UDP 47478 and
-the optional gateway TCP port from `LocalSubnet` on all network profiles.
+to clients on the shared LAN port 47474. Federated offices share the same
+TCP listener. The installer allows inbound TCP 47479 and UDP 47478 from
+`LocalSubnet` on all network profiles.
 Shared-port LAN announcements on UDP 47474 depend on the host's existing
 firewall policy.
 
@@ -75,7 +74,7 @@ service data directory. Startup additionally checks the membership matches the
 loaded persistent identity before binding listeners. Preserve the existing
 keystore/password, never install the authority private key, and rerun the
 installer to restart after public policy deployment or membership renewal.
-Network mode conflicts with legacy federation pins and bridge gateways.
+Network mode conflicts with explicit federation pins.
 
 The installer fixes the main TCP listener at 47479 and enforces
 `-DiscoveryPort 47478 -LanAnnouncePort 47474` and rejects
@@ -92,10 +91,8 @@ to choose a distinct LAN display name. On first install,
 the script creates the random password and the first task start creates the
 keystore; on update, it stops an
 existing task, replaces only the binary, checks ACLs, registers the boot task,
-starts it, and waits for the TCP listener and, when configured, the bridge
-proxy. It preserves the data directory and identity. `-Bridge` alone enables a
-local directory; `-BridgePeer` plus `-BridgePeerId` authenticate a signed remote relay
-and enable the gateway. The manifest names mutually trusted equals. Participating clients enable bridge
+starts it, and waits for the TCP listener. It preserves the data directory and identity. `-Bridge` alone enables a
+local directory. The manifest names mutually trusted equals. Participating clients enable bridge
 discovery and choose an eligible directly reachable preferred post office in Settings. If it is offline, another
 verified local post office can accept messages. The CLI holds an exclusive OS lock for the data directory and refuses another
 cooperating updated CLI owner. The `node.lock` file remains after exit; its PID

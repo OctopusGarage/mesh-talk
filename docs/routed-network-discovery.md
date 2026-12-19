@@ -237,12 +237,6 @@ mailboxes do not replicate. A surviving client-to-relay and relay-to-relay route
 is required for cross-site delivery; alternate relays without an onward path
 cannot provide it. Transport/custody success is not recipient confirmation.
 
-The older `--bridge-peer` TCP gateway remains a separate compatibility path. It
-requires explicitly pinned bridge peers, fresh signed remote relay proof and
-end-to-end Noise authentication through the forwarded stream. The gateway itself
-does not replicate stores. Its configuration and historical test results must not
-be substituted for the equal-federation model or its evidence.
-
 ## Two-Mac tailnet test and other focused checks
 
 The opt-in `scripts/e2e-tailnet-macos.py <ssh-host>` rig checks direct signed
@@ -251,7 +245,7 @@ existing two-Mac tailnet. Its header owns build prerequisites and cleanup.
 `scripts/e2e-four-machine-tailnet.py` separately supports federation modes;
 `scripts/e2e-federation-recovery.py` tests an actual surviving alternate chain and
 partition recovery. [Script entry points](../scripts/README.md) distinguishes
-these scenarios and the older gateway rigs.
+these scenarios.
 
 The [dated physical recovery record (2026-10-16)](network-design-reference.md#worked-example-current-mac-windows-mac2015-and-mac-mini)
 documents four disposable equal relays across two physical sites. After the

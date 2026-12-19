@@ -5,6 +5,7 @@
 use super::discovery_origin::{ORIGIN_LEASE_SECS, OriginConsent, RegistrationOrigin};
 use crate::discovery::Announce;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
+#[cfg(test)]
 use crate::postoffice::gateway::GatewayProof;
 use crate::transport::MAX_PLAINTEXT;
 use bincode::Options;
@@ -150,6 +151,7 @@ pub struct BridgeDirectory {
     office_public: Option<PublicIdentity>,
     remote_members: HashMap<String, FederatedPresence>,
     remote_hops: HashMap<String, u8>,
+    #[cfg(test)]
     gateway: Option<Arc<Mutex<Option<GatewayProof>>>>,
     changes: tokio::sync::watch::Sender<u64>,
 }
@@ -164,6 +166,7 @@ impl Default for BridgeDirectory {
             office_public: None,
             remote_members: HashMap::new(),
             remote_hops: HashMap::new(),
+            #[cfg(test)]
             gateway: None,
             changes: tokio::sync::watch::channel(0).0,
             latest_import: None,
@@ -174,20 +177,11 @@ impl Default for BridgeDirectory {
 }
 
 impl BridgeDirectory {
-    pub fn with_gateway(gateway: Arc<Mutex<Option<GatewayProof>>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_gateway(gateway: Arc<Mutex<Option<GatewayProof>>>) -> Self {
         Self {
-            members: HashMap::new(),
-            reuse_slots: Arc::new(tokio::sync::Semaphore::new(MAX_REUSABLE_SESSIONS)),
-            origins: HashMap::new(),
-            office_name: None,
-            office_public: None,
-            remote_members: HashMap::new(),
-            remote_hops: HashMap::new(),
             gateway: Some(gateway),
-            changes: tokio::sync::watch::channel(0).0,
-            latest_import: None,
-            calls: Default::default(),
-            importing_from: None,
+            ..Self::default()
         }
     }
 
@@ -453,12 +447,13 @@ impl BridgeDirectory {
         remote.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         proofs.extend(remote);
         proofs.truncate(MAX_MEMBERS.saturating_sub(1));
+        #[cfg(test)]
         if let Some(gateway) = &self.gateway
             && let Some(remote) = gateway
                 .lock()
                 .expect("gateway proof lock not poisoned")
                 .clone()
-            && remote.post_office
+            && remote.announce.post_office
             && valid_directory_proof(&remote.announce)
         {
             proofs.push(remote.announce);
@@ -489,7 +484,13 @@ impl BridgeDirectory {
         )
     }
 
-    pub fn gateway_route(&self) -> Option<(String, u16)> {
+    #[cfg(not(test))]
+    fn gateway_route(&self) -> Option<GatewayRoute> {
+        None
+    }
+
+    #[cfg(test)]
+    fn gateway_route(&self) -> Option<(String, u16)> {
         let proof = self.gateway.as_ref()?.lock().ok()?.clone()?;
         (proof.announce.post_office
             && valid_directory_proof(&proof.announce)

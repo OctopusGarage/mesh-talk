@@ -11,6 +11,7 @@ use crate::node::bridge_directory::{
     BridgeDirectory, FederatedPresence, FederatedPresenceSource, FederatedPresenceWithOrigin,
 };
 use crate::node::session::request_round;
+#[cfg(test)]
 use crate::postoffice::gateway::GatewayProof;
 use crate::postoffice::{FederatedMailbox, MAX_RELAY_AGE, PostOffice};
 use crate::transport::{MAX_PLAINTEXT, SecureChannel};
@@ -179,7 +180,8 @@ impl FederationDirectory {
         Self::default()
     }
 
-    pub fn with_gateway(gateway: Arc<Mutex<Option<GatewayProof>>>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn with_gateway(gateway: Arc<Mutex<Option<GatewayProof>>>) -> Self {
         Self(Arc::new(Mutex::new(BridgeDirectory::with_gateway(gateway))))
     }
 

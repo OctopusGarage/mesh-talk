@@ -36,17 +36,7 @@ fn retain_output(output: &Mutex<VecDeque<String>>, stream: &str, line: &str) {
 
 impl Node {
     fn start(dir: &std::path::Path, name: &str, port: u16, relay: bool) -> Self {
-        Self::start_with_gateway(dir, name, port, relay, None)
-    }
-
-    fn start_with_gateway(
-        dir: &std::path::Path,
-        name: &str,
-        port: u16,
-        relay: bool,
-        gateway: Option<(std::net::SocketAddr, &str)>,
-    ) -> Self {
-        Self::start_with_config(dir, name, port, relay, gateway, None, false)
+        Self::start_with_config(dir, name, port, relay, &[])
     }
 
     fn start_with_config(
@@ -54,9 +44,7 @@ impl Node {
         name: &str,
         port: u16,
         relay: bool,
-        gateway: Option<(std::net::SocketAddr, &str)>,
-        hub: Option<&str>,
-        dynamic_proxy_port: bool,
+        seeds: &[(std::net::SocketAddr, &str)],
     ) -> Self {
         std::fs::create_dir_all(dir).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_mesh-talk-node"));
@@ -72,21 +60,14 @@ impl Node {
             .args(["--discovery-port", &port.to_string()]);
         if relay {
             command.args(["--post-office", "--bridge"]);
-            if let Some((remote, id)) = gateway {
+            for (remote, id) in seeds {
                 command
-                    .arg("--bridge-peer")
-                    .arg(remote.to_string())
-                    .arg("--bridge-peer-id")
-                    .arg(id);
-                if dynamic_proxy_port {
-                    command.args(["--bridge-proxy-port", "0"]);
-                }
+                    .arg("--federation-peer")
+                    .arg(format!("{id}@{remote}"));
             }
         } else {
+            assert!(seeds.is_empty());
             command.arg("--bridge-discovery");
-            if let Some(hub) = hub {
-                command.args(["--bridge-hub-id", hub]);
-            }
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -216,7 +197,7 @@ impl Node {
 
 #[test]
 #[ignore = "spawns a real bridge CLI and a signed UDP responder"]
-fn bridge_gateway_exposes_only_the_pinned_remote_relay() {
+fn federation_dials_only_the_pinned_signed_endpoint() {
     use mesh_talk_core::discovery::Announce;
     use mesh_talk_core::discovery::query::{decode_query, encode_response};
     use mesh_talk_core::identity::account::Account;
@@ -241,42 +222,66 @@ fn bridge_gateway_exposes_only_the_pinned_remote_relay() {
     let e_udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let e_port = e_udp.local_addr().unwrap().port();
     drop(e_udp);
-    let c_udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    let c_port = c_udp.local_addr().unwrap().port();
-    drop(c_udp);
-    let mut e = Node::start_with_gateway(
+    let mut e = Node::start_with_config(
         &dir.path().join("e"),
-        "Gateway E",
+        "Relay E",
         e_port,
         true,
-        Some((responder_addr, &remote_id)),
+        &[(responder_addr, &remote_id)],
     );
-    let e_id = e.identity("post-office ");
-    drop(reserved); // E can now bind the remote proof's TCP port as a local proxy.
+    e.identity("post-office ");
+    reserved.set_nonblocking(true).unwrap();
+    let other = DeviceIdentity::generate();
+    let wrong_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    wrong_listener.set_nonblocking(true).unwrap();
+    let wrong_proof = Announce::new_post_office_with_account(
+        &other,
+        &Account::generate(),
+        "other",
+        wrong_listener.local_addr().unwrap().port(),
+    );
 
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = Arc::clone(&stop);
     let responder_task = std::thread::spawn(move || {
         let mut buf = [0u8; 2048];
+        let mut first = true;
         while !stopped.load(Ordering::Relaxed) {
             if let Ok((len, source)) = responder.recv_from(&mut buf)
                 && let Some(nonce) = decode_query(&buf[..len])
             {
-                responder
-                    .send_to(&encode_response(nonce, &proof, &remote).unwrap(), source)
-                    .unwrap();
+                // The first signed response is valid for another identity.
+                // Recovery must use a new probe before dialing the trusted relay.
+                let reply = if first {
+                    first = false;
+                    encode_response(nonce, &wrong_proof, &other)
+                } else {
+                    encode_response(nonce, &proof, &remote)
+                };
+                responder.send_to(&reply.unwrap(), source).unwrap();
             }
         }
     });
 
-    let mut c = Node::start(&dir.path().join("c"), "Client C", c_port, false);
-    c.identity("node ");
-    c.await_relay(&e_id, e_port);
-    c.await_peer(&remote_id);
-
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let connected = loop {
+        match reserved.accept() {
+            Ok(_) => break true,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => break false,
+        }
+    };
     stop.store(true, Ordering::Relaxed);
     responder_task.join().unwrap();
-    c.send("/peers");
+    assert!(connected, "no connection to the signed federation endpoint");
+    assert_eq!(
+        wrong_listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
     e.send("/peers");
 }
 
@@ -348,9 +353,7 @@ fn reciprocal_relays_introduce_clients_without_a_selected_hub() {
         "Relay F",
         base + 1,
         true,
-        Some((e_endpoint, &e_id)),
-        None,
-        true,
+        &[(e_endpoint, &e_id)],
     );
     let f_id = f.identity("post-office ");
     drop(e);
@@ -359,9 +362,7 @@ fn reciprocal_relays_introduce_clients_without_a_selected_hub() {
         "Relay E",
         base,
         true,
-        Some((f_endpoint, &f_id)),
-        None,
-        true,
+        &[(f_endpoint, &f_id)],
     );
     assert_eq!(e.identity("post-office "), e_id);
 
@@ -383,72 +384,46 @@ fn reciprocal_relays_introduce_clients_without_a_selected_hub() {
 
 #[test]
 #[ignore = "seven processes model three isolated LAN discovery scopes"]
-fn three_sites_share_one_pinned_hub_despite_another_local_post_office() {
+fn three_federated_sites_keep_an_independent_local_post_office() {
     let dir = tempfile::tempdir().unwrap();
     let base = 41000 + (std::process::id() % 1000) as u16 * 8;
-    let mut hub = Node::start(&dir.path().join("hub"), "Hub D", base, true);
-    let hub_id = hub.identity("post-office ");
     let mut local = Node::start(&dir.path().join("local"), "Local C", base + 1, true);
     let local_id = local.identity("post-office ");
-    let hub_endpoint = std::net::SocketAddr::from(([127, 0, 0, 1], base));
-    let mut gateway_y = Node::start_with_config(
-        &dir.path().join("gateway-y"),
-        "Gateway G",
-        base + 2,
-        true,
-        Some((hub_endpoint, &hub_id)),
-        None,
-        true,
-    );
-    let _ = gateway_y.identity("post-office ");
-    let mut gateway_z = Node::start_with_config(
-        &dir.path().join("gateway-z"),
-        "Gateway H",
-        base + 3,
-        true,
-        Some((hub_endpoint, &hub_id)),
-        None,
-        true,
-    );
-    let _ = gateway_z.identity("post-office ");
-
-    let mut x = Node::start_with_config(
-        &dir.path().join("x"),
-        "X",
-        base + 4,
-        false,
-        None,
-        Some(&hub_id),
-        false,
-    );
+    let sites = [("east", base), ("west", base + 2), ("north", base + 3)];
+    // Create each identity before configuring mutual trust. No relay forwards
+    // another relay's TCP listener, and each client knows only its local site.
+    let ids = sites.map(|(name, port)| {
+        Node::start(&dir.path().join(name), name, port, true).identity("post-office ")
+    });
+    let _offices = sites.map(|(name, port)| {
+        let pins: Vec<_> = sites
+            .iter()
+            .zip(&ids)
+            .filter(|((_, other), _)| *other != port)
+            .map(|((_, other), id)| {
+                (
+                    std::net::SocketAddr::from(([127, 0, 0, 1], *other)),
+                    id.as_str(),
+                )
+            })
+            .collect();
+        let relay = Node::start_with_config(&dir.path().join(name), name, port, true, &pins);
+        assert_eq!(
+            relay.identity("post-office "),
+            ids[sites.iter().position(|site| site.0 == name).unwrap()]
+        );
+        relay
+    });
+    let mut x = Node::start(&dir.path().join("x"), "X", base + 4, false);
     let x_id = x.identity("node ");
-    let mut y = Node::start_with_config(
-        &dir.path().join("y"),
-        "Y",
-        base + 5,
-        false,
-        None,
-        Some(&hub_id),
-        false,
-    );
+    let mut y = Node::start(&dir.path().join("y"), "Y", base + 5, false);
     let y_id = y.identity("node ");
-    let mut z = Node::start_with_config(
-        &dir.path().join("z"),
-        "Z",
-        base + 6,
-        false,
-        None,
-        Some(&hub_id),
-        false,
-    );
+    let mut z = Node::start(&dir.path().join("z"), "Z", base + 6, false);
     let z_id = z.identity("node ");
-
     x.await_relay(&local_id, base + 1);
-    x.await_relay(&hub_id, base);
-    // A gateway's own row only proves its local listener. Require the pinned
-    // hub's signed route through each gateway before measuring introductions.
-    y.await_relay(&hub_id, base + 2);
-    z.await_relay(&hub_id, base + 3);
+    x.await_relay(&ids[0], base);
+    y.await_relay(&ids[1], base + 2);
+    z.await_relay(&ids[2], base + 3);
     for (node, peers) in [
         (&mut x, [&y_id, &z_id]),
         (&mut y, [&x_id, &z_id]),
@@ -464,8 +439,5 @@ fn three_sites_share_one_pinned_hub_despite_another_local_post_office() {
     z.until("y-to-z", Duration::from_secs(45));
     z.send(&format!("/msg {} z-to-x", &x_id[..8]));
     x.until("z-to-x", Duration::from_secs(45));
-    hub.send("/peers");
     local.send("/peers");
-    gateway_y.send("/peers");
-    gateway_z.send("/peers");
 }

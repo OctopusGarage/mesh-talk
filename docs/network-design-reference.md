@@ -473,7 +473,7 @@ Directory exchanges use the existing authenticated adaptive 15–60 second budge
 failed relays wait at most the five-second refresh interval before eligibility.
 A slow relay cannot hold the refresh metadata lock while doing network or disk I/O.
 Existing origin authority and per-source response limits remain unchanged. Pinned
-legacy-gateway UDP discovery queries send the same identity-free nonce in at
+federation UDP discovery queries send the same identity-free nonce in at
 most four datagrams within their existing four-second total query deadline. Their
 one-second retry base and nonce-derived jitter avoid permanently synchronized
 probes behind one source IP; inbound response allowances are unchanged. The
@@ -880,7 +880,7 @@ Physical-only adapter classification is conservative. Common overlay, point-to-p
 | P2   | `--post-office --bridge`                                                            | Opt-in participant directory and compatible relay-independent mailbox participation. Clients choose their own permissions.     |
 | P3   | Multiple P2 services on one LAN, mutually enrolled                                  | Equal local alternatives and eligible federation reconciliation; no primary role. Co-location alone does not replicate mail.   |
 | P4   | P2 services across sites with a shared `--federation-config` and surviving IP edges | Exchange eligible presence and opaque v3 mailbox events across trusted reachable paths.                                        |
-| P5   | Legacy `--bridge-peer` plus pinned identity                                         | Compatibility TCP gateway. Gateway-only remote identities remain distinguishable from normal directly reachable relay choices. |
+
 
 All relays may use the same executable, role flags, public trust manifest and retention policy. Each must keep unique persistent keys, its own data directory, valid local endpoints and host-specific boot-service configuration. An app and relay on one host remain separate identities. Windows deployment data belongs on drive D in the maintained operator setup.
 
@@ -3975,10 +3975,6 @@ bounds the complete announcement or routed probe, including guard acquisition;
 socket backpressure cannot retain the guard indefinitely. A timeout cancels the
 send, and the existing periodic producer owns retries. Disabling visibility still
 waits for any already-admitted send and prevents subsequent publication.
-
-The optional pinned relay gateway owns its proxy accept loop and every forwarding
-task. Gateway cancellation and upstream replacement close the owned listener and
-active streams; old forwarding tasks cannot retain a port or outlive their gateway.
 
 A retained session is exclusive to one borrower and reusable only after a complete successful sequential sync exchange has consumed its responses. The key/admission checks include full public identity, endpoint, current policy generation and authenticated account/role consistency. Canceled operations, malformed replies, pending unexpected bytes, EOF and stale policy/bindings cause eviction. Idle expiry releases capacity even without another checkout. When an authenticated
 route race wins a different endpoint from the caller's verified roster hint, the

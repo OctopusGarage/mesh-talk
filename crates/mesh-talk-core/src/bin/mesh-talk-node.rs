@@ -145,15 +145,6 @@ struct Args {
     /// Serve an opt-in bridge directory alongside the post-office mailbox.
     #[arg(long, requires = "post_office")]
     bridge: bool,
-    /// Existing routed endpoint of another bridge post office (UDP discovery).
-    #[arg(long, requires_all = ["post_office", "bridge", "bridge_peer_id"])]
-    bridge_peer: Option<SocketAddr>,
-    /// Exact 32-character Mesh Talk fingerprint of --bridge-peer.
-    #[arg(long, requires = "bridge_peer", value_parser = parse_fingerprint)]
-    bridge_peer_id: Option<String>,
-    /// Local TCP port for the pinned hub gateway (0 = OS-assigned).
-    #[arg(long, requires = "bridge_peer")]
-    bridge_proxy_port: Option<u16>,
     /// Equal federation relay seed: <full-fingerprint>@<routed-ip>:<discovery-udp-port>.
     /// Repeat the same peer list on every relay; LAN addresses are discovered automatically.
     #[arg(long = "federation-peer", requires_all = ["post_office", "bridge"])]
@@ -162,7 +153,7 @@ struct Args {
     #[arg(long, requires_all = ["post_office", "bridge"], conflicts_with = "federation_peers")]
     federation_config: Option<std::path::PathBuf>,
     /// Public operator-approved network policy. Enables automatic member discovery.
-    #[arg(long, requires_all = ["post_office", "relay_membership"], conflicts_with_all = ["federation_config", "federation_peers", "bridge_peer"])]
+    #[arg(long, requires_all = ["post_office", "relay_membership"], conflicts_with_all = ["federation_config", "federation_peers"])]
     relay_network: Option<std::path::PathBuf>,
     /// Authority-signed membership bound to this relay's persistent device identity.
     #[arg(long, requires = "relay_network")]
@@ -867,31 +858,10 @@ async fn run_post_office(
         )?);
     }
 
-    let gateway = if let (Some(remote), Some(peer_id)) = (args.bridge_peer, args.bridge_peer_id) {
-        let proof = Arc::new(Mutex::new(None));
-        let (stop, rx) = tokio::sync::watch::channel(false);
-        let task = tokio::spawn(
-            mesh_talk_core::postoffice::gateway::run_bridge_gateway_on_port_until(
-                Arc::clone(&proof),
-                tcp_port,
-                remote,
-                peer_id,
-                args.bridge_proxy_port,
-                rx,
-            ),
-        );
-        background.gateway = Some((stop, task));
-        Some(proof)
-    } else {
-        None
-    };
-
     let federation_enabled =
         network.is_some() || args.federation_config.is_some() || !args.federation_peers.is_empty();
-    let directory = if federation_enabled || gateway.is_some() || args.bridge {
-        let directory = gateway
-            .map(FederationDirectory::with_gateway)
-            .unwrap_or_default();
+    let directory = if federation_enabled || args.bridge {
+        let directory = FederationDirectory::new();
         directory.set_office_name(&args.name);
         directory.set_office_public(transport_identity.public());
         Some(directory)
@@ -1542,7 +1512,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_site_flags_require_a_valid_hub_and_gateway_pair() {
+    fn preferred_relay_requires_discovery_and_tcp_proxy_flags_are_rejected() {
         let client = [
             "mesh-talk-node",
             "--keystore",
@@ -1573,7 +1543,10 @@ mod tests {
             "--bridge-proxy-port",
             "0",
         ];
-        assert!(Args::try_parse_from(gateway).is_ok());
+        assert_eq!(
+            Args::try_parse_from(gateway).unwrap_err().kind(),
+            clap::error::ErrorKind::UnknownArgument
+        );
     }
 
     #[test]
