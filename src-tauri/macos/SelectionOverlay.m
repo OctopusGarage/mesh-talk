@@ -1386,6 +1386,17 @@ static BOOL rexKey(pid_t pid, CGKeyCode code, CGEventFlags flags) {
 }
 
 typedef NS_ENUM(NSInteger, RexStep) { RexCheck, RexCaret, RexErased, RexInserted };
+// Split only the first Backspace wait. A fast echo can advance after 25 ms,
+// while slow echoes retain the original 100/300/700/1500 ms checkpoints.
+// Each probe follows the previous read, with no concurrent reads or key retries.
+static int rexProbeDelay(RexStep step, BOOL suffix, unsigned attempt) {
+    static const int normal[] = {100,200,400,800};
+    static const int backspace[] = {25,75,200,400,800};
+    if (step == RexErased && suffix)
+        return attempt < sizeof(backspace)/sizeof(*backspace) ? backspace[attempt] : 0;
+    return attempt < sizeof(normal)/sizeof(*normal) ? normal[attempt] : 0;
+}
+
 @interface MeshRexEdit : NSObject
 @property(nonatomic) uint64_t ticket;
 @property(nonatomic) pid_t pid;
@@ -1421,8 +1432,7 @@ typedef NS_ENUM(NSInteger, RexStep) { RexCheck, RexCaret, RexErased, RexInserted
     NSString *expected = step == RexCaret ? self.draft[@"text"] : step == RexErased ?
         self.remaining : [self.prefix stringByAppendingString:self.translation];
     if (!rexAtEnd(now,expected) || (!expected.length && [now[@"text"] isEqual:self.draft[@"text"]])) {
-        if (attempt < 3) [self check:step attempt:attempt+1];
-        else [self finish:NO];
+        [self check:step attempt:attempt+1];
         return;
     }
     if (step == RexInserted) { [self finish:YES]; return; }
@@ -1457,7 +1467,9 @@ typedef NS_ENUM(NSInteger, RexStep) { RexCheck, RexCaret, RexErased, RexInserted
     [self check:RexInserted attempt:0];
 }
 - (void)check:(RexStep)step attempt:(int)attempt {
-    later(step == RexCheck ? 100 : 100*(1<<attempt), ^{
+    int delay = rexProbeDelay(step,self.prefix.length > 0,attempt);
+    if (!delay) { [self finish:NO]; return; }
+    later(delay, ^{
         if (!current(self.ticket)) { [self finish:NO]; return; }
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
             id app = CFBridgingRelease(AXUIElementCreateApplication(self.pid));

@@ -6,6 +6,8 @@ static bool trusted = true;
 static NSPasteboard *editBoard;
 static NSString *editLine, *editModel;
 static NSUInteger editSelected;
+static NSString *pendingEcho;
+static BOOL delayBackspace;
 static BOOL stallEdit, changeBoard, changedWindow;
 static NSMutableArray *editKeys;
 static int keyDown = -1;
@@ -40,8 +42,13 @@ static void fixturePost(pid_t pid, CGEventRef event) {
     }
     if (key==14) editSelected=0;
     if (key==32) editLine=@"";
-    if (key==51) editLine=[editLine substringToIndex:
-        [editLine rangeOfComposedCharacterSequenceAtIndex:editLine.length-1].location];
+    NSCAssert(!pendingEcho,@"key posted before previous echo");
+    if (key==51) {
+        NSString *next=[editLine substringToIndex:
+            [editLine rangeOfComposedCharacterSequenceAtIndex:editLine.length-1].location];
+        if (delayBackspace) pendingEcho=next;
+        else editLine=next;
+    }
     if (key==9) editLine=[editLine stringByAppendingString:[editBoard stringForType:NSPasteboardTypeString]];
 }
 #define CGEventPostToPid fixturePost
@@ -83,6 +90,11 @@ static AXError fixtureParameter(AXUIElementRef obj, CFStringRef key, CFTypeRef p
             return kAXErrorSuccess;
         }
         *value=CFBridgingRetain(row.location==0 ? [NSString stringWithFormat:@"› %@\n",editLine] : row.location==550 ? @"\n" : editModel);
+        // Complete one stale snapshot before the next read sees the deletion.
+        if (row.location==600 && pendingEcho) {
+            editLine=pendingEcho;
+            pendingEcho=nil;
+        }
         return kAXErrorSuccess;
     }
     if (!mockCells) return kAXErrorNoValue;
@@ -288,17 +300,23 @@ static void testDelayedPlacement(void) {
 
 static void testRexReplacement(NSPasteboard *board, id focus) {
     editBoard=board;
-    [board clearContents];
-    [board setString:@"previous" forType:NSPasteboardTypeString];
     editModel=@"  GPT-5.3-Astra default";
     editKeys=[NSMutableArray array];
-    for (int scenario=0;scenario<8;scenario++) {
+    assert(rexProbeDelay(RexErased,YES,0)==25);
+    assert(rexProbeDelay(RexErased,YES,1)==75);
+    assert(rexProbeDelay(RexErased,YES,5)==0);
+    assert(rexProbeDelay(RexErased,NO,0)==100 && rexProbeDelay(RexInserted,YES,0)==100);
+    for (int scenario=0;scenario<9;scenario++) {
+        [board clearContents];
+        [board setString:@"previous" forType:NSPasteboardTypeString];
+        delayBackspace=scenario==8;
+        BOOL suffix=scenario==1 || delayBackspace;
         source=(NSRunningApplication *)[RexEditor new];
         terminalDrag.rex=YES;
         terminalDrag.pid=getpid();
         copyOnly=YES;
-        editLine=scenario==1 ? @"keep 中👩‍💻" : @"之后再单独处理";
-        original=scenario==1 ? @"中👩‍💻" : editLine;
+        editLine=suffix ? @"keep 中👩‍💻" : @"之后再单独处理";
+        original=suffix ? @"中👩‍💻" : editLine;
         editSelected=scenario==0 ? editLine.length : 0;
         rexDraft=rexSnapshot(focus);
         assert(rexSuffix(rexDraft,original));
@@ -317,10 +335,10 @@ static void testRexReplacement(NSPasteboard *board, id focus) {
         NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
         while (!finished && deadline.timeIntervalSinceNow>0)
             [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
-        assert(finished && !busy && keyDown==-1 && success==(scenario<2));
+        assert(finished && !busy && keyDown==-1 && success==(scenario==0 || suffix));
         if (scenario==0) {
             assert(([editKeys isEqual:@[@14,@32,@9]]) && [editLine isEqual:@"later"]);
-        } else if (scenario==1) {
+        } else if (suffix) {
             assert(([editKeys isEqual:@[@51,@51,@9]]) && [editLine isEqual:@"keep later"]);
         } else if (scenario==3 || scenario==7) assert(([editKeys isEqual:@[@32]]));
         else assert(!editKeys.count);
@@ -328,6 +346,7 @@ static void testRexReplacement(NSPasteboard *board, id focus) {
         dismiss();
         changedWindow=NO;
     }
+    delayBackspace=NO;
     changeBoard=NO;
     editModel=@"ordinary shell";
     assert(!rexSnapshot(focus));
