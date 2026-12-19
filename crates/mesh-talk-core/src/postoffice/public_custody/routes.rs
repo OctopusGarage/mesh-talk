@@ -63,11 +63,11 @@ pub(super) fn authorize(
     let deadline = now
         .checked_add(RETENTION_MS)
         .ok_or(LogError::ClockExhausted)?;
-    let action = phone_route(now, prior);
+    let mut action = phone_route(now, prior, None);
     if action == PhoneRoute::Keep {
         return Ok(RouteState::Active);
     }
-    if action == PhoneRoute::Add {
+    if action == PhoneRoute::CheckCapacity {
         db.execute(
             "DELETE FROM public_routes WHERE account=?1 AND expires<=?2",
             params![account, now],
@@ -77,7 +77,8 @@ pub(super) fn authorize(
             [account],
             |r| r.get(0),
         )?;
-        if count >= account_route_limit() {
+        action = phone_route(now, prior, Some(count));
+        if action != PhoneRoute::Add {
             return Err(LogError::RelayCapacityUnavailable);
         }
     }

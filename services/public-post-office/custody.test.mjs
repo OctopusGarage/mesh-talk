@@ -28,21 +28,39 @@ import {
   text,
 } from "../../packages/web-protocol/envelope.js";
 
-test("WASM receipt reuse ends at the exact custody deadline", () => {
+test("WASM checks the current writer and admits a new alert only for a fresh scoped bridge deposit", () => {
   const expiry = 1_800_000_000_000;
-  assert.equal(checks.reusePublicReceipt(expiry - 1, expiry), true);
-  assert.equal(checks.reusePublicReceipt(expiry, expiry), false);
-  assert.equal(checks.reusePublicReceipt(expiry + 1, expiry), false);
+  const full = { n: 256, bytes: 256 };
+  const room = { n: 0, bytes: 0 };
+  for (const [account, bridge, phone, role] of [
+    [true, true, true, "AccountBridge"],
+    [false, true, true, "ScopedBridge"],
+    [false, false, true, "AccountPhone"],
+    [false, false, false, "Scoped"],
+  ]) {
+    const writer = checks.publicWriter(account, bridge, phone);
+    assert.equal(writer, role);
+    const decide = (now, usage) => checks.publicDeposit(now, expiry, usage, 1, writer);
+    assert.equal(decide(expiry - 1), "Reuse");
+    assert.equal(decide(expiry - 1, full), "Reuse");
+    assert.equal(decide(expiry), "CheckUsage");
+    assert.equal(decide(expiry, full), "Full");
+    assert.equal(decide(expiry, { n: 2 ** 32, bytes: 0 }), "Full");
+    assert.equal(decide(expiry + 1, room), role === "ScopedBridge" ? "AppendAndNotify" : "Append");
+  }
 });
 
 test("WASM phone route decisions preserve exact millisecond boundaries", () => {
   const start = 1_800_000_000_000;
   const expiry = start + 7 * 86_400_000;
   assert.equal(checks.retentionMs, expiry - start);
-  assert.equal(checks.phoneRoute(start), "Add");
+  assert.equal(checks.phoneRoute(start), "CheckCapacity");
+  assert.equal(checks.phoneRoute(start, undefined, 0), "Add");
+  assert.equal(checks.phoneRoute(expiry, expiry, 256), "Full");
+  assert.equal(checks.phoneRoute(expiry, expiry, 2 ** 32), "Full");
   assert.equal(checks.phoneRoute(start + 3_600_000, expiry), "Keep");
   assert.equal(checks.phoneRoute(start + 3_600_001, expiry), "Renew");
-  assert.equal(checks.phoneRoute(expiry, expiry), "Add");
+  assert.equal(checks.phoneRoute(expiry, expiry, 255), "Add");
 });
 
 test("office entry points build without the PWA source tree", async () => {

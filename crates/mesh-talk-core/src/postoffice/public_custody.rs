@@ -7,9 +7,7 @@ pub mod restore;
 pub mod routes;
 use super::browser_mail_page::BrowserMailPage;
 use crate::{eventlog::LogError, storage::profile::context::ProfileStorage};
-use mesh_talk_protocol::mailbox::browser::{
-    public_custody_allows, reuse_public_receipt, verify_envelope,
-};
+use mesh_talk_protocol::mailbox::browser::{PublicDeposit, public_deposit, verify_envelope};
 use routes::Access;
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
@@ -116,8 +114,18 @@ impl PublicCustody {
                         Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
                     })
                     .optional()?;
+                let decide = |rows, bytes| {
+                    public_deposit(
+                        now,
+                        existing.map(|(_, expiry)| expiry),
+                        rows,
+                        bytes,
+                        wire.len() as u32,
+                        matches!(access, Access::ScopedBridge(_)),
+                    )
+                };
                 if let Some((cursor, expires)) =
-                    existing.filter(|&(_, expiry)| reuse_public_receipt(now, expiry))
+                    existing.filter(|_| decide(None, None) == PublicDeposit::Reuse)
                 {
                     return Ok((cursor, expires, false, route, false));
                 }
@@ -129,7 +137,11 @@ impl PublicCustody {
                     .query_row(params![account.as_slice(), now], |row| {
                         Ok((row.get(0)?, row.get(1)?))
                     })?;
-                if !public_custody_allows(rows, bytes, wire.len() as u32) {
+                let decision = decide(Some(rows), Some(bytes));
+                if !matches!(
+                    decision,
+                    PublicDeposit::Append | PublicDeposit::AppendAndNotify
+                ) {
                     return Err(LogError::RelayCapacityUnavailable);
                 }
                 db.prepare_cached(
@@ -162,8 +174,8 @@ impl PublicCustody {
                     expires,
                     wire
                 ])?;
-                let queued = match access {
-                    Access::ScopedBridge(sender) => {
+                let queued = match (decision, access) {
+                    (PublicDeposit::AppendAndNotify, Access::ScopedBridge(sender)) => {
                         alerts::enqueue(db, account, mailbox, &sender, now)?
                     }
                     _ => false,

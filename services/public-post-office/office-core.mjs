@@ -864,51 +864,50 @@ export function accountClass(Base, checks) {
             .toArray().length
         )
           return [403, {}];
+        // Classify current grants inside the same transaction as custody.
+        const custodyNow = Date.now();
+        const writer =
+          action === "presence" || action === "deposit" || action === "read"
+            ? checks.publicWriter(
+                this.bridge(b),
+                sql.exec("SELECT 1 FROM bridges WHERE device=? AND mailbox=?", b.device, b.mailbox)
+                  .toArray().length > 0,
+                accountAccess(),
+              )
+            : undefined;
         if (
           (action === "read" || action === "deposit") &&
-          this.bridge(b) &&
+          writer === "AccountBridge" &&
           !sql.exec(
             "SELECT 1 FROM routes WHERE mailbox=? AND expires>?",
             b.mailbox,
-            Date.now(),
+            custodyNow,
           ).toArray().length
         )
           return [403, {}];
-        // Returning an HTTP rejection commits transactionSync. Defer route
-        // publication until the presence or deposit has passed admission.
+        // Returning an HTTP rejection commits transactionSync. Only publish
+        // the route once the operation is admitted.
         let publishRoute;
-        // Register only authenticated phone activity. A bridge cannot create
-        // forwarding work by replaying an envelope it just imported.
         if (
           (action === "presence" || action === "deposit") &&
-          !this.bridge(b) &&
-          accountAccess() &&
-          !sql
-            .exec(
-              "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
-              b.device,
-              b.mailbox,
-            )
-            .toArray().length
+          writer === "AccountPhone"
         ) {
           const prior = sql
             .exec("SELECT expires FROM routes WHERE mailbox=?", b.mailbox)
             .toArray()[0];
-          const route = checks.phoneRoute(now, prior?.expires);
-          if (route === "Add") {
-            sql.exec("DELETE FROM routes WHERE expires<=?", now);
-            if (
-              sql.exec("SELECT COUNT(*) AS n FROM routes").one().n >=
-              checks.accountRouteLimit
-            )
-              return [507, {}];
+          let route = checks.phoneRoute(custodyNow, prior?.expires);
+          if (route === "CheckCapacity") {
+            sql.exec("DELETE FROM routes WHERE expires<=?", custodyNow);
+            const active = sql.exec("SELECT COUNT(*) AS n FROM routes").one().n;
+            route = checks.phoneRoute(custodyNow, prior?.expires, active);
+            if (route !== "Add") return [507, {}];
           }
           if (route === "Add" || route === "Renew")
             publishRoute = () => {
               sql.exec(
                 "INSERT OR REPLACE INTO routes VALUES(?,?)",
                 b.mailbox,
-                now + checks.retentionMs,
+                custodyNow + checks.retentionMs,
               );
               discovered = route === "Add";
             };
@@ -1031,7 +1030,6 @@ export function accountClass(Base, checks) {
             this.leases.set(b.mailbox, packet);
           return [200, packet.result ?? {}];
         }
-        const custodyNow = Date.now();
         if (!wire) {
           sql.exec("DELETE FROM mail WHERE expires<=?", custodyNow);
           // Cancel a pending alert only when the authenticated reader already
@@ -1070,7 +1068,9 @@ export function accountClass(Base, checks) {
         const existing = sql
           .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
           .toArray()[0];
-        if (existing && checks.reusePublicReceipt(custodyNow, existing.expires)) {
+        const decide = (usage) =>
+          checks.publicDeposit(custodyNow, existing?.expires, usage, wire.length, writer);
+        if (existing && decide() === "Reuse") {
           publishRoute?.();
           return [200, { id, ...existing }];
         }
@@ -1080,7 +1080,8 @@ export function accountClass(Base, checks) {
             "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
           )
           .one();
-        if (!checks.publicCustodyAllows(usage.n, usage.bytes, wire.length))
+        const decision = decide(usage);
+        if (decision !== "Append" && decision !== "AppendAndNotify")
           return [507, {}];
         const receipt = sql
           .exec(
@@ -1092,7 +1093,7 @@ export function accountClass(Base, checks) {
           )
           .one();
         publishRoute?.();
-        enqueue(sql, b);
+        if (decision === "AppendAndNotify") enqueue(sql, b);
         return [201, { id, ...receipt }];
       });
       if (

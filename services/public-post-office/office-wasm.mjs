@@ -1,5 +1,7 @@
 import { bytes } from "../../packages/web-protocol/envelope.js";
 
+const uint32 = (value) => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+
 // Initialize once per host, before admitting requests. Never change verifier
 // after an error or retry the surrounding custody transaction.
 export function officeVerifier(binding, module) {
@@ -9,8 +11,8 @@ export function officeVerifier(binding, module) {
     typeof binding.custody_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
     typeof binding.verify_envelope !== "function" ||
-    typeof binding.reuse_public_receipt !== "function" ||
-    typeof binding.public_custody_allows !== "function" ||
+    typeof binding.public_deposit !== "function" ||
+    typeof binding.public_writer !== "function" ||
     typeof binding.alert_retry_ms !== "function" ||
     typeof binding.phone_route !== "function" ||
     typeof binding.public_retention_ms !== "function" ||
@@ -34,10 +36,12 @@ export function officeVerifier(binding, module) {
     },
     retentionMs: binding.public_retention_ms(),
     alertRetryMs: binding.alert_retry_ms,
-    phoneRoute(now, expiry) {
+    phoneRoute(now, expiry, active) {
+      if (active != null && !uint32(active)) return "Full";
       const action = binding.phone_route(
         BigInt(now),
         expiry == null ? undefined : BigInt(expiry),
+        active,
       );
       return binding.PhoneRoute[action];
     },
@@ -47,16 +51,23 @@ export function officeVerifier(binding, module) {
     mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
     mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,
-    reusePublicReceipt(now, expiry) {
-      return binding.reuse_public_receipt(BigInt(now), BigInt(expiry));
+    publicWriter(accountBridge, scopedBridge, accountAccess) {
+      return binding.PublicWriter[
+        binding.public_writer(accountBridge, scopedBridge, accountAccess)
+      ];
     },
-    publicCustodyAllows(rows, bytes, incomingBytes) {
-      return (
-        [rows, bytes, incomingBytes].every(
-          (value) =>
-            Number.isInteger(value) && value >= 0 && value <= 0xffffffff,
-        ) && binding.public_custody_allows(rows, bytes, incomingBytes)
+    publicDeposit(now, expiry, usage, incoming, writer) {
+      if (!uint32(incoming) || (usage && (!uint32(usage.n) || !uint32(usage.bytes))))
+        return "Full";
+      const action = binding.public_deposit(
+        BigInt(now),
+        expiry == null ? undefined : BigInt(expiry),
+        usage?.n,
+        usage?.bytes,
+        incoming,
+        writer === "ScopedBridge",
       );
+      return binding.PublicDeposit[action];
     },
     verifyEnvelope(wire, mailbox) {
       if (wire.length > 65519 || !/^4d544633[a-f0-9]{56}$/.test(mailbox))

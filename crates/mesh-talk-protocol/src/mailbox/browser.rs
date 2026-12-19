@@ -75,6 +75,79 @@ pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool
         .is_ok_and(|decision| decision == Admission::Accept)
 }
 
+/// Classify already authorized requests. A bridge grant never creates a phone route.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublicWriter {
+    AccountBridge,
+    ScopedBridge,
+    AccountPhone,
+    Scoped,
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn public_writer(
+    account_bridge: bool,
+    scoped_bridge: bool,
+    account_access: bool,
+) -> PublicWriter {
+    match (account_bridge, scoped_bridge, account_access) {
+        (true, _, _) => PublicWriter::AccountBridge,
+        (_, true, _) => PublicWriter::ScopedBridge,
+        (_, _, true) => PublicWriter::AccountPhone,
+        _ => PublicWriter::Scoped,
+    }
+}
+
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PublicDeposit {
+    Reuse,
+    CheckUsage,
+    Full,
+    Append,
+    AppendAndNotify,
+}
+
+/// Run inside the authorized transaction. Live retries avoid the usage scan,
+/// preserve the original deadline and never enqueue another alert.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn public_deposit(
+    now: i64,
+    expiry: Option<i64>,
+    rows: Option<u32>,
+    bytes: Option<u32>,
+    incoming: u32,
+    scoped_bridge: bool,
+) -> PublicDeposit {
+    if expiry.is_some_and(|end| reuse_public_receipt(now, end)) {
+        return PublicDeposit::Reuse;
+    }
+    match (rows, bytes) {
+        (None, None) => PublicDeposit::CheckUsage,
+        (Some(n), Some(size)) if public_custody_allows(n, size, incoming) => {
+            if scoped_bridge {
+                PublicDeposit::AppendAndNotify
+            } else {
+                PublicDeposit::Append
+            }
+        }
+        _ => PublicDeposit::Full,
+    }
+}
+
 /// A gone endpoint retires the subscription (None). Zero finishes this
 /// alert. A positive delay schedules the next attempt in milliseconds.
 #[cfg_attr(
@@ -107,6 +180,8 @@ pub fn public_retention_ms() -> u32 {
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhoneRoute {
+    CheckCapacity,
+    Full,
     Add,
     Renew,
     Keep,
@@ -118,7 +193,7 @@ pub enum PhoneRoute {
     all(target_arch = "wasm32", target_os = "unknown"),
     wasm_bindgen::prelude::wasm_bindgen
 )]
-pub fn phone_route(now_ms: i64, expires_ms: Option<i64>) -> PhoneRoute {
+pub fn phone_route(now_ms: i64, expires_ms: Option<i64>, active: Option<u32>) -> PhoneRoute {
     match expires_ms {
         Some(expiry) if expiry > now_ms => {
             if expiry.saturating_sub(now_ms) >= i64::from(public_retention_ms()) - 3_600_000 {
@@ -127,7 +202,11 @@ pub fn phone_route(now_ms: i64, expires_ms: Option<i64>) -> PhoneRoute {
                 PhoneRoute::Renew
             }
         }
-        _ => PhoneRoute::Add,
+        _ => match active {
+            None => PhoneRoute::CheckCapacity,
+            Some(n) if n < account_route_limit() => PhoneRoute::Add,
+            Some(_) => PhoneRoute::Full,
+        },
     }
 }
 
@@ -254,13 +333,56 @@ mod tests {
     }
 
     #[test]
+    fn public_writers_and_deposits_preserve_scope_and_replay_precedence() {
+        use super::{PublicDeposit::*, PublicWriter::*, public_deposit, public_writer};
+        assert_eq!(public_writer(true, true, true), AccountBridge);
+        assert_eq!(public_writer(false, true, true), ScopedBridge);
+        assert_eq!(public_writer(false, false, true), AccountPhone);
+        assert_eq!(public_writer(false, false, false), Scoped);
+        for bridge in [false, true] {
+            assert_eq!(
+                public_deposit(1, Some(2), Some(256), Some(0), 1, bridge),
+                Reuse
+            );
+            assert_eq!(
+                public_deposit(2, Some(2), None, None, 1, bridge),
+                CheckUsage
+            );
+            assert_eq!(public_deposit(2, None, Some(256), Some(0), 1, bridge), Full);
+            assert_eq!(public_deposit(2, None, Some(0), None, 1, bridge), Full);
+            assert_eq!(
+                public_deposit(2, Some(2), Some(0), Some(0), 1, bridge),
+                if bridge { AppendAndNotify } else { Append }
+            );
+        }
+    }
+
+    #[test]
     fn phone_route_renews_only_after_a_full_hour_and_readmits_at_expiry() {
         use super::{PhoneRoute, phone_route, public_retention_ms};
         let expires = i64::from(public_retention_ms());
-        assert_eq!(phone_route(0, None), PhoneRoute::Add);
-        assert_eq!(phone_route(3_600_000, Some(expires)), PhoneRoute::Keep);
-        assert_eq!(phone_route(3_600_001, Some(expires)), PhoneRoute::Renew);
-        assert_eq!(phone_route(expires, Some(expires)), PhoneRoute::Add);
+        assert_eq!(phone_route(0, None, None), PhoneRoute::CheckCapacity);
+        assert_eq!(
+            phone_route(expires, Some(expires), Some(256)),
+            PhoneRoute::Full
+        );
+        assert_eq!(
+            phone_route(3_600_001, Some(expires), Some(256)),
+            PhoneRoute::Renew
+        );
+        assert_eq!(phone_route(0, None, Some(0)), PhoneRoute::Add);
+        assert_eq!(
+            phone_route(3_600_000, Some(expires), Some(0)),
+            PhoneRoute::Keep
+        );
+        assert_eq!(
+            phone_route(3_600_001, Some(expires), Some(0)),
+            PhoneRoute::Renew
+        );
+        assert_eq!(
+            phone_route(expires, Some(expires), Some(0)),
+            PhoneRoute::Add
+        );
     }
 
     #[test]

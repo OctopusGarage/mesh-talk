@@ -1341,14 +1341,18 @@ impl Office {
     ) -> Result<Json<Value>, StatusCode> {
         let account = decode::<32>(&scope.account)?;
         let mailbox = decode::<32>(&scope.mailbox)?;
-        let access = if self.accounts.bridge(scope) {
-            Access::AccountBridge
-        } else if self.push.get().is_some() && self.watchers.contains_key(scope) {
-            Access::ScopedBridge(decode(&scope.device)?)
-        } else if self.accounts.admits(scope) && !self.bridge_allowed(scope) {
-            Access::AccountPhone
-        } else {
-            Access::Scoped
+        use mesh_talk_protocol::mailbox::browser::{PublicWriter, public_writer};
+        let access = match public_writer(
+            self.accounts.bridge(scope),
+            self.watchers.contains_key(scope),
+            self.accounts.admits(scope),
+        ) {
+            PublicWriter::AccountBridge => Access::AccountBridge,
+            PublicWriter::ScopedBridge if self.push.get().is_some() => {
+                Access::ScopedBridge(decode(&scope.device)?)
+            }
+            PublicWriter::AccountPhone => Access::AccountPhone,
+            PublicWriter::ScopedBridge | PublicWriter::Scoped => Access::Scoped,
         };
         if let Some(wire) = wire {
             let (cursor, expires, change) = custody

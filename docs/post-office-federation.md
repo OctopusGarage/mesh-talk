@@ -1519,6 +1519,15 @@ key. Keep the destination offline until its private VAPID settings are ready.
 
 ### Office envelope verifier
 
+After verifying the current grant, both hosts call the Rust `public_writer`
+rule. Account bridges take precedence over scoped bridges and phones. Only
+a phone can publish a route. The host supplies a live route count only when
+`phone_route` requests one. A full table rejects a new route with HTTP 507.
+Within the same transaction, `public_deposit` selects receipt reuse, usage
+lookup, rejection or insertion. Only a new scoped bridge deposit can schedule
+an alert. The host checks subscription eligibility and commits notification
+work with the mail. A rejected deposit must not publish a pending route.
+
 The Worker and Node host use the same Rust rules as the native public office
 for request and receipt signing input, device certificates, envelopes and
 custody admission. Shared Rust rules also set the seven-day retention period
