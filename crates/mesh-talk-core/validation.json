@@ -242,6 +242,10 @@
             "reference": "docs/mesh-drive.md#resumable-repair"
           },
           {
+            "name": "A failed source may fall back only with a pinned digest and independent authorization. A mismatched digest cannot publish bytes.",
+            "reference": "docs/mesh-drive.md#network-resources"
+          },
+          {
             "name": "A storage-only node accepts only enrolled Drive requests. Explicit key pins do not add a mailbox route.",
             "reference": "docs/mesh-drive.md#standalone-storage"
           },

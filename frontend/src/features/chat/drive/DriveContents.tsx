@@ -806,23 +806,34 @@ export default function Contents({
         });
       } else if (remote || origin) {
         if (op !== "export" && op !== "save" && op !== "pin") return;
+        const remoteRef = {
+          ...ref,
+          ...(item?.sha256
+            ? { sha256: item.sha256, alternatives: origin?.alternatives ?? [] }
+            : {}),
+        };
         await invoke("owner_drive_remote", {
           owner,
           source: origin?.source ?? source,
           device: origin?.device ?? device,
           action:
             op === "pin"
-              ? { op: "save", ...ref, name: item?.name, group }
+              ? {
+                  op: "save",
+                  ...remoteRef,
+                  name: item?.name,
+                  group: origin ? item?.parent : group,
+                }
               : op === "save"
                 ? {
                     op,
-                    ...ref,
+                    ...remoteRef,
                     name: item?.name,
                     ...((origin ? origin.source === ownAccount : sibling)
                       ? { sync: true }
                       : {}),
                   }
-                : { op: "download", ...ref, path },
+                : { op: "download", ...remoteRef, path },
         });
       } else
         await invoke("owner_drive", {
@@ -979,6 +990,7 @@ export default function Contents({
   if (network)
     return (
       <DriveNetwork
+        channels={channels}
         owner={owner}
         busy={busy}
         error={actionError}

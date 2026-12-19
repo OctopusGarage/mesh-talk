@@ -98,6 +98,8 @@ pub(super) fn list(
     ];
     let rows = stmt.query_map(args, |r| {
         Ok(DriveEntry {
+            sha256: None,
+            access_mask: 0,
             id: r.get(0)?,
             parent: r.get(1)?,
             name: r.get(2)?,

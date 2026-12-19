@@ -8,24 +8,65 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { ChannelInfo } from "@/lib/types";
 import { humanSize } from "@/lib/format";
 import { startTrackedRead } from "@/lib/readDeadline";
 import { useChat } from "@/store/chat";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { listRemote, type Entry } from "./driveRemote";
 
-export type Origin = { source: string; device: string; label: string };
+export type Origin = {
+  source: string;
+  device: string;
+  label: string;
+  alternatives?: {
+    source: string;
+    device: string;
+    id: string;
+    revision: number;
+  }[];
+};
 type Cursor = Origin & { offset: number };
 type Row = { origin: Origin; file: Entry };
 type Props = {
   owner: string;
+  channels: ChannelInfo[];
   busy: boolean;
   error: string;
   notice: string;
   leave: (origin?: Origin) => void;
-  transfer: (op: "save" | "export", file: Entry, origin: Origin) => void;
+  transfer: (
+    op: "save" | "export" | "pin",
+    file: Entry,
+    origin: Origin,
+  ) => void;
 };
 
+function scopes({ origin, file }: Row, own: string | null | undefined) {
+  if (origin.source === "office") return ["officeFiles"];
+  if (origin.source === own) return ["linked"];
+  const mask = file.access_mask ?? 0;
+  const tags = [];
+  if (mask & 1) tags.push("directFiles");
+  if (mask & 2) tags.push("publicLan");
+  if (mask & 4) tags.push("publicReachable");
+  if (mask & 8 || file.parent?.length === 64) tags.push("group");
+  return tags.length ? tags : ["legacyFiles"];
+}
+function mergeCopies(rows: Row[]) {
+  const groups = new Map<string, Row[]>();
+  for (const row of rows) {
+    const { file, origin } = row;
+    const key =
+      file.sha256 && /^[a-f0-9]{64}$/i.test(file.sha256)
+        ? JSON.stringify([file.sha256.toLowerCase(), file.size])
+        : JSON.stringify([origin.source, origin.device, file.id]);
+    const found = groups.get(key);
+    if (found) found.push(row);
+    else groups.set(key, [row]);
+  }
+  return [...groups.values()];
+}
 function sources(): Cursor[] {
   const { peers, myId, myAccountId } = useChat.getState();
   const devices = new Map<string, Cursor>();
@@ -57,6 +98,7 @@ const batchSize = 20;
 const windowSize = 2000;
 export function DriveNetwork({
   owner,
+  channels,
   busy,
   error,
   notice,
@@ -72,10 +114,11 @@ export function DriveNetwork({
   const [running, setRunning] = useState(false);
   const [filter, setFilter] = useState("");
   const [query, setQuery] = useState("");
+  const [access, setAccess] = useState("");
   const [sort, setSort] = useState("found");
   const [ext, setExt] = useState("");
   const [limit, setLimit] = useState(60);
-  const launch = useRef<(retry?: Cursor) => void>(() => {});
+  const launch = useRef<(retry?: Cursor, scan?: boolean) => void>(() => {});
   const drain = useRef(Promise.resolve());
   useLayoutEffect(() => {
     let active = true;
@@ -87,7 +130,7 @@ export function DriveNetwork({
     setLimit(60);
     setFilter("");
     setExt("");
-    const run = async (retry?: Cursor) => {
+    const run = async (retry?: Cursor, scan?: boolean) => {
       if (reading || !active) return;
       reading = true;
       setRunning(true);
@@ -99,9 +142,19 @@ export function DriveNetwork({
         setExt("");
       }
       if (retry) setFailed((old) => old.filter((c) => c !== retry));
-      const count = retry ? 1 : Math.min(batchSize, queue.length);
+      const count = retry
+        ? 1
+        : scan
+          ? batchSize
+          : Math.min(batchSize, queue.length);
       setPending(queue.length);
-      for (let i = 0; i < count && files.size <= windowSize - 20; i++) {
+      for (
+        let i = 0;
+        i < count &&
+        (retry || queue.length > 0) &&
+        files.size <= windowSize - 20;
+        i++
+      ) {
         await drain.current;
         if (!active) return;
         const cursor = retry ?? queue.shift()!;
@@ -129,7 +182,7 @@ export function DriveNetwork({
       reading = false;
       setRunning(false);
     };
-    launch.current = (cursor) => void run(cursor);
+    launch.current = (cursor, scan) => void run(cursor, scan);
     void run();
     return () => {
       active = false;
@@ -144,14 +197,17 @@ export function DriveNetwork({
     ...new Set(rows.map((r) => extension(r.file)).filter(Boolean)),
   ].sort();
   const term = query.trim().toLowerCase();
-  const matches = rows.filter(
-    ({ origin, file }) =>
-      (!filter || origin.device === filter) &&
-      (!ext || extension(file) === ext) &&
-      [file.name, label(origin)].some((s) => s.toLowerCase().includes(term)),
+  const matches = mergeCopies(
+    rows.filter(
+      ({ origin, file }) =>
+        (!access || scopes({ origin, file }, own).includes(access)) &&
+        (!filter || origin.device === filter) &&
+        (!ext || extension(file) === ext) &&
+        [file.name, label(origin)].some((s) => s.toLowerCase().includes(term)),
+    ),
   );
   if (sort !== "found")
-    matches.sort(({ file: a }, { file: b }) =>
+    matches.sort(([{ file: a }], [{ file: b }]) =>
       sort === "name"
         ? a.name.localeCompare(b.name)
         : sort === "size"
@@ -193,6 +249,18 @@ export function DriveNetwork({
           placeholder={t("meshDrive.findLoaded")}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.nativeEvent.isComposing &&
+              term &&
+              pending &&
+              rows.length <= windowSize - 20 &&
+              !busy &&
+              !running
+            )
+              launch.current(undefined, true);
+          }}
         />
         <Button
           size="sm"
@@ -203,6 +271,27 @@ export function DriveNetwork({
           <RefreshCw />
           {t("meshDrive.reload")}
         </Button>
+        <select
+          className={selectStyle}
+          aria-label={t("meshDrive.allAccess")}
+          value={access}
+          onChange={(e) => setAccess(e.target.value)}
+        >
+          <option value="">{t("meshDrive.allAccess")}</option>
+          {[
+            "directFiles",
+            "publicLan",
+            "publicReachable",
+            "group",
+            "linked",
+            "officeFiles",
+            "legacyFiles",
+          ].map((tag) => (
+            <option key={tag} value={tag}>
+              {t("meshDrive." + tag)}
+            </option>
+          ))}
+        </select>
         <select
           className={selectStyle}
           aria-label={t("meshDrive.sources")}
@@ -242,10 +331,24 @@ export function DriveNetwork({
           ))}
         </select>
       </div>
+      {term && pending > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || running}
+          onClick={() => launch.current(undefined, true)}
+        >
+          {t(
+            rows.length > windowSize - 20
+              ? "meshDrive.nextWindow"
+              : "meshDrive.searchFurther",
+          )}
+        </Button>
+      )}
       <div role="status" className="text-sm text-muted-foreground">
         {t("meshDrive.results", {
           shown: matches.length,
-          total: rows.length,
+          total: mergeCopies(rows).length,
           sources: origins.size,
           pending,
         })}{" "}
@@ -280,44 +383,105 @@ export function DriveNetwork({
         </p>
       )}
       <ul className="divide-y">
-        {matches.slice(0, limit).map(({ origin, file }) => (
-          <li
-            key={JSON.stringify([origin.device, file.id, file.revision])}
-            className="flex flex-wrap items-center gap-2 py-2"
-          >
-            <div className="min-w-0 flex-auto basis-48">
-              <p className="break-all text-sm font-medium" dir="auto">
-                {file.name}
-              </p>
-              <button
+        {matches.slice(0, limit).map((copies) => {
+          const { origin, file } = copies[0];
+          // A single device may advertise many identical objects. Give each
+          // independent host a chance before exhausting the transfer budget.
+          const devices = new Set([origin.device]);
+          const alternatives = copies
+            .filter(({ origin: other }) => {
+              if (devices.has(other.device)) return false;
+              devices.add(other.device);
+              return true;
+            })
+            .slice(0, 7)
+            .map((r) => ({
+              source: r.origin.source,
+              device: r.origin.device,
+              id: r.file.id,
+              revision: r.file.revision,
+            }));
+          const target = alternatives.length
+            ? { ...origin, alternatives }
+            : origin;
+          return (
+            <li
+              key={JSON.stringify([origin.device, file.id, file.revision])}
+              className="flex flex-wrap items-center gap-2 py-2"
+            >
+              <div className="min-w-0 flex-auto basis-48">
+                <p className="break-all text-sm font-medium" dir="auto">
+                  {file.name}
+                </p>
+                {copies.map((r) => (
+                  <div
+                    key={JSON.stringify([r.origin.device, r.file.id])}
+                    className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    <button
+                      disabled={busy}
+                      className="max-w-full truncate text-primary hover:underline"
+                      onClick={() => leave(r.origin)}
+                    >
+                      {label(r.origin)}
+                    </button>
+                    {r.file.name !== file.name && <bdi>{r.file.name}</bdi>}
+                    {scopes(r, own).map((tag) => (
+                      <span key={tag}>{t("meshDrive." + tag)}</span>
+                    ))}
+                    {r.file.parent?.length === 64 &&
+                      channels
+                        .filter(
+                          (c) =>
+                            c.owner_account_id &&
+                            c.channel_id === r.file.parent,
+                        )
+                        .map((c) => (
+                          <details key={c.channel_id}>
+                            <summary className="cursor-pointer text-primary">
+                              {t("meshDrive.pin")} · {c.name}
+                            </summary>
+                            <p>{t("meshDrive.hostHint")}</p>
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => transfer("pin", r.file, r.origin)}
+                            >
+                              {t("meshDrive.pin")} · {c.name}
+                            </Button>
+                          </details>
+                        ))}
+                  </div>
+                ))}
+                <span className="text-xs text-muted-foreground">
+                  {humanSize(file.size)}
+                </span>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={busy}
-                className="max-w-full truncate text-xs text-primary hover:underline"
-                onClick={() => leave(origin)}
+                onClick={() =>
+                  transfer(
+                    "save",
+                    file,
+                    origin.source === own ? origin : target,
+                  )
+                }
               >
-                {label(origin)}
-              </button>{" "}
-              <span className="text-xs text-muted-foreground">
-                {humanSize(file.size)}
-              </span>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              onClick={() => transfer("save", file, origin)}
-            >
-              {t("meshDrive.saveIn")}
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => transfer("export", file, origin)}
-            >
-              <Download />
-              {t("meshDrive.export")}
-            </Button>
-          </li>
-        ))}
+                {t("meshDrive.saveIn")}
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => transfer("export", file, target)}
+              >
+                <Download />
+                {t("meshDrive.export")}
+              </Button>
+            </li>
+          );
+        })}
       </ul>
       {limit < matches.length ? (
         <Button variant="outline" onClick={() => setLimit((n) => n + 60)}>

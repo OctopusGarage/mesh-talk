@@ -99,6 +99,7 @@ impl Node {
             device,
             Request::Link(id.into(), secret.into()),
             path,
+            None,
             guard,
         )
         .await

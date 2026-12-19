@@ -315,6 +315,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Network search walks unseen pages without transmitting terms, preserves overlapping access scopes and groups only matching digest and size.",
+            "reference": "docs/mesh-drive.md#network-resources"
+          },
+          {
             "name": "Network resources keep each device and revision on transfer, isolate failures and reject retired reads.",
             "reference": "docs/mesh-drive.md#network-resources"
           },

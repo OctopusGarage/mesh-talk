@@ -80,7 +80,7 @@ pub(crate) mod dm_envelope;
 pub(crate) mod dm_ratchet;
 pub(crate) mod drive;
 pub(crate) mod expiry_policy;
-pub use drive::{DriveAction, DriveEntry, DrivePage, ReplicaAction};
+pub use drive::{DriveAction, DriveEntry, DrivePage, DriveSource, ReplicaAction};
 pub(crate) mod favorites;
 mod forum;
 mod forum_catalog;

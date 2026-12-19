@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 export interface Entry {
+  sha256?: string;
+  access_mask?: number;
   shared: boolean;
   replicas: number;
   id: string;

@@ -162,6 +162,14 @@ pub enum DriveAction {
         revision: i64,
     },
 }
+#[derive(Deserialize, Clone)]
+pub struct DriveSource {
+    pub source: String,
+    pub device: String,
+    pub id: String,
+    pub revision: i64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveEntry {
     pub id: String,
@@ -174,6 +182,11 @@ pub struct DriveEntry {
     pub shared: bool,
     #[serde(default)]
     pub replicas: u32,
+    /// Optional on pre-aggregation peers. Only advertised for readable remote files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub access_mask: u8,
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {

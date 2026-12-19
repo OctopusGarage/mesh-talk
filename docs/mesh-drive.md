@@ -79,9 +79,30 @@ sources participate automatically. Use the device picker for a manually
 pinned server or to browse one source directly. Select the source below a
 file to open that device, including its group filters or linked-device sync.
 
-Results appear as each device replies. Search, extension filters and sorting
-apply to loaded results. A failed source can be retried separately. Refresh
-starts over with the current devices. Access is checked again on download.
+Results appear as each device replies. Type to filter loaded rows. Press Enter
+or choose **Search next 20 pages across devices** to check unseen pages,
+including additional pages on the same device. Repeat while sources remain.
+Search terms stay local. Refresh restarts discovery. Failed pages can be
+retried separately. A device can grant access in several ways at once.
+Older peers may omit the access type and digest. Their rows stay separate.
+
+Authorized listings can include a SHA-256 digest and an access mask. Bits
+1, 2, 4 and 8 represent direct, LAN, reachable and group access. Bit 16
+identifies an enrolled office publication. These describe the current
+reader's matching grants only. They grant no access themselves.
+
+Matching digest and size group visible copies while preserving each name
+and source. Downloads and independent saves can try up to eight matching
+sources within one five-minute deadline. Each source checks its own grant
+and revision. The advertised digest must match the transfer header and the
+completed bytes. A retry starts over. Linked-device sync receipts and group
+hosting stay bound to the selected source.
+
+For offline access, keep a personal copy in advance or expand **Keep a copy
+for this group** on a group publication and confirm the named group. This
+creates a separate publication. When the original device is offline, other
+readers can still download from a reachable authorized host. A private grant
+alone creates no replica. Vault ciphertext is never a public download source.
 
 A visit requests one page per source, up to 20 requests in sequence. Load
 more continues unvisited devices before additional pages. The view keeps

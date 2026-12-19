@@ -24,8 +24,9 @@ pub(crate) enum Request {
     Range(Uuid, u64, u64),
     Release(Uuid),
 }
+const UNAVAILABLE: &str = "Drive source unavailable or access expired";
 fn unavailable() -> NodeError {
-    invalid("Drive source unavailable or access expired")
+    invalid(UNAVAILABLE)
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 struct PublicAudience {
@@ -103,11 +104,14 @@ impl Node {
             audience = serde_json::to_string(&[group]).map_err(|_| unavailable())?;
         }
         self.drive_read(|c, owner| {
-            let sql = "SELECT DISTINCT d.id,d.name,d.size,d.revision,d.modified,'' FROM drive_v1 d
+            let sql = "SELECT d.id,d.name,d.size,d.revision,d.modified,'',d.digest,
+                max(g.account=?5) + 2*max(g.account='public:lan') +
+                4*max(g.account='public:reachable') +
+                8*max(g.account NOT IN (?5,'public:lan','public:reachable')) FROM drive_v1 d
                 JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
                 WHERE d.owner=?1 AND g.account IN (SELECT value FROM json_each(?2))
                 AND g.expires>?3 AND d.trash=0 AND d.secret IS NOT NULL
-                UNION ALL SELECT id,name,size,1,modified,space FROM drive_archive_v1
+                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8 FROM drive_archive_v1
                 WHERE owner=?1 AND space IN (SELECT value FROM json_each(?2))
                 ORDER BY 1 LIMIT 21 OFFSET ?4";
             let mut stmt = c.prepare(sql)?;
@@ -115,10 +119,13 @@ impl Node {
                 owner,
                 audience,
                 super::super::node::now_millis() as i64,
-                offset
+                offset,
+                reader
             ];
             let rows = stmt.query_map(bindings, |r| {
                 Ok(DriveEntry {
+                    sha256: Some(hex::encode(r.get::<_, [u8; 32]>(6)?)),
+                    access_mask: r.get(7)?,
                     id: r.get(0)?,
                     parent: r.get(5)?,
                     name: r.get(1)?,
@@ -384,6 +391,9 @@ impl Node {
             if entries.len() > 21
                 || entries.iter().any(|e| {
                     e.folder
+                        || e.sha256.as_ref().is_some_and(|d| {
+                            d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
                         || e.size > 64 << 30
                         || Uuid::parse_str(&e.id).is_err()
                         || name_ok(&e.name).is_err()
@@ -412,8 +422,59 @@ impl Node {
         path: &Path,
         guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
-        self.download_request(source, device, Request::Get(id, revision), path, guard)
+        self.download_request(
+            source,
+            device,
+            Request::Get(id, revision),
+            path,
+            None,
+            guard,
+        )
+        .await
+    }
+    /// Each alternate must independently authorize the same content. Local IO
+    /// and session failures stop the transfer instead of contacting another host.
+    pub async fn drive_fetch(
+        &self,
+        primary: DriveSource,
+        alternatives: Vec<DriveSource>,
+        sha256: Option<String>,
+        path: &Path,
+        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        let digest = sha256
+            .map(|hex| {
+                hex::decode(hex)
+                    .ok()
+                    .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                    .ok_or_else(unavailable)
+            })
+            .transpose()?;
+        if alternatives.len() > 7 || (!alternatives.is_empty() && digest.is_none()) {
+            return Err(unavailable());
+        }
+        let deadline = tokio::time::Instant::now() + TIME;
+        for host in std::iter::once(primary).chain(alternatives) {
+            guard(&mut || Ok(()))?;
+            let result = tokio::time::timeout_at(
+                deadline,
+                self.download_request(
+                    &host.source,
+                    &host.device,
+                    Request::Get(host.id, host.revision),
+                    path,
+                    digest,
+                    &mut guard,
+                ),
+            )
             .await
+            .map_err(|_| unavailable())?;
+            match result {
+                Err(NodeError::InvalidInput(ref message)) if message == UNAVAILABLE => continue,
+                other => return other,
+            }
+        }
+        Err(unavailable())
     }
     pub(super) async fn download_request(
         &self,
@@ -421,13 +482,34 @@ impl Node {
         device: &str,
         request: Request,
         path: &Path,
+        pinned: Option<[u8; 32]>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         timeout(TIME, async {
-            let mut ch = self.drive_request(source, device, request).await?;
-            let header = ch.recv().await.map_err(|_| unavailable())?;
+            // A silent direct source must leave time for the next candidate.
+            // Offices can stage a complete snapshot before returning a header.
+            let mut ch = timeout(
+                Duration::from_secs(10),
+                self.drive_request(source, device, request),
+            )
+            .await
+            .map_err(|_| unavailable())??;
+            let header = timeout(
+                if source == "office" {
+                    TIME
+                } else {
+                    Duration::from_secs(10)
+                },
+                ch.recv(),
+            )
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?;
             let (mut left, expected): (u64, [u8; 32]) =
                 serde_json::from_slice(&header).map_err(|_| unavailable())?;
+            if pinned.is_some_and(|digest| digest != expected) {
+                return Err(unavailable());
+            }
             let parent = path.parent().ok_or_else(unavailable)?;
             if left > 64 << 30
                 || crate::storage::space::available_bytes(parent).map_err(io)? < left + (64 << 20)

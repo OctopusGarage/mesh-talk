@@ -318,7 +318,37 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let discovered = charlie.drive_browse(&source, &device, 0).await.unwrap();
     assert_eq!(discovered.entries.len(), 1);
     assert_eq!(discovered.entries[0].id, public_id);
+    assert_eq!(discovered.entries[0].access_mask, 4);
     let target = c.path().join("public-download");
+    let host = DriveSource {
+        source: source.clone(),
+        device: device.clone(),
+        id: public_id.clone(),
+        revision: 1,
+    };
+    assert!(
+        charlie
+            .drive_fetch(host.clone(), vec![], Some("00".repeat(32)), &target, |f| f(
+            ))
+            .await
+            .is_err()
+    );
+    assert!(!target.exists());
+    charlie
+        .drive_fetch(
+            DriveSource {
+                device: "unavailable".into(),
+                ..host.clone()
+            },
+            vec![host],
+            discovered.entries[0].sha256.clone(),
+            &target,
+            |f| f(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    std::fs::remove_file(&target).unwrap();
     charlie
         .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
         .await
@@ -426,6 +456,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let entries = bob.drive_browse(&source, &device, 0).await.unwrap().entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, id);
+    assert_eq!(entries[0].access_mask, 1);
     let target = b.path().join("received");
     bob.drive_download(&source, &device, id.clone(), 1, &target, |commit| commit())
         .await
@@ -526,7 +557,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .drive_download(
             &charlie.account_id(),
             &charlie.user_id(),
-            contributor.id,
+            contributor.id.clone(),
             1,
             &stage,
             |commit| commit(),
@@ -565,9 +596,31 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .iter()
             .any(|e| e.id == archived && e.parent == group_id)
     );
-    bob.drive_download(&source, &device, archived.clone(), 1, &target, |commit| {
-        commit()
-    })
+    let copy = shared
+        .entries
+        .iter()
+        .find(|entry| entry.id == archived)
+        .unwrap();
+    assert_eq!(copy.access_mask, 8);
+    // The contributor is offline. Only Alice's independently authorized group
+    // publication can satisfy this request, under its own object ID.
+    bob.drive_fetch(
+        DriveSource {
+            source: charlie.account_id(),
+            device: charlie.user_id(),
+            id: contributor.id,
+            revision: 1,
+        },
+        vec![DriveSource {
+            source: source.clone(),
+            device: device.clone(),
+            id: archived.clone(),
+            revision: 1,
+        }],
+        copy.sha256.clone(),
+        &target,
+        |commit| commit(),
+    )
     .await
     .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"offline contribution");

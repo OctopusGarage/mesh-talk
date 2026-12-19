@@ -192,6 +192,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Remote downloads carry source-specific revisions and a pinned digest for alternate sources.",
+            "reference": "docs/mesh-drive.md#network-resources"
+          },
+          {
             "name": "Remote actions cannot mutate the local drive and downloads require an exact revision.",
             "reference": "docs/mesh-drive.md#sharing"
           }

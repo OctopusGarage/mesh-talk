@@ -890,3 +890,103 @@ it("stops querying other devices when leaving the network view", async () => {
     bridge.invoke.mock.calls.filter(([cmd]) => cmd === "owner_drive_remote"),
   ).toHaveLength(1);
 });
+
+it("searches unloaded pages without sending search terms and combines verified candidates", async () => {
+  const sha256 = "a".repeat(64);
+  bridge.invoke
+    .mockClear()
+    .mockImplementation(async (_, { device, action }) => {
+      if (action.op !== "list") return {};
+      if (!action.offset) return { entries: [], more: true };
+      return {
+        entries: [{ ...file, id: device, sha256, name: "needle.txt" }],
+        more: false,
+      };
+    });
+  await click("network");
+  await change("findLoaded", "needle");
+  await click("searchFurther");
+  expect(bridge.invoke.mock.calls.map(([, args]) => args.action)).toEqual(
+    [0, 0, 20, 20].map((offset) => ({ op: "list", offset })),
+  );
+  expect(document.querySelectorAll("li").length).toBe(1);
+  bridge.save.mockResolvedValue("/tmp/example");
+  await click("export");
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+    owner,
+    source: "office",
+    device: "relay",
+    action: {
+      op: "download",
+      id: "relay",
+      revision: 7,
+      path: "/tmp/example",
+      sha256,
+      alternatives: [
+        { source: "self", device: "there", id: "there", revision: 7 },
+      ],
+    },
+  });
+});
+
+it("keeps overlapping public and direct access and explicitly hosts an independent group copy", async () => {
+  const peer = useChat.getState().peers[0];
+  await act(async () =>
+    useChat.setState({
+      peers: [{ ...peer, post_office: false, account_id: "bob" }],
+    }),
+  );
+  bridge.invoke.mockResolvedValue({
+    entries: [
+      { ...file, access_mask: 5 },
+      {
+        ...file,
+        id: "group-copy",
+        name: "team.pdf",
+        parent: group,
+        access_mask: 8,
+      },
+    ],
+  });
+  await click("network");
+  for (const scope of ["directFiles", "publicReachable"]) {
+    await change("allAccess", scope);
+    expect(document.body.textContent).toContain(file.name);
+    expect(document.body.textContent).not.toContain("team.pdf");
+  }
+  await change("allAccess", "group");
+  expect(document.body.textContent).not.toContain(file.name);
+  const hostCopy =
+    document.querySelector<HTMLButtonElement>("li details button")!;
+  await act(async () => hostCopy.click());
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+    owner,
+    source: "bob",
+    device: "relay",
+    action: {
+      op: "save",
+      id: "group-copy",
+      name: "team.pdf",
+      revision: 7,
+      group,
+    },
+  });
+});
+
+it("does not merge names and lengths with conflicting or missing digests", async () => {
+  bridge.invoke.mockImplementation(async (_, { device }) => ({
+    entries: [
+      {
+        ...file,
+        id: device,
+        sha256: (device === "relay" ? "a" : "b").repeat(64),
+      },
+      { ...file, id: "legacy" },
+    ],
+    more: false,
+  }));
+  await click("network");
+  expect(document.querySelectorAll("li").length).toBe(4);
+  await change("allAccess", "linked");
+  expect(document.querySelectorAll("li").length).toBe(2);
+});
