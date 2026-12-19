@@ -664,3 +664,92 @@ test("TURN deployment isolates secrets and never overwrites a previous installat
   assert.equal(read("data/password"), password);
   assert.equal(JSON.parse(read("issuer.json")).shared_secret, issuer.shared_secret);
 });
+
+test(
+  "LAN restart requires a matching system listener and a new daemon PID",
+  { skip: process.platform === "win32" },
+  () => {
+    const capture = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from unittest.mock import patch
+with patch('subprocess.run') as ssh:
+    runpy.run_path('scripts/e2e-post-office-lan.py')['restart_relay']('fixture')
+    print(ssh.call_args.kwargs['input'])`,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(capture.status, 0, capture.stderr);
+    const script = capture.stdout.replace("/usr/libexec/PlistBuddy", "plist");
+    const fixture = `
+plist() { echo true; }
+daemon=123
+launchctl() { [[ $2 == system/com.octopusgarage.mesh-talk.post-office ]] && echo "pid = $daemon"; }
+ps() { echo "$HOME/.local/bin/mesh-talk-node"; }
+lsof() { if [[ $CASE == mismatch ]]; then echo 789; else echo "$daemon"; fi; }
+sleep() { :; }
+kill() {
+    [[ "$1 $2" == "-TERM 123" ]] || exit 2
+    echo signalled
+    if [[ $CASE == replaced ]]; then daemon=456; fi
+}
+`;
+    for (const scenario of ["mismatch", "stale", "replaced"]) {
+      const result = spawnSync("bash", ["-s"], {
+        input: fixture + script,
+        env: { ...process.env, CASE: scenario },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, scenario === "replaced" ? 0 : 1, scenario);
+      assert.equal(
+        result.stdout.trim(),
+        scenario === "mismatch" ? "" : "signalled",
+      );
+    }
+  },
+);
+
+test(
+  "LAN fixture observes the indexed database and WAL independently of the legacy log",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import os, runpy, tempfile
+from pathlib import Path
+from unittest.mock import patch
+lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+with tempfile.TemporaryDirectory() as root:
+    directory = Path(root)
+    def touch(name, stamp):
+        file = directory / name
+        file.touch()
+        os.utime(file, (stamp, stamp))
+    def read():
+        return lan['profile_write_stamp'](directory)
+    touch('profile.db', 100)
+    first = read()
+    touch('relay.log', 400)
+    try:
+        with patch('time.monotonic', side_effect=[0, 0, 61]), patch('time.sleep'):
+            lan['await_relay_write'](read, first)
+    except AssertionError as error:
+        assert 'no new write' in str(error)
+    else:
+        raise AssertionError('legacy log satisfied the indexed write check')
+    touch('profile.db-wal', 200)
+    lan['await_relay_write'](read, first)
+    second = read()
+    touch('profile.db', 300)
+    (directory / 'profile.db-wal').unlink()
+    lan['await_relay_write'](read, second)`,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);

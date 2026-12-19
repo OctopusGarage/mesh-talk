@@ -5,7 +5,7 @@ A post office that must survive a reboot runs as a **LaunchDaemon**, with
 user's GUI session: it does not run before login or after logout and does not
 satisfy unattended boot. The daemon plist is owned by
 root, but `UserName` runs the node as the ordinary service user. The encrypted
-keystore, password file, and relay log remain in
+keystore, password file, and indexed `profile.db` remain in
 `~/.local/share/mesh-talk-post-office`; logs are in
 `~/.local/state/mesh-talk-post-office`. Never replace an existing password
 file or keystore during an update.
@@ -220,8 +220,16 @@ are online; that overlap is a harness limitation, not a current protocol
 requirement. The Python file roundtrip does not prove that file bytes crossed
 the relay.
 
-The Python `--restart-relay-before-drain` switch restarts the legacy
-`gui/<uid>/...` job. The ignored mac2015 Rust test also defaults to that job;
+The Python fixture waits for a write to `profile.db` or its WAL. This only
+helps time the sender shutdown. Other traffic can update both files, and
+the legacy relay log may remain unchanged. Check exact recipient content
+for delivery and use separate receipt evidence for per-relay custody.
+
+The Python `--restart-relay-before-drain` check requires the service user and
+a system LaunchDaemon with KeepAlive enabled. It checks that the system job
+PID owns TCP 47479 and runs the installed executable before sending SIGTERM.
+It then waits for a different PID to satisfy both checks. The ignored
+mac2015 Rust test defaults to the legacy LaunchAgent. To test the daemon,
 select `MESH_TALK_E2E_MAC2015_SERVICE=system` for the current LaunchDaemon.
 Only `system` and `legacy-agent` are accepted selector values.
 

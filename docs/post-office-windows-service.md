@@ -2,9 +2,9 @@
 
 The machine reached through SSH alias `windows10` currently runs Windows 11
 Home (build 26200). Its `MeshTalk-PostOffice` Scheduled Task runs the headless
-relay as `SYSTEM` at boot. The binary is
+relay as `SYSTEM` at boot. The default installer path is
 `D:\ProgramData\MeshTalk\PostOffice\mesh-talk-node.exe`; its keystore, password
-file, `relay.log`, and `node.lock` are in the `data` subdirectory. TCP 47479
+file, indexed `profile.db`, and `node.lock` are in the `data` subdirectory. TCP 47479
 serves peers; its dedicated signed-query UDP port is 47478 (the managed post-office port on every platform) and it announces
 to clients on the shared LAN port 47474. The optional legacy gateway listens
 on TCP 47476. The equal-relay federation uses the same trusted seed list as
@@ -41,10 +41,14 @@ scp relays.conf windows10:'D:/mesh-talk-relays.conf'
 
 Then run this in an elevated PowerShell session on Windows (working directory
 D:). For updates, stop the previous relay and verify it exited using the
-procedure below before running the installer.
+procedure below before running the installer. Reuse the installation root
+from that stop procedure. A stale directory on another drive can still
+contain a valid identity and log. For a fresh installation only, set
+`$installRoot = 'D:\ProgramData\MeshTalk\PostOffice'`.
 
 ```powershell
 & 'D:\install-post-office-windows.ps1' `
+  -Root $installRoot `
   -StagedBinary 'D:\mesh-talk-node.next.exe' `
   -Name 'windows10-post-office' `
   -DiscoveryPort 47478 -LanAnnouncePort 47474 `
@@ -54,7 +58,7 @@ procedure below before running the installer.
 Create `relays.conf` with the [shared federation workflow](post-office-federation.md)
 and distribute the same public pins to every relay. The installer validates it
 before changes and persists it at
-`D:\ProgramData\MeshTalk\PostOffice\data\federation.conf`. Keep both LAN and
+`$installRoot\data\federation.conf`. Keep both LAN and
 Tailscale endpoints for a relay where appropriate; each pins the same identity.
 `-FederationConfig` conflicts with inline `-FederationPeer` entries. Enrollment
 and revocation require restarting all affected services after distribution;
@@ -103,7 +107,7 @@ for the required quiescent upgrade and mixed-version limits.
 
 ```bash
 ssh windows10 'powershell -NoProfile -Command "(Get-ScheduledTask -TaskName MeshTalk-PostOffice).State; (Get-ScheduledTaskInfo -TaskName MeshTalk-PostOffice).LastTaskResult; Get-NetTCPConnection -State Listen -LocalPort 47479,47476 | Select-Object LocalAddress,LocalPort,OwningProcess"'
-ssh windows10 'powershell -NoProfile -Command "(Get-ScheduledTask -TaskName MeshTalk-PostOffice).Principal.UserId; icacls D:\ProgramData\MeshTalk\PostOffice\data\password; icacls D:\ProgramData\MeshTalk\PostOffice\data\identity.keystore"'
+ssh windows10 'powershell -NoProfile -Command "$task = Get-ScheduledTask -TaskName MeshTalk-PostOffice; $task.Principal.UserId; $data = Join-Path (Split-Path -Parent $task.Actions[0].Execute) data; icacls (Join-Path $data password); icacls (Join-Path $data identity.keystore)"'
 ```
 
 The task state should be `Running`, and TCP 47479 should have a listener.
@@ -125,8 +129,14 @@ replacement.
 
 ```powershell
 $task = 'MeshTalk-PostOffice'
-$binary = 'D:\ProgramData\MeshTalk\PostOffice\mesh-talk-node.exe'
-Stop-ScheduledTask -TaskName $task -ErrorAction Stop
+$job = Get-ScheduledTask -TaskName $task -ErrorAction Stop
+if (@($job).Count -ne 1 -or @($job.Actions).Count -ne 1) { throw 'Ambiguous relay task' }
+$binary = $job.Actions[0].Execute
+$installRoot = Split-Path -Parent $binary
+$owner = Get-NetTCPConnection -State Listen -LocalPort 47479 -ErrorAction Stop |
+    Select-Object -ExpandProperty OwningProcess -Unique
+if (@($owner).Count -ne 1 -or (Get-Process -Id $owner).Path -ne $binary) { throw 'Unexpected relay listener' }
+Stop-ScheduledTask -InputObject $job -ErrorAction Stop
 $deadline = (Get-Date).AddSeconds(30)
 while (Get-CimInstance Win32_Process -Filter "Name = 'mesh-talk-node.exe'" -ErrorAction Stop |
     Where-Object { $_.ExecutablePath -eq $binary }) {
@@ -171,11 +181,13 @@ going offline, as required for automatic relay recovery.
 The first command separately asserts receipt of the offline DM and the private
 channel event after the sender stops and the relay restarts. The second checks
 an offline file offer, then an exact byte roundtrip after the sender returns.
-The third command checks election against a disposable second relay. The
-LAN script uses relay-log growth as a historical pre-drain signal.
-Treat that signal as a fixture prerequisite and use the recipient's history
-or saved file as delivery evidence. Indexed storage can keep active state
-outside the legacy log, so a log-growth timeout alone cannot diagnose custody.
+The third command observes writes on the elected relay with a disposable
+second relay present. The LAN script checks the running task's executable
+against the TCP listener and waits for a newer modification time on
+`data\profile.db` or its WAL before stopping the sender. The legacy
+`relay.log` can remain unchanged. A write can come from unrelated traffic
+or checkpointing. Only exact recipient content establishes delivery.
+Attributing custody to a specific relay requires separate receipt evidence.
 
 The ignored Rust test requires custody evidence for every encrypted chunk
 while both peers are offline, then compares recovered bytes and the saved file

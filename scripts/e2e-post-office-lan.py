@@ -2,8 +2,11 @@
 """Exercise an already installed LAN post office with two disposable CLI peers."""
 
 import argparse
+import base64
+import inspect
 import queue
 import re
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -79,16 +82,61 @@ class Peer:
                 self.process.wait(timeout=10)
 
 
-def relay_log_size(host, remote_os="macos"):
+# Use the installed service owner for both the profile and the restart witness.
+# A previous installation may still have a complete but inactive data directory.
+WINDOWS_RELAY = r"""
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$task = Get-ScheduledTask -TaskName MeshTalk-PostOffice
+if (@($task).Count -ne 1 -or @($task.Actions).Count -ne 1) { throw 'Ambiguous relay task' }
+$binary = $task.Actions[0].Execute
+if ((Split-Path -Leaf $binary) -ne 'mesh-talk-node.exe') { throw 'Unexpected relay action' }
+$root = Split-Path -Parent $binary
+function Get-RelayOwner {
+    $owners = @(Get-NetTCPConnection -State Listen -LocalPort 47479 -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    if (!$owners.Count) { return }
+    if ($owners.Count -ne 1 -or (Get-Process -Id $owners[0]).Path -ne $binary) {
+        throw 'Listener does not belong to the installed relay'
+    }
+    $owners[0]
+}
+$previous = Get-RelayOwner
+if (!$previous) { throw 'Installed relay is not listening' }
+"""
+
+
+def windows_relay(host, operation, timeout):
+    encoded = base64.b64encode((WINDOWS_RELAY + operation).encode("utf-16le")).decode("ascii")
+    return subprocess.run(
+        ["ssh", host, "powershell -NoProfile -NonInteractive -EncodedCommand " + encoded],
+        check=True, capture_output=True, timeout=timeout,
+    ).stdout.decode('ascii').strip()
+
+
+# A write only gates the fixture. Other traffic and checkpoints can update
+# the same files. The recipient must still recover the exact test payload.
+def profile_write_stamp(directory):
+    stamp = (directory / "profile.db").stat().st_mtime_ns
+    try:
+        return max(stamp, (directory / "profile.db-wal").stat().st_mtime_ns)
+    except FileNotFoundError:
+        return stamp
+
+
+def relay_write_stamp(host, remote_os="macos"):
     if remote_os == "windows":
-        command = (
-            'powershell -NoProfile -Command "(Get-Item -LiteralPath '
-            'D:\\ProgramData\\MeshTalk\\PostOffice\\data\\relay.log).Length"'
-        )
-    else:
-        command = 'stat -f %z "$HOME/.local/share/mesh-talk-post-office/relay.log"'
+        return int(windows_relay(host, r"""
+$db = Join-Path $root 'data\profile.db'
+$stamp = (Get-Item -LiteralPath $db).LastWriteTimeUtc.Ticks
+$wal = Get-Item -LiteralPath "$db-wal" -ErrorAction SilentlyContinue
+if ($wal) { $stamp = [Math]::Max($stamp, $wal.LastWriteTimeUtc.Ticks) }
+$stamp
+""", 20))
+    probe = ("from pathlib import Path\n" + inspect.getsource(profile_write_stamp)
+             + "print(profile_write_stamp(Path.home() / '.local/share/mesh-talk-post-office'))")
     result = subprocess.run(
-        ["ssh", host, command],
+        ["ssh", host, "python3 -c " + shlex.quote(probe)],
         check=True, capture_output=True, text=True, timeout=20,
     )
     return int(result.stdout.strip())
@@ -96,74 +144,56 @@ def relay_log_size(host, remote_os="macos"):
 
 def restart_relay(host, remote_os="macos"):
     if remote_os == "windows":
-        pid_command = (
-            'powershell -NoProfile -Command '
-            '"(Get-NetTCPConnection -State Listen -LocalPort 47479 '
-            '-ErrorAction SilentlyContinue | Select-Object -First 1 '
-            '-ExpandProperty OwningProcess)"'
-        )
-        previous = subprocess.run(
-            ["ssh", host, pid_command], check=True, capture_output=True,
-            text=True, timeout=20,
-        ).stdout.strip()
-        subprocess.run(
-            ["ssh", host, 'powershell -NoProfile -Command '
-             '"Stop-ScheduledTask -TaskName MeshTalk-PostOffice"'],
-            check=True, capture_output=True, text=True, timeout=30,
-        )
-        deadline = time.monotonic() + 20
-        while previous and time.monotonic() < deadline:
-            old = subprocess.run(
-                ["ssh", host, 'powershell -NoProfile -Command '
-                 f'"Get-Process -Id {previous} -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id"'],
-                capture_output=True, text=True, timeout=15,
-            ).stdout.strip()
-            if not old:
-                break
-            time.sleep(0.5)
-        else:
-            if previous:
-                raise AssertionError(f"Windows post-office PID {previous} did not stop")
-        subprocess.run(
-            ["ssh", host, 'powershell -NoProfile -Command '
-             '"Start-ScheduledTask -TaskName MeshTalk-PostOffice"'],
-            check=True, capture_output=True, text=True, timeout=30,
-        )
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            current = subprocess.run(
-                ["ssh", host, pid_command], capture_output=True, text=True, timeout=15,
-            ).stdout.strip()
-            if current and current != previous:
-                return
-            time.sleep(1)
-        raise AssertionError("Windows post-office did not resume listening with a new PID")
+        windows_relay(host, """
+Stop-ScheduledTask -InputObject $task
+$deadline = (Get-Date).AddSeconds(30)
+while (Get-Process -Id $previous -ErrorAction SilentlyContinue) {
+    if ((Get-Date) -ge $deadline) { throw 'Relay did not stop' }
+    Start-Sleep -Milliseconds 500
+}
+Start-ScheduledTask -InputObject $task
+$deadline = (Get-Date).AddSeconds(45)
+do {
+    $current = Get-RelayOwner
+    if ($current -and $current -ne $previous) { exit 0 }
+    Start-Sleep -Seconds 1
+} while ((Get-Date) -lt $deadline)
+throw 'Relay did not resume listening with a new PID'
+""", 95)
+        return
 
-    subprocess.run(
-        ["ssh", host,
-         "launchctl kickstart -k gui/$(id -u)/com.octopusgarage.mesh-talk.post-office"],
-        check=True, capture_output=True, text=True, timeout=30,
-    )
-    deadline = time.monotonic() + 30
-    while time.monotonic() < deadline:
-        result = subprocess.run(
-            ["ssh", host, "lsof -nP -iTCP:47479 -sTCP:LISTEN"],
-            capture_output=True, text=True, timeout=15,
-        )
-        if result.returncode == 0 and "mesh-talk" in result.stdout:
-            return
-        time.sleep(1)
-    raise AssertionError("post-office did not resume listening after restart")
+    # The managed boot daemon runs as the service user. Only signal its own
+    # listener, then require launchd's replacement to own the same port.
+    subprocess.run(["ssh", host, "bash -s"], input=r"""
+set -eu
+label=com.octopusgarage.mesh-talk.post-office
+test "$(/usr/libexec/PlistBuddy -c 'Print :KeepAlive' "/Library/LaunchDaemons/$label.plist")" = true
+relay_owner() {
+    local job pid
+    job=$(launchctl print "system/$label") || return 1
+    pid=$(awk '$1 == "pid" && $2 == "=" {print $3; exit}' <<< "$job")
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    [[ "$(ps -p "$pid" -o comm=)" == "$HOME/.local/bin/mesh-talk-node" ]] || return 1
+    [[ "$(lsof -nP -tiTCP:47479 -sTCP:LISTEN)" == "$pid" ]] || return 1
+    echo "$pid"
+}
+previous=$(relay_owner)
+kill -TERM "$previous"
+for ((i=0; i<45; i++)); do
+    if current=$(relay_owner) && [[ "$current" != "$previous" ]]; then exit 0; fi
+    sleep 1
+done
+exit 1
+""", check=True, capture_output=True, text=True, timeout=65)
 
 
-def await_relay_growth(host, previous, timeout=60, remote_os="macos"):
+def await_relay_write(read_stamp, previous, timeout=60):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        size = relay_log_size(host, remote_os)
-        if size > previous:
-            return size
+        if read_stamp() > previous:
+            return
         time.sleep(1)
-    raise AssertionError(f"remote relay log did not grow beyond {previous} bytes")
+    raise AssertionError("no new write observed on the selected relay profile")
 
 
 def run_file_roundtrip(args):
@@ -190,11 +220,11 @@ def run_file_roundtrip(args):
 
             # The offer is held while Bob is offline. Alice stops before Bob
             # returns, so the offer cannot arrive by direct peer sync.
-            before = relay_log_size(args.ssh_host, args.remote_os)
+            before = relay_write_stamp(args.ssh_host, args.remote_os)
             bob.stop()
             alice.send(f"/sendfile {bob_id[:8]} {source}")
             alice.wait(r"^file (?:queued for|sent to) " + re.escape(bob_id) + r"$", 90)
-            offer_size = await_relay_growth(args.ssh_host, before, remote_os=args.remote_os)
+            await_relay_write(lambda: relay_write_stamp(args.ssh_host, args.remote_os), before)
             alice.stop()
             if args.restart_relay_before_drain:
                 restart_relay(args.ssh_host, args.remote_os)
@@ -220,8 +250,8 @@ def run_file_roundtrip(args):
             alice.discover(args.relay_id)
             saved = bob.wait(r"^file from " + re.escape(alice_id) + r": payload\.bin \(2048 bytes\) saved (.+)$", 120)
             assert Path(saved.group(1)).read_bytes() == payload, "saved attachment differs from source"
-            print(f"PASS: installed relay {args.relay_id} held the offline file offer; 2048-byte attachment matched after peers reconnected")
-            print(f"PASS: sender was stopped before recipient received the offer; relay log grew {before} -> {offer_size} bytes")
+            print(f"PASS: discovered relay {args.relay_id} and recovered the offline file offer; 2048-byte attachment matched after peers reconnected")
+            print("PASS: sender stopped before recipient received the offer")
             if args.restart_relay_before_drain:
                 print("PASS: file offer survived installed relay restart before recipient drain")
         finally:
@@ -253,21 +283,17 @@ def run_multi_relay(args):
                 peer.discover(args.relay_id)
             bob.verify(alice_id)
             elected = min(local_id, args.relay_id)
-            local_log = local_path / "relay.log"
-            before = (local_log.stat().st_size if elected == local_id
-                      else relay_log_size(args.ssh_host, args.remote_os))
+
+            def read_stamp():
+                if elected == local_id:
+                    return profile_write_stamp(local_path)
+                return relay_write_stamp(args.ssh_host, args.remote_os)
+
+            before = read_stamp()
             bob.stop()
             marker = f"two-relay-{time.time_ns()}"
             alice.send(f"/msg {bob_id[:8]} {marker}")
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                size = (local_log.stat().st_size if elected == local_id
-                        else relay_log_size(args.ssh_host, args.remote_os))
-                if size > before:
-                    break
-                time.sleep(1)
-            else:
-                raise AssertionError(f"elected relay {elected} did not store the offline DM")
+            await_relay_write(read_stamp, before)
             alice.stop()
             bob = Peer(args.binary, bob_key, "LAN-Two-Relay-Bob", args.discovery_port)
             peers.append(bob)
@@ -278,8 +304,8 @@ def run_multi_relay(args):
                                  + re.escape(marker) + r"$")
             if not any(message.search(line) for line in bob.history):
                 bob.wait(message.pattern, 90)
-            print(f"PASS: both LAN relays discovered; lowest fingerprint {elected} stored the offline DM")
-            print("PASS: sender stopped before recipient drained the elected relay")
+            print(f"PASS: both LAN relays discovered; observed a write on elected relay {elected}")
+            print("PASS: sender stopped before recipient recovered the exact offline DM")
         finally:
             for peer in reversed(peers):
                 peer.stop()
@@ -315,7 +341,7 @@ def main():
             bob.discover(alice_id)
             bob.discover(args.relay_id)
             bob.verify(alice_id)
-            before = relay_log_size(args.ssh_host, args.remote_os)
+            before = relay_write_stamp(args.ssh_host, args.remote_os)
             bob.stop()
             marker = str(int(time.time()))
             dm = "lan-held-dm-" + marker
@@ -324,10 +350,7 @@ def main():
             alice.send(f"/channel-new lan-private-{marker} {bob_id[:8]}")
             group = alice.wait(r"^channel ([0-9a-f]{64}) created$", 60).group(1)
             alice.send(f"/channel-msg {group[:8]} {channel_text}")
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline and relay_log_size(args.ssh_host, args.remote_os) <= before:
-                time.sleep(1)
-            after_upload = relay_log_size(args.ssh_host, args.remote_os)
+            await_relay_write(lambda: relay_write_stamp(args.ssh_host, args.remote_os), before)
             # Give the asynchronous channel send time to reach the relay before the
             # sender exits. The recipient will only start after the sender is gone.
             time.sleep(4)
@@ -356,13 +379,12 @@ def main():
                     seen.add("channel")
             assert seen == {"dm", "channel"}, (
                 f"missing delivery: {seen}; sender: {alice.history[-30:]}; "
-                f"recipient: {bob.history[-30:]}; relay log: {before} -> "
-                f"{relay_log_size(args.ssh_host, args.remote_os)}"
+                f"recipient: {bob.history[-30:]}"
             )
-            print(f"PASS: remote relay {args.relay_id} stored and delivered offline DM and private channel event")
-            print(f"PASS: sender was stopped before recipient restarted; relay log sizes {before} -> {after_upload} -> {relay_log_size(args.ssh_host, args.remote_os)} bytes (compaction may change file size)")
+            print(f"PASS: discovered relay {args.relay_id} and recovered offline DM and private channel event")
+            print("PASS: sender stopped before recipient restarted")
             if args.restart_relay_before_drain:
-                print("PASS: installed relay restarted while holding events before recipient drain")
+                print("PASS: installed relay restarted before recipient drain")
         finally:
             for peer in reversed(peers):
                 peer.stop()
