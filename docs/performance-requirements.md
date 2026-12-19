@@ -713,6 +713,17 @@ the same visibility rules. Keep the reader independent of the list without
 fetching another body or scanning more pages. Check long-post scroll,
 native drop routing and late attachment completion after a hide and resume.
 
+Route changes and catalog hints for an open Forum page share one 250 ms
+deadline from the first event. Do not poll or extend the deadline on each hint.
+A permission change bypasses that delay. Automatic reads leave manual progress
+feedback alone. While hidden, finish the current exchange and defer remaining
+devices until activation. Closing the page cancels the deadline and listeners.
+The [Forum component tests](../frontend/src/features/chat/nearby/NearbyDialog.test.ts)
+check zero extra IPC calls over 60 simulated idle seconds including 100 unchanged
+contact snapshots. For a healthy, single-page board, 100 hints for one device
+in one window produce one remote refresh and two local projections.
+These counts do not measure native CPU, network bytes or idle memory.
+
 The [forum exchange](communication-channels.md#optional-redistribution) uses
 one serial index reader and leaves a second slot for bodies. A V2 snapshot
 with one summary and no conditional lookups uses six application frames in

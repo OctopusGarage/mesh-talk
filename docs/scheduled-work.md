@@ -54,6 +54,7 @@ Healthy sessions have no additional periodic work.
 
 | Work | Existing entry point or reference | When to use it |
 | --- | --- | --- |
+| Batch desktop Forum route and catalog changes | [Forum reader](../frontend/src/features/chat/nearby/nearbyReader.ts) and [shared renderer deadlines](../frontend/src/lib/recoveryRefresh.ts) | Arm one short deadline on the first pending change. Keep dirty work while hidden. Activation with no pending work costs no reads. |
 | Refresh visible data from a scoped event | [useSerialPoll](../frontend/src/features/chat/useSerialPoll.ts) | A renderer view needs an initial read, event-driven refresh, a foreground catch-up and a visible fallback. The hook serializes actual reads, retains one pending invalidation and stops its timer while hidden. Select a supported invalidation scope and provide the feature's snapshot read. |
 | Recheck an external setting on activation | [startRecoveryRefresh](../frontend/src/lib/recoveryRefresh.ts) | A renderer owner needs a coalesced foreground check. Set the interval to null for activation-only recovery, as used for native notification permission. |
 | Enforce a UI read deadline | [readWithDeadline](../frontend/src/lib/readDeadline.ts) | The WebView needs to stop waiting for a read. Its shared admission limit stays occupied until the real native operation settles. Mutations and native cancellation have separate owners. |

@@ -67,6 +67,19 @@ const button = (label: string) => {
   expect(match, label).toBeDefined();
   return match!;
 };
+const changeMembership = () =>
+  act(async () => {
+    const contacts = useContactPolicy.getState().contacts;
+    useContactPolicy.setState({
+      contacts: contacts.other
+        ? {}
+        : { other: { account_id: "other", name: "Other" } },
+    });
+  });
+const flushForum = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(250);
+  });
 const click = (label: string) =>
   act(async () => {
     button(label).click();
@@ -116,6 +129,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.useRealTimers();
 });
 
 it("opens only on demand, shows cached fallback status, closes the matching view", async () => {
@@ -347,7 +361,9 @@ it("rechecks changes in peer routes and hides a selected post when its author be
   board.peers = [peer.user_id];
   const refreshes = () =>
     vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_refresh");
+  vi.useFakeTimers();
   await act(async () => useChat.setState({ peers: [peer] }));
+  await flushForum();
   expect(refreshes()).toHaveLength(1);
   await act(async () =>
     useChat.setState({ peers: [{ ...peer, name: "Renamed" }] }),
@@ -356,6 +372,7 @@ it("rechecks changes in peer routes and hides a selected post when its author be
   await act(async () =>
     useChat.setState({ peers: [{ ...peer, addr: "127.0.0.1:2000" }] }),
   );
+  await flushForum();
   expect(refreshes()).toHaveLength(2);
   const callsBeforeUnrelatedChanges = vi.mocked(invoke).mock.calls.length;
   await act(async () => {
@@ -390,14 +407,14 @@ it("rechecks changes in peer routes and hides a selected post when its author be
       .length;
   const previousReads = reads();
   board = { ...board, posts: [], more: true };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   expect(lookup).toHaveBeenCalledWith(
     expect.objectContaining({ post: post.id, author: post.author }),
   );
   expect(document.body.textContent).toContain("Last verified copy");
   expect(reads()).toBe(previousReads);
   board = { ...board, posts: [], peers: [], more: false };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   expect(document.body.textContent).not.toContain("Last verified copy");
   expect(document.body.textContent).toContain("Waiting for a reachable device");
   board = { ...board, posts: [post], peers: [peer.user_id] };
@@ -505,7 +522,7 @@ it("retains an edit when the post leaves the current page", async () => {
       },
     ],
   };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   expect(document.querySelector("textarea")?.value).toContain(
     "Last verified copy",
   );
@@ -519,7 +536,7 @@ it("keeps the verified reader open when a sibling serves the same account post",
   await click("Forum");
   await click("Latest preview");
   board = { ...board, posts: [{ ...post, device: "sibling-device" }] };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   expect(document.querySelector("textarea")).toBeNull();
   expect(document.body.textContent).toContain("Last verified copy");
   expect(button("Back to posts")).toBeDefined();
@@ -861,13 +878,33 @@ it("refreshes only an invalidated device, refreshes all on a global change and i
       .mock.calls.filter(([cmd]) => cmd === "nearby_refresh")
       .map(([, args]) => (args as { device: string }).device);
   expect(refreshed()).toEqual(peers);
-  await act(async () => updates.onmessage(peers[0]));
+  vi.useFakeTimers();
+  const boards = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_board")
+      .length;
+  const initial = boards();
+  await act(async () => {
+    for (let i = 0; i < 100; i++) {
+      useContactPolicy.setState({ contacts: {} });
+      updates.onmessage(peers[0]);
+    }
+    await vi.advanceTimersByTimeAsync(249);
+  });
+  expect(boards()).toBe(initial);
+  await flushForum();
+  expect(boards()).toBe(initial + 2);
   expect(refreshed()).toEqual([...peers, peers[0]]);
-  await act(async () => updates.onmessage(null));
+  await act(async () => {
+    updates.onmessage(null);
+    updates.onmessage(peers[1]);
+  });
+  await flushForum();
   expect(refreshed()).toEqual([...peers, peers[0], ...peers]);
+  updates.onmessage(peers[0]);
   await act(async () => root.render(null));
   const count = vi.mocked(invoke).mock.calls.length;
   updates.onmessage(peers[0]);
+  await flushForum();
   expect(invoke).toHaveBeenCalledTimes(count);
 });
 
@@ -925,7 +962,7 @@ it("ignores a delayed offline receipt after the board changes", async () => {
   await click("Forum");
   await click("Save post");
   board = { ...board, posts: [] };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   await act(async () => finish());
   expect(document.body.textContent).not.toContain(
     i18n.t("nearby.savedComplete"),
@@ -2227,7 +2264,7 @@ it("rechecks the saved copy on revision change while retaining the local note", 
   await setText(document.querySelector("textarea")!, "Unsaved");
   copy = { ...copy, current: false, post: { ...post, revision: 3 } };
   board = { ...board, posts: [copy.post] };
-  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await changeMembership();
   expect(document.body.textContent).toContain(i18n.t("nearby.stale"));
   expect(document.querySelector("textarea")?.value).toBe("Unsaved");
 });
@@ -2427,4 +2464,125 @@ it("waits through a 12-second Moment transfer and observes a late commit only fo
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps the reachable count stable during a background read and does no idle work", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  board = { ...board, peers: ["a", "b", "c"], scope: "all_eligible" };
+  let finish!: () => void;
+  let slow = false;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? slow
+        ? new Promise((resolve) => {
+            finish = () => resolve({ next: null });
+          })
+        : Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  vi.useFakeTimers();
+  const { updates } = vi
+    .mocked(invoke)
+    .mock.calls.find(([cmd]) => cmd === "nearby_watch")![1] as {
+    updates: { onmessage: (device: string) => void };
+  };
+  const count = vi.mocked(invoke).mock.calls.length;
+  await act(async () => {
+    for (let i = 0; i < 100; i++) useContactPolicy.setState({ contacts: {} });
+    await vi.advanceTimersByTimeAsync(60000);
+  });
+  expect(invoke).toHaveBeenCalledTimes(count);
+  slow = true;
+  updates.onmessage("b");
+  await flushForum();
+  expect(document.body.textContent).toContain(
+    i18n.t("workspace.sources", { count: 3 }),
+  );
+  expect(document.body.textContent).not.toContain(i18n.t("workspace.sync"));
+  await act(async () => finish());
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("pauses the serial reader when hidden, resumes only unfinished work and disposes pending deadlines", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  board = { ...board, peers: ["a", "b", "c"], scope: "all_eligible" };
+  const requested: string[] = [];
+  let finish!: () => void;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd !== "nearby_refresh") return base(cmd, args, opt);
+    requested.push((args as { device: string }).device);
+    if (requested.length === 1)
+      return new Promise((resolve) => {
+        finish = () => resolve({ next: null });
+      });
+    return Promise.resolve({ next: null });
+  });
+  await click("Forum");
+  vi.useFakeTimers();
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  const change = () => document.dispatchEvent(new Event("visibilitychange"));
+  try {
+    await act(async () => {
+      change();
+      finish();
+    });
+    await flushForum();
+    expect(requested).toEqual(["a"]);
+    expect(vi.getTimerCount()).toBe(0);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      change();
+      change();
+    });
+    expect(requested).toEqual(["a", "b", "c"]);
+    const calls = vi.mocked(invoke).mock.calls.length;
+    await act(async () => {
+      change();
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(invoke).toHaveBeenCalledTimes(calls);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it("lets explicit page navigation commit before a queued roster projection", async () => {
+  board = { ...board, more: true };
+  await click("Forum");
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const offsets: number[] = [];
+  let finish!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.mocked(invoke).mockImplementation(async (cmd, args, opt) => {
+    if (cmd === "nearby_board") {
+      offsets.push((args as { offset: number }).offset);
+      if (offsets.length === 1) await hold;
+    }
+    return base(cmd, args, opt);
+  });
+  vi.useFakeTimers();
+  await click("Next page");
+  await act(async () =>
+    useChat.setState({
+      peers: [
+        {
+          user_id: "new",
+          name: "New",
+          account_id: "new",
+          addr: "127.0.0.1:1234",
+          post_office: false,
+        },
+      ],
+    }),
+  );
+  await flushForum();
+  expect(offsets).toEqual([128]);
+  await act(async () => finish());
+  expect(offsets).toEqual([128, 128]);
+  expect(document.body.textContent).toContain("Earlier post");
 });

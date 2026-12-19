@@ -1,3 +1,4 @@
+import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow, visibleInPane } from "@/lib/chatLayout";
 import type { ForumPageProps } from "./NearbyDialog";
@@ -38,7 +39,11 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { usePrivacy } from "@/store/privacy";
 import { NearbySavedPanel } from "./NearbySavedPanel";
 import { NearbyConflictEditor } from "./NearbyConflictEditor";
-import { createNearbyReader } from "./nearbyReader";
+import {
+  createNearbyReader,
+  sameForumBoard,
+  subscribeForumRefresh,
+} from "./nearbyReader";
 
 import { ForumAuthorHeader, ForumPostList } from "./ForumPostList";
 import {
@@ -56,20 +61,25 @@ import {
 import { packForumBody, unpackForumBody } from "./forumContent";
 
 const PAGE_SIZE = 128;
-function rosterRoutes(peers: PeerInfo[]) {
-  return new Map(
-    peers
-      .filter((p) => !p.post_office && p.online !== false)
-      .map((p) => [
-        p.user_id,
-        JSON.stringify([
-          p.account_id,
-          p.addr,
-          p.discovered_on_lan,
-          p.directly_reachable,
-        ]),
-      ]),
+function sameIds(a: string[], b: string[]) {
+  if (a.length !== b.length) return false;
+  const ids = new Set(a);
+  return b.every((id) => ids.has(id));
+}
+function sameRoute(a: PeerInfo | undefined, b: PeerInfo) {
+  return (
+    a &&
+    a.account_id === b.account_id &&
+    a.addr === b.addr &&
+    a.discovered_on_lan === b.discovered_on_lan &&
+    a.directly_reachable === b.directly_reachable
   );
+}
+function rosterRoutes(peers: PeerInfo[]) {
+  const routes = new Map<string, PeerInfo>();
+  for (const p of peers)
+    if (!p.post_office && p.online !== false) routes.set(p.user_id, p);
+  return routes;
 }
 
 export default function NearbyContents({
@@ -363,7 +373,7 @@ export default function NearbyContents({
             .watch((device) => {
               if (!current()) return;
               if (device) reader.forget(device);
-              void refresh(device === null);
+              events.queue(device === null);
             })
             .catch((e) => {
               watching = false;
@@ -377,18 +387,21 @@ export default function NearbyContents({
         pageOffset = nextOffset;
         resumeOffset.current = nextOffset;
         setOffset(nextOffset);
-        setBoard(data);
+        setBoard((previous) =>
+          sameForumBoard(previous, data) ? previous : data,
+        );
         if ((data.scope ?? (data.sharing ? "lan" : "off")) !== "off")
           setNotice((previous) =>
             previous === "nearby.localPublish" ? "" : previous,
           );
-        setPages((previous) =>
-          Object.fromEntries(
-            Object.entries(previous).filter(([key]) =>
-              data.peers.includes(key),
-            ),
-          ),
-        );
+        setPages((previous) => {
+          const eligible = new Set(data.peers);
+          if (Object.keys(previous).every((key) => eligible.has(key)))
+            return previous;
+          return Object.fromEntries(
+            Object.entries(previous).filter(([key]) => eligible.has(key)),
+          );
+        });
         setSelected((previous) => {
           if (!previous) return null;
           if (
@@ -409,11 +422,33 @@ export default function NearbyContents({
     };
     const page = async (device: string, before: number | null = null) => {
       const { next } = await api.refresh(device, before);
-      if (current()) setPages((previous) => ({ ...previous, [device]: next }));
+      if (current())
+        setPages((previous) =>
+          previous[device] === next
+            ? previous
+            : { ...previous, [device]: next },
+        );
     };
     let missedSource = false;
+    const events = subscribeForumRefresh((all) => {
+      if (current()) void reader.run(all);
+    });
+    // An automatic projection must not supersede an explicit page or sort
+    // transition. Let it commit its offset before refreshing the local index.
+    let navigating: Promise<string[]> | undefined;
+    const project = (...args: Parameters<typeof snapshot>) => {
+      if (args[0] === undefined) return snapshot(...args);
+      const request = snapshot(...args).finally(() => {
+        if (navigating === request) navigating = undefined;
+      });
+      navigating = request;
+      return request;
+    };
     const reader = createNearbyReader(
-      snapshot,
+      async () => {
+        if (navigating) await navigating.catch(() => undefined);
+        return current() ? snapshot() : [];
+      },
       page,
       current,
       (e) => setError(errorMessage(e)),
@@ -422,43 +457,69 @@ export default function NearbyContents({
         if (unavailableAuthor(message)) missedSource = true;
         else setError(message);
       },
+      events,
     );
+    // Only opening and explicit refresh own progress UI. A burst of hints
+    // shares one reader promise and cannot clear a manual failure indication.
     const refresh = async (all: boolean, manual = false) => {
       if (!current()) return;
+      events.clear();
       if (manual) setFailedRead(null);
+      missedSource = false;
       setPartialRefresh(false);
       setRefreshing(true);
       await reader.run(all);
       if (!current()) return;
       if (manual) setPartialRefresh(missedSource);
-      missedSource = false;
       setRefreshing(false);
     };
-    view.current = { api, current, snapshot, refresh, page };
+    view.current = { api, current, snapshot: project, refresh, page };
     setConnected(true);
     void refresh(true);
+    let routes = rosterRoutes(useChat.getState().peers);
     const unsubscribe = useChat.subscribe((state, previous) => {
-      if (state.peers === previous.peers) return;
-      const before = rosterRoutes(previous.peers);
+      if (state.peers === previous.peers || !current()) return;
       const after = rosterRoutes(state.peers);
-      let changed = before.size !== after.size;
+      let changed = routes.size !== after.size;
       for (const [device, route] of after) {
-        if (before.get(device) !== route) {
+        if (!sameRoute(routes.get(device), route)) {
           reader.forget(device);
           changed = true;
         }
       }
-      if (changed) void refresh(false);
+      routes = after;
+      if (changed) events.queue();
     });
+    // Permission changes bypass batching, including changes while invisible.
     const cancelPolicy = useContactPolicy.subscribe((state, previous) => {
-      if (state.contacts !== previous.contacts) void refresh(false);
+      if (state.contacts === previous.contacts) return;
+      const keys = Object.keys(state.contacts);
+      if (
+        keys.length !== Object.keys(previous.contacts).length ||
+        keys.some(
+          (id) => !Object.prototype.hasOwnProperty.call(previous.contacts, id),
+        )
+      )
+        void reader.run(false);
     });
     const cancelPrivacy = usePrivacy.subscribe((state, previous) => {
-      if (state.snapshot?.invisible !== previous.snapshot?.invisible)
-        void refresh(false);
+      const a = state.snapshot,
+        b = previous.snapshot;
+      if (a === b) return;
+      if (
+        a?.invisible !== b?.invisible ||
+        a?.contacts_only !== b?.contacts_only ||
+        !sameIds(a?.blocked_accounts ?? [], b?.blocked_accounts ?? []) ||
+        !sameIds(
+          a?.allowed_accounts.map((row) => row.id) ?? [],
+          b?.allowed_accounts.map((row) => row.id) ?? [],
+        )
+      )
+        void reader.run(false);
     });
     return () => {
       active = false;
+      events.dispose();
       cancelPolicy();
       cancelPrivacy();
       unsubscribe();
@@ -788,7 +849,8 @@ export default function NearbyContents({
       : undefined;
   useEffect(() => {
     const c = view.current;
-    if (!candidate || !c?.current() || running.current) return;
+    if (!candidate || !c?.current() || running.current || !isRefreshVisible())
+      return;
     const key = candidate.author + ":" + candidate.id;
     if (attempts.current.has(key) || attempts.current.size >= 2) return;
     attempts.current.add(key);
