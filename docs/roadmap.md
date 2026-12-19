@@ -346,31 +346,18 @@ delivery unverified.
 
 ## Built-in Tailscale for cross-network connectivity
 
-**Status:** Deferred for evaluation. Revisit when deployment evidence shows
-that installing or managing a separate VPN client blocks cross-network use.
+**Status:** Deferred.
 
-Evaluate an optional, app-managed Tailscale node for users on different
-networks who can join an approved tailnet. The intended outcome is that two
-Mesh Talk installations can discover each other, authenticate and exchange a
-message with a recipient receipt without a separately installed VPN client.
+Let users opt in to linking two devices on different networks by QR code or
+pairing link, without installing a VPN or creating a Tailscale account.
+After sign-in, linked devices should reconnect automatically and sync messages.
+Prefer a direct connection and fall back to an encrypted relay when needed.
 
-- **Baseline.** [Routed discovery](routed-network-discovery.md) already uses
-  reachable endpoints from an existing Tailscale or EasyTier client. A
-  reachable post office can provide encrypted delivery and offline custody.
-  Compare the built-in option against those paths and identify where users
-  lose time or fail during first delivery.
-- **Network ownership.** Decide who enrolls and revokes embedded nodes, which
-  tailnet and access policies apply, and who operates coordination and relay
-  infrastructure. Keep enrollment opt-in and retain Mesh Talk's own peer
-  authentication. Evaluate direct UDP connectivity and relay fallback under
-  restrictive NAT or blocked UDP. Tailscale relays live traffic. Post offices
-  provide offline custody. See [Tailscale connection types](https://tailscale.com/docs/reference/connection-types).
-- **Evidence for a decision.** Compare time and setup steps to first confirmed
-  delivery on clean devices across separate networks. If an opt-in prototype
-  is warranted, test network changes, sleep and resume, revocation, and relay
-  fallback. Measure installer size, startup and idle resource use. Evaluate
-  WebRTC call media and large-file throughput separately if either motivates
-  the requirement.
+Evaluate [Tailcat](https://github.com/tailscale/tailcat) as used by
+[Rex Pairing](https://www.superlogical.com/rex/docs/security/privacy).
+Keep device authorization in Mesh Talk. Verify delivery with a recipient
+receipt even when direct connections are blocked, and confirm that revoked
+devices cannot reconnect.
 
 ## Group voice quality, automatic selection and capacity
 
