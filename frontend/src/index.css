@@ -798,9 +798,6 @@ html[data-os="macos"]
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-navigation:not([data-navigation="hidden"]) {
-    transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
   .workspace-navigation .sidebar-shortcut > :is(svg, .sidebar-shortcut-icon) {
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
