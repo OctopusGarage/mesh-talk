@@ -246,7 +246,7 @@ impl ControlTaskOwners {
             })
             .into_mut()
     }
-    fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ControlRoutes)> {
+    fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ActiveControl)> {
         let key = self.owners.remove(&task)?;
         if self
             .current
@@ -254,7 +254,7 @@ impl ControlTaskOwners {
             .is_some_and(|current| current.task.id() == task)
         {
             let current = self.current.remove(&key)?;
-            Some((key, current.routes))
+            Some((key, current))
         } else {
             None
         }
@@ -3223,9 +3223,10 @@ impl Node {
                     observation,
                     fresh_hold,
                 } = completion;
-                if let Some((owner, routes)) = owners.finished(task)
+                if let Some((owner, active)) = owners.finished(task)
                     && owner == key
                 {
+                    let routes = active.routes;
                     if matches!(key, ControlWork::Pull(_)) {
                         use super::work_observation::reason;
                         let reason = match progress {
@@ -3252,7 +3253,21 @@ impl Node {
                         self.finish_delivery_observation_with_reason(token, reason);
                     }
                     if progress == Reconciliation::More {
-                        // Return retained work through normal cursor and capacity admission.
+                        // Claiming a destination consumed its ready entry. A wake alone
+                        // cannot resume it. Only this task's live, unchanged route may
+                        // continue, once per phase, through normal capacity admission.
+                        if let ControlWork::Destination(event) = key
+                            && routes.same_endpoints(&current_routes)
+                            && routes.policy_generation == current_routes.policy_generation
+                            && let Some(next) = active
+                                .trigger
+                                .and_then(|trigger| trigger.continuation(fresh_hold))
+                        {
+                            self.delivery
+                                .lock()
+                                .expect("delivery lock")
+                                .restore_interrupted_destination(event, next);
+                        }
                         tokio::task::yield_now().await;
                         self.delivery_notify.notify_one();
                     }
@@ -3615,7 +3630,13 @@ impl Node {
                             .custody
                             .remaining(&hint, &input, std::time::Instant::now())
                             .is_some();
-                    if held
+                    if trigger == SendTrigger::ContinueReceipt && !held {
+                        // Lost custody evidence cannot authorize a payload replay.
+                        self.delivery
+                            .lock()
+                            .expect("delivery lock")
+                            .claim_destination(destination.event_id, trigger);
+                    } else if held
                         && destination.receipt_eligible
                         && self
                             .delivery
@@ -3632,7 +3653,8 @@ impl Node {
                             let progress = node.collect_destination_receipt(id, &destination).await;
                             ControlCompletion::exchange(key, progress)
                         }));
-                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
+                        control_owners.insert(owner, routes, task).trigger =
+                            Some(SendTrigger::ContinueReceipt);
                     } else if !held || !destination.receipt_eligible {
                         let Some(work) = self.runtime_work.admit() else {
                             return;
@@ -4361,7 +4383,8 @@ impl Node {
                                 false,
                             ))
                             .await;
-                        if control_outcome.0 == TransferOutcome::More {
+                        // A partial speculative receipt pull cannot rearm a failed DM.
+                        if !independent_receipts && control_outcome.0 == TransferOutcome::More {
                             direct_more.store(true, Ordering::Release);
                         }
                         if control_outcome.0 == TransferOutcome::Limited {
@@ -6540,6 +6563,85 @@ mod diagnostic_tests {
         assert!(aborted.is_cancelled());
         assert!(owners.finished(aborted.id()).is_none());
         jobs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn claimed_destination_more_returns_exact_event_to_admission() {
+        use super::super::test_support::node_with_files;
+        use super::{ControlCompletion, ControlWork, Reconciliation, SendTrigger};
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &account, "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let id = node
+            .enqueue_to_account(&account.account_id(), b"paged", None)
+            .await
+            .unwrap();
+        let event = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .event
+            .id;
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let mut retries = super::ControlRetries::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt};
+        for (trigger, fresh_hold, expected) in [
+            (Accepted, false, Some(ContinuePayload)),
+            (ContinuePayload, true, Some(ContinueReceipt)),
+            (ContinueReceipt, false, None),
+        ] {
+            assert!(
+                node.delivery
+                    .lock()
+                    .unwrap()
+                    .claim_destination(event, trigger)
+            );
+            let key = ControlWork::Destination(event);
+            let owner = key.clone();
+            let task = jobs.spawn(async move {
+                let mut result = ControlCompletion::exchange(owner, Reconciliation::More);
+                result.fresh_hold = fresh_hold;
+                result
+            });
+            owners
+                .insert(key, node.control_routes(&peer.public()), task)
+                .trigger = Some(trigger);
+            assert!(
+                node.finish_delivery_control(
+                    jobs.join_next_with_id().await,
+                    &mut owners,
+                    &mut retries,
+                    &mut diagnostic
+                )
+                .await
+            );
+            let next = node
+                .delivery
+                .lock()
+                .unwrap()
+                .next_ready_destination(None, super::super::node::now_millis());
+            assert_eq!(
+                next.map(|(logical, dest, trigger)| (logical, dest.event_id, trigger)),
+                expected.map(|trigger| (id, event, trigger))
+            );
+        }
+        assert_eq!(ContinuePayload.continuation(false), None);
+        assert_eq!(SendTrigger::RelayRecovery.continuation(true), None);
     }
 
     #[tokio::test]

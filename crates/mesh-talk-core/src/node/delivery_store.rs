@@ -677,7 +677,23 @@ enum OutboxRecord {
 pub(crate) enum SendTrigger {
     Accepted,
     PeerOnline,
+    // One additional bounded batch per admitted direct attempt. Neither
+    // continuation rearms itself or acquires interactive priority.
+    ContinuePayload,
+    ContinueReceipt,
     RelayRecovery,
+}
+
+impl SendTrigger {
+    pub(super) fn continuation(self, fresh_hold: bool) -> Option<Self> {
+        match (self, fresh_hold) {
+            (Self::Accepted | Self::PeerOnline | Self::ContinuePayload, true) => {
+                Some(Self::ContinueReceipt)
+            }
+            (Self::Accepted | Self::PeerOnline, false) => Some(Self::ContinuePayload),
+            _ => None,
+        }
+    }
 }
 
 /// One volatile deadline per unconfirmed recipient envelope. The durable message
@@ -2697,9 +2713,9 @@ impl DeliveryStore {
             self.ready_destinations
                 .entry(entry.3)
                 .and_modify(|trigger| {
-                    // A queued mailbox-only job must not consume a fresh
-                    // direct opportunity. Preserve interactive first sends.
-                    if *trigger == SendTrigger::RelayRecovery {
+                    // New direct demand supersedes mailbox work and bounded
+                    // continuations. Preserve interactive first sends.
+                    if !matches!(*trigger, SendTrigger::Accepted | SendTrigger::PeerOnline) {
                         *trigger = SendTrigger::PeerOnline;
                     }
                 })

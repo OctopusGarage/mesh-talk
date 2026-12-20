@@ -1091,7 +1091,11 @@ A failed or incomplete cycle must not erase its scheduling observation merely
 because it cannot acknowledge success. Ordinary unchanged notifications still
 respect its retained retry deadline, before routing or eligibility preparation;
 fresh semantic inputs and failed observations remain live. Explicit drivers and
-event-only owners cannot park behind a timer that does not exist. File scheduler
+event-only owners cannot park behind a timer that does not exist.
+When admission consumes a ready entry, a wake alone cannot resume that work.
+Exercise claim, completion and selection of the exact event, including exhaustion
+of its continuation budget, as in `claimed_destination_more_returns_exact_event_to_admission`.
+File scheduler
 admission likewise checks retained relay/consent holds before route and consent
 preparation; its owning scan handles expiry and accepted-consent release. The
 `file_scheduler_cooldown_skips_route_work_until_scan_releases_hold` regression in
