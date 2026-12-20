@@ -2661,8 +2661,23 @@ try {
       await page.locator("#close").click();
       await page.waitForFunction(() => history.state?.view === "chat");
       await discoverRecipient();
-      await queue("Return via paired computer");
-      await readMatch(peerLines, /(Return via paired computer)/);
+      const returnResponses = [];
+      const recordReturn = (r) => {
+        if (r.url().endsWith("/v1/account-chat") && returnResponses.length < 12)
+          returnResponses.push(r.status());
+      };
+      page.on("response", recordReturn);
+      try {
+        await queue("Return via paired computer");
+        const waiting = await pending();
+        console.log("Paired return after send", {
+          pending: waiting.length, retry: await page.locator("#deliver").isVisible(),
+          responses: returnResponses, observed: observed.get("Return via paired computer") ?? 0,
+        });
+        await readMatch(peerLines, /(Return via paired computer)/);
+      } finally {
+        page.off("response", recordReturn);
+      }
       const returned = page
         .locator("#reply-list li.own")
         .filter({ hasText: "Return via paired computer" });
