@@ -153,6 +153,18 @@ STUN discovers mappings and TURN relays encrypted media when necessary.
 Use coturn or a compatible provider with short-lived credentials. WSS does
 not carry desktop video by default. Host consent remains authoritative.
 
+### Which endpoint owns the connection?
+
+Use these boundaries when evaluating stages 4–7. A working route proves only
+the operations exercised by its endpoints.
+
+| Path | Current owner and boundary | Evidence for the broader target |
+| --- | --- | --- |
+| Desktop App to public mailbox | The [outbound connector](../crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream.rs) runs under `--post-office`. A paired desktop gateway accepts incoming browser connections. | Run an ordinary signed-in desktop without an office service or bridge grant. Exercise direct public mailbox send, catch-up after reconnect, and cancellation on logout. Verify the device grant and cursor independently of the relay. |
+| Real-time visits across sites | [Native federation](post-office-federation.md#one-to-one-call-deployment) routes device signaling. A public mailbox socket supports [one-use phone visits](post-office-federation.md#foreground-phone-notifications). | Exercise a public route with native connectivity blocked. Demonstrate attended negotiation, host consent, revocation and immediate stop for remote control. Keep input and media out of durable custody. |
+| Media across separate NATs | The [desktop](../crates/mesh-talk-core/src/node/call/turn.rs) can request short-lived credentials from a pinned office. The [foreground PWA](../pwa/src/voice-session.ts) uses direct ICE candidates only. | For browser relay support, require an explicitly approved issuer and credentials scoped to setup. Block direct candidates, verify the selected relay pair and bidirectional audio, then block TURN too and verify bounded failure and microphone release. |
+| Device continuity | A passkey can authorize an office operation or unlock local records. New device certification still requires an authorized device. | Test an already certified phone with its desktop offline separately from enrolling a fresh phone. Independent enrollment requires the reviewed recovery design below. |
+
 ## TypeScript, WASM and device continuity
 
 Use strict TypeScript for browser I/O, WebAuthn, WebRTC, IndexedDB and
