@@ -49,15 +49,7 @@ impl QueuedSetupComparison {
             && phase.contains("outcome=ok")
         {
             self.page_finished = true;
-            self.terminal_control_page = [
-                "scope=Control",
-                "completed=true",
-                "pending=false",
-                "after=false",
-                "deferred=false",
-            ]
-            .iter()
-            .all(|field| phase.split_ascii_whitespace().any(|part| part == *field));
+            self.terminal_control_page = super::terminal_control_page(phase);
         }
     }
 

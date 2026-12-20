@@ -1125,7 +1125,27 @@ async fn file_result_roundtrip(mode: u8) {
     let origin = node(&dir.path().join("origin"), &account);
     let external = node(&dir.path().join("external"), &Account::generate());
     // Arm before either background owner can learn the reverse capability.
-    let mut reverse_bootstrap = (mode == 6).then(|| hold_file_bootstrap(&origin, &source));
+    let mut reverse_bootstrap = (mode == 6).then(|| {
+        let hold = hold_file_bootstrap(&origin, &source);
+        // The authenticated File bit is learned mid-page. Observe the client
+        // before launch so even the first held exchange has a page-end trace.
+        let (finished, completion) = tokio::sync::oneshot::channel();
+        let finished = Mutex::new(Some(finished));
+        let release = hold.release.clone();
+        let expected = origin.identity.public();
+        let mut client = source.account_client_test_hook.lock().unwrap();
+        assert!(client.is_none());
+        *client = Some(Arc::new(move |peer, phase| {
+            if peer == expected
+                && release.is_closed()
+                && super::terminal_control_page(&phase)
+                && let Some(signal) = finished.lock().unwrap().take()
+            {
+                let _ = signal.send(());
+            }
+        }));
+        (hold, completion)
+    });
     let genesis = Event::new(
         &offline_owner.identity,
         new_channel_id(),
@@ -1205,7 +1225,7 @@ async fn file_result_roundtrip(mode: u8) {
         AccountGroupRole::Member
     );
     assert!(origin.channel_members(group).is_empty());
-    if let Some(mut hold) = reverse_bootstrap.take() {
+    if let Some((mut hold, completion)) = reverse_bootstrap.take() {
         super::cold_account_setup(async {
             (&mut hold.arrived)
                 .await
@@ -1239,6 +1259,8 @@ async fn file_result_roundtrip(mode: u8) {
             );
             hold.release.close();
             setup.await;
+            completion.await.expect("the released reverse Control page must finish before admission");
+            *source.account_client_test_hook.lock().unwrap() = None;
             *origin.account_session_test_hook.lock().unwrap() = None;
         })
         .await
