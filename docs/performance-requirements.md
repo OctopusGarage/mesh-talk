@@ -1534,7 +1534,13 @@ neighbor on one side says nothing about the other side. Reuse the canonical
 empty digest within the page and discard the stack at exit. In
 `sql_range_matches_canonical_tree_and_rolls_back_failed_pages`, inserting a
 neighbor of either extreme between the all-zero and all-one IDs must use
-three stored-summary lookups and match the SDK root.
+three stored-summary lookups and match the SDK root. At the exact bit where
+a neighbor diverges, the predecessor is the left sibling's last ID and the
+successor is the right sibling's first ID. Reuse that edge only within the
+inserting transaction. If it is also the opposite lane boundary, both edges
+are known and the extreme case needs zero extra edge reads. For an interior
+neighbor, still read the far edge. At shallower splits, recheck both edges
+of a compressed sibling. Always verify the stored summary.
 
 For a nonterminal page, stage at most 32 singleton results and publish them
 only after commit. Each unfinished SQL lane can retain 256 direct-mapped

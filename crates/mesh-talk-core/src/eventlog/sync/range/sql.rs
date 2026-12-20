@@ -10,6 +10,41 @@ const SINGLETON_DEPTH: u16 = 16;
 const SUMMARY_LOOKUP: &str =
     "SELECT count,digest FROM participant_work.participant_sync_range_nodes
              WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4";
+const FIRST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id ASC LIMIT 1";
+const LAST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id DESC LIMIT 1";
+
+#[derive(Clone, Copy)]
+enum KnownEdge {
+    First([u8; 32]),
+    Last([u8; 32]),
+    Both([u8; 32]),
+}
+
+fn inclusive_upper(p: Prefix) -> [u8; 32] {
+    let mut upper = p.key();
+    let whole = usize::from(p.bits()) / 8;
+    if let Some((partial, suffix)) = upper[whole..].split_first_mut() {
+        *partial |= u8::MAX >> (p.bits() % 8);
+        suffix.fill(u8::MAX);
+    }
+    upper
+}
+
+#[cfg(test)]
+#[test]
+fn sql_range_upper_bound_matches_every_prefix_length() {
+    for bits in 0..=256 {
+        let prefix = Prefix::new(bits, [0xa5; 32]).unwrap();
+        let mut expected = prefix.key();
+        for bit in usize::from(bits)..256 {
+            expected[bit / 8] |= 128 >> (bit % 8);
+        }
+        assert_eq!(inclusive_upper(prefix), expected, "prefix length {bits}");
+    }
+}
+
 struct Singleton {
     id: [u8; 32],
     digest: [u8; 32],
@@ -58,19 +93,20 @@ impl SqlIndex {
         }
     }
     fn summary_on(&self, c: &Connection, p: Prefix) -> Result<Summary, LogError> {
+        self.summary_with_edge(c, p, None)
+    }
+    fn summary_with_edge(
+        &self,
+        c: &Connection,
+        p: Prefix,
+        known: Option<KnownEdge>,
+    ) -> Result<Summary, LogError> {
         if let Some(summary) = self.stored_summary(c, p)? {
             return Ok(summary);
         }
-        let mut upper = p.key();
-        for bit in usize::from(p.bits())..256 {
-            upper[bit / 8] |= 128 >> (bit % 8);
-        }
+        let upper = inclusive_upper(p);
         // Reuse the two plans only. Range contents can change inside the
         // current transaction, so bind every boundary on every lookup.
-        const FIRST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
-            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id ASC LIMIT 1";
-        const LAST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
-            WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id DESC LIMIT 1";
         let edge = |sql: &str| -> Result<Option<[u8; 32]>, LogError> {
             let id: Option<Vec<u8>> = c
                 .prepare_cached(sql)?
@@ -87,10 +123,18 @@ impl SqlIndex {
             id.map(|v| v.try_into().map_err(|_| LogError::StaleCursor))
                 .transpose()
         };
-        let Some(first) = edge(FIRST)? else {
-            return Ok(index::empty());
+        let first = match known {
+            Some(KnownEdge::First(id) | KnownEdge::Both(id)) => id,
+            Some(KnownEdge::Last(_)) => edge(FIRST)?.ok_or(LogError::StaleCursor)?,
+            None => match edge(FIRST)? {
+                Some(id) => id,
+                None => return Ok(index::empty()),
+            },
         };
-        let last = edge(LAST)?.ok_or(LogError::StaleCursor)?;
+        let last = match known {
+            Some(KnownEdge::Last(id) | KnownEdge::Both(id)) => id,
+            _ => edge(LAST)?.ok_or(LogError::StaleCursor)?,
+        };
         let base = Prefix::common(first, last);
         let stored = self
             .stored_summary(c, base)?
@@ -112,6 +156,19 @@ impl SqlIndex {
             .ok_or(LogError::StaleCursor);
         }
         stored.lift(base, p).ok_or(LogError::StaleCursor)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_edge_runs(&self) -> Result<i32, LogError> {
+        self.database.read(|c| {
+            let mut runs = 0;
+            for sql in [FIRST, LAST] {
+                runs += c
+                    .prepare_cached(sql)?
+                    .reset_status(rusqlite::StatementStatus::Run);
+            }
+            Ok(runs)
+        })
     }
 
     #[cfg(test)]
@@ -266,8 +323,8 @@ impl SqlIndex {
             // A left sibling can contain only smaller IDs, a right sibling
             // only larger ones. The nearest ID on that side bounds how deep
             // a nonempty sibling can be, even across a long shared prefix.
-            let (left_depth, right_depth) = if let Some((before, after)) = neighbors.as_mut() {
-                let depth = |n| Prefix::common(*id, n).bits();
+            let (left, right) = if let Some((before, after)) = neighbors.as_mut() {
+                let depth = |n| (Prefix::common(*id, n).bits(), n);
                 (neighbor(before)?.map(depth), neighbor(after)?.map(depth))
             } else {
                 (None, None)
@@ -283,15 +340,34 @@ impl SqlIndex {
                     break;
                 }
                 let right_child = id[usize::from(bits) / 8] & (128 >> (bits % 8)) != 0;
-                let sibling_depth = if right_child { left_depth } else { right_depth };
+                let nearest = if right_child {
+                    left.as_ref()
+                } else {
+                    right.as_ref()
+                };
                 let sibling = if pending.last().is_some_and(|(depth, _)| *depth == bits) {
                     debug_assert!(right_child);
                     pending.pop().unwrap().1
-                } else if sibling_depth.is_none_or(|depth| bits > depth) {
+                } else if nearest.is_none_or(|(depth, _)| bits > *depth) {
                     empty
                 } else {
                     let children = Prefix::new(bits, *id).unwrap().children().unwrap();
-                    self.summary_on(tx, children[usize::from(!right_child)])?
+                    // Only at the exact divergence is the predecessor the
+                    // left subtree's maximum (or successor the right minimum).
+                    // At shallower splits the neighbor is on our own side.
+                    let known = nearest.and_then(|&(depth, n)| {
+                        let far = if right_child { first } else { last };
+                        if bits != depth {
+                            None
+                        } else if n == far {
+                            Some(KnownEdge::Both(n))
+                        } else if right_child {
+                            Some(KnownEdge::Last(n))
+                        } else {
+                            Some(KnownEdge::First(n))
+                        }
+                    });
+                    self.summary_with_edge(tx, children[usize::from(!right_child)], known)?
                 };
                 carry = if right_child {
                     index::combine(bits, sibling, carry)
@@ -339,7 +415,7 @@ impl SqlIndex {
         prefix: Prefix,
     ) -> Result<SummaryFrame, LogError> {
         self.database.read(|c|{self.validate(c)?;let summary=self.summary_on(c,prefix)?;
-        let ids=if summary.count<=32 {let mut upper=prefix.key();for bit in usize::from(prefix.bits())..256 {upper[bit/8]|=128>>(bit%8);}let mut stmt=c.prepare_cached("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id LIMIT 32")?;let rows=stmt.query_map(params![self.view.as_slice(),self.lane.as_slice(),prefix.key().as_slice(),upper.as_slice()],|r|r.get::<_,Vec<u8>>(0))?;rows.map(|r|r.map_err(LogError::from).and_then(|v|v.try_into().map_err(|_|LogError::StaleCursor))).collect::<Result<Vec<_>,_>>()?}else{vec![]};
+        let ids=if summary.count<=32 {let upper=inclusive_upper(prefix);let mut stmt=c.prepare_cached("SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id LIMIT 32")?;let rows=stmt.query_map(params![self.view.as_slice(),self.lane.as_slice(),prefix.key().as_slice(),upper.as_slice()],|r|r.get::<_,Vec<u8>>(0))?;rows.map(|r|r.map_err(LogError::from).and_then(|v|v.try_into().map_err(|_|LogError::StaleCursor))).collect::<Result<Vec<_>,_>>()?}else{vec![]};
         {let frame=SummaryFrame{scope,view,prefix,summary,singleton:(ids.len()==1).then(||ids[0]),leaves:if ids.len()>1 {ids}else{vec![]}};if !frame.valid_leaves(){return Err(LogError::StaleCursor);}Ok(frame)}
     })
     }

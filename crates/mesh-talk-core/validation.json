@@ -2095,6 +2095,7 @@
             "node::group_chain_tests::group_chain_waits_for_sharing_and_recovers_after_bridge_partition",
             "node::session::range_sync::tests::",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
+            "sql_range_upper_bound_matches_every_prefix_length",
             "sql_range_rebind_with_live_snapshot_preserves_binding_and_summary",
             "sql_range_failed_builder_reuses_namespace_after_bounded_retirement",
             "production_pull_finish_is_acknowledged_and_stream_remains_reusable",
@@ -2120,6 +2121,10 @@
         "summary": "Replay durable signed group controls through the existing recovery owner with finite fair cuts, semantic wakes and sparse settled repair.",
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
+          {
+            "name": "Compressed range siblings reuse only proven edges at the exact neighbor split inside the inserting transaction. Interior neighbors preserve the far edge and both directions match SDK summaries after rollback.",
+            "reference": "docs/performance-requirements.md#indexed-range-preparation-and-continuation"
+          },
           {
             "name": "An exact range body page admits included parents before children regardless of hash ordering or signed clocks. Missing external parents retain the existing ordered repair path and record budget.",
             "reference": "docs/bounded-sync.md#stored-ranges-and-repair"

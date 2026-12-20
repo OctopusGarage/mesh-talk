@@ -1134,16 +1134,40 @@ mod sql_range_tests {
             let mut adjacent = [byte; 32];
             adjacent[31] ^= 1;
             sparse.take_lookup_runs().unwrap();
+            sparse.take_edge_runs().unwrap();
             sparse.insert_page(&[adjacent], false).unwrap();
             let runs = sparse.take_lookup_runs().unwrap();
             // One leaf lookup and one compressed sibling with its stored leaf.
             assert_eq!(runs, 3, "adjacent to {byte}");
+            // The opposite extreme is both the nearest ID on its side
+            // and the lane boundary. No extra edge reads are needed.
+            assert_eq!(sparse.take_edge_runs().unwrap(), 0);
             let mut canonical = RangeIndex::default();
             for id in ends.into_iter().chain([adjacent]) {
                 canonical.insert(id);
             }
             assert_eq!(
                 sparse.summary(Prefix::root()).unwrap(),
+                canonical.summary(Prefix::root())
+            );
+        }
+        // An interior neighbor proves only one edge. Keep the far edge
+        // even if the two IDs below that prefix share a long path.
+        for mask in [0u8, 255] {
+            let mut interior = selection.range_index(3);
+            let old = [0u8, 64, 65, 255].map(|b| [b ^ mask; 32]);
+            let new_id = [96 ^ mask; 32];
+            interior.insert_page(&old, true).unwrap();
+            interior.take_edge_runs().unwrap();
+            interior.insert_page(&[new_id], false).unwrap();
+            // One far edge and two edges at the shallower split.
+            assert_eq!(interior.take_edge_runs().unwrap(), 3);
+            let mut canonical = RangeIndex::default();
+            for id in old.into_iter().chain([new_id]) {
+                canonical.insert(id);
+            }
+            assert_eq!(
+                interior.summary(Prefix::root()).unwrap(),
                 canonical.summary(Prefix::root())
             );
         }
