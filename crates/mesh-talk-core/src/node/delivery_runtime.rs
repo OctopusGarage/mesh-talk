@@ -2642,7 +2642,7 @@ impl Node {
     ) -> (TransferOutcome, bool) {
         for fresh in [false, true] {
             let started = std::time::Instant::now();
-            let dial = if fresh {
+            let mut dial = if fresh {
                 self.privacy_dial_with_admission(peer.addr, &destination.device, admission)
                     .await
                     .map(|channel| (channel, false))
@@ -2650,6 +2650,31 @@ impl Node {
                 self.privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
                     .await
             };
+            // The first live payload can race recovery on all four peer sockets.
+            // No bytes have been sent. Wait once without occupying TCP capacity,
+            // then recheck authority and current routes under the original deadline.
+            if !fresh
+                && conversation == destination.event.conversation_id
+                && super::session_pool::is_live_chat()
+                && dial
+                    .as_ref()
+                    .is_err_and(super::session_pool::DialFailure::peer_busy)
+                && self
+                    .sessions
+                    .wait_for_peer_socket(&destination.device)
+                    .await
+                && super::session_pool::is_live_chat()
+                && self.delivery_destination_allowed(destination)
+                && self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .contains_work_event(destination.event.id)
+            {
+                dial = self
+                    .privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
+                    .await;
+            }
             let (mut channel, reused) = match dial {
                 Ok(channel) => channel,
                 Err(error) => {
@@ -8518,6 +8543,80 @@ mod requester_reception_tests {
 #[cfg(test)]
 mod bounded_sync_retry_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn live_payload_resumes_after_same_peer_capacity_returns() {
+        use super::super::{session_pool, test_support::node_with_files};
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let aa = Account::generate();
+        let ba = Account::generate();
+        let ap = Announce::new_with_account(&alice, &aa, "Alice", 9);
+        let bp =
+            Announce::new_with_account(&bob, &ba, "Bob", listener.local_addr().unwrap().port());
+        let (sender, _, _) = node_with_files(source.path(), alice, aa, &bp);
+        let (recipient, _, _) = node_with_files(target.path(), bob, ba, &ap);
+        let logical = sender
+            .enqueue_to_account(&recipient.account_id(), b"return", None)
+            .await
+            .unwrap();
+        let destination = sender
+            .delivery
+            .lock()
+            .unwrap()
+            .message(logical)
+            .unwrap()
+            .destinations[0]
+            .clone();
+        let route = sender.routing_peer(&recipient.user_id()).unwrap();
+        let mut occupied = Vec::new();
+        while let Ok(slot) = sender.sessions.peer_socket(&route.public, false) {
+            occupied.push(slot);
+        }
+        assert_eq!(occupied.len(), 4);
+        let send = || {
+            sender.transfer_delivery_destination(
+                &route,
+                &destination,
+                destination.event.conversation_id,
+            )
+        };
+        assert!(
+            !send().await,
+            "maintenance must not wait behind a live send"
+        );
+        let live = session_pool::live_chat(send());
+        tokio::pin!(live);
+        assert!(futures_util::poll!(&mut live).is_pending());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let channel = recipient.privacy_accept(stream).await.unwrap();
+            recipient.serve_connection(channel).await;
+        });
+        drop(occupied.pop());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), live)
+                .await
+                .unwrap()
+        );
+        assert!(
+            sender
+                .delivery
+                .lock()
+                .unwrap()
+                .contains_destination(logical, destination.event.id),
+            "remote storage alone cannot retire the pending message"
+        );
+        server.abort();
+        let _ = server.await;
+    }
 
     #[tokio::test]
     async fn admitted_tcp_peer_stalling_noise_reports_delivery_dial_timeout() {

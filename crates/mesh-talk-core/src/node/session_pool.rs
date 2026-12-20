@@ -480,6 +480,7 @@ struct PeerSocket {
 
 pub(in crate::node) struct SessionPool {
     peer_sockets: Mutex<Vec<PeerSocket>>,
+    peer_idle: tokio::sync::Notify,
     connecting: DialGauge,
     authenticating: DialGauge,
     authentication_gates: Mutex<Vec<(PeerEndpointKey, Weak<AuthenticationGate>)>>,
@@ -516,6 +517,7 @@ impl Default for SessionPool {
     fn default() -> Self {
         Self {
             peer_sockets: Mutex::default(),
+            peer_idle: tokio::sync::Notify::new(),
             connecting: DialGauge::default(),
             authenticating: DialGauge::default(),
             authentication_gates: Mutex::new(Vec::new()),
@@ -594,6 +596,46 @@ impl SessionPool {
         }
         drop(idle);
         claim().ok_or_else(|| DialFailure::Peer.transport())
+    }
+
+    /// Called after the failed dial has released all global and authentication
+    /// permits. A socket can either close or return to the reusable pool. Neither
+    /// wake grants a slot. The caller must repeat normal authenticated admission.
+    pub(super) async fn wait_for_peer_socket(&self, peer: &PublicIdentity) -> bool {
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+        let wait = async {
+            let mut closed = FuturesUnordered::new();
+            {
+                let sockets = self.peer_sockets.lock().unwrap();
+                for slot in sockets.iter().filter(|slot| slot.key == peer.ed25519_pub) {
+                    if let Some(owner) = slot.owner.upgrade() {
+                        closed.push(owner.acquire_owned());
+                    }
+                }
+            }
+            if closed.len() < PEER_TCP {
+                return;
+            }
+            loop {
+                let idle = self.peer_idle.notified();
+                tokio::pin!(idle);
+                idle.as_mut().enable();
+                if self
+                    .idle
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.channel.peer_identity() == peer)
+                {
+                    return;
+                }
+                tokio::select! {
+                    _ = closed.next() => return,
+                    _ = &mut idle => {}
+                }
+            }
+        };
+        tokio::time::timeout(CAPACITY_WAIT, wait).await.is_ok()
     }
 
     /// Advisory skip before spawning periodic work. Admission repeats the
@@ -1480,6 +1522,10 @@ impl DialFailure {
         TransportError::Noise(self.label().into())
     }
 
+    pub(super) fn peer_busy(error: &TransportError) -> bool {
+        Self::classify(error) == Some(Self::Peer)
+    }
+
     /// All candidates of a single dial use the same physical socket budget.
     /// Endpoint-specific admission failures still allow another route.
     pub(in crate::node) fn shared_budget_exhausted(error: &TransportError) -> bool {
@@ -1908,6 +1954,8 @@ impl Node {
             channel,
             _expiry: ExpiryTask(expiry.abort_handle()),
         });
+        drop(idle);
+        self.sessions.peer_idle.notify_waiters();
     }
 }
 
@@ -2627,6 +2675,33 @@ mod tests {
         assert!(!pool.recently_authenticated_route(&key, now));
         pool.clear();
         assert!(pool.route_affinities.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn peer_socket_wait_is_bounded_cancellable_and_device_scoped() {
+        let pool = SessionPool::default();
+        let peer = authentication_key(1).identity;
+        let other = authentication_key(2).identity;
+        let mut occupied: Vec<_> = (0..PEER_TCP)
+            .map(|_| pool.peer_socket(&peer, false).unwrap())
+            .collect();
+        let before = pool.test_capacity_snapshot();
+        {
+            let wait = pool.wait_for_peer_socket(&peer);
+            tokio::pin!(wait);
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            drop(pool.peer_socket(&other, false).unwrap());
+            pool.peer_idle.notify_waiters();
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            assert_eq!(pool.test_capacity_snapshot(), before);
+        }
+        drop(occupied.pop());
+        occupied.push(pool.peer_socket(&peer, false).unwrap());
+        assert!(!pool.wait_for_peer_socket(&peer).await);
+        assert!(pool.peer_socket(&peer, false).is_err());
+        drop(occupied);
+        assert!(pool.wait_for_peer_socket(&peer).await);
+        assert_eq!(pool.test_capacity_snapshot(), before);
     }
 
     #[test]

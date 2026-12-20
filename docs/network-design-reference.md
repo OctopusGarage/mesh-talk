@@ -4215,6 +4215,13 @@ matching idle outbound channel before returning local pressure. In-flight
 owners retain their charges through cancellation and policy changes until
 the socket work ends. Dedicated outgoing watches bypass this budget.
 
+When a live direct payload loses admission to the same device's active
+sockets, release authentication and global permits before waiting. Allow
+one wait of at most two seconds inside the original control deadline.
+A closed socket or matching idle channel lets the sender recheck current
+work, policy and admission once. No payload has crossed the failed dial.
+Keep speculative receipt probes and background repairs out of this wait.
+
 The immediate account attempt covers direct and post-office paths, including
 an accepted attempt claimed by the recovery worker. Initial channel distribution
 inherits the same priority. Independent retries, historical probes, older

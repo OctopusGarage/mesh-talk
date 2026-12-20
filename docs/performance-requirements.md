@@ -14,6 +14,11 @@ cannot borrow them while the window is hidden. Classify each operation at its
 trigger. Carry immediate priority through direct and relay alternatives without
 promoting later repair, attachment traffic or unrelated work on the same peer.
 
+For a live direct payload under same-device pressure, check that waiting
+uses no global TCP permits. Exercise cancellation, unrelated device activity,
+the two-second limit and one matching release with four sockets occupied.
+The wait ends with its caller and adds no periodic work at startup or idle.
+
 Test both direct and relayed group messages with common capacity occupied.
 Hold an authenticated member after its first sync frame. Require exact relay
 custody before releasing that member, and verify the stalled member has no

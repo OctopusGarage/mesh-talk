@@ -930,6 +930,12 @@ and custody paths. Exhaust local peer sockets and check that work stays
 pending. Release the sockets and verify immediate retry.
 A remote authentication failure must still trigger the cooldown.
 
+For a live direct send, occupy every socket for the exact device while
+leaving global capacity available. Release one after the first local
+admission failure. Require the original send to reach the peer without
+another discovery event. The `live_payload_resumes_after_same_peer_capacity_returns`
+loopback test separates remote storage from recipient confirmation.
+
 Distinct direct receipt and message-history scopes need independent polling
 inside their existing delivery owner; shared opaque-mailbox pulls remain serial. Serial receipt-first ordering merely
 reverses a dependency: a held receipt query must not prevent a fresh original

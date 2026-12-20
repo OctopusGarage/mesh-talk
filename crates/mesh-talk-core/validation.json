@@ -1326,6 +1326,7 @@
             "failed_private_probe_is_paced_but_replaced_route_is_immediately_eligible",
             "private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_routes",
             "node::session_pool::",
+            "live_payload_resumes_after_same_peer_capacity_returns",
             "first_send_interrupts_only_the_matching_background_owner",
             "accepted_destination_precedes_repair_and_interruption_restores_exact_trigger",
             "node::privacy_runtime::tests::tcp_pressure_",
@@ -1428,7 +1429,7 @@
         "guide": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance",
         "invariants": [
           {
-            "name": "Under saturation of 24 common TCP slots, four live sends, two mailbox drains and two inbound accepts retain independent admission. Each device signing key shares four slots across routes and directions, or six for announced relays. Reserved outbound channels cannot enter general idle reuse. Cancellation releases actual leases and ordinary work resumes.",
+            "name": "Under saturation of 24 common TCP slots, four live sends, two mailbox drains and two inbound accepts retain independent admission. Each device signing key shares four slots across routes and directions, or six for announced relays. A live direct payload may wait once for same-device capacity before repeating admission under its original deadline. Reserved outbound channels cannot enter general idle reuse. Cancellation releases actual leases and ordinary work resumes.",
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {
