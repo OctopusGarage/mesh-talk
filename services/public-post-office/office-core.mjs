@@ -1,4 +1,4 @@
-import { pwaOrigins, setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
   signOfficeMessage as nodeSignature,
@@ -87,7 +87,7 @@ export const office = {
   async fetch(request, env, checks) {
     if (env.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
     const origin = request.headers.get("Origin");
-    if (origin !== null && !pwaOrigins(env.PWA_ORIGIN).includes(origin))
+    if (origin !== null && !checks.pwaOrigins(env.PWA_ORIGIN).includes(origin))
       return response({}, 403);
     const phone = new URL(request.url).pathname === "/v1/events";
     if (phone || new URL(request.url).pathname === "/v1/wake") {
@@ -251,7 +251,7 @@ export function accountClass(Base, checks) {
     async exportSnapshot(account, identity) {
       this.#requireMigrationAccount(account, true);
       return this.#runSnapshot(() =>
-        exportOfficeSnapshot(this.ctx.storage, this.config, account, identity),
+        exportOfficeSnapshot(this.ctx.storage, this.config, account, identity, checks),
       );
     }
     async importSnapshot(account, identity, snapshot) {
@@ -393,7 +393,7 @@ export function accountClass(Base, checks) {
           !(
             lookup ||
             mail ||
-            (action === "live" &&
+            (checks.phoneSocketAction(action) &&
               tags.includes("phone") &&
               tags.includes("mail/" + body?.mailbox))
           ) ||
@@ -442,11 +442,11 @@ export function accountClass(Base, checks) {
             const waiting = this.live.get(target);
             if (
               target.readyState === 1 &&
-              waiting?.invitation &&
+              waiting &&
               waiting.peer === device &&
               waiting.account === account &&
               waiting.mailbox === mailbox &&
-              waiting.expires > now
+              checks.livePermitMatches(true, waiting, frame, now)
             ) {
               invitation = waiting.invitation;
               break;
@@ -457,9 +457,11 @@ export function accountClass(Base, checks) {
         for (const previous of this.ctx.getWebSockets("device/" + device)) {
           const prior = this.live.get(previous);
           if (
-            prior?.mailbox === mailbox &&
-            prior.peer === frame.peer &&
-            (prior.visit === frame.visit || (prior.invitation && frame.listen === "offer"))
+            prior && checks.replaceLivePermit(
+              previous === socket,
+              prior.account === account && prior.mailbox === mailbox && prior.peer === frame.peer,
+              prior.visit === frame.visit, !!prior.invitation, frame.listen === "offer",
+            )
           )
             this.live.delete(previous);
         }
@@ -488,8 +490,7 @@ export function accountClass(Base, checks) {
           permit?.peer !== device ||
           permit.account !== account ||
           permit.mailbox !== mailbox ||
-          permit.visit !== frame.visit ||
-          permit.expires <= now
+          !checks.livePermitMatches(false, permit, frame, now)
         )
           continue;
         // Consume before send. No retry or fallback after an ambiguous handoff.
@@ -768,6 +769,7 @@ export function accountClass(Base, checks) {
           {
             nonce,
             directory: 1,
+            phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
             live: Number(checks.publicPhoneWriter(writer)),
@@ -941,15 +943,8 @@ export function accountClass(Base, checks) {
             } catch {
               return [400, {}];
             }
-            if (!Number.isSafeInteger(item?.revision) || item.revision < 0)
-              return [400, {}];
+            if (!checks.directoryEntryAllowed(item?.revision, item?.data)) return [400, {}];
             if (item.data !== undefined) {
-              if (
-                typeof item.data !== "string" ||
-                text(item.data).length > checks.directoryMaxBytes ||
-                !item.revision
-              )
-                return [400, {}];
               if (
                 sql.exec("SELECT COUNT(*) AS n FROM directory").one().n >= checks.directoryMaxRows &&
                 !sql

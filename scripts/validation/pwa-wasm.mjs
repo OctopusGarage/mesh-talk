@@ -44,6 +44,28 @@ try {
   await page.evaluate(async () => {
     const js = await import("./reference.js");
     const wasm = await import("./envelope.js");
+    const outbox = await wasm.outboxPolicy();
+    const office = { key: "b" };
+    const pinned = { route: "office", officeKey: "a" };
+    const held = { ...pinned, custody: { office: "a" } };
+    const intent = { route: "desktop", fallbackKey: "a", alternates: ["b"] };
+    if (
+      !outbox.canSubmit(intent) ||
+      !outbox.canSubmit(intent, office) ||
+      outbox.canSubmit({ route: "desktop" }, office) ||
+      outbox.canSubmit({ route: "office" }, office, true) ||
+      outbox.canSubmit(pinned, office, true) ||
+      outbox.canSubmit(held, office) ||
+      !outbox.canSubmit(held, office, true) ||
+      outbox.canSubmit({ ...held, officeKey: "c" }, office, true) ||
+      outbox.retryAction(true, false, false, false, true) !== "Skip" ||
+      outbox.retryAction(false, false, true, true, false) !== "StopRecovery" ||
+      outbox.retryAction(false, false, true, false, false) !== "RequireRetry" ||
+      outbox.retryAction(false, false, true, false, true) !== "Submit" ||
+      outbox.recoveryPaused(true, 3) ||
+      !outbox.recoveryPaused(true, 4) ||
+      !outbox.recoveryPaused(false, 0)
+    ) throw Error("Unexpected durable outbox decision");
     const keys = await crypto.subtle.generateKey("Ed25519", false, [
       "sign",
       "verify",

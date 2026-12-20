@@ -7,6 +7,8 @@ const uint32 = (value) => Number.isInteger(value) && value >= 0 && value <= 0xff
 export function officeVerifier(binding, module) {
   binding.initSync({ module });
   if (
+    typeof binding.phone_socket_action !== "function" ||
+    typeof binding.pwa_origin_list_allowed !== "function" ||
     typeof binding.challenge_window_ms !== "function" ||
     typeof binding.challenge_attempt !== "function" ||
     typeof binding.challenge_lifetime_ms !== "function" ||
@@ -30,12 +32,26 @@ export function officeVerifier(binding, module) {
     typeof binding.public_retention_ms !== "function" ||
     typeof binding.account_route_limit !== "function" ||
     typeof binding.directory_max_rows !== "function" ||
-    typeof binding.directory_max_bytes !== "function" ||
+    typeof binding.directory_entry_allowed !== "function" ||
+    typeof binding.replace_live_permit !== "function" ||
+    typeof binding.live_permit_matches !== "function" ||
     typeof binding.browser_mail_page_max_rows !== "function" ||
     typeof binding.browser_mail_page_allows !== "function"
   )
     throw Error("Incomplete office verifier");
   return {
+    phoneSocketAction(action) {
+      return typeof action === "string" && binding.phone_socket_action(action);
+    },
+    pwaOrigins(value) {
+      if (typeof value !== "string" || !binding.pwa_origin_list_allowed(value)) return [];
+      const list = value.split(",");
+      try {
+        return list.every((item) => new URL(item).origin === item) ? list : [];
+      } catch {
+        return [];
+      }
+    },
     officeRequestText: binding.office_request_text,
     custodyText(account, mailbox, id, cursor, expires) {
       return binding.custody_text(
@@ -96,7 +112,19 @@ export function officeVerifier(binding, module) {
     },
     accountRouteLimit: binding.account_route_limit(),
     directoryMaxRows: binding.directory_max_rows(),
-    directoryMaxBytes: binding.directory_max_bytes(),
+    directoryEntryAllowed(revision, data) {
+      if (!Number.isSafeInteger(revision) || revision < 0 ||
+          (data !== undefined && typeof data !== "string")) return false;
+      return binding.directory_entry_allowed(
+        BigInt(revision), data === undefined ? undefined : new TextEncoder().encode(data).length,
+      );
+    },
+    replaceLivePermit: binding.replace_live_permit,
+    livePermitMatches(answer, permit, frame, now) {
+      return binding.live_permit_matches(
+        answer, !!permit.invitation, permit.visit === frame.visit, BigInt(now), BigInt(permit.expires),
+      );
+    },
     mailPageScanLimit: binding.browser_mail_page_max_rows() + 1,
     mailPageAllows: binding.browser_mail_page_allows,
     verifyCertificate: binding.verify_certificate,

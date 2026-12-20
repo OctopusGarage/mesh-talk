@@ -10,22 +10,6 @@ import {
 } from "@simplewebauthn/server/helpers";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
-// Treat the whole configuration as invalid if any entry is ambiguous.
-export function pwaOrigins(value) {
-  if (typeof value !== "string" || value.length > 2048) return [];
-  const list = value.split(",");
-  if (list.length > 8 || new Set(list).size !== list.length) return [];
-  try {
-    for (const item of list) {
-      const url = new URL(item);
-      if (url.protocol !== "https:" || url.origin !== item || item.includes("*")) return [];
-    }
-    return list;
-  } catch {
-    return [];
-  }
-}
-
 const first = (sql, q, ...args) => sql.exec(q, ...args).toArray()[0];
 export function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS passkey(device TEXT PRIMARY KEY,credential TEXT);
@@ -129,7 +113,7 @@ export async function subscriptionValid(s) {
 }
 const random = () => crypto.randomUUID();
 export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
-  const origins = pwaOrigins(env.PWA_ORIGIN);
+  const origins = checks.pwaOrigins(env.PWA_ORIGIN);
   const origin = requestOrigin ?? (origins.length === 1 ? origins[0] : null);
   if (!origins.includes(origin)) return [403, {}];
   const sql = ctx.storage.sql,
@@ -344,7 +328,7 @@ export async function drain(ctx, env, checks) {
       let status = 0;
       try {
         const { origin, ...s } = JSON.parse(r.subscription);
-        if (origin && !pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
+        if (origin && !checks.pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
           sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
             r.device, r.mailbox, r.revision);
           return;

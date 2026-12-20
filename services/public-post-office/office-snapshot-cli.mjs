@@ -1,7 +1,6 @@
 import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { accountClass } from "./office-core.mjs";
-import { pwaOrigins } from "./mobile.mjs";
 import { checks } from "./node-office-verifier.mjs";
 import {
   exportOfficeSnapshot,
@@ -60,7 +59,7 @@ async function run([
   process.umask(0o077);
   const env = JSON.parse(await readFile(bindings, "utf8"));
   if (
-    !pwaOrigins(env.PWA_ORIGIN).length ||
+    !checks.pwaOrigins(env.PWA_ORIGIN).length ||
     !env.ADMIN_TOKEN_HASH ||
     !(env.ACCOUNT_KEYS ?? "").split(",").includes(account)
   )
@@ -85,6 +84,7 @@ async function run([
           env,
           account,
           identity,
+          checks,
         );
         await writeFile(snapshot, JSON.stringify(value), {
           mode: 0o600,

@@ -30,7 +30,7 @@ use mesh_talk_core::{
 use mesh_talk_protocol::mailbox::{
     browser::{
         challenge_attempt, challenge_lifetime_ms, challenge_window_ms, custody_text,
-        directory_max_bytes, directory_max_rows, office_request_text, verify_certificate,
+        directory_entry_allowed, directory_max_rows, office_request_text, verify_certificate,
     },
     watch::MailboxWatchToken,
 };
@@ -678,7 +678,10 @@ async fn mail_frame(
     let allowed = if inventory && public_wake::control(&scope) {
         action == "presence-bridge" && body["packet"] == r#"{"discover":true}"#
     } else {
-        (matches!(action.as_str(), "read" | "deposit") || (action == "live" && live.is_some()))
+        (matches!(action.as_str(), "read" | "deposit")
+            || (live.is_some()
+                && office.public_custody.is_some()
+                && mesh_talk_protocol::mailbox::browser::phone_socket_action(&action)))
             && (inventory || permitted.contains(&ConversationId::new(decode(&scope.mailbox).ok()?)))
     };
     if !(1..=9_007_199_254_740_991).contains(&id)
@@ -801,7 +804,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -928,19 +931,15 @@ async fn handle(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let revision = packet["revision"]
-            .as_u64()
-            .filter(|v| *v <= 9_007_199_254_740_991)
-            .ok_or(StatusCode::BAD_REQUEST)?;
+        let revision = packet["revision"].as_u64().ok_or(StatusCode::BAD_REQUEST)?;
         let data = match packet.get("data") {
-            Some(Value::String(value))
-                if revision > 0 && value.len() <= directory_max_bytes() as usize =>
-            {
-                Some(value.clone())
-            }
+            Some(Value::String(value)) => Some(value.clone()),
             Some(_) => return Err(StatusCode::BAD_REQUEST),
             None => None,
         };
+        if !directory_entry_allowed(revision, data.as_ref().map(|v| v.len() as u32)) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         return tokio::task::spawn_blocking(move || {
             office.exchange_directory(scope, revision, data)
         })

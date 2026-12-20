@@ -1,7 +1,7 @@
 //! Sealed phone contact lists. Only the owning installation can decrypt a list.
-use super::{MAX_WIRE_CURSOR, PublicCustody};
+use super::PublicCustody;
 use crate::eventlog::LogError;
-use mesh_talk_protocol::mailbox::browser::{directory_max_bytes, directory_max_rows};
+use mesh_talk_protocol::mailbox::browser::{directory_entry_allowed, directory_max_rows};
 use rusqlite::{Connection, OptionalExtension, params};
 
 type Key = [u8; 32];
@@ -16,8 +16,10 @@ pub struct DirectoryEntry {
 impl DirectoryEntry {
     pub fn valid(&self) -> bool {
         self.mailbox.starts_with(b"MTF3")
-            && (1..=MAX_WIRE_CURSOR as u64).contains(&self.revision)
-            && self.data.len() <= directory_max_bytes() as usize
+            && directory_entry_allowed(
+                self.revision,
+                Some(u32::try_from(self.data.len()).unwrap_or(u32::MAX)),
+            )
     }
 }
 
@@ -50,9 +52,11 @@ impl PublicCustody {
         revision: u64,
         data: Option<&str>,
     ) -> Result<(u64, Option<String>), LogError> {
-        if revision > MAX_WIRE_CURSOR as u64
-            || !mailbox.starts_with(b"MTF3")
-            || data.is_some_and(|v| revision == 0 || v.len() > directory_max_bytes() as usize)
+        if !mailbox.starts_with(b"MTF3")
+            || !directory_entry_allowed(
+                revision,
+                data.map(|v| u32::try_from(v.len()).unwrap_or(u32::MAX)),
+            )
         {
             return Err(LogError::AdmissionRejected("invalid contact list".into()));
         }

@@ -4,7 +4,7 @@ import {
   text,
   verify,
 } from "../../packages/web-protocol/envelope.js";
-import { pwaOrigins, capabilities, snapshotCredentialId, subscriptionValid } from "./mobile.mjs";
+import { capabilities, snapshotCredentialId, subscriptionValid } from "./mobile.mjs";
 
 const domain = "mesh-talk-public-office-snapshot-v1\n";
 const maxPayloadBytes = 20 * 1024 * 1024;
@@ -53,10 +53,10 @@ export async function officeSigningKey(env) {
   );
 }
 
-async function requireIdentity(env, account, identity) {
+async function requireIdentity(env, account, identity, checks) {
   if (
     !accountKey(account) ||
-    !pwaOrigins(env.PWA_ORIGIN).length ||
+    !checks.pwaOrigins(env.PWA_ORIGIN).length ||
     !(env.ACCOUNT_KEYS ?? "").split(",").includes(account)
   )
     throw Error("Snapshot account unavailable");
@@ -74,7 +74,7 @@ async function requireIdentity(env, account, identity) {
   return { key, publicKey };
 }
 
-function readTables(sql, origin) {
+function readTables(sql, origins) {
   let budget = maxPayloadBytes;
   const state = {};
   for (const [table, projection] of Object.entries(tables)) {
@@ -105,7 +105,6 @@ function readTables(sql, origin) {
   }
   // Single-origin snapshots carry the binding in the signed header, as
   // does the native host. Never relabel a credential after a config change.
-  const origins = pwaOrigins(origin);
   for (const [rows, column] of [[state.passkey, 1], [state.alerts, 2]]) {
     for (const row of rows) {
       const data = JSON.parse(row[column]);
@@ -120,8 +119,8 @@ function readTables(sql, origin) {
   return state;
 }
 
-export async function exportOfficeSnapshot(storage, env, account, identity) {
-  const { key } = await requireIdentity(env, account, identity);
+export async function exportOfficeSnapshot(storage, env, account, identity, checks) {
+  const { key } = await requireIdentity(env, account, identity, checks);
   const payload = storage.transactionSync(() =>
     JSON.stringify({
       version: 1,
@@ -130,7 +129,7 @@ export async function exportOfficeSnapshot(storage, env, account, identity) {
       origin: env.PWA_ORIGIN,
       pushKey: capabilities(env).pushKey,
       cursor: sequence(storage.sql),
-      state: readTables(storage.sql, env.PWA_ORIGIN),
+      state: readTables(storage.sql, checks.pwaOrigins(env.PWA_ORIGIN)),
     }).replace(
       /[^\x00-\x7f]/g,
       (character) =>
@@ -202,7 +201,7 @@ export async function importOfficeSnapshot(
   snapshot,
   checks,
 ) {
-  const { publicKey } = await requireIdentity(env, account, identity);
+  const { publicKey } = await requireIdentity(env, account, identity, checks);
   const { payload, signature } = snapshot ?? {};
   if (
     typeof payload !== "string" ||
@@ -239,7 +238,7 @@ export async function importOfficeSnapshot(
       !positiveInteger(row[1]))
   )
     throw Error("Invalid office account routes");
-  const origins = pwaOrigins(env.PWA_ORIGIN);
+  const origins = checks.pwaOrigins(env.PWA_ORIGIN);
   const { passkey, revoked, settings } = record.state;
   if (!Array.isArray(passkey) || passkey.length > checks.mobileRecordLimit ||
       !Array.isArray(revoked) || revoked.length > maxRows ||
@@ -309,9 +308,8 @@ export async function importOfficeSnapshot(
       !accountKey(row[0]) ||
       !accountKey(row[1]) ||
       !row[1].startsWith("4d544633") ||
-      !positiveInteger(row[2]) ||
       typeof row[3] !== "string" ||
-      text(row[3]).length > checks.directoryMaxBytes
+      !checks.directoryEntryAllowed(row[2], row[3])
     )
       throw Error("Invalid office directory entry");
   }

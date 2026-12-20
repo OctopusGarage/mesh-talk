@@ -12,6 +12,7 @@ import { hex, unhex, utf8, verify } from "./wire.js";
 // One foreground socket per selected office. Only an idle, exact-scope
 // session may take a request. A lost reply never triggers an implicit resend.
 const sessions = new Map();
+const phoneMetadata = (action) => action === "directory" || action === "presence";
 export function attachOfficeSession(office, proof, socket, signal, fail) {
   const boxes = [
     proof.mailbox,
@@ -26,27 +27,38 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
     permit = undefined;
   }
   const send = (route, action, body, listen) => {
+    const phone = phoneMetadata(action);
     if (
       pending ||
       signal.aborted ||
       socket.readyState !== 1 ||
-      route.signal ||
+      (route.signal && !phone) ||
       route.lifetimeSignal !== office.lifetimeSignal ||
       route.url !== office.url ||
       body.account !== proof.account ||
       body.device !== proof.device ||
       (proof.mailbox === "4d544633" + "00".repeat(28)
         ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
-        : action !== "read" && action !== "deposit" && action !== "live") ||
+        : !phone && action !== "read" && action !== "deposit" && action !== "live") ||
       !boxes.includes(body.mailbox)
     )
       return;
+    route.signal?.throwIfAborted();
     const id = ++sequence;
     const frame = JSON.stringify({ id, action, body });
     if (utf8(frame).length > 128 * 1024) return;
     if (listen) clearPermit();
     return new Promise((resolve, reject) => {
-      pending = { id, listen, resolve, reject, timer: setTimeout(fail, 15000) };
+      // The caller's shorter deadline also covers the socket exchange.
+      const timer = setTimeout(fail, 15000);
+      route.signal?.addEventListener("abort", fail, { once: true });
+      pending = {
+        id, listen, resolve, reject,
+        finish() {
+          clearTimeout(timer);
+          route.signal?.removeEventListener("abort", fail);
+        },
+      };
       try {
         socket.send(frame);
       } catch {
@@ -61,7 +73,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       clearPermit();
       if (sessions.get(office.key) === send) sessions.delete(office.key);
       if (pending) {
-        clearTimeout(pending.timer);
+        pending.finish();
         pending.reject(new ConnectionProblem(new URL(office.url).origin));
         pending = undefined;
       }
@@ -115,7 +127,7 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
         permit = pending.listen;
         expiry = setTimeout(clearPermit, permit.expires - Date.now());
       }
-      clearTimeout(pending.timer);
+      pending.finish();
       pending.resolve(reply);
       pending = undefined;
     } catch {
@@ -124,14 +136,14 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
   };
 }
 
-async function request(office, action, body) {
+async function request(office, action, body, phoneSocket = false) {
   office.lifetimeSignal?.throwIfAborted();
   const url = new URL(office.url);
   if (url.protocol !== "https:" || url.href !== url.origin + "/")
     throw Error("Enter an HTTPS origin for the post office");
   office.beforeRequest?.();
   const exchange =
-    action === "read" || action === "deposit" || action === "presence-bridge"
+    phoneSocket || action === "read" || action === "deposit" || action === "presence-bridge"
       ? sessions.get(office.key)?.(office, action, body)
       : undefined;
   const response = await (exchange ??
@@ -189,6 +201,7 @@ export async function mailProof(
   mailbox,
   action,
   value,
+  capabilities,
 ) {
   if (office.admit) await office.admit();
   const supportsAccounts = await checkOffice(office);
@@ -202,9 +215,11 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, events, multi, live, watch } =
+  const { nonce, accountAccess, directory, events, multi, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
+  if (capabilities)
+    capabilities.phoneSocket = phoneSocket === 1 && phoneMetadata(action);
   if (action === "live" && live !== 1)
     throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
@@ -271,6 +286,7 @@ export async function mailRequest(
   action,
   value,
 ) {
+  const capabilities = {};
   const proof = await mailProof(
     office,
     device,
@@ -278,9 +294,10 @@ export async function mailRequest(
     mailbox,
     action,
     value,
+    capabilities,
   );
   if (office.accountOnly && !proof) return;
-  const result = await request(office, action, proof);
+  const result = await request(office, action, proof, capabilities.phoneSocket);
   if (office.accountOnly && !Array.isArray(result?.items))
     throw Error("Invalid post-office page");
   if (

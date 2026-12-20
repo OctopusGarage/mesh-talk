@@ -922,7 +922,7 @@ Each lookup consumes a new nonce. HTTPS and WSS return the same signed
 revocation notices. Inventory hints grant no read or deposit access.
 Account-mode reads and deposits use the authenticated inventory socket
 with separate mailbox proofs. HTTPS handles recovery, local watches and
-presence exchange.
+bridge presence exchange.
 The desktop gateway still uses receive-only `mt-wake-v1` for its UI
 invalidation notifications. The reverse proxy forwards the subprotocol for
 the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
@@ -940,6 +940,11 @@ A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
 and signed custody checks. Hints and heartbeats can interleave with replies.
+With `phoneSocket: 1` in the challenge, a public office also accepts signed
+`directory` and `presence` operations on an idle phone socket for that exact
+account, device and subscribed mailbox. A bridge has no such access. Use
+HTTPS when the socket is unavailable, busy or outside scope. Preserve the
+caller deadline and never resend an in-flight request on a lost reply.
 
 When the challenge advertises `live: 1`, the shared client adapter can use
 `liveRequest` on a phone socket. Both devices must already share an authorized

@@ -803,13 +803,18 @@ try {
     peerLines,
     /node ([0-9a-f]{32}) listening/,
   );
-  child.stdin.write("/probe 127.0.0.1:" + port + "\n");
-  const poll = setInterval(() => child.stdin.write("/peers\n"), 250);
-  try {
-    await nextMatch(new RegExp("peer (" + recipientId + ") Recipient"));
-  } finally {
-    clearInterval(poll);
+  async function discoverRecipient() {
+    // A completed probe only means the query was sent. Require the exact
+    // recipient in this gateway's peer list before exercising a desktop send.
+    child.stdin.write("/probe 127.0.0.1:" + port + "\n");
+    const poll = setInterval(() => child.stdin.write("/peers\n"), 250);
+    try {
+      await nextMatch(new RegExp("peer (" + recipientId + ") Recipient"));
+    } finally {
+      clearInterval(poll);
+    }
   }
+  await discoverRecipient();
   const replacement = await invite();
   assert.notEqual(JSON.parse(replacement).code, JSON.parse(invitation).code);
   const { code, account: owner, source } = JSON.parse(replacement);
@@ -2655,7 +2660,7 @@ try {
       // stopped both relays. Exercise the same conversation without a retry.
       await page.locator("#close").click();
       await page.waitForFunction(() => history.state?.view === "chat");
-      child.stdin.write("/probe 127.0.0.1:" + port + "\n");
+      await discoverRecipient();
       await queue("Return via paired computer");
       await readMatch(peerLines, /(Return via paired computer)/);
       const returned = page

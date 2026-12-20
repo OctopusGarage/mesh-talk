@@ -66,7 +66,17 @@ verification, certificate and envelope
 checks, writer roles, custody admission, receipt reuse, notification eligibility,
 mobile proof steps, route capacity, presence leases and live visit validation
 through `mesh-talk-protocol`.
-The host implementations own different network and storage code.
+Both adapters use the same origin-list policy, directory revision and byte
+limits, phone socket actions, and live permit replacement and disclosure
+rules. Hosts own URL canonicalization, current grant lookup, atomic storage,
+socket queues and cancellation. Consume a matching visit before sending.
+A full queue cannot make the permit reusable.
+
+The PWA uses the Rust mailbox outbox rules for route ownership, explicit
+transfers, retry and recovery pauses. IndexedDB owns the durable row and
+rechecks its route before committing. Native account DMs use their own
+recipient delivery evidence. A signed mailbox receipt cannot stand in for
+that evidence.
 
 | Deployment | Entry point and network | Durable state and background work |
 | --- | --- | --- |

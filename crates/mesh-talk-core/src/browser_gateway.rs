@@ -31,20 +31,15 @@ impl std::str::FromStr for PwaOrigins {
     type Err = String;
 
     fn from_str(value: &str) -> Result<Self, String> {
+        if !mesh_talk_protocol::mailbox::browser::pwa_origin_list_allowed(value) {
+            return Err("Expected up to eight distinct HTTPS origins".into());
+        }
         let mut allowed = Vec::new();
         for item in value.split(',') {
-            if allowed.len() == 8
-                || value.len() > 2048
-                || item.contains('*')
-                || https_origin(item)?.origin().ascii_serialization() != item
-            {
-                return Err("Expected up to eight exact HTTPS origins".into());
+            if https_origin(item)?.origin().ascii_serialization() != item {
+                return Err("Expected a canonical HTTPS origin".into());
             }
-            let header = HeaderValue::from_str(item).map_err(|_| "Invalid PWA origin")?;
-            if allowed.contains(&header) {
-                return Err("Duplicate PWA origin".into());
-            }
-            allowed.push(header);
+            allowed.push(HeaderValue::from_str(item).map_err(|_| "Invalid PWA origin")?);
         }
         Ok(Self(allowed))
     }

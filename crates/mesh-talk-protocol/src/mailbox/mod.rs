@@ -12,6 +12,7 @@ use sha2::Sha256;
 use zeroize::Zeroize;
 
 pub mod browser;
+pub mod outbox;
 pub mod peer;
 mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";

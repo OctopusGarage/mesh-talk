@@ -148,6 +148,85 @@ test("ordinary office HTTPS requires only a timeout signal", async (t) => {
   assert.equal(await checkOffice({ url: "https://office.test", key }), true);
 });
 
+test("phone metadata cannot cross socket scope or use a bridge", async () => {
+  const { webSocketMessage } = accountClass(class {}, checks).prototype;
+  const account = "ab".repeat(32), device = "cd".repeat(32), mailbox = "de".repeat(32);
+  const base = ["account/" + account, "device/" + device];
+  for (const action of ["directory", "presence"]) {
+    for (const tags of [
+      [...base, "mail/" + mailbox],
+      [...base, "inventory"],
+      [...base, "phone", "mail/" + "ff".repeat(32)],
+    ]) {
+      let closed, dispatched = false;
+      await webSocketMessage.call({
+        config: { ACCOUNT_KEYS: account },
+        busy: new Set(),
+        ctx: { getTags: () => tags },
+        handle() { dispatched = true; },
+      }, { close(code) { closed = code; } }, JSON.stringify({
+        id: 1, action, body: { account, device, mailbox },
+      }));
+      assert.equal(closed, 1008);
+      assert.equal(dispatched, false);
+    }
+  }
+});
+
+test("phone socket capability preserves HTTPS fallback and the caller deadline", async (t) => {
+  const { attachOfficeSession, mailRequest } =
+    await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key };
+  const account = "ab".repeat(32), mailbox = "cd".repeat(32);
+  const session = new AbortController();
+  t.after(() => session.abort());
+  let advertised = 0, http = 0, frames = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/identity") {
+      const { client } = JSON.parse(init.body);
+      const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + client));
+      return Response.json({ signature: hex(new Uint8Array(signature)) });
+    }
+    if (url.pathname === "/v1/challenge")
+      return Response.json({ directory: 1, phoneSocket: advertised, nonce: "cc".repeat(32) });
+    assert.equal(url.pathname, "/v1/directory");
+    http++;
+    return Response.json({ revision: 1 });
+  });
+  const sent = Promise.withResolvers();
+  const handle = attachOfficeSession(route, { account, mailbox, device: key }, {
+    readyState: 1,
+    send(frame) {
+      const { action, id } = JSON.parse(frame);
+      assert.equal(action, "directory");
+      if (++frames === 1)
+        handle(JSON.stringify({ id, status: 200, value: { revision: 2 } }));
+      else sent.resolve();
+    },
+  }, session.signal, () => session.abort());
+  const read = (signal, box = mailbox) => mailRequest({ ...route, signal }, { signing },
+    account, box, "directory", '{"revision":0}');
+  const first = new AbortController();
+  assert.equal((await read(first.signal)).revision, 1);
+  advertised = 1;
+  assert.equal((await read(first.signal, "de".repeat(32))).revision, 1);
+  assert.equal((await read(first.signal)).revision, 2);
+  first.abort();
+  assert.equal(session.signal.aborted, false);
+  const deadline = new AbortController();
+  const pending = read(deadline.signal);
+  await sent.promise;
+  assert.equal((await read()).revision, 1);
+  deadline.abort();
+  await assert.rejects(pending, /Cannot verify HTTPS/);
+  assert.equal(session.signal.aborted, true);
+  assert.equal(frames, 2);
+  assert.equal(http, 3);
+});
+
 // Exercise the real Node entry on an ephemeral loopback port. Each run must
 // finish before the next process opens the same private SQLite directory.
 async function withNodeOffice(dir, run) {
@@ -508,11 +587,11 @@ test("custody survives process replacement, retries and account revocation", asy
     ),
   );
 
-  async function announce(account, expires, signatureOverride, certificate) {
+  async function leasePacket(account, expires, signatureOverride, box = mailbox) {
     const lease = JSON.stringify({
       account,
       device: pub,
-      mailbox,
+      mailbox: box,
       expires,
     });
     const signature =
@@ -526,9 +605,12 @@ test("custody survives process replacement, retries and account revocation", asy
           ),
         ),
       );
+    return JSON.stringify({ lease, signature });
+  }
+  async function announce(account, expires, signatureOverride, certificate) {
     return signed("presence", account, {
       certificate,
-      packet: JSON.stringify({ lease, signature }),
+      packet: await leasePacket(account, expires, signatureOverride),
     });
   }
 
@@ -1842,6 +1924,18 @@ test("custody survives process replacement, retries and account revocation", asy
                   return answer;
                 };
                 if (publicProfile) {
+                  const write = await prove("directory", JSON.stringify({ revision: 3, data: "new sealed" }));
+                  assert.equal((await rpc(15, "directory", write)).status, 200);
+                  assert.equal((await rpc(16, "directory", write)).status, 403);
+                  const latest = await prove("directory", '{"revision":0}');
+                  assert.deepEqual((await rpc(17, "directory", latest)).value,
+                    { revision: 3, data: "new sealed" });
+                  assert.deepEqual(await (await contacts({ revision: 0 })).json(),
+                    { revision: 3, data: "new sealed" });
+                  const lease = await leasePacket(owner, Math.floor(Date.now()/1000)+14, undefined, secondBox);
+                  const renewal = await prove("presence", lease);
+                  assert.equal((await rpc(18, "presence", renewal)).status, 200);
+                  assert.equal((await rpc(19, "presence", renewal)).status, 403);
                   const receive = (overrides) => prove("live", JSON.stringify({
                     peer: "aa".repeat(32), visit: "bb".repeat(32),
                     expires: Date.now() + 15000, listen: true, ...overrides,
@@ -2653,6 +2747,17 @@ test("custody survives process replacement, retries and account revocation", asy
       };
       try {
         const reader = { signing: device };
+        const exchange = (action, packet) => mailRequest(
+          { ...remote, signal: AbortSignal.timeout(4500) },
+          reader, owner, mailbox, action, packet,
+        );
+        assert.equal((await exchange("directory", '{"revision":3,"data":"socket"}')).revision, 3);
+        assert.deepEqual(await exchange("directory", '{"revision":0}'),
+          { revision: 3, data: "socket" });
+        const lease = await leasePacket(owner, Math.floor(Date.now()/1000)+10);
+        assert.deepEqual(await exchange("presence", lease), {});
+        const expired = await leasePacket(owner, now - 1);
+        await assert.rejects(exchange("presence", expired), { status: 403 });
         const rows = await mailRequest(
           remote,
           reader,

@@ -9,6 +9,85 @@ use crate::{
 };
 use bincode::Options;
 
+/// Admission policy for the ordered origin list. Hosts additionally compare
+/// each URL with their platform's canonical origin serialization.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn pwa_origin_list_allowed(value: &str) -> bool {
+    if value.len() > 2048 || !value.is_ascii() {
+        return false;
+    }
+    let mut seen = [""; 8];
+    for (i, origin) in value.split(',').enumerate() {
+        let Some(host) = origin.strip_prefix("https://") else {
+            return false;
+        };
+        if i >= seen.len()
+            || host.is_empty()
+            || host.contains(['*', '/', '@', '?', '#', '\\'])
+            || host.bytes().any(|b| !b.is_ascii_graphic())
+            || seen[..i].contains(&origin)
+        {
+            return false;
+        }
+        seen[i] = origin;
+    }
+    true
+}
+
+/// Extra actions on an authenticated phone socket, scoped to a subscribed
+/// mailbox. Each still requires its own signed proof and current grant.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn phone_socket_action(action: &str) -> bool {
+    matches!(action, "directory" | "presence" | "live")
+}
+
+/// A read may start at zero. A sealed write must have a positive revision.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn directory_entry_allowed(revision: u64, bytes: Option<u32>) -> bool {
+    revision < (1_u64 << 53) && bytes.is_none_or(|n| revision > 0 && n <= directory_max_bytes())
+}
+
+/// Decide whether a new listen registration retires an active permit.
+/// Socket ownership is exclusive, while peer offers replace only matching scopes.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn replace_live_permit(
+    same_socket: bool,
+    same_scope: bool,
+    same_visit: bool,
+    prior_offer: bool,
+    new_offer: bool,
+) -> bool {
+    same_socket || (same_scope && (same_visit || (prior_offer && new_offer)))
+}
+
+/// After selecting a reciprocal peer in the same account and mailbox, only
+/// signed offers may be disclosed. A sealed delivery needs the exact visit.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn live_permit_matches(
+    answer: bool,
+    offer: bool,
+    same_visit: bool,
+    now: u64,
+    expires: u64,
+) -> bool {
+    now < expires && if answer { offer } else { same_visit }
+}
+
 /// Exact v1 request signing input after host validation. Keep the original
 /// wire spelling. In particular, the page prefix is part of the payload.
 #[cfg_attr(
@@ -532,6 +611,86 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn sealed_directory_reads_and_writes_bind_revision_and_budget() {
+        assert!(super::directory_entry_allowed(0, None));
+        assert!(!super::directory_entry_allowed(0, Some(1)));
+        assert!(super::directory_entry_allowed(
+            1,
+            Some(super::directory_max_bytes())
+        ));
+        assert!(!super::directory_entry_allowed(
+            1,
+            Some(super::directory_max_bytes() + 1)
+        ));
+        assert!(!super::directory_entry_allowed(1 << 53, None));
+    }
+
+    #[test]
+    fn live_permits_isolate_replacement_disclosure_and_consumption() {
+        use super::{live_permit_matches as accepts, replace_live_permit as replace};
+        assert!(replace(true, false, false, false, false));
+        assert!(!replace(false, false, true, true, true));
+        assert!(!replace(false, true, false, false, true));
+        assert!(replace(false, true, false, true, true));
+        assert!(accepts(true, true, false, 1, 2));
+        assert!(!accepts(true, false, true, 1, 2));
+        assert!(!accepts(false, true, false, 1, 2));
+        assert!(accepts(false, false, true, 1, 2));
+        assert!(!accepts(false, true, true, 2, 2));
+    }
+
+    #[test]
+    fn phone_actions_exclude_administration_and_bridge_inventory() {
+        for allowed in ["directory", "presence", "live"] {
+            assert!(super::phone_socket_action(allowed));
+        }
+        for denied in [
+            "presence-bridge",
+            "mobile",
+            "deny",
+            "grant",
+            "revoke",
+            "disable",
+            "",
+        ] {
+            assert!(!super::phone_socket_action(denied));
+        }
+    }
+
+    #[test]
+    fn ordered_origin_policy_rejects_the_entire_ambiguous_list() {
+        let mut values = (0..8)
+            .map(|i| format!("https://{i}.test"))
+            .collect::<Vec<_>>();
+        assert!(super::pwa_origin_list_allowed(&values.join(",")));
+        values.push("https://extra.test".into());
+        assert!(!super::pwa_origin_list_allowed(&values.join(",")));
+        for invalid in [
+            "",
+            "https://",
+            "https://a.test",
+            "https://*.test",
+            "http://b.test",
+            "https://name@b.test",
+            "https://b.test/",
+            " https://b.test",
+            "https://b.test#x",
+        ] {
+            assert!(!super::pwa_origin_list_allowed(&format!(
+                "https://a.test,{invalid}"
+            )));
+        }
+        assert!(super::pwa_origin_list_allowed(&format!(
+            "https://{}",
+            "a".repeat(2040)
+        )));
+        assert!(!super::pwa_origin_list_allowed(&format!(
+            "https://{}",
+            "a".repeat(2041)
+        )));
+    }
 
     #[test]
     fn signed_custody_binds_scope_and_rejects_out_of_range_fields_even_when_signed() {

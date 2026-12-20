@@ -8,6 +8,10 @@ import init, {
   office_request_text,
   custody_text,
   reuse_public_receipt,
+  outbox_route_allowed,
+  outbox_retry_action,
+  outbox_recovery_paused,
+  RetryAction,
   browser_mail_page_max_rows,
   browser_mail_page_allows,
 } from "./mesh_talk_protocol.js";
@@ -18,6 +22,33 @@ function initialized() {
     ready = undefined;
     throw error;
   }));
+}
+
+// Load before opening IndexedDB transactions. Rechecks against the latest
+// stored row must not yield to network or WASM initialization.
+const outbox = Object.freeze({
+  canSubmit(row, office, transfer = false) {
+    if (row.custody && !row.custody.office) return false;
+    return outbox_route_allowed(
+      row.route ?? "",
+      row.officeKey ?? "",
+      row.custody?.office ?? "",
+      row.fallbackKey ?? "",
+      !!office && Array.isArray(row.alternates) && row.alternates.includes(office.key),
+      office ? office.key ?? "" : undefined,
+      transfer,
+    );
+  },
+  retryAction(live, transfer, paused, recovery, explicit) {
+    return RetryAction[outbox_retry_action(live, transfer, paused, recovery, explicit)];
+  },
+  recoveryPaused(temporary, failures) {
+    return !Number.isInteger(failures) || failures < 0 || failures > 0xffffffff || outbox_recovery_paused(temporary, failures);
+  },
+});
+export async function outboxPolicy() {
+  await initialized();
+  return outbox;
 }
 
 export async function officeRequestText(

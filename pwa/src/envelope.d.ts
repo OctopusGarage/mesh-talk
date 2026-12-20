@@ -16,3 +16,26 @@ export function receiptIsLive(
   now: number,
   expires: number,
 ): boolean | Promise<boolean>;
+
+export interface OutboxPolicy {
+  canSubmit(
+    row: {
+      route: "desktop" | "office";
+      officeKey?: string;
+      fallbackKey?: string;
+      alternates?: string[];
+      custody?: { office: string };
+    },
+    office?: { key: string },
+    transfer?: boolean,
+  ): boolean;
+  retryAction(
+    live: boolean,
+    transfer: boolean,
+    paused: boolean,
+    recovery: boolean,
+    explicit: boolean,
+  ): "Skip" | "StopRecovery" | "RequireRetry" | "Submit";
+  recoveryPaused(temporary: boolean, failures: number): boolean;
+}
+export function outboxPolicy(): Promise<OutboxPolicy>;

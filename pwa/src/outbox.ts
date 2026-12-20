@@ -10,7 +10,7 @@ import {
 export { localPreference, saveDraft } from "./message-storage.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
-import { receiptIsLive } from "./envelope.js";
+import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
@@ -225,7 +225,11 @@ export async function queueText(
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   const scope = account + "/" + peer.device;
-  if (intent && (intent.account !== account || !canSubmit(intent, office)))
+  const policy = intent ? await outboxPolicy() : undefined;
+  if (
+    intent &&
+    (intent.account !== account || !policy?.canSubmit(intent, office))
+  )
     throw Error("Send route changed");
   const device = await loadDevice();
   return navigator.locks.request("mesh-talk-pwa/dm/" + scope, async () => {
@@ -296,7 +300,7 @@ export async function queueText(
         const previous = await result(outbox.get(intent.eventId));
         if (
           !previous ||
-          !canSubmit(previous, office) ||
+          !policy?.canSubmit(previous, office) ||
           previous.route !== "desktop" ||
           previous.account !== account ||
           previous.recipient !== peer.device
@@ -507,24 +511,10 @@ export function temporaryDeliveryFailure(error: unknown) {
     (error instanceof GatewayError && [502, 503, 504].includes(error.status))
   );
 }
-function canSubmit(row: Row, office?: Office, transfer = false) {
-  if (!office) return row.route === "desktop" && !row.custody && !row.officeKey;
-  if (row.route === "desktop")
-    return (
-      !!row.fallbackKey &&
-      (row.fallbackKey === office.key || row.alternates?.includes(office.key))
-    );
-  if (row.route !== "office" || !row.officeKey || !office.key) return false;
-  // A verified custody receipt authorizes a deliberate copy of the signed
-  // event. An ambiguous attempt must first be resolved at the original office.
-  return (
-    row.officeKey === office.key ||
-    (transfer && row.custody?.office === row.officeKey)
-  );
-}
 // Pin a manual transfer or retire desktop fallback before I/O.
 // Re-read in the write transaction so a receipt cannot be resurrected.
 async function pinRoute(
+  policy: OutboxPolicy,
   db: IDBDatabase,
   row: Row,
   office: Office | undefined,
@@ -538,7 +528,7 @@ async function pinRoute(
     !current ||
     current.account !== row.account ||
     current.recipient !== row.recipient ||
-    !canSubmit(current, office, transfer)
+    !policy.canSubmit(current, office, transfer)
   ) {
     await done;
     return;
@@ -583,10 +573,12 @@ export async function pendingWork(target: Target, office?: Office) {
       if (row.account !== owner || row.recipient !== target.device) continue;
       if (!(await hasLiveCustody(row, now))) waiting.push(row);
     }
-    const eligible = waiting.filter((row) => canSubmit(row, office));
+    if (!waiting.length) return null;
+    const policy = await outboxPolicy();
+    const eligible = waiting.filter((row) => policy.canSubmit(row, office));
     if (eligible.some((row) => row.requiresRetry)) return "manual";
     if (eligible.length) return "ready";
-    return waiting.length ? "route" : null;
+    return "route";
   } finally {
     db.close();
   }
@@ -620,15 +612,24 @@ export async function deliverPending(
           a.recipient.localeCompare(b.recipient) || a.sequence - b.sequence,
       );
       let delivered = 0;
+      if (!rows.length) return delivered;
+      const policy = await outboxPolicy();
       const key = await storageKey(db);
       for (let row of rows) {
         if (recoveryOnly && (!office || row.recoveryOffice !== office.key))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
-        if (!canSubmit(row, office, transfer)) continue;
-        if (!transfer && (await hasLiveCustody(row, Date.now()))) continue;
-        if (row.requiresRetry && recoveryOnly) break;
-        if (row.requiresRetry && !explicitRetry)
+        if (!policy.canSubmit(row, office, transfer)) continue;
+        const action = policy.retryAction(
+          await hasLiveCustody(row, Date.now()),
+          transfer,
+          !!row.requiresRetry,
+          recoveryOnly,
+          explicitRetry,
+        );
+        if (action === "Skip") continue;
+        if (action === "StopRecovery") break;
+        if (action === "RequireRetry")
           throw Object.assign(Error("Retry the saved message first"), {
             retryRequired: true,
           });
@@ -665,7 +666,7 @@ export async function deliverPending(
           row = converted;
           attempted = row.eventId;
         } else if (office ? row.officeKey !== office.key : row.fallbackKey) {
-          const pinned = await pinRoute(db, row, office, transfer);
+          const pinned = await pinRoute(policy, db, row, office, transfer);
           if (!pinned) {
             attempted = undefined;
             continue;
@@ -757,6 +758,7 @@ export async function deliverPending(
     } catch (error) {
       const requiresRetry = !temporaryDeliveryFailure(error);
       if (attempted && (requiresRetry || explicitRetry || recoveryOnly)) {
+        const policy = await outboxPolicy();
         // Never resurrect a row retired by a concurrent receipt.
         const tx = db.transaction("outbox", "readwrite"),
           done = committed(tx),
@@ -768,7 +770,10 @@ export async function deliverPending(
           const recoveryFailures = recoveryOnly
             ? (current.recoveryFailures ?? 0) + 1
             : 0;
-          const paused = requiresRetry || recoveryFailures >= 4;
+          const paused = policy.recoveryPaused(
+            !requiresRetry,
+            recoveryFailures,
+          );
           if (paused && error instanceof Error)
             Object.assign(error, { retryRequired: true });
           if (

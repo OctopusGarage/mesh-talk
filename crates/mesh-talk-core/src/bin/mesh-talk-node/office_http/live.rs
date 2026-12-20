@@ -1,7 +1,9 @@
 //! One volatile receive permit per foreground socket. The office relays
 //! sealed frames only to a reciprocal, still-authorized visit.
 use super::*;
-use mesh_talk_protocol::mailbox::browser::{live_sealed_allowed, live_visit_allowed};
+use mesh_talk_protocol::mailbox::browser::{
+    live_permit_matches, live_sealed_allowed, live_visit_allowed, replace_live_permit,
+};
 use tokio::sync::mpsc::Sender;
 
 struct Permit {
@@ -76,7 +78,16 @@ impl Office {
             if role == "answer" {
                 response["invitation"] = active
                     .iter()
-                    .filter(|p| reciprocal(p))
+                    .filter(|p| {
+                        reciprocal(p)
+                            && live_permit_matches(
+                                true,
+                                p.invitation.is_some(),
+                                false,
+                                now,
+                                p.expires,
+                            )
+                    })
                     .find_map(|p| p.invitation.clone())
                     .ok_or(StatusCode::CONFLICT)?;
             } else if role != "offer" && role != true {
@@ -84,10 +95,13 @@ impl Office {
             }
             let invitation = (role == "offer").then_some(signed);
             active.retain(|p| {
-                !p.sender.same_channel(&sender)
-                    && !(p.scope == scope
-                        && p.peer == peer
-                        && (p.visit == visit || (invitation.is_some() && p.invitation.is_some())))
+                !replace_live_permit(
+                    p.sender.same_channel(&sender),
+                    p.scope == scope && p.peer == peer,
+                    p.visit == visit,
+                    p.invitation.is_some(),
+                    invitation.is_some(),
+                )
             });
             active.push(Permit {
                 scope,
@@ -105,7 +119,16 @@ impl Office {
         }
         let index = active
             .iter()
-            .position(|p| reciprocal(p) && p.visit == visit)
+            .position(|p| {
+                reciprocal(p)
+                    && live_permit_matches(
+                        false,
+                        p.invitation.is_some(),
+                        p.visit == visit,
+                        now,
+                        p.expires,
+                    )
+            })
             .ok_or(StatusCode::CONFLICT)?;
         // Consume even on backpressure. A retry must negotiate a new visit.
         let target = active.swap_remove(index);
