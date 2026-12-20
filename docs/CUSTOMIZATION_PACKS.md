@@ -22,6 +22,13 @@ SQLite can reuse freed pages on subsequent installs. Each read or edit opens its
 connection on demand and closes it on completion. Private tombstones hide bundled
 entries. Bundled assets retain their public IndexedDB catalog.
 
+After import, linked recovery selects pending IDs from a partial SQLite index
+on the catalog's pending flag. The first lookup builds the index from existing
+rows, including offline deletions. Edits and acknowledgements maintain it in
+the same transaction. An empty sweep reads no pack catalog rows or archives.
+Each selected ID is read again under the active scope before publication.
+An incomplete import still reconciles the full catalog.
+
 On upgrade, the desktop copies scoped IndexedDB rows one archive at a time.
 Each import inserts only an absent ID. An interrupted import resumes on the next
 load, preserving existing native edits and tombstones. A completion marker retires

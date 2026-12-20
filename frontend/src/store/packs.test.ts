@@ -656,6 +656,10 @@ it("publishes pending payloads one at a time from metadata and refreshes acknowl
   await store.install(archive("first.theme"));
   await store.install(archive("later.theme"));
   vi.mocked(io.get).mockClear();
+  io.pendingIds = vi.fn(async () => ["first.theme", "later.theme"]);
+  io.catalog = vi
+    .fn()
+    .mockRejectedValue(new Error("unexpected idle catalog scan"));
   const visited: string[] = [];
   await store.forEachPending(async (row) => {
     visited.push(row.id);
@@ -664,6 +668,8 @@ it("publishes pending payloads one at a time from metadata and refreshes acknowl
       await store.acknowledge(row.id, row.sequence, version);
   });
   expect(visited).toEqual(["first.theme", "later.theme"]);
+  expect(io.pendingIds).toHaveBeenCalledTimes(1);
+  expect(io.catalog).not.toHaveBeenCalled();
   expect(io.pending).not.toHaveBeenCalled();
   expect(store.linkedVersion("later.theme")).toEqual(version);
   expect(store.linkedVersion("first.theme")).toBeNull();

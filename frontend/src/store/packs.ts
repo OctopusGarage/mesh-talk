@@ -137,6 +137,7 @@ export interface PackStorage {
   publicPacks(): Promise<CustomizationPack[]>;
   legacyPacks(): Promise<CustomizationPack[]>;
   list(scope: PackScope): Promise<StoredPack[]>;
+  pendingIds?(scope: PackScope): Promise<string[]>;
   pending?(scope: PackScope): Promise<StoredPack[]>;
   get?(scope: PackScope, id: string): Promise<StoredPack | undefined>;
   update(
@@ -890,17 +891,23 @@ export function createPacksStore(
       async forEachPending(visit, current = () => true) {
         const lease = capture();
         if (!lease.scope) return;
-        // Select only compact metadata first. A failed publication can be caught
-        // by its visitor so a failed first ID never pins later pending edits.
-        const entries = io.catalog
-          ? await io.catalog(lease.scope)
-          : (await io.list(lease.scope)).map(catalogRow);
-        for (const entry of entries) {
+        // Snapshot IDs only. Recheck the row before publishing because
+        // another window can acknowledge or replace it during the sweep.
+        const ids = io.pendingIds
+          ? await io.pendingIds(lease.scope)
+          : (
+              await (io.catalog
+                ? io.catalog(lease.scope)
+                : io.list(lease.scope))
+            )
+              .filter((entry) => entry.pending)
+              .map((entry) => entry.id);
+        for (const id of ids) {
           if (!lease.current() || !current()) return;
-          if (!entry.pending || busy.has(entry.id)) continue;
+          if (busy.has(id)) continue;
           const row = io.get
-            ? await io.get(lease.scope, entry.id)
-            : (await io.list(lease.scope)).find((row) => row.id === entry.id);
+            ? await io.get(lease.scope, id)
+            : (await io.list(lease.scope)).find((row) => row.id === id);
           if (!lease.current()) return;
           if (current() && row?.pending && !busy.has(row.id)) await visit(row);
         }

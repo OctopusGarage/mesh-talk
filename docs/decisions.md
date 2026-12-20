@@ -1283,6 +1283,11 @@ when adding a field, cache or native store.
 [Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
 describe the feature-specific recovery behavior.
 
+For linked pack recovery, SQLite indexes pending IDs from the authoritative
+catalog. Re-reading every catalog on a timer scales with the installed library.
+A renderer-only list can miss committed edits from another window or a lost
+reply. The native index survives either case and includes pending deletions.
+
 ## Distinguish group voice invitations from connected calls
 
 Group voice uses a quiet invitation in the conversation list and a visible join
