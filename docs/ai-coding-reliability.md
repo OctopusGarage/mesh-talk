@@ -4285,6 +4285,13 @@ through an actual nested execution. When an assertion parses a child test report
 select its reporter explicitly; terminal detection must not change the machine
 contract between TAP and human-readable output.
 
+Isolate disposable discovery identities as well as their storage. A shared
+announcement can trigger real peers to publish profiles and persist records.
+Use a separate discovery port across restarts and secondary relays. When testing
+an installed relay, observe only its signed announcements on the shared group
+without replying. The LAN fixture and `passive_relay_requires_signed_pinned_role_and_never_replies`
+cover both sides of this boundary.
+
 Executable process fixtures must copy their image and assert independent file
 identity; a hard link aliases the live harness outside the child process owner.
 The process-owner and release-reuse fixtures share bounded filesystem cleanup

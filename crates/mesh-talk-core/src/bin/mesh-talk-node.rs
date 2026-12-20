@@ -110,6 +110,9 @@ struct Args {
     /// UDP discovery port: desktop 47474, post office 47478. Custom ports need explicit probes.
     #[arg(long, default_value_t = DEFAULT_DISCOVERY_PORT, default_value_if("post_office", "true", "47478"))]
     discovery_port: u16,
+    /// Passively observe one installed relay (full device ID@UDP port) during isolated LAN tests.
+    #[arg(long, conflicts_with_all = ["post_office", "drive_only"], value_parser = parse_observed_relay)]
+    observe_lan_relay: Option<(String, u16)>,
     /// Also discover and announce on the LAN's shared port when the relay's
     /// routed discovery port differs (for example, when a desktop app shares the host).
     #[arg(long, requires = "post_office", value_parser = clap::value_parser!(u16).range(1..))]
@@ -192,6 +195,40 @@ async fn send_account_command(node: &Arc<Node>, input: &str) -> Result<(), Strin
 enum ResolveError {
     NotFound,
     Ambiguous(usize),
+}
+
+fn parse_observed_relay(value: &str) -> Result<(String, u16), String> {
+    let (id, port) = value.split_once('@').ok_or("expected device ID@port")?;
+    Ok((
+        parse_fingerprint(id)?,
+        port.parse::<std::num::NonZeroU16>()
+            .map_err(|_| "invalid relay port")?
+            .get(),
+    ))
+}
+
+fn relay_observer_socket(port: u16) -> std::io::Result<tokio::net::UdpSocket> {
+    #[cfg(unix)]
+    {
+        use mesh_talk_core::transport::net::{
+            DISCOVERY_MULTICAST_GROUP, join_discovery_group_all_ifaces,
+        };
+        use socket2::{Domain, Socket, Type};
+        // A wildcard bind could steal unicast discovery replies from the desktop.
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        socket.set_reuse_address(true)?;
+        socket.set_reuse_port(true)?;
+        socket.bind(&std::net::SocketAddr::from((DISCOVERY_MULTICAST_GROUP, port)).into())?;
+        socket.set_nonblocking(true)?;
+        let socket = tokio::net::UdpSocket::from_std(socket.into())?;
+        join_discovery_group_all_ifaces(&socket);
+        Ok(socket)
+    }
+    #[cfg(not(unix))]
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!("multicast-only observation on port {port} requires Unix"),
+    ))
 }
 
 /// Resolve a `/msg` recipient by a `user_id` PREFIX against a roster snapshot.
@@ -391,6 +428,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         service_output::initialize(args.service_log_dir.take());
     }
     initialize_node_logger();
+    let observer = args
+        .observe_lan_relay
+        .take()
+        .map(|(id, port)| {
+            if matches!(
+                args.discovery_port,
+                0 | DEFAULT_DISCOVERY_PORT | POST_OFFICE_DISCOVERY_PORT
+            ) || args.discovery_port == port
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "relay observation requires an isolated discovery port",
+                ));
+            }
+            Ok((relay_observer_socket(port)?, id))
+        })
+        .transpose()?;
     args.apply_discovery_defaults();
     if let Some(path) = args.federation_config.as_deref() {
         args.federation_peers = federation_config::load(path)?;
@@ -498,13 +552,25 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut participant = PreparedParticipant::prepare(
         Arc::clone(&node),
         listener,
-        visibility,
+        visibility.clone(),
         ParticipantConfig {
             discovery_port: args.discovery_port,
             candidate_source: None,
         },
     )?
     .launch(&args.name);
+
+    if let Some((socket, id)) = observer {
+        participant.register_host_task(tokio::spawn(
+            mesh_talk_core::discovery::service::observe_lan_relay(
+                socket,
+                roster.clone(),
+                user_id.clone(),
+                visibility,
+                id,
+            ),
+        ));
+    }
 
     let mut browser_access = None;
     if let Some(port) = args.pwa_port {
@@ -1483,6 +1549,22 @@ mod tests {
             "--name",
             "node",
         ];
+        let pin = "0123456789abcdef0123456789abcdef";
+        let target = format!("{pin}@47474");
+        let observer = [
+            "--observe-lan-relay",
+            target.as_str(),
+            "--discovery-port",
+            "51000",
+        ];
+        let fixture = Args::try_parse_from(base.into_iter().chain(observer)).unwrap();
+        assert_eq!(fixture.observe_lan_relay, Some((pin.to_owned(), 47474)));
+        assert!(
+            Args::try_parse_from(base.into_iter().chain(observer).chain(["--post-office"]))
+                .is_err()
+        );
+        assert!(parse_observed_relay("abcd@47474").is_err());
+        assert!(parse_observed_relay(&format!("{pin}@0")).is_err());
         let desktop = Args::try_parse_from(base).unwrap();
         assert_eq!(desktop.discovery_port, 47474);
         assert_eq!(desktop.lan_announce_port, None);

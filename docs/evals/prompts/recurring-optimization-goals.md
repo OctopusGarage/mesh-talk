@@ -123,7 +123,10 @@ On macOS, use `sample` for additional stack context, `vmmap -summary` for
 memory and bounded `fs_usage` traces for unexplained I/O when permitted.
 For each verified family member, align `ri_diskio_bytesread` and `ri_pageins`
 deltas with `TASK_VM_INFO` swap-in and decompression counters when available.
-Check the returned revision before reading newer fields. Split read bytes by
+Use the read-only task name from `task_name_for_pid` for `task_info` where
+permitted. Check the returned count in natural-sized units before reading
+each field, especially `ledger_swapins`. Treat inaccessible counters as
+unknown and release each Mach port when sampling ends. Split read bytes by
 intervals with page-ins, swap-ins, both or neither. Keep the full OS read
 total for acceptance. Coincidence does not identify a file or prove which
 bytes came from swap. Record host memory pressure and concurrent builds,

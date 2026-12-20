@@ -208,7 +208,15 @@ trust, retention, and deletion limits.
 ## Cross-machine delivery test
 
 From a Mac on the same LAN, build the CLI with `cargo build -p mesh-talk-core
---bin mesh-talk-node`, take the relay device ID from its startup line, then run:
+--bin mesh-talk-node`, take the relay device ID from its startup line.
+
+Run the Python tests on a Unix host with the full 32-character relay
+device ID. The fixture uses a separate UDP port for disposable identities,
+including the second relay. `--discovery-port` selects the installed relay's
+multicast port (default 47474). Participants only listen there for signed
+announcements from the specified relay. They never reply on that port.
+This checks relay discovery and delivery in the participant-to-relay direction.
+It does not check whether the installed relay discovers participants by multicast.
 
 ```bash
 python3 scripts/e2e-post-office-lan.py --ssh-host mac2015 --relay-id <relay-device-id>

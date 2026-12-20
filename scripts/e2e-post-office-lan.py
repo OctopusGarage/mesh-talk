@@ -7,6 +7,7 @@ import inspect
 import queue
 import re
 import shlex
+import socket
 import subprocess
 import tempfile
 import threading
@@ -14,13 +15,25 @@ import time
 from pathlib import Path
 
 
+def fixture_port(shared_port):
+    # A relay on 47478 also publishes on the desktop port by default.
+    for _ in range(16):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("", 0))
+            port = sock.getsockname()[1]
+            if port not in (47474, 47478, shared_port):
+                return port
+    raise RuntimeError("could not allocate an isolated discovery port")
+
+
 class Peer:
-    def __init__(self, binary: Path, keystore: Path, name: str, discovery_port: int, post_office=False):
+    def __init__(self, args, keystore: Path, name: str, post_office=False):
         self.post_office = post_office
         self.process = subprocess.Popen(
-            [str(binary), "--keystore", str(keystore), "--password", "pw", "--name", name,
-             "--port", "0", "--discovery-port", str(discovery_port)]
-            + (["--post-office"] if post_office else []),
+            [str(args.binary), "--keystore", str(keystore), "--password", "pw", "--name", name,
+             "--port", "0", "--discovery-port", str(args.peer_port)]
+            + (["--post-office"] if post_office else
+               ["--observe-lan-relay", f"{args.relay_id}@{args.discovery_port}"]),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, bufsize=1,
         )
@@ -236,8 +249,8 @@ def run_file_roundtrip(args):
             source.write_bytes(payload)
             alice_key = root / "alice/identity.keystore"
             bob_key = root / "bob/identity.keystore"
-            alice = Peer(args.binary, alice_key, "LAN-File-Alice", args.discovery_port)
-            bob = Peer(args.binary, bob_key, "LAN-File-Bob", args.discovery_port)
+            alice = Peer(args, alice_key, "LAN-File-Alice")
+            bob = Peer(args, bob_key, "LAN-File-Bob")
             peers.extend([alice, bob])
             alice_id = alice.wait(r"^node ([0-9a-f]+) ", 120).group(1)
             bob_id = bob.wait(r"^node ([0-9a-f]+) ", 120).group(1)
@@ -258,7 +271,7 @@ def run_file_roundtrip(args):
             if args.restart_relay_before_drain:
                 restart_relay(args.ssh_host, args.remote_os)
 
-            bob = Peer(args.binary, bob_key, "LAN-File-Bob", args.discovery_port)
+            bob = Peer(args, bob_key, "LAN-File-Bob")
             peers.append(bob)
             assert bob.wait(r"^node ([0-9a-f]+) ", 120).group(1) == bob_id
             bob.discover(args.relay_id)
@@ -272,7 +285,7 @@ def run_file_roundtrip(args):
 
             # Consent is a local recipient decision queried by the sender. Bob
             # must be online when Alice returns; the relay cannot answer it.
-            alice = Peer(args.binary, alice_key, "LAN-File-Alice", args.discovery_port)
+            alice = Peer(args, alice_key, "LAN-File-Alice")
             peers.append(alice)
             assert alice.wait(r"^node ([0-9a-f]+) ", 120).group(1) == alice_id
             alice.discover(bob_id)
@@ -294,15 +307,14 @@ def run_multi_relay(args):
         try:
             root = Path(root)
             local_path = root / "local-relay"
-            local = Peer(args.binary, local_path / "identity.keystore", "LAN-Second-Relay",
-                         args.discovery_port, post_office=True)
+            local = Peer(args, local_path / "identity.keystore", "LAN-Second-Relay", post_office=True)
             peers.append(local)
             local_id = local.wait(r"^post-office ([0-9a-f]+) listening ", 120).group(1)
             assert local_id != args.relay_id
             alice_key = root / "alice/identity.keystore"
             bob_key = root / "bob/identity.keystore"
-            alice = Peer(args.binary, alice_key, "LAN-Two-Relay-Alice", args.discovery_port)
-            bob = Peer(args.binary, bob_key, "LAN-Two-Relay-Bob", args.discovery_port)
+            alice = Peer(args, alice_key, "LAN-Two-Relay-Alice")
+            bob = Peer(args, bob_key, "LAN-Two-Relay-Bob")
             peers.extend([alice, bob])
             alice_id = alice.wait(r"^node ([0-9a-f]+) ", 120).group(1)
             bob_id = bob.wait(r"^node ([0-9a-f]+) ", 120).group(1)
@@ -324,7 +336,7 @@ def run_multi_relay(args):
             alice.send(f"/msg {bob_id[:8]} {marker}")
             await_relay_write(read_stamp, before)
             alice.stop()
-            bob = Peer(args.binary, bob_key, "LAN-Two-Relay-Bob", args.discovery_port)
+            bob = Peer(args, bob_key, "LAN-Two-Relay-Bob")
             peers.append(bob)
             assert bob.wait(r"^node ([0-9a-f]+) ", 120).group(1) == bob_id
             bob.discover(local_id)
@@ -351,6 +363,10 @@ def main():
     parser.add_argument("--file-roundtrip", action="store_true", help="isolate and verify offline attachment offer, consent, and content")
     parser.add_argument("--multi-relay", action="store_true", help="add a disposable second LAN relay and verify elected custody")
     args = parser.parse_args()
+    if not 1 <= args.discovery_port <= 65535 or not re.fullmatch("[0-9a-fA-F]{32}", args.relay_id):
+        parser.error("expected a UDP port and a full 32-character relay device ID")
+    args.relay_id = args.relay_id.lower()
+    args.peer_port = fixture_port(args.discovery_port)
     if args.multi_relay:
         run_multi_relay(args)
         return
@@ -360,8 +376,8 @@ def main():
     peers = []
     with tempfile.TemporaryDirectory(prefix="mesh-talk-lan-e2e-") as root:
         try:
-            alice = Peer(args.binary, Path(root) / "alice/identity.keystore", "LAN-Alice", args.discovery_port)
-            bob = Peer(args.binary, Path(root) / "bob/identity.keystore", "LAN-Bob", args.discovery_port)
+            alice = Peer(args, Path(root) / "alice/identity.keystore", "LAN-Alice")
+            bob = Peer(args, Path(root) / "bob/identity.keystore", "LAN-Bob")
             peers.extend([alice, bob])
             alice_id = alice.wait(r"^node ([0-9a-f]+) ", 120).group(1)
             bob_id = bob.wait(r"^node ([0-9a-f]+) ", 120).group(1)
@@ -381,7 +397,7 @@ def main():
             alice.stop()
             if args.restart_relay_before_drain:
                 restart_relay(args.ssh_host, args.remote_os)
-            bob = Peer(args.binary, Path(root) / "bob/identity.keystore", "LAN-Bob", args.discovery_port)
+            bob = Peer(args, Path(root) / "bob/identity.keystore", "LAN-Bob")
             peers.append(bob)
             assert bob.wait(r"^node ([0-9a-f]+) ", 120).group(1) == bob_id
             bob.discover(args.relay_id)

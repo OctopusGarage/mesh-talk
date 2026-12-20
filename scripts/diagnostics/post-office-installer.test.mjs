@@ -763,6 +763,42 @@ kill() {
 );
 
 test(
+  "LAN fixture isolates participants and the second relay from shared discovery",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from types import SimpleNamespace
+from unittest.mock import patch
+lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+with patch("socket.socket") as sock:
+    sock.return_value.__enter__.return_value.getsockname.side_effect = [
+        ("", port) for port in [47474, 47478, 52000, 52001]]
+    port = lan["fixture_port"](52000)
+    assert port == 52001
+args = SimpleNamespace(binary="node", discovery_port=52000, relay_id="a"*32, peer_port=port)
+with patch("subprocess.Popen") as launch, patch("threading.Thread"):
+    for relay in (False, True, False):
+        lan["Peer"](args, "key", "fixture", post_office=relay)
+        cmd = launch.call_args[0][0]
+        assert cmd[cmd.index("--discovery-port")+1] == "52001"
+        assert "--lan-announce-port" not in cmd
+        if relay:
+            assert "--post-office" in cmd and "--observe-lan-relay" not in cmd
+        else:
+            assert cmd[cmd.index("--observe-lan-relay")+1] == "a"*32 + "@52000"
+`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
+test(
   "LAN fixture observes the indexed database and WAL independently of the legacy log",
   { skip: process.platform === "win32" },
   () => {

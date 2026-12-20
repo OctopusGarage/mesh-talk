@@ -184,7 +184,15 @@ password and keystore to preserve queued events and relay identity.
 
 Build the local CLI with `cargo build -p mesh-talk-core --bin mesh-talk-node`,
 then run the tests from a second machine on the same LAN. Supply the installed
-relay's signed device ID for `<relay-id>`:
+relay's signed device ID for `<relay-id>`.
+
+Run the Python tests on a Unix host with the full 32-character relay
+device ID. The fixture uses a separate UDP port for disposable identities,
+including the second relay. `--discovery-port` selects the installed relay's
+multicast port (default 47474). Participants only listen there for signed
+announcements from the specified relay. They never reply on that port.
+This checks relay discovery and delivery in the participant-to-relay direction.
+It does not check whether the installed relay discovers participants by multicast.
 
 ```bash
 python3 scripts/e2e-post-office-lan.py --ssh-host windows10 --remote-os windows --relay-id <relay-id> --restart-relay-before-drain

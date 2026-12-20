@@ -273,11 +273,52 @@ fn handle_datagram_with_scope(
     let Some(announce) = decode(data) else {
         return UpdateOutcome::Rejected;
     };
+    record_lan_announce(roster, &announce, source, self_user_id, local_scope)
+}
+
+fn record_lan_announce(
+    roster: &Mutex<Roster>,
+    announce: &Announce,
+    source: SocketAddr,
+    self_user_id: &str,
+    local_scope: bool,
+) -> UpdateOutcome {
     let mut roster = roster.lock().expect("roster mutex not poisoned");
     if local_scope {
-        roster.update(&announce, source.ip(), self_user_id)
+        roster.update(announce, source.ip(), self_user_id)
     } else {
-        roster.update_unscoped(&announce, source.ip(), self_user_id)
+        roster.update_unscoped(announce, source.ip(), self_user_id)
+    }
+}
+
+/// Receive only a pinned installed relay for an isolated LAN acceptance run.
+/// The participant's ordinary listener owns expiry. This socket never sends a
+/// response, even on first contact, and cannot advertise the fixture identity.
+pub async fn observe_lan_relay(
+    socket: UdpSocket,
+    roster: Arc<Mutex<Roster>>,
+    self_user_id: String,
+    visibility: Arc<DiscoveryVisibility>,
+    relay_id: String,
+) {
+    let mut buf = [0; 2048];
+    loop {
+        let (n, source) = match socket.recv_from(&mut buf).await {
+            Ok(packet) => packet,
+            Err(error) if retryable_udp_receive_error(&error) => continue,
+            Err(_) => return,
+        };
+        let Some(announce) = decode(&buf[..n]) else {
+            continue;
+        };
+        if !announce.post_office
+            || announce.public().user_id() != relay_id
+            || !visibility.accepts_source(source)
+        {
+            continue;
+        }
+        let local = crate::discovery::scope::permits(&visibility.discovery_scope(), source);
+        record_lan_announce(&roster, &announce, source, &self_user_id, local);
     }
 }
 
@@ -2308,6 +2349,46 @@ mod tests {
             handle_datagram(&roster, b"not a datagram", source(), "self"),
             UpdateOutcome::Rejected
         );
+    }
+
+    #[tokio::test]
+    async fn passive_relay_requires_signed_pinned_role_and_never_replies() {
+        let relay = DeviceIdentity::generate();
+        let other = DeviceIdentity::generate();
+        let id = relay.public().user_id();
+        let roster = Arc::new(Mutex::new(Roster::default()));
+        let listener = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(observe_lan_relay(
+            listener,
+            roster.clone(),
+            other.public().user_id(),
+            Arc::new(DiscoveryVisibility::new(false)),
+            id.clone(),
+        ));
+        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let valid = Announce::new_post_office(&relay, "relay", 4000);
+        let mut forged = valid.clone();
+        forged.tcp_port = 4001;
+        let wrong = DeviceIdentity::generate();
+        for packet in [
+            valid,
+            forged,
+            Announce::new(&relay, "user", 4002),
+            Announce::new_post_office(&wrong, "other", 4003),
+        ] {
+            sender.send_to(&encode(&packet), addr).await.unwrap();
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), sender.recv(&mut [0; 2048]))
+                .await
+                .is_err()
+        );
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        let roster = roster.lock().unwrap();
+        assert_eq!(roster.get(&id).unwrap().addr.port(), 4000);
+        assert!(roster.get(&wrong.public().user_id()).is_none());
     }
 
     #[tokio::test]
