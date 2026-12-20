@@ -1019,7 +1019,10 @@ each reply, hint or heartbeat. It drops a connection if the next frame would
 take its queue beyond 512 KiB. Reconnect resumes from the committed cursor or
 original pending envelope. The native gateway has a five-second send deadline.
 
-Ping after 30 seconds and close after ten more seconds without a pong.
+Require the selected WSS subprotocol and initial heartbeat within ten
+seconds of starting the proof. Ping after 30 seconds and accept one pong
+within ten seconds. Check elapsed time before dispatching frames so a
+delayed timeout cannot let a late reply renew the connection.
 Reconnect with jittered exponential backoff capped near one minute.
 Keep one cancellable LAN long poll when `watch: 1` is available and upgrades
 fail. A healthy subscription retains a one-minute reconciliation check.

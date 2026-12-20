@@ -3688,6 +3688,10 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   const sockets = [],
     changes = [];
   class Socket {
+    readyState = 1;
+    send(frame) {
+      assert.equal(frame, "ping");
+    }
     constructor(url, [protocol]) {
       this.url = url;
       this.protocol = protocol;
@@ -3732,8 +3736,8 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   pool.retryRead(routes[0].office, "b");
   pool.retryRead(routes[0].office, "b");
   pool.retryRead(routes[0].office, "unknown");
-  sockets[0].receive("pong");
-  sockets[0].receive("pong");
+  t.mock.timers.tick(30000);
+  for (const socket of sockets) socket.receive("pong");
   assert.equal(changes.length, 14);
   assert.deepEqual(changes.at(-1), ["0", "retry", "b"]);
   const stale = sockets[0].onmessage;
@@ -3780,4 +3784,70 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   finish({ mailbox: "a" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sockets.length, count);
+});
+
+test("foreground heartbeats require the negotiated protocol and an outstanding ping", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  let socket;
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      socket = this;
+    }
+    close() {
+      this.readyState = 3;
+    }
+    send(frame) {
+      assert.equal(frame, "ping");
+    }
+    receive(data) {
+      this.onmessage({ data });
+    }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const changes = [];
+  let resetOnReady = false;
+  const pool = officeListener(
+    (_, hint) => changes.push(hint),
+    (_, ready) => {
+      if (ready && resetOnReady) pool.reset();
+    },
+  );
+  t.after(() => pool.reset());
+  async function start() {
+    pool.reset();
+    pool.sync([{ url: "https://gateway.test", scope: "owner", proof: async () => ({}) }]);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await start();
+  now += 10000;
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  await start();
+  socket.protocol = "";
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(changes, []);
+  await start();
+  socket.receive("heartbeat-v1");
+  t.mock.timers.tick(30000);
+  socket.receive("pong");
+  assert.ok(pool.ready());
+  socket.receive("pong");
+  assert.equal(socket.readyState, 3);
+  await start();
+  socket.receive("heartbeat-v1");
+  t.mock.timers.tick(30000);
+  now += 10000;
+  socket.receive("pong");
+  assert.equal(socket.readyState, 3);
+  await start();
+  resetOnReady = true;
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(changes, ["ready", "ready"]);
 });

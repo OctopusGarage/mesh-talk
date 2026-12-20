@@ -94,6 +94,7 @@ export function officeListener(
     const current = () =>
       !controller.signal.aborted && links.get(key(link.office)) === link;
     const started = performance.now();
+    const timeoutMs = 10000;
     function fail() {
       if (!current()) return;
       stop(link);
@@ -116,6 +117,7 @@ export function officeListener(
         if (current()) link.live = enabled;
       });
       if (!current()) return;
+      if (performance.now() - started >= timeoutMs) return fail();
       if (!proof) {
         clearTimeout(link.timer);
         return;
@@ -131,8 +133,9 @@ export function officeListener(
       const url = new URL("/v1/events", link.url);
       if (url.protocol !== "https:") throw Error("HTTPS required");
       url.protocol = "wss:";
+      const protocol = link.office ? "mt-mail-v2" : "mt-wake-v1";
       const socket = (link.socket = new WebSocket(url, [
-        link.office ? "mt-mail-v2" : "mt-wake-v1",
+        protocol,
         btoa(JSON.stringify(proof))
           .replaceAll("+", "-")
           .replaceAll("/", "_")
@@ -143,6 +146,14 @@ export function officeListener(
       let reply: ReturnType<typeof attachOfficeSession> | undefined;
       socket.onmessage = ({ data }) => {
         if (!current()) return;
+        // A message can run before an overdue timeout after suspension.
+        const now = performance.now();
+        if (
+          socket.protocol !== protocol ||
+          (!link.ready && now - started >= timeoutMs) ||
+          (ping !== undefined && now - ping >= timeoutMs)
+        )
+          return fail();
         if (reply && typeof data === "string" && data.startsWith("{"))
           return reply(data);
         if (
@@ -161,7 +172,6 @@ export function officeListener(
         }
         if (data !== (link.ready ? "pong" : "heartbeat-v1")) return fail();
         if (!link.ready && link.office && subscription) {
-          if (socket.protocol !== "mt-mail-v2") return fail();
           reply = attachOfficeSession(
             link.office,
             subscription,
@@ -172,7 +182,8 @@ export function officeListener(
           );
           if (!current()) return;
         }
-        const elapsed = performance.now() - (ping ?? started);
+        if (link.ready && ping === undefined) return fail();
+        const elapsed = now - (ping ?? started);
         link.ready = true;
         link.failures = 0;
         link.rtt =
@@ -182,27 +193,34 @@ export function officeListener(
               ? link.rtt * 0.75 + elapsed * 0.25
               : elapsed;
         if (ping !== undefined) link.samples = true;
-        status(link.office, true, ping === undefined ? undefined : link.rtt);
+        ping = undefined;
+        status(link.office, true, data === "pong" ? link.rtt : undefined);
+        if (!current()) return;
         clearTimeout(link.timer);
         link.timer = setTimeout(() => {
           if (!current() || socket.readyState !== 1) return fail();
           ping = performance.now();
-          link.timer = setTimeout(fail, 10000);
+          link.timer = setTimeout(fail, timeoutMs);
           socket.send("ping");
         }, 30000);
         if (data === "pong" && link.retry?.size) {
           const retry = [...link.retry];
           link.retry.clear();
-          for (const box of retry) changed(link.office, "retry", box);
+          for (const box of retry) {
+            if (!current()) return;
+            changed(link.office, "retry", box);
+          }
         }
         if (data === "heartbeat-v1") {
           changed(link.office, "ready", subscription?.mailbox);
-          for (const extra of subscription?.also ?? [])
+          for (const extra of subscription?.also ?? []) {
+            if (!current()) return;
             changed(link.office, "ready", extra.mailbox);
+          }
         }
       };
     }
-    link.timer = setTimeout(fail, 10000);
+    link.timer = setTimeout(fail, timeoutMs);
     void listen().catch(fail);
   }
   function sync(routes: readonly Route[]) {

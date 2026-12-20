@@ -741,7 +741,10 @@ either measure alone undercount elapsed time. The
 clock independently before a delayed timer and check rollback at admission.
 
 For a renewable heartbeat, test silence **before** a message refreshes the
-deadline. Recheck queued actions at dispatch. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
+deadline. Recheck queued actions at dispatch. Accept each pong only once
+for an outstanding ping. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)
+advance the monotonic clock ahead of the timer queue and close the listener
+from inside a readiness callback. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
 deliver a recent challenge reply after silence but before the next tick,
 and vary wall and monotonic time independently while input waits.
 
