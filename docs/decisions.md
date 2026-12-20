@@ -1472,6 +1472,11 @@ group. A quiet member that just completed a clean exchange is eligible again on
 a fresh group wake, route change or periodic full repair. The
 [scheduled work guide](scheduled-work.md) owns the retry bounds.
 
+A comparison-only continuation reuses the preceding local repair pass.
+Keep fresh wakes, periodic sweeps and failed-member retries eligible for
+local work independently of peer presence. See the
+[group recovery budget](performance-requirements.md#compatibility-group-recovery-budget).
+
 ### Negotiate indexed group turns instead of truncating Have
 
 New group peers negotiate a domain-separated fingerprint capability probe before

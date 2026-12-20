@@ -1630,6 +1630,12 @@ read failure recovery, replica opt-out, membership removal and source rotation.
 
 ### Repeated preparation and finite recovery
 
+Check repeated work at both ends of a continuation. A quiet scheduler can
+still repeat a local scan in the response handler or when dequeuing the
+next page. Count actual work across a batch boundary and inject new input
+to verify recovery. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
+in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
+
 When bounded retention evicts a body, distinguish it from unseen work while
 the same capacity boundary still excludes it. Exercise repeated inventory,
 then free a slot and prove eligibility returns. Apply visibility before

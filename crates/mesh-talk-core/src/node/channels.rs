@@ -111,7 +111,7 @@ struct RecoveryProgress {
     applied: usize,
     clean: bool,
     rejected: bool,
-    received: bool,
+    needs_reception: bool,
 }
 
 /// Scheduling evidence only: no pending row or cached authority grants progress.
@@ -5307,19 +5307,22 @@ impl Node {
                     tokio::task::yield_now().await;
                     continue;
                 }
-                if !report.complete && !report.limited {
+                let more = !report.complete && !report.limited;
+                let clean = report.complete && report.rejected.is_empty();
+                let pure_more =
+                    more && report.applied == 0 && report.rejected.is_empty() && !had_reception;
+                if more {
                     // Only this peer exhausted its comparison turns. Applied
                     // data, reception or rejection still merits group repair.
-                    let pure_more =
-                        report.applied == 0 && report.rejected.is_empty() && !had_reception;
                     self.enqueue_channel_recovery(channel, pure_more.then(|| peer.public.clone()));
                 }
                 self.recycle_sync_channel(conn);
                 return Ok(RecoveryProgress {
                     applied: report.applied,
-                    clean: report.complete && report.rejected.is_empty(),
+                    clean,
                     rejected: !report.rejected.is_empty(),
-                    received,
+                    // More alone is comparison progress, not local input.
+                    needs_reception: !received && !pure_more && (report.applied > 0 || !clean),
                 });
             }
             unreachable!("finite peer turn batch returns its final result")
@@ -5352,21 +5355,29 @@ impl Node {
                 .cloned()
                 .collect::<Vec<_>>()
         };
-        #[cfg(test)]
-        self.trace_account_client(&self.identity.public(), || {
-            format!("channel_recovery_local_begin channel={channel:?}")
-        });
-        // Local projection repair is independent of a reachable remote holder.
-        let local_failed = if let Err(error) = self.process_channel_recovery_local(*channel_id) {
-            log::warn!("channel local recovery deferred: {error}");
-            true
-        } else {
+        // Only a targeted continuation carries member IDs without control
+        // reconciliation. Its preceding pass already serviced local work.
+        // Fresh wakes broaden the queue entry and failed-member sweeps still
+        // run local repair even when all peers have gone offline.
+        let local_failed = if !reconcile_controls && retry_members.is_some() {
             false
+        } else {
+            #[cfg(test)]
+            self.trace_account_client(&self.identity.public(), || {
+                format!("channel_recovery_local_begin channel={channel:?}")
+            });
+            let result = self.process_channel_recovery_local(*channel_id);
+            #[cfg(test)]
+            self.trace_account_client(&self.identity.public(), || {
+                format!("channel_recovery_local_done channel={channel:?}")
+            });
+            if let Err(error) = result {
+                log::warn!("channel local recovery deferred: {error}");
+                true
+            } else {
+                false
+            }
         };
-        #[cfg(test)]
-        self.trace_account_client(&self.identity.public(), || {
-            format!("channel_recovery_local_done channel={channel:?}")
-        });
         // Local repairs above must still run offline. A durable routing hint
         // alone cannot qualify a member or arm the failed-member timer.
         let now = Instant::now();
@@ -5499,33 +5510,28 @@ impl Node {
                         applied,
                         clean,
                         rejected,
-                        received,
+                        needs_reception,
                     })) = result
                     {
                         if rejected {
                             failed.fetch_or(1 << offset, std::sync::atomic::Ordering::Relaxed);
                         }
-                        #[cfg(test)]
-                        node.trace_account_client(&peer.public, || {
-                            "channel_recovery_reception_begin".into()
-                        });
-                        // The local recovery pass already serviced retained work.
-                        // A clean, unchanged remote exchange owes no second scan.
-                        let needs_reception = !received && (applied > 0 || !clean);
                         if needs_reception {
+                            #[cfg(test)]
+                            node.trace_account_client(&peer.public, || {
+                                "channel_recovery_reception_begin".into()
+                            });
                             node.process_channel_reception(channel, "catch_up");
-                        }
-                        #[cfg(test)]
-                        node.trace_account_client(&peer.public, || {
-                            "channel_recovery_channel_reception_end".into()
-                        });
-                        if needs_reception {
+                            #[cfg(test)]
+                            node.trace_account_client(&peer.public, || {
+                                "channel_recovery_channel_reception_end".into()
+                            });
                             node.process_file_events_reception(channel, "catch_up");
+                            #[cfg(test)]
+                            node.trace_account_client(&peer.public, || {
+                                "channel_recovery_reception_end".into()
+                            });
                         }
-                        #[cfg(test)]
-                        node.trace_account_client(&peer.public, || {
-                            "channel_recovery_reception_end".into()
-                        });
                         Some((applied, clean))
                     } else {
                         failed.fetch_or(1 << offset, std::sync::atomic::Ordering::Relaxed);
@@ -10055,6 +10061,96 @@ mod fanout_tests {
                 .2
                 .members()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn group_recovery_continuation_skips_both_local_scans_until_fresh_input() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let remote_dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let remote = control_retry_node(remote_dir.path());
+        let group = node
+            .create_channel("paging", vec![remote.identity.public()])
+            .await
+            .unwrap();
+        node.channel_recovery_pending.lock().unwrap().clear();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        node.roster.lock().unwrap().update(
+            &Announce::new(
+                &remote.identity,
+                "peer",
+                listener.local_addr().unwrap().port(),
+            ),
+            Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let scans = Arc::new(AtomicUsize::new(0));
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let scans = scans.clone();
+            move |_, phase| {
+                if phase.starts_with("channel_recovery_local_begin ")
+                    || phase == "channel_recovery_reception_begin"
+                {
+                    scans.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+        let responder = async {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut server = remote.privacy_accept(socket).await.unwrap();
+            for _ in 0..2 * CHANNEL_FANOUT_PEER_TURNS {
+                server.recv().await.unwrap();
+                server
+                    .send(&[b"MRP1".as_slice(), group.as_bytes()].concat())
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = async {
+            assert!(
+                node.pull_channel_from_members(group, 0, false, None)
+                    .await
+                    .is_none()
+            );
+            assert_eq!(scans.load(Ordering::Relaxed), 1);
+            let (_, cycle, scope) = node
+                .channel_recovery_pending
+                .lock()
+                .unwrap()
+                .take(&mut None)
+                .pop()
+                .unwrap();
+            assert_eq!(scope.members(), Some([remote.identity.public()].as_slice()));
+            assert!(
+                node.pull_channel_from_members(group, cycle, false, scope.members())
+                    .await
+                    .is_none()
+            );
+            assert_eq!(scans.load(Ordering::Relaxed), 1);
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(client, responder)
+        })
+        .await
+        .unwrap();
+        node.schedule_channel_recovery(group);
+        *node.roster.lock().unwrap() = Default::default();
+        let (_, cycle, scope) = node
+            .channel_recovery_pending
+            .lock()
+            .unwrap()
+            .take(&mut None)
+            .pop()
+            .unwrap();
+        assert!(scope.members().is_none());
+        node.pull_channel_from_members(group, cycle, false, scope.members())
+            .await;
+        assert_eq!(
+            scans.load(Ordering::Relaxed),
+            2,
+            "fresh offline work still runs"
         );
     }
 

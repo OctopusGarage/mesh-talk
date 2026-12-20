@@ -1502,7 +1502,12 @@ pending groups. Broaden on overflow or any fresh group wake, in either order.
 Take and retire the hint together with its queue entry. After joining peer
 children, drain pending batches through the existing continuation deadline.
 An internal comparison page must not notify local input or restart plaintext,
-metadata, join history and membership work. A fresh notification still
+metadata, join history and membership work. Count both the final response
+and the start of its queued continuation. Neither may rescan retained
+messages or files solely for comparison progress. The two-batch loopback
+regression requires one local pass across eight empty More replies and
+a second pass on fresh input even after the peer disappears.
+A fresh notification still
 advances local work while a remote exchange is held. Recheck membership,
 sharing, live presence and current routes before dialing. Preserve independent
 periodic rotation and failure deadlines. Exercise `group_recovery_continuation`
