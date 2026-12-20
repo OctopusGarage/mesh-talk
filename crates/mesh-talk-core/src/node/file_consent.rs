@@ -303,7 +303,7 @@ impl Node {
             if let Some((event, row)) = group_offer.as_ref() {
                 self.retain_group_file_completion(event, row)?;
             }
-            let Some((class, account, _, _)) = self.incoming_offer_with_retained_event(
+            let Some(((class, account, _, _), parsed)) = self.incoming_offer_with_retained_event(
                 file,
                 Some(manifest),
                 Some(sender),
@@ -312,13 +312,11 @@ impl Node {
             else {
                 continue;
             };
-            let parsed = self.files.lock().expect("files lock").manifest(file)?;
-            let plain_ready = parsed
-                .filter(|value| value.uses_verified_ranges())
-                .is_some_and(|value| {
-                    super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
-                        .completed_replica_available(&self.raw_receive_claims, &value)
-                });
+            // Use the same authenticated binding as the receive classification.
+            let plain_ready = parsed.uses_verified_ranges()
+                && super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .completed_replica_available(&self.raw_receive_claims, &parsed);
+            drop(parsed);
             let delivery = self.delivery.lock().expect("delivery lock not poisoned");
             if self
                 .delivery_suspended

@@ -834,6 +834,10 @@ separately on a populated profile.
    target checks. Count foreground waits separately from this recovery cost.
    A file dispatch with a known manifest resolves its guarded identity once at
    send admission. Queued controls recheck their bindings when selected.
+   Within one synchronous incoming consent decision, classify the offer and
+   check verified range completion with the same validated file manifest.
+   Read the binding body once per eligible offer, including warm requests.
+   Never retain it across decisions or skip the exact signed event check.
    Legacy file identity repair advances over at most 16 archive headers per turn.
    Read a manifest body only when its header matches the repair scope and its
    exact host and manifest still lack an identity. Preserve the page byte limit

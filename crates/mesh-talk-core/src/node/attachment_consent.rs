@@ -213,6 +213,8 @@ impl IndexedAttachmentConsent {
     }
 }
 
+type IncomingOffer = (ReceiveClass, String, EventId, PublicIdentity);
+
 impl Node {
     pub(in crate::node) fn queue_approved_incomplete_files(&self) {
         let schedule = (|| -> Result<(), LogError> {
@@ -238,9 +240,9 @@ impl Node {
         file: ConversationId,
         event_id: Option<EventId>,
         sender: Option<&PublicIdentity>,
-    ) -> Result<Option<(ReceiveClass, String, EventId, PublicIdentity)>, crate::eventlog::LogError>
-    {
+    ) -> Result<Option<IncomingOffer>, LogError> {
         self.incoming_offer_with_retained_event(file, event_id, sender, None)
+            .map(|resolved| resolved.map(|(offer, _)| offer))
     }
 
     /// Reuse only an exact event already read and authenticated by the retained
@@ -251,7 +253,7 @@ impl Node {
         event_id: Option<EventId>,
         sender: Option<&PublicIdentity>,
         retained: Option<&crate::eventlog::Event>,
-    ) -> Result<Option<(ReceiveClass, String, EventId, PublicIdentity)>, LogError> {
+    ) -> Result<Option<(IncomingOffer, crate::file::AnyManifest)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
         let Some(manifest) = book.manifest(file)? else {
             return Ok(None);
@@ -338,7 +340,7 @@ impl Node {
                 ));
             }
         }
-        Ok(selected)
+        Ok(selected.map(|offer| (offer, manifest)))
     }
 
     /// A sender may query only its own exact manifest after the recipient has opened it.

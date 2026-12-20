@@ -2449,6 +2449,8 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .database()
         .read(|c| Ok(c.total_changes()))
         .unwrap();
+    use crate::node::filebook::indexed::MANIFEST_BODY_READS;
+    let manifest_reads = MANIFEST_BODY_READS.get();
     let (_, signatures) = crate::eventlog::event::signature_observations::observe(|| {
         for _ in 0..3 {
             let controls = node.file_consent_controls(&peer, &offers, true).unwrap();
@@ -2457,6 +2459,11 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
             assert_eq!(controls[0].sig, first[0].sig);
         }
     });
+    assert_eq!(
+        MANIFEST_BODY_READS.get() - manifest_reads,
+        3,
+        "each control checks its file binding once, including warm repeats"
+    );
     let after = node
         .log
         .lock()

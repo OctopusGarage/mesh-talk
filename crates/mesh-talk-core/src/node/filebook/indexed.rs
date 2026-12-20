@@ -517,6 +517,11 @@ impl IndexedFileBook {
 }
 const MANIFEST_BODY_SQL: &str = "SELECT plaintext FROM transcript_bodies WHERE ordinal=?1";
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::node) static MANIFEST_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn manifest_on(
     c: &Connection,
     account: &[u8; 32],
@@ -541,6 +546,8 @@ fn manifest_on(
         return Err(invalid("invalid file manifest allocation charge"));
     }
     drop(rows);
+    #[cfg(test)]
+    MANIFEST_BODY_READS.set(MANIFEST_BODY_READS.get() + 1);
     let body: Vec<u8> = c
         .prepare_cached(MANIFEST_BODY_SQL)?
         .query_row([ordinal], |r| r.get(0))?;
