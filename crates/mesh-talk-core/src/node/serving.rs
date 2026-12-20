@@ -4101,7 +4101,7 @@ impl Node {
                     );
                 }
                 if !self.relay_receive_allowed(&po.public) {
-                    return Err(super::session::SessionError::UnexpectedMessage);
+                    return Err(super::session::SessionError::ResourceUnavailable);
                 }
                 if peer.history_only {
                     return self

@@ -2882,21 +2882,21 @@ impl Node {
                                 self.privacy_delivery_sync_dial_with_reuse(po.addr, &po.public)
                                     .await
                             };
-                            let Ok((mut channel, reused)) = dial else {
-                                return Ok(false);
-                            };
+                            let (mut channel, reused) = dial.map_err(SessionError::Transport)?;
                             if !self.delivery_destination_allowed(destination)
                                 || !self.relay_send_allowed(&po.public)
-                                || channel.peer_announcement().is_some_and(|p| {
-                                    po.account_id.is_some() && p.account_id() != po.account_id
-                                })
                                 || !self
                                     .delivery
                                     .lock()
                                     .expect("delivery lock not poisoned")
                                     .contains_work_event(destination.event.id)
                             {
-                                return Ok(false);
+                                return Err(SessionError::ResourceUnavailable);
+                            }
+                            if channel.peer_announcement().is_some_and(|p| {
+                                po.account_id.is_some() && p.account_id() != po.account_id
+                            }) {
+                                return Err(SessionError::UnexpectedMessage);
                             }
                             let exchange = self
                                 .confirm_history_relay_custody(
@@ -2912,9 +2912,13 @@ impl Node {
                                     if held {
                                         self.recycle_sync_channel(channel);
                                     }
-                                    return Ok(held
-                                        && self.delivery_destination_allowed(destination)
-                                        && self.relay_send_allowed(&po.public));
+                                    if held
+                                        && (!self.delivery_destination_allowed(destination)
+                                            || !self.relay_send_allowed(&po.public))
+                                    {
+                                        return Err(SessionError::ResourceUnavailable);
+                                    }
+                                    return Ok(held);
                                 }
                                 Err(error)
                                     if reused
@@ -4023,18 +4027,18 @@ impl Node {
             };
             let result = self
                 .adaptive_control_timeout(&peer.public, async {
-                    let Ok(mut channel) = self
+                    // Preserve dial admission errors for record_relay_attempt_result.
+                    // A local socket limit must not cool down a healthy relay.
+                    let (mut channel, _) = self
                         .privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
-                        .map(|(channel, _)| channel)
-                    else {
-                        return Err(SessionError::UnexpectedMessage);
-                    };
-                    if !current()
-                        || (relay && !self.relay_receive_allowed(&peer.public))
-                        || channel
-                            .peer_announcement()
-                            .is_some_and(|p| p.account_id() != peer.account_id)
+                        .map_err(SessionError::Transport)?;
+                    if !current() || (relay && !self.relay_receive_allowed(&peer.public)) {
+                        return Err(SessionError::ResourceUnavailable);
+                    }
+                    if channel
+                        .peer_announcement()
+                        .is_some_and(|p| p.account_id() != peer.account_id)
                     {
                         return Err(SessionError::UnexpectedMessage);
                     }
@@ -6776,6 +6780,83 @@ mod diagnostic_tests {
         server.abort();
         let _ = server.await;
     }
+    #[tokio::test]
+    async fn delivery_pull_local_socket_pressure_keeps_relay_eligible_until_remote_failure() {
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Peer",
+            9,
+        );
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        node.replace_verified_dm_pull_peers(vec![peer.user_id.clone()]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let relay = Announce::new_post_office(&DeviceIdentity::generate(), "Relay", addr.port());
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&relay, addr.ip(), &node.user_id());
+        let public = relay.public();
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let receipts = super::super::delivery_receipt::delivery_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let pull = || node.pull_delivery_scope(&peer, dm, Some(receipts));
+        let mut permits = Vec::new();
+        while let Ok(permit) = node.sessions.peer_socket(&public, true) {
+            permits.push(permit);
+        }
+        assert!(!permits.is_empty());
+        assert_eq!(pull().await, super::Reconciliation::Deferred);
+        assert!(node.relay_retry_due(&public));
+        let id = node
+            .enqueue_to_account(&peer.account_id().unwrap(), b"pending", None)
+            .await
+            .unwrap();
+        let destination = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .clone();
+        assert!(node.delivery_destination_allowed(&destination));
+        assert!(!node.replicate_delivery_destination(&destination).await);
+        assert!(node.relay_retry_due(&public));
+        assert!(
+            node.delivery
+                .lock()
+                .unwrap()
+                .contains_work_event(destination.event.id)
+        );
+        drop(permits);
+
+        // The next attempt reaches the real socket immediately. An EOF during
+        // authentication, unlike local pressure, must cool down the relay.
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(pull(), async {
+                drop(listener.accept().await.unwrap());
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(outcome, super::Reconciliation::Deferred);
+        assert!(!node.relay_retry_due(&public));
+    }
+
     #[tokio::test]
     async fn bounded_relay_batches_eventually_visit_a_healthy_tail_after_four_failures() {
         use crate::discovery::Announce;

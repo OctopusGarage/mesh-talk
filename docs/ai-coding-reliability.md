@@ -921,6 +921,11 @@ store cursor from relay failure. These outcomes preserve the relay's existing
 health and stay under the operation's retry pacing. Route failures still
 activate the relay cooldown. The [candidate ranking regression](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
 requires a measured healthy relay to stay eligible after either local deferral.
+Preserve typed admission errors through the caller that records relay health.
+Exercise `delivery_pull_local_socket_pressure` through the actual pull
+and custody paths. Exhaust local peer sockets and check that work stays
+pending. Release the sockets and verify immediate retry.
+A remote authentication failure must still trigger the cooldown.
 
 Distinct direct receipt and message-history scopes need independent polling
 inside their existing delivery owner; shared opaque-mailbox pulls remain serial. Serial receipt-first ordering merely
