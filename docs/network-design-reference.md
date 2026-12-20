@@ -490,6 +490,12 @@ that fails slowly (at least two seconds before a timeout or selected socket
 error) gets a three to fifteen second pause keyed by device keys, endpoint,
 session generation and network. Success clears it. Foreground work and
 alternate endpoints remain eligible under their own admission rules.
+After two slow failures on that route, limit only speculative TCP establishment
+to four seconds. Leave the enclosing adaptive authentication deadline intact.
+Every fourth failure allows a full attempt next time. Forget the streak after
+two minutes without another qualifying failure. Keep historical probes on
+their separate deadline. Count shorter TCP expirations as a subset of slow
+connect failures and never use them to evict a historical address.
 
 The directory's fifteen-second recovery-membership expiry is separate from
 presentation history. Expiry revokes recovery admission but does not impersonate

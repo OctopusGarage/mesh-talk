@@ -254,6 +254,7 @@ type HistoricalAuthenticationRetries =
 
 // Up to four five-minute cohorts can still inform the twenty-minute pause.
 const HISTORICAL_HINTS: usize = 1024;
+const SLOW_ROUTE_MEMORY: Duration = Duration::from_secs(120);
 const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -610,13 +611,35 @@ impl SessionPool {
             .is_some()
     }
 
+    /// Retain occasional full attempts even while failures keep arriving.
+    pub(super) fn short_connect_retry(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> bool {
+        self.slow_routes
+            .lock()
+            .unwrap()
+            .failure_history(&historical_route_key(key), &(key.generation, network))
+            .is_some_and(|(count, last)| {
+                count >= 2
+                    && !count.is_multiple_of(4)
+                    && now.saturating_duration_since(last) < SLOW_ROUTE_MEMORY
+            })
+    }
+
     pub(super) fn note_slow_route(&self, key: &PeerEndpointKey, network: u64, now: Instant) {
-        self.slow_routes.lock().unwrap().finished(
-            historical_route_key(key),
-            (key.generation, network),
-            false,
-            now,
-        );
+        let mut retries = self.slow_routes.lock().unwrap();
+        let route = historical_route_key(key);
+        let generations = (key.generation, network);
+        if retries
+            .failure_history(&route, &generations)
+            .is_some_and(|(_, last)| now.saturating_duration_since(last) >= SLOW_ROUTE_MEMORY)
+        {
+            retries.forget(&route);
+        }
+        retries.finished(route, generations, false, now);
     }
 
     pub(super) fn historical_probe_deferred(
@@ -2503,6 +2526,33 @@ mod tests {
         drop(first);
         drop(live);
         assert_eq!(pool.historical.available_permits(), 2);
+    }
+
+    #[test]
+    fn slow_route_retry_keeps_full_recovery_attempts_and_forgets_stale_failures() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let mut now = Instant::now();
+        for short in [false, true, true, false, true] {
+            pool.note_slow_route(&key, 2, now);
+            now += Duration::from_secs(20);
+            assert_eq!(pool.short_connect_retry(&key, 2, now), short);
+            assert!(!pool.short_connect_retry(&key, 3, now));
+            let mut changed = key.clone();
+            changed.address.set_port(2);
+            assert!(!pool.short_connect_retry(&changed, 2, now));
+            changed = key.clone();
+            changed.generation += 1;
+            assert!(!pool.short_connect_retry(&changed, 2, now));
+        }
+        now += SLOW_ROUTE_MEMORY;
+        assert!(!pool.short_connect_retry(&key, 2, now));
+        pool.note_slow_route(&key, 2, now);
+        assert!(!pool.short_connect_retry(&key, 2, now));
+        pool.note_slow_route(&key, 2, now);
+        assert!(pool.short_connect_retry(&key, 2, now));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
+        assert!(!pool.short_connect_retry(&key, 2, now));
     }
 
     #[test]

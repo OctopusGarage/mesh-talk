@@ -11,10 +11,12 @@ const DEADLINE: Duration = Duration::from_secs(3);
 
 #[tokio::test(start_paused = true)]
 async fn private_probe_connect_stall_finishes_before_round_cancellation() {
+    use super::session_pool::HistoricalPacing::{Speculative, Standard};
     let round = crate::node::transport::HANDSHAKE_TIMEOUT;
     let started = tokio::time::Instant::now();
-    let stalled =
-        DialPurpose::ScheduledProbe.connect(true, std::future::pending::<io::Result<()>>());
+    let stalled = DialPurpose::ScheduledProbe
+        .connect_budget(true, Speculative, || true)
+        .connect(std::future::pending::<io::Result<()>>());
     let error = tokio::time::timeout(round, stalled)
         .await
         .expect("a stalled connect must reach endpoint failure accounting")
@@ -27,25 +29,47 @@ async fn private_probe_connect_stall_finishes_before_round_cancellation() {
         (DialPurpose::Ordinary, true),
     ] {
         purpose
-            .connect(historical, async {
+            .connect_budget(historical, Speculative, || false)
+            .connect(async {
                 tokio::time::sleep(Duration::from_secs(9)).await;
                 Ok(())
             })
             .await
             .unwrap();
     }
-    // Once TCP connects, the handshake still has its enclosing adaptive budget.
-    let started = tokio::time::Instant::now();
-    tokio::time::timeout(round, async {
-        DialPurpose::ScheduledProbe
-            .connect(true, async { Ok(()) })
+    for purpose in [DialPurpose::Ordinary, DialPurpose::ScheduledProbe] {
+        let started = tokio::time::Instant::now();
+        let error = purpose
+            .connect_budget(false, Speculative, || true)
+            .connect(std::future::pending::<io::Result<()>>())
             .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_secs(9)).await;
-    })
-    .await
-    .unwrap();
-    assert_eq!(started.elapsed(), Duration::from_secs(9));
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(started.elapsed(), Duration::from_secs(4));
+        assert!(purpose.connect_budget(false, Standard, || true) == ConnectBudget::Adaptive);
+    }
+    assert!(
+        DialPurpose::Ordinary.connect_budget(true, Speculative, || true) == ConnectBudget::Adaptive
+    );
+    assert!(
+        DialPurpose::Interactive.connect_budget(false, Speculative, || true)
+            == ConnectBudget::Adaptive
+    );
+    // Once TCP connects, the handshake still has its enclosing adaptive budget.
+    for historical in [true, false] {
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(round, async {
+            DialPurpose::ScheduledProbe
+                .connect_budget(historical, Speculative, || true)
+                .connect(async { Ok(()) })
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(9)).await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(started.elapsed(), Duration::from_secs(9));
+    }
 }
 
 #[test]

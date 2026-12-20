@@ -123,21 +123,53 @@ enum DialPurpose<'a> {
     Forum { serving: bool },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectBudget {
+    Adaptive,
+    HistoricalProbe,
+    SlowRetry,
+}
+
 impl DialPurpose<'_> {
-    async fn connect<T>(
+    fn connect_budget(
         self,
         historical: bool,
+        pacing: super::session_pool::HistoricalPacing,
+        short_retry: impl FnOnce() -> bool,
+    ) -> ConnectBudget {
+        if historical && self == Self::ScheduledProbe {
+            ConnectBudget::HistoricalProbe
+        } else if !historical
+            && pacing == super::session_pool::HistoricalPacing::Speculative
+            && matches!(self, Self::Ordinary | Self::ScheduledProbe)
+            && short_retry()
+        {
+            ConnectBudget::SlowRetry
+        } else {
+            ConnectBudget::Adaptive
+        }
+    }
+}
+
+impl ConnectBudget {
+    async fn connect<T>(
+        self,
         connect: impl std::future::Future<Output = io::Result<T>>,
     ) -> io::Result<T> {
-        if !historical || self != Self::ScheduledProbe {
-            return connect.await;
-        }
-        // Leave room for the endpoint to finish before the ten-second round
-        // cancels its children. Only time spent actually connecting counts.
-        let limit = super::transport::HANDSHAKE_TIMEOUT * 4 / 5;
+        // Only TCP establishment spends this budget. Queue and handshake
+        // ownership remain with the outer dial.
+        let limit = match self {
+            Self::Adaptive => return connect.await,
+            Self::HistoricalProbe => super::transport::HANDSHAKE_TIMEOUT * 4 / 5,
+            Self::SlowRetry => Duration::from_secs(4),
+        };
         tokio::time::timeout(limit, connect).await.map_err(|_| {
             use crate::storage::work_summary::{Activity, activity};
-            activity(Activity::HistoricalConnectExpired);
+            activity(if self == Self::HistoricalProbe {
+                Activity::HistoricalConnectExpired
+            } else {
+                Activity::SlowRetryExpired
+            });
             io::Error::from(io::ErrorKind::TimedOut)
         })?
     }
@@ -1942,7 +1974,10 @@ impl Node {
                             }
                             let stream = {
                                 let _connecting = (!watch).then(|| self.sessions.connecting());
-                                let connection = purpose.connect(historical, TcpStream::connect(candidate)).await;
+                                let budget = purpose.connect_budget(historical, pacing, || {
+                                    self.sessions.short_connect_retry(&authentication_key, probe_epoch.1, std::time::Instant::now())
+                                });
+                                let connection = budget.connect(TcpStream::connect(candidate)).await;
                                 if historical && purpose == DialPurpose::ScheduledProbe
                                     && connection.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut))
                                     && self.historical_route_candidate(candidate, expected, std::time::Instant::now())

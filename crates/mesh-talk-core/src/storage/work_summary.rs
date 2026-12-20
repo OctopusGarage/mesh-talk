@@ -262,6 +262,10 @@ impl fmt::Display for Summary {
             ),
             ("slow_handshake", w.work[Activity::SlowHandshake as usize]),
             ("slow_connect", w.work[Activity::SlowConnect as usize]),
+            (
+                "slow_retry_expired",
+                w.work[Activity::SlowRetryExpired as usize],
+            ),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -367,6 +371,7 @@ pub(crate) enum Activity {
     SlowCachedConnect,
     SlowHandshake,
     SlowConnect,
+    SlowRetryExpired,
     GroupProbeRetry,
 }
 const ACTIVITY_COUNT: usize = Activity::GroupProbeRetry as usize + 1;
