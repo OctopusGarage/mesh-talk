@@ -1736,6 +1736,11 @@ Keep the authenticated identity, endpoint and policy bound to each retained
 connection. Under TCP capacity pressure, reclaim the oldest eligible idle outbound
 connection needed for a slot and preserve other reusable routes.
 Preserve independent round deadlines and the original presence lease.
+Retire an idle outbound federation connection before its remaining lifetime
+would shorten the next round. Keep the server lifetime cap for older clients.
+The `idle_checkout_preserves_the_whole_next_round` regression and the
+[loopback reuse tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs)
+cover the last eligible checkout and retirement.
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](post-office-federation.md).

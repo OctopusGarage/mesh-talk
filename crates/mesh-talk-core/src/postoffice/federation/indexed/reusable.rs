@@ -45,6 +45,12 @@ impl ReuseState {
     }
 }
 
+// An idle checkout must leave a full round before the hard lifetime cap.
+// Keep the server's absolute expiry unchanged for older peers.
+fn reuse_until(created: Instant, completed: Instant) -> Instant {
+    (completed + IDLE).min(created + (MAX_AGE - ROUND_TIMEOUT))
+}
+
 struct Established {
     channel: SecureChannel<TcpStream>,
     endpoint: Arc<ReuseState>,
@@ -136,7 +142,7 @@ impl IndexedRelayEndpoint {
                 .sync_conditional_on(&mut socket.channel, expected, started, owner)
                 .await?;
             socket.rounds += 1;
-            socket.idle_deadline = (Instant::now() + IDLE).min(socket.created + MAX_AGE);
+            socket.idle_deadline = reuse_until(socket.created, Instant::now());
             if keep && socket.rounds < MAX_ROUNDS && Instant::now() < socket.idle_deadline {
                 connection.0 = Some(socket);
             }
@@ -219,6 +225,19 @@ mod tests {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use tokio::net::TcpListener;
 
+    #[test]
+    fn idle_checkout_preserves_the_whole_next_round() {
+        let start = Instant::now();
+        let last_start = start + MAX_AGE - ROUND_TIMEOUT;
+        assert_eq!(reuse_until(start, start), start + IDLE);
+        assert_eq!(
+            reuse_until(start, last_start - Duration::from_secs(1)),
+            last_start
+        );
+        assert_eq!(reuse_until(start, last_start), last_start);
+        assert!(reuse_until(start, last_start + Duration::from_secs(1)) <= last_start);
+    }
+
     #[tokio::test]
     async fn repeated_rounds_share_one_handshake_and_deliver_new_mail() {
         let pair = pair_fixture();
@@ -267,7 +286,13 @@ mod tests {
                 .durable_have(&event.conversation_id, &event.id)
                 .unwrap()
         );
-        connection.expire(connection.idle_deadline().unwrap());
+        // Model a later completed round without sleeping or backdating the clock.
+        let socket = connection.0.as_mut().unwrap();
+        let cutoff = socket.created + MAX_AGE - ROUND_TIMEOUT;
+        socket.idle_deadline = reuse_until(socket.created, cutoff - Duration::from_secs(1));
+        connection.expire(cutoff - Duration::from_millis(1));
+        assert!(connection.is_connected());
+        connection.expire(cutoff);
         assert!(!connection.is_connected());
         task.await.unwrap();
     }

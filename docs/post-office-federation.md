@@ -363,7 +363,10 @@ recovery and custody checks.
 Negotiated V6 federation permits sequential inventory rounds on a bounded set
 of authenticated connections. Active and retained outbound federation work share
 eight slots. A socket expires after 60 idle seconds, five minutes of total life,
-or 64 rounds. Each round still checks trust and establishes its
+or 64 rounds. The outbound scheduler retires idle sockets when 30 seconds
+of total lifetime remain, so a new round can use its full 30-second budget.
+A round already running keeps its original deadline. Each round still checks
+trust and establishes its
 own inventory outcome. Cancelling a partial round discards its socket. A route
 change, idle expiry or retirement forces a new handshake.
 
