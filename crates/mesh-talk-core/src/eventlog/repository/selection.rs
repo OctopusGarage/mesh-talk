@@ -1125,6 +1125,28 @@ mod sql_range_tests {
                 assert_eq!(second.summary(p).unwrap(), expected.summary(p));
             }
         }
+        // A close predecessor cannot populate a right sibling. Mirror the
+        // case for a close successor and check both compressed paths.
+        for byte in [0u8, 255] {
+            let mut sparse = selection.range_index(2);
+            let ends = [[0; 32], [255; 32]];
+            sparse.insert_page(&ends, true).unwrap();
+            let mut adjacent = [byte; 32];
+            adjacent[31] ^= 1;
+            sparse.take_lookup_runs().unwrap();
+            sparse.insert_page(&[adjacent], false).unwrap();
+            let runs = sparse.take_lookup_runs().unwrap();
+            // One leaf lookup and one compressed sibling with its stored leaf.
+            assert_eq!(runs, 3, "adjacent to {byte}");
+            let mut canonical = RangeIndex::default();
+            for id in ends.into_iter().chain([adjacent]) {
+                canonical.insert(id);
+            }
+            assert_eq!(
+                sparse.summary(Prefix::root()).unwrap(),
+                canonical.summary(Prefix::root())
+            );
+        }
         drop(selection);
         assert!(sql.summary(Prefix::root()).is_err());
     }

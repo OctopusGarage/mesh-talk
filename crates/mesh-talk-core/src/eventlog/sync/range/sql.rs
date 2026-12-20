@@ -7,6 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 // Keep only pure singleton computations, never a claim about lane contents.
 // A collision replaces one entry. The live SQL edges and leaf remain authoritative.
 const SINGLETON_DEPTH: u16 = 16;
+const SUMMARY_LOOKUP: &str =
+    "SELECT count,digest FROM participant_work.participant_sync_range_nodes
+             WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4";
 struct Singleton {
     id: [u8; 32],
     digest: [u8; 32],
@@ -111,11 +114,16 @@ impl SqlIndex {
         stored.lift(base, p).ok_or(LogError::StaleCursor)
     }
 
+    #[cfg(test)]
+    pub(crate) fn take_lookup_runs(&self) -> Result<i32, LogError> {
+        self.database.read(|c| {
+            Ok(c.prepare_cached(SUMMARY_LOOKUP)?
+                .reset_status(rusqlite::StatementStatus::Run))
+        })
+    }
+
     fn stored_summary(&self, c: &Connection, prefix: Prefix) -> Result<Option<Summary>, LogError> {
-        let mut lookup = c.prepare_cached(
-            "SELECT count,digest FROM participant_work.participant_sync_range_nodes
-             WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4",
-        )?;
+        let mut lookup = c.prepare_cached(SUMMARY_LOOKUP)?;
         let row: Option<(i64, Vec<u8>)> = lookup
             .query_row(
                 params![
@@ -255,14 +263,14 @@ impl SqlIndex {
                         .map(|v| v.try_into().map_err(|_| LogError::StaleCursor))
                         .transpose()
                 };
-            let closest = if let Some((before, after)) = neighbors.as_mut() {
-                [neighbor(before)?, neighbor(after)?]
-                    .into_iter()
-                    .flatten()
-                    .map(|n| Prefix::common(*id, n).bits())
-                    .max()
+            // A left sibling can contain only smaller IDs, a right sibling
+            // only larger ones. The nearest ID on that side bounds how deep
+            // a nonempty sibling can be, even across a long shared prefix.
+            let (left_depth, right_depth) = if let Some((before, after)) = neighbors.as_mut() {
+                let depth = |n| Prefix::common(*id, n).bits();
+                (neighbor(before)?.map(depth), neighbor(after)?.map(depth))
             } else {
-                None
+                (None, None)
             };
             let split = page
                 .get(i + 1)
@@ -275,10 +283,11 @@ impl SqlIndex {
                     break;
                 }
                 let right_child = id[usize::from(bits) / 8] & (128 >> (bits % 8)) != 0;
+                let sibling_depth = if right_child { left_depth } else { right_depth };
                 let sibling = if pending.last().is_some_and(|(depth, _)| *depth == bits) {
                     debug_assert!(right_child);
                     pending.pop().unwrap().1
-                } else if closest.is_none_or(|depth| bits > depth) {
+                } else if sibling_depth.is_none_or(|depth| bits > depth) {
                     empty
                 } else {
                     let children = Prefix::new(bits, *id).unwrap().children().unwrap();

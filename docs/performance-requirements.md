@@ -1492,8 +1492,13 @@ unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise
 read both lane bounds once inside the transaction. Use final neighbors and a page-local
 stack of at most 31 left summaries to combine each touched branch once.
-Only query untouched siblings. Reuse the canonical empty digest within the
-page and discard the stack at exit.
+Only query untouched siblings. Bound left siblings by the predecessor and
+right siblings by the successor observed after inserting the page. A close
+neighbor on one side says nothing about the other side. Reuse the canonical
+empty digest within the page and discard the stack at exit. In
+`sql_range_matches_canonical_tree_and_rolls_back_failed_pages`, inserting a
+neighbor of either extreme between the all-zero and all-one IDs must use
+three stored-summary lookups and match the SDK root.
 
 For a nonterminal page, stage at most 32 singleton results and publish them
 only after commit. Each unfinished SQL lane can retain 256 direct-mapped
