@@ -12,40 +12,26 @@ export async function phoneProfiles(browser, origin) {
       });
       page.setDefaultTimeout(20000);
       await page.goto(origin + "/mesh-talk/pwa/device.js");
-      await page.evaluate(async () => {
-        const old = indexedDB.open("mesh-talk-pwa-devices", 2);
-        old.onupgradeneeded = () => {
-          old.result.createObjectStore("identity").put("existing", "sentinel");
-          old.result.createObjectStore("sessions").put("existing", "sentinel");
-          old.result
-            .createObjectStore("outbox", { keyPath: "eventId" })
-            .put({ eventId: "sentinel" });
-        };
-        await new Promise((resolve, reject) => {
-          old.onsuccess = resolve;
-          old.onerror = reject;
-        });
-        old.result.close();
-        const { openDatabase } = await import("./device.js");
+      const ids = await page.evaluate(async () => {
+        const { deviceId, loadDevice, openDatabase } = await import("./device.js");
+        const { result } = await import("./message-storage.js");
+        const pair = await Promise.all([loadDevice(), loadDevice()]);
         const db = await openDatabase();
-        const tx = db.transaction(
-          ["identity", "sessions", "outbox", "sentHistory"],
-          "readwrite",
-        );
-        for (const name of ["identity", "sessions", "outbox"]) {
-          const store = tx.objectStore(name);
-          const read = store.get("sentinel");
-          read.onsuccess = () => {
-            if (!read.result) tx.abort();
-            else store.delete("sentinel");
-          };
+        try {
+          for (const name of ["identity", "sessions", "outbox", "sentHistory"]) {
+            if (!db.objectStoreNames.contains(name)) throw Error("Missing " + name);
+          }
+          const { exchange } = await result(
+            db.transaction("identity").objectStore("identity").get("local"),
+          );
+          if (exchange.wrappingKey.extractable !== false || "privateKey" in exchange)
+            throw Error("Expected wrapped device storage");
+        } finally {
+          db.close();
         }
-        await new Promise((resolve, reject) => {
-          tx.oncomplete = resolve;
-          tx.onabort = reject;
-        });
-        db.close();
+        return Promise.all([...pair, await loadDevice()].map(deviceId));
       });
+      assert.equal(new Set(ids).size, 1, "A fresh profile must commit one device");
       await page.goto(origin + "/mesh-talk/pwa/");
       await page.locator("#pair button:enabled").waitFor({ state: "attached" });
       return page;
@@ -150,6 +136,21 @@ export async function phoneProfiles(browser, origin) {
         };
       });
       await assert.rejects(step(high), /Cannot verify HTTPS/);
+      await pages[high].evaluate(async () => {
+        const { openDatabase } = await import("./device.js");
+        const { result } = await import("./message-storage.js");
+        const db = await openDatabase();
+        try {
+          const cursor = await result(
+            db.transaction("sessions").objectStore("sessions").openCursor(),
+          );
+          const key = cursor?.value.local;
+          if (key?.wrappingKey?.extractable !== false || "privateKey" in key)
+            throw Error("Expected a wrapped session checkpoint");
+        } finally {
+          db.close();
+        }
+      });
       await pages[high].reload();
       await step(high);
       await step(low);

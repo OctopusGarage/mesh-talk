@@ -12,12 +12,9 @@ export function bytes(data: unknown, size: number): Uint8Array<ArrayBuffer>;
 export function utf8(text: string): Uint8Array<ArrayBuffer>;
 export function join(...parts: Uint8Array[]): Uint8Array<ArrayBuffer>;
 export function fingerprint(domain: string, key: Uint8Array): Promise<string>;
-export function createExchangePair(): Promise<
-  CryptoKeyPair & { storage: WrappedExchange }
->;
-export function restoreExchangePair(
-  record?: WrappedExchange | CryptoKeyPair,
-): Promise<CryptoKeyPair | undefined>;
+export type ExchangePair = CryptoKeyPair & { storage: WrappedExchange };
+export function createExchangePair(): Promise<ExchangePair>;
+export function restoreExchangePair(record: WrappedExchange): Promise<ExchangePair>;
 export function verify(
   publicKey: Bytes,
   signature: Bytes,

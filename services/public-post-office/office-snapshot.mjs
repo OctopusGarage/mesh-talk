@@ -103,17 +103,11 @@ function readTables(sql, origins) {
       .toArray()
       .map((row) => columns.map((column) => row[column]));
   }
-  // Single-origin snapshots carry the binding in the signed header, as
-  // does the native host. Never relabel a credential after a config change.
+  // Never infer a device's owner from the order of configured sites.
   for (const [rows, column] of [[state.passkey, 1], [state.alerts, 2]]) {
     for (const row of rows) {
-      const data = JSON.parse(row[column]);
-      if (!Object.hasOwn(data, "origin")) continue;
-      if (!origins.includes(data.origin)) throw Error("Untrusted credential origin");
-      if (origins.length === 1) {
-        delete data.origin;
-        row[column] = JSON.stringify(data);
-      }
+      if (!origins.includes(JSON.parse(row[column])?.origin))
+        throw Error("Untrusted credential origin");
     }
   }
   return state;
@@ -282,7 +276,7 @@ export async function importOfficeSnapshot(
       if (!accountKey(device) || !accountKey(box) || !box.startsWith("4d544633") ||
           !checks.restoreAlertAllowed(flag(settings), denied.has(device), writer,
             granted.has(device + box), paired.has(box)) ||
-          typeof subscription !== "string" || !push || (Object.hasOwn(push, "origin") && !origins.includes(push.origin)) ||
+          typeof subscription !== "string" || !origins.includes(push?.origin) ||
           !(await subscriptionValid(push)) ||
           typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) ||
           (due !== null && !positiveInteger(due)) ||

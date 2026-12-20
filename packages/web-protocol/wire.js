@@ -51,7 +51,7 @@ export async function createExchangePair() {
 }
 
 export async function restoreExchangePair(record) {
-  if (!record?.wrappingKey) return record;
+  if (!record?.wrappingKey) throw Error("Missing wrapped exchange key");
   const { wrappingKey, publicBytes, iv, ciphertext } = record;
   const privateKey = await crypto.subtle.unwrapKey(
     "pkcs8",

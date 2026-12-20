@@ -2,12 +2,12 @@
 import { utf8, join, unhex, hex, fingerprint } from "./wire.js";
 import { openRatchet, sealRatchet, startRatchet } from "./ratchet.ts";
 import type { Ratchet } from "./ratchet.ts";
-import type { Bytes } from "./wire.js";
+import type { Bytes, ExchangePair } from "./wire.js";
 import type { PublicDevice } from "./device.js";
 
 export interface DeviceKeys {
   signing: CryptoKeyPair;
-  exchange: CryptoKeyPair;
+  exchange: ExchangePair;
 }
 export interface Peer {
   account: string;

@@ -106,12 +106,7 @@ struct SnapshotState {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OfficeCredential {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "explicit_origin"
-    )]
-    origin: Option<String>,
+    origin: String,
     id: String,
     public_key: Vec<u8>,
     counter: u32,
@@ -120,20 +115,12 @@ struct OfficeCredential {
     backup_state: bool,
 }
 
-// Only an absent tag selects the source's primary origin. Explicit null,
-// empty strings and lookalikes must fail before opening the target store.
-fn explicit_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    String::deserialize(d).map(Some)
-}
-
-fn owner(origins: &PwaOrigins, tag: Option<&str>) -> std::io::Result<String> {
-    let mut values = origins.iter_origins();
-    match tag {
-        None => values.next(),
-        Some(tag) => values.find(|&value| value == tag),
-    }
-    .map(str::to_owned)
-    .ok_or_else(invalid)
+fn owner(origins: &PwaOrigins, tag: &str) -> std::io::Result<String> {
+    origins
+        .iter_origins()
+        .find(|&origin| origin == tag)
+        .map(str::to_owned)
+        .ok_or_else(invalid)
 }
 
 fn import_passkey(encoded: &str, origins: &PwaOrigins) -> std::io::Result<(String, Passkey)> {
@@ -158,7 +145,7 @@ fn import_passkey(encoded: &str, origins: &PwaOrigins) -> std::io::Result<(Strin
         return Err(invalid());
     }
     Ok((
-        owner(origins, row.origin.as_deref())?,
+        owner(origins, &row.origin)?,
         Passkey::from(Credential {
             cred_id,
             cred,
@@ -428,10 +415,7 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
             .map_err(|_| invalid())?;
         let origin = owner(
             &expected.origin,
-            subscription
-                .get("origin")
-                .map(|v| v.as_str().ok_or_else(invalid))
-                .transpose()?,
+            subscription["origin"].as_str().ok_or_else(invalid)?,
         )?;
         let packet = json!({"subscription":subscription,"token":token});
         let (subscription, token) =
@@ -678,15 +662,12 @@ mod tests {
         let envelope = json!({"payload":payload,"signature":signature}).to_string();
         expected.origin = ordered.parse().unwrap();
         assert!(verify_snapshot(envelope.as_bytes(), &expected).is_ok());
+        assert!(owner(&expected.origin, "").is_err());
         assert_eq!(
-            owner(&expected.origin, None).unwrap(),
-            "https://example.org"
-        );
-        assert_eq!(
-            owner(&expected.origin, Some("https://preview.example.org")).unwrap(),
+            owner(&expected.origin, "https://preview.example.org").unwrap(),
             "https://preview.example.org"
         );
-        assert!(owner(&expected.origin, Some("https://example.org.evil")).is_err());
+        assert!(owner(&expected.origin, "https://example.org.evil").is_err());
         expected.origin = "https://preview.example.org,https://example.org"
             .parse()
             .unwrap();

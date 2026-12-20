@@ -12,7 +12,7 @@ export interface Sealed {
   encrypted: ArrayBuffer;
 }
 interface SessionRecord extends Sealed {
-  local: CryptoKeyPair | WrappedExchange;
+  local: WrappedExchange;
 }
 export interface MessageTimes {
   receivedAt?: number;
@@ -135,7 +135,7 @@ export async function checkpoint<T extends HistoryCheckpoint | Inbox = Inbox>(
     next,
     inbox,
   } satisfies EncodedSession<T>);
-  return { local: local.storage ?? local, ...sealed };
+  return { local: local.storage, ...sealed };
 }
 export async function restore<T extends HistoryCheckpoint | Inbox = Inbox>(
   key: CryptoKey,
@@ -145,7 +145,6 @@ export async function restore<T extends HistoryCheckpoint | Inbox = Inbox>(
   const { root, outgoing, incoming, skipped, next, inbox, ...counters } =
     await unprotect<EncodedSession<T>>(key, scope, record);
   const local = await restoreExchangePair(record.local);
-  if (!local) throw Error("Missing ratchet key");
   return {
     state: {
       ...counters,

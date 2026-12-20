@@ -30,6 +30,13 @@ const signing = await crypto.subtle.generateKey("Ed25519", false, [
 const generated = await createExchangePair();
 const exchange = await restoreExchangePair(structuredClone(generated.storage));
 assert.equal(exchange.privateKey.extractable, false);
+await assert.rejects(
+  restoreExchangePair({ privateKey: exchange.privateKey, publicKey: exchange.publicKey }),
+  /Missing wrapped exchange key/,
+);
+const damagedKey = structuredClone(generated.storage);
+new Uint8Array(damagedKey.ciphertext)[0] ^= 1;
+await assert.rejects(restoreExchangePair(damagedKey), { name: "OperationError" });
 assert.equal(generated.storage.wrappingKey.extractable, false);
 assert.equal(generated.storage.privateKey, undefined);
 const pub = async (key) => [

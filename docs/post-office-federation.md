@@ -532,9 +532,8 @@ before adding a route. The probe does not advance the chat cursor.
    with independent keys, accounts and storage. Neither shell depends on it.
    To admit both hosted sites, set the Worker binding to
    `https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev,https://octopusgarage.github.io`.
-   Trust every script publisher on each origin, including other paths. Keep
-   the original origin first for existing unlabelled device records. Enroll
-   each installation independently. When several origins are configured,
+   Trust every script publisher on each origin, including other paths.
+   Enroll each installation independently. When several origins are configured,
    mobile operations require an Origin header. The request origin selects
    the passkey RP ID and scopes the proof and push registration. A bridge
    cannot use an Origin header on the wake socket.
@@ -1511,7 +1510,10 @@ Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
 capabilities. Restore imports ES256 credentials from Worker or local test
-snapshots together with their account and device. It requires the verified
+snapshots together with their account and device. Every credential and push
+subscription must name its authorized HTTPS origin, even on a single-site
+office. Both hosts reject missing or unknown origins before import. The order
+of the configured sites never assigns ownership. Restore requires the verified
 registration flag, credential ID, P-256 public key, counter and backup flags.
 A duplicate credential ID, duplicate device, revoked device or disabled
 account with credentials invalidates the import. The original authenticator

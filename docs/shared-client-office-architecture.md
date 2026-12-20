@@ -159,7 +159,11 @@ Use strict TypeScript for browser I/O, WebAuthn, WebRTC, IndexedDB and
 lifecycle, with shared WASM bindings for portable decisions. Hash emitted
 assets for the offline shell. Batch WASM calls and measure initial download,
 cold initialization and memory on fresh installs. Verify offline reload
-and repair using data written by the current build.
+and repair using data written by the current build. IndexedDB owns the
+installation identity and ratchet checkpoints. Concurrent first launches
+must reuse the winning device record. Persist only wrapped X25519 private
+keys and restore them as non-extractable runtime keys. Reject unreadable
+records without replacing the identity or advancing a session.
 
 Foreground WSS carries live work. A suspended PWA relies on explicitly enabled
 [Web Push](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)

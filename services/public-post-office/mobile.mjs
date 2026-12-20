@@ -39,8 +39,8 @@ export async function snapshotCredentialId(encoded, origins) {
   const c = JSON.parse(encoded);
   if (
     !c ||
-    Object.keys(c).length !== (Object.hasOwn(c, "origin") ? 7 : 6) ||
-    (Object.hasOwn(c, "origin") && !origins.includes(c.origin)) ||
+    Object.keys(c).length !== 7 ||
+    !origins.includes(c.origin) ||
     typeof c.id !== "string" ||
     !/^[A-Za-z0-9_-]{2,1364}$/.test(c.id) ||
     isoBase64URL.fromBuffer(isoBase64URL.toBuffer(c.id)) !== c.id ||
@@ -129,12 +129,10 @@ export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
   const ownsAlert = () => {
     const row = first(sql,
       "SELECT subscription FROM alerts WHERE device=? AND mailbox=?", device, box);
-    return !row || (JSON.parse(row.subscription).origin ?? origins[0]) === origin;
+    return !row || JSON.parse(row.subscription)?.origin === origin;
   };
   if (!ownsAlert()) return [403, {}];
-  // A device has one credential. Unlabelled rows belong to the original
-  // deployment origin, which stays first when another site is admitted.
-  if (existing && (JSON.parse(existing).origin ?? origins[0]) !== origin)
+  if (existing !== undefined && JSON.parse(existing)?.origin !== origin)
     return [403, {}];
   const features = capabilities(env);
   const info = () => ({
@@ -328,7 +326,7 @@ export async function drain(ctx, env, checks) {
       let status = 0;
       try {
         const { origin, ...s } = JSON.parse(r.subscription);
-        if (origin && !checks.pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
+        if (!checks.pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
           sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
             r.device, r.mailbox, r.revision);
           return;

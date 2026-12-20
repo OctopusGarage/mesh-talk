@@ -1795,7 +1795,10 @@ shared browser router behind a trusted loopback proxy or opt-in native LAN TLS.
 The first origin is the invitation default. Preserve this order for offline
 transfer. The shared Rust policy bounds the list and rejects ambiguous entries.
 Each host checks canonical serialization with its URL parser. Scope mobile
-credentials and subscriptions to the actual request origin. The native installation owns one identity
+credentials and subscriptions to the actual request origin. Persist this
+origin on every record and preserve it in each signed snapshot. Reject
+untagged records even when only one origin is configured. The native
+installation owns one identity
 per local hostname across account sessions. Keep the server key private, discard
 the CA key after signing, and never silently replace a broken identity. Only the
 installed account serves the shared browser router. Limit native HTTPS to 16

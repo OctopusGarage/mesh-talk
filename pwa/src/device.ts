@@ -8,7 +8,7 @@ import type { WrappedExchange } from "./wire.js";
 
 interface StoredDevice {
   signing: CryptoKeyPair;
-  exchange: WrappedExchange | CryptoKeyPair;
+  exchange: WrappedExchange;
 }
 export interface PublicDevice {
   ed25519_pub: number[];
@@ -32,16 +32,16 @@ const localDevice = "local";
 export function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(databaseName, 4);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
+      if (event.oldVersion !== 0) {
+        request.transaction?.abort();
+        return;
+      }
       const db = request.result;
-      if (!db.objectStoreNames.contains(storeName))
-        db.createObjectStore(storeName);
-      if (!db.objectStoreNames.contains("sessions"))
-        db.createObjectStore("sessions");
-      if (!db.objectStoreNames.contains("outbox"))
-        db.createObjectStore("outbox", { keyPath: "eventId" });
-      if (!db.objectStoreNames.contains("sentHistory"))
-        db.createObjectStore("sentHistory");
+      db.createObjectStore(storeName);
+      db.createObjectStore("sessions");
+      db.createObjectStore("outbox", { keyPath: "eventId" });
+      db.createObjectStore("sentHistory");
     };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
@@ -93,8 +93,9 @@ export async function loadDevice() {
       });
       saved = await readDevice(db);
     }
-    const signing = saved?.signing;
-    const exchange = await restoreExchangePair(saved?.exchange);
+    if (!saved) throw Error("Stored device key is unreadable");
+    const signing = saved.signing;
+    const exchange = await restoreExchangePair(saved.exchange);
     if (
       !signing?.privateKey?.usages.includes("sign") ||
       !signing.publicKey?.usages.includes("verify") ||

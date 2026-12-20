@@ -2,11 +2,7 @@
 use super::*;
 use std::{collections::BTreeMap, io::Write, path::Path};
 
-fn credential(
-    key: Passkey,
-    origin: Option<String>,
-    origins: &PwaOrigins,
-) -> std::io::Result<String> {
+fn credential(key: Passkey, origin: String, origins: &PwaOrigins) -> std::io::Result<String> {
     use serde_cbor_2::Value::{Bytes, Integer};
     let c = Credential::from(key);
     let COSEKeyType::EC_EC2(point) = c.cred.key else {
@@ -41,7 +37,6 @@ fn project(
     origins: &PwaOrigins,
 ) -> std::io::Result<SnapshotState> {
     let mut state = SnapshotState::default();
-    let multiple = origins.iter_origins().nth(1).is_some();
     if policy.disabled {
         state.settings.push((1,));
     }
@@ -70,11 +65,7 @@ fn project(
         }
         let mut subscription: Value = serde_json::from_str(&row.subscription)?;
         let data = subscription.as_object_mut().ok_or_else(invalid)?;
-        if multiple {
-            data.insert("origin".into(), Value::String(row.origin));
-        } else {
-            data.remove("origin");
-        }
+        data.insert("origin".into(), Value::String(owner(origins, &row.origin)?));
         state.alerts.push(vec![
             json!(hex::encode(row.device)),
             json!(hex::encode(row.mailbox)),
@@ -118,10 +109,9 @@ fn project(
         if !ids.insert(key.cred_id().clone()) {
             return Err(invalid());
         }
-        state.passkey.push((
-            hex::encode(device),
-            credential(key, multiple.then_some(origin), origins)?,
-        ));
+        state
+            .passkey
+            .push((hex::encode(device), credential(key, origin, origins)?));
     }
     state.grants.sort();
     state.bridges.sort();
@@ -207,7 +197,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn snapshot_records_subscription_owner_only_when_the_header_is_ambiguous() {
+    fn snapshot_always_records_subscription_owner() {
         let owner = "https://preview.example.org";
         let project_subscription = |origins: &str| {
             let rows = RetainedRows {
@@ -227,7 +217,7 @@ mod tests {
             let state = project(Authority::default(), rows, &origins.parse().unwrap()).unwrap();
             serde_json::from_str::<Value>(state.alerts[0][2].as_str().unwrap()).unwrap()
         };
-        assert!(project_subscription(owner).get("origin").is_none());
+        assert_eq!(project_subscription(owner)["origin"], owner);
         let subscription = project_subscription("https://example.org,https://preview.example.org");
         assert_eq!(subscription["origin"], owner);
         assert_eq!(subscription["endpoint"], "https://example.org");

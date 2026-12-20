@@ -955,7 +955,7 @@ test("custody survives process replacement, retries and account revocation", asy
         assert.equal(alertState.pushKey, pubKey);
         assert.equal(alertState.state.alerts.length, 1);
         const [alert] = alertState.state.alerts;
-        assert.deepEqual(JSON.parse(alert[2]), params.subscription);
+        assert.deepEqual(JSON.parse(alert[2]), { ...params.subscription, origin: settings.PWA_ORIGIN });
         assert.equal(alert[3], params.token);
         // Keep the simulated queue offline. No provider receives a network request.
         alert[4] = Date.now() + 60000;
@@ -976,7 +976,7 @@ test("custody survives process replacement, retries and account revocation", asy
         await assert.rejects(transfer("wrong-key"));
         const invalid = JSON.parse(returned.payload);
         invalid.state.alerts[0][2] = JSON.stringify({
-          ...params.subscription, endpoint: "https://localhost/fake",
+          ...params.subscription, origin: settings.PWA_ORIGIN, endpoint: "https://localhost/fake",
         });
         await writeFile(inbound, JSON.stringify(await signSnapshot(invalid)));
         await assert.rejects(transfer(pubKey));
@@ -1167,7 +1167,7 @@ test("custody survives process replacement, retries and account revocation", asy
         db.prepare("INSERT OR IGNORE INTO passkey(device,credential) VALUES(?,?)").run(
           pub,
           JSON.stringify({
-            id: "AQID", counter: 3, publicKey: Array.from(publicKey),
+            origin: settings.PWA_ORIGIN, id: "AQID", counter: 3, publicKey: Array.from(publicKey),
             userVerified: true, backupEligible: false, backupState: false,
           }),
         );
@@ -1193,6 +1193,7 @@ test("custody survives process replacement, retries and account revocation", asy
       const withAlert = structuredClone(exported);
       withAlert.pushKey = pubKey;
       const subscription = JSON.stringify({
+        origin: settings.PWA_ORIGIN,
         endpoint: "https://web.push.apple.com/fixture",
         keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pubKey },
       });
@@ -1206,6 +1207,10 @@ test("custody survives process replacement, retries and account revocation", asy
       for (const [table, column] of [["passkey", 1], ["alerts", 2]]) {
         const row = dual.state[table][0];
         const value = JSON.parse(row[column]);
+        assert.equal(value.origin, settings.PWA_ORIGIN);
+        delete value.origin;
+        row[column] = JSON.stringify(value);
+        assert.equal((await rpc("import", await signSnapshot(dual))).status, 409);
         row[column] = JSON.stringify({ ...value, origin: "https://unknown.example.org" });
         assert.equal((await rpc("import", await signSnapshot(dual))).status, 409);
         row[column] = JSON.stringify({ ...value, origin: settings.PWA_ORIGIN });
@@ -1225,7 +1230,14 @@ test("custody survives process replacement, retries and account revocation", asy
       }
       await startProvider(true, "alert-policy", true);
       const deniedAlerts = [];
+      const omitOrigin = (row, column) => {
+        const value = JSON.parse(row[column]);
+        delete value.origin;
+        row[column] = JSON.stringify(value);
+      };
       for (const change of [
+        (s) => omitOrigin(s.passkey[0], 1),
+        (s) => omitOrigin(s.alerts[0], 2),
         (s) => { s.alerts[0][1] = mailbox; },
         (s) => { s.alerts[0][0] = revoked; },
         (s) => { s.alerts[0][2] = "{}"; },
@@ -3405,6 +3417,11 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal((await from(second, p))[0], 403);
   assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[1].enabled, true);
   db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, '{"id":"credential"}');
+  assert.equal((await request("status"))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[0], 403);
+  db.prepare("UPDATE passkey SET credential=? WHERE device=?").run(
+    JSON.stringify({ id: "credential", origin: env.PWA_ORIGIN }), b.device,
+  );
   assert.ok((await call())[1].challenge);
   const bound = () => db.prepare("SELECT op FROM ceremony WHERE device=?").get(b.device)?.op;
   const { endpoint, keys } = expected;
@@ -3465,6 +3482,13 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
     } else assert.equal(get().due, null);
   }
   assert.equal(get().attempts, 5);
+  const sent = send.mock.callCount();
+  db.prepare("UPDATE alerts SET subscription=?").run(JSON.stringify(expected));
+  assert.equal((await request("status"))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "unsubscribe" }))[0], 403);
+  await run();
+  assert.equal(send.mock.callCount(), sent);
+  assert.equal(get(), undefined);
 });
 
 test("phone message details keep receipt clocks separate and skip missing times", async () => {
