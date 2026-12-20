@@ -1,5 +1,16 @@
 {
   "notes": {
+    "unconfirmed": "保護未確認，已儲存嘅版本可能仲可以直接睇。請再試「開啟驗證查看」。",
+    "searchPrivacy": "搜尋唔包括受保護嘅筆記。",
+    "stale": "呢個版本已經失效，請返清單重新整理。",
+    "protect": "開啟驗證查看",
+    "protected": "受保護嘅筆記",
+    "unprotect": "取消保護",
+    "originalUnprotected": "儲存受保護嘅副本後，原筆記仍然可以直接睇。請打開原筆記另外開啟驗證。",
+    "verifyHint": "驗證後先可以睇呢篇筆記，返到清單就會再隱藏。",
+    "verifyFailed": "身份驗證唔成功，請再試。",
+    "verifyUnavailable": "暫時驗證唔到，請返去清單重新打開筆記。",
+    "protectionFailed": "改唔到保護設定，請檢查筆記再試。",
     "keepTrash": "保留呢個版本喺垃圾桶",
     "moveError": "移去垃圾桶失敗，請再試或返清單確認位置。",
     "noContacts": "暫時冇可以分享嘅聯絡人。",

@@ -1550,6 +1550,7 @@ mod tests {
                     crate::account_documents::get_account_documents,
                     crate::account_documents::get_account_document_meta,
                     crate::account_documents::read_account_document,
+                    crate::account_documents::reveal_private_note,
                     crate::account_documents::put_account_document,
                     crate::account_documents::remove_account_document,
                     crate::account_documents::mark_account_message_seen,
@@ -1975,6 +1976,57 @@ mod tests {
                 serde_json::json!({"owner":owner,"id":"01".repeat(32),"expectedRevision":1,"expectedDeviceId":"01".repeat(16)}),
             ),
         ]
+    }
+
+    #[test]
+    fn private_note_index_requires_a_fresh_proof_for_exact_versions() {
+        use base64::Engine;
+        let fixture = Fixture::new();
+        let (account, device) = {
+            let guard = fixture.node.0.blocking_read();
+            let runtime = guard.as_ref().unwrap();
+            (
+                runtime.account_id().to_owned(),
+                runtime.user_id().to_owned(),
+            )
+        };
+        let id = "ac".repeat(16);
+        let key = serde_json::json!({"kind":"private_note","note_id":id,"source_device":device});
+        let payload = serde_json::json!({"title":"private","body":"only after verification","protected":true,"clock":{},"state":"active","updated":1,"pinned":false});
+        let meta=fixture.invoke("put_account_document",serde_json::json!({
+            "owner":"alice","expectedAccount":account,"key":key,
+            "payloadBase64":base64::engine::general_purpose::STANDARD.encode(payload.to_string()),"expected":null
+        })).unwrap();
+        let version = serde_json::json!({"writer_device":device,"revision":meta["revision"],"content_hash":meta["content_hash"]});
+        let args = serde_json::json!({"owner":"alice","expectedAccount":account,"noteId":id,"versions":[version],"family":[version],"password":null});
+        let reveal = |value| fixture.invoke("reveal_private_note", value);
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Err(CommandError::Authentication("denied".into())));
+        assert!(reveal(args.clone()).is_err());
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Ok(()));
+        assert_eq!(
+            reveal(args.clone()).unwrap()[0]["body"],
+            "only after verification"
+        );
+        let mut stale = args.clone();
+        stale["versions"][0]["revision"] = serde_json::json!(999);
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Ok(()));
+        assert!(reveal(stale).is_err());
+        let session = fixture.app_state.session().clone();
+        fixture.app_state.app_lock().set_identity_verifier(move || {
+            let info = session.get().unwrap();
+            session.publish("replacement".into(), info.user, info.password);
+            Ok(())
+        });
+        assert!(reveal(args).is_err());
     }
 
     #[test]

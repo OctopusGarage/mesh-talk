@@ -1,5 +1,6 @@
 import { useLayoutEffect, useEffect, useState, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import MarkdownIt from "markdown-it";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,6 +9,7 @@ import { chat } from "@/lib/api/chat";
 import {
   oversizedImport,
   stageDraft,
+  unfinished,
   retireDraft,
   heads,
   newId,
@@ -45,6 +47,8 @@ export function Editor(
     conflict: boolean;
     imported?: boolean;
     recovered?: boolean;
+    sourceId?: string;
+    recoveryKey?: string;
     fromTrash?: boolean;
     back: () => void;
   },
@@ -84,6 +88,17 @@ export function Editor(
   const [exists, setExists] = useState(initial.some((n) => n.id === id));
   const [leaving, setLeaving] = useState(false);
   const dirty = saved !== draft;
+  const [enabling, setEnabling] = useState(false);
+  // Opening the saved revision must not displace a parked recovery draft.
+  const [editKey] = useState(() =>
+    unfinished({ owner, account, device }, id) ? newId() : id,
+  );
+  const sourceId = !exists && props.sourceId ? props.sourceId : id;
+  const slot = draft.protected
+    ? !exists && props.recoveryKey
+      ? props.recoveryKey
+      : editKey
+    : "";
   const inactive = draft.state !== "active";
   const alternatives = useMemo(
     () => heads(initial.filter((row) => row.id === id)),
@@ -141,9 +156,25 @@ export function Editor(
     }
   }, [busy, sharing]);
   useLayoutEffect(() => {
-    if (dirty) stageDraft({ owner, account, device }, draft);
+    if (dirty) {
+      const scope = { owner, account, device };
+      stageDraft(scope, draft, slot, sourceId);
+      if (props.recoveryKey && slot !== props.recoveryKey)
+        retireDraft(scope, draft, props.recoveryKey);
+    }
     lock(dirty || busy);
-  }, [owner, account, device, draft, dirty, busy, lock]);
+  }, [
+    owner,
+    account,
+    device,
+    draft,
+    dirty,
+    busy,
+    lock,
+    slot,
+    sourceId,
+    props.recoveryKey,
+  ]);
   const html = useMemo(
     () => (preview ? markdown.render(draft.body) : ""),
     [preview, draft.body],
@@ -184,6 +215,14 @@ export function Editor(
     }
   }, [busy, sharing, error]);
   const saveButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (
+      enabling &&
+      !busy &&
+      (error === "protectionFailed" || error === "saveError")
+    )
+      saveButton.current?.focus();
+  }, [enabling, busy, error]);
   const bodyField = useRef<HTMLTextAreaElement>(null);
   const manualSave = useRef(false);
   useLayoutEffect(() => {
@@ -211,6 +250,26 @@ export function Editor(
     share(false);
   }
   async function save(value: Draft, leave = false, copy = false) {
+    const preserveProtection =
+      (conflict && alternatives.some((n) => n.protected)) ||
+      ((copy || (props.recovered && !exists)) &&
+        heads(props.initial.filter((n) => n.id === sourceId)).some(
+          (n) => n.protected,
+        ));
+    if (preserveProtection && !value.protected)
+      value = { ...value, protected: true };
+    const protecting =
+      !copy && !conflict && !!value.protected && !draft.protected;
+    if (protecting || enabling) leave = true;
+    if (protecting) {
+      setEnabling(true);
+      // A session interruption may precede the write acknowledgement. Never
+      // resume the draft through the ordinary editor while protection is pending.
+      const scope = { owner, account, device };
+      stageDraft(scope, value, editKey, sourceId);
+      retireDraft(scope, draft, slot);
+      setDraft(value);
+    }
     ask(false);
     discard(false);
     working(true);
@@ -225,7 +284,12 @@ export function Editor(
           value,
         ),
       );
-      retireDraft({ owner, account, device }, draft);
+      retireDraft(
+        { owner, account, device },
+        protecting ? value : draft,
+        protecting ? editKey : slot,
+      );
+      setEnabling(false);
       setExists(true);
       mark(value);
       if (leave) back();
@@ -234,11 +298,13 @@ export function Editor(
       fail(
         e instanceof RangeError
           ? "large"
-          : value.state === "trash" && draft.state === "active"
-            ? "moveError"
-            : inactive || conflict
-              ? "changeError"
-              : "saveError",
+          : value.protected !== draft.protected
+            ? "protectionFailed"
+            : value.state === "trash" && draft.state === "active"
+              ? "moveError"
+              : inactive || conflict
+                ? "changeError"
+                : "saveError",
       );
     } finally {
       working(false);
@@ -248,6 +314,7 @@ export function Editor(
   useEffect(() => {
     if (
       !dirty ||
+      incoming ||
       busy ||
       error ||
       conflict ||
@@ -261,6 +328,8 @@ export function Editor(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     dirty,
+    enabling,
+    incoming,
     busy,
     error,
     conflict,
@@ -329,6 +398,22 @@ export function Editor(
             {t(draft.pinned ? "notes.unpin" : "notes.pin")}
           </Button>
         )}
+        {!inactive &&
+          !conflict &&
+          !enabling &&
+          !(props.recovered && !exists && draft.protected) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || sharing || incoming || discarding}
+              onClick={() =>
+                void save({ ...draft, protected: !draft.protected }, true)
+              }
+            >
+              {draft.protected ? <LockKeyholeOpen /> : <LockKeyhole />}
+              {t(draft.protected ? "notes.unprotect" : "notes.protect")}
+            </Button>
+          )}
         <Button size="sm" variant="ghost" onClick={download}>
           {t("notes.export")}
         </Button>
@@ -387,7 +472,7 @@ export function Editor(
                 deleting.current = true;
                 void save({ ...draft, state: "deleted" }, true);
               } else {
-                retireDraft({ owner, account, device }, draft);
+                retireDraft({ owner, account, device }, draft, slot);
                 back();
               }
             }}
@@ -408,7 +493,12 @@ export function Editor(
       )}
       {props.recovered && !exists && (
         <p role="status" className="text-sm">
-          {t("notes.recovered")}
+          {t("notes.recovered")}{" "}
+          {draft.protected &&
+            heads(props.initial.filter((n) => n.id === sourceId)).some(
+              (n) => !n.protected,
+            ) &&
+            t("notes.originalUnprotected")}
         </p>
       )}
       {conflict && (
@@ -535,6 +625,11 @@ export function Editor(
           onChange={(e) => edit({ body: e.target.value })}
         />
       )}
+      {enabling && exists && !busy && (
+        <p role="status" className="text-sm text-destructive">
+          {t("notes.unconfirmed")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-destructive">
           {t("notes." + error)}
@@ -555,7 +650,7 @@ export function Editor(
           {draft.state !== "deleted" &&
           (conflict || error === "saveError" || (incoming && dirty)) ? (
             <Button
-              disabled={busy}
+              disabled={busy || props.readFailed}
               variant="outline"
               onClick={() =>
                 void save({ ...draft, state: "active" }, true, true)
@@ -607,14 +702,14 @@ export function Editor(
                 </Button>
               )}
               <Button
-                disabled={busy || !dirty || error === "large"}
+                disabled={busy || incoming || !dirty || error === "large"}
                 ref={saveButton}
                 onClick={() => {
                   manualSave.current = true;
-                  void save(draft);
+                  void save(draft, enabling);
                 }}
               >
-                {t("notes.save")}
+                {t(enabling ? "notes.protect" : "notes.save")}
               </Button>
             </>
           )}

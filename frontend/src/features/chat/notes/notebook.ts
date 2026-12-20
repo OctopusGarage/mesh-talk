@@ -7,6 +7,7 @@ import {
 } from "@/lib/api/accountDocuments";
 export type Scope = { owner: string; account: string; device: string };
 export type Draft = {
+  protected?: boolean;
   title: string;
   body: string;
   pinned: boolean;
@@ -39,6 +40,9 @@ export async function loadNotes(
   previous: Note[] = [],
 ) {
   const rows: Note[] = [];
+  // A sibling revision can change the visibility of an otherwise unchanged
+  // row. Only reuse projections if every writer of this note is unchanged.
+  const groups = new Map<string, AccountDocumentMeta[]>();
   let after: AccountDocumentKey | null = null;
   do {
     signal.throwIfAborted();
@@ -49,19 +53,26 @@ export async function loadNotes(
       after,
     );
     for (const meta of page.items) {
-      signal.throwIfAborted();
       if (meta.key.kind !== "private_note" || meta.tombstone) continue;
-      const cached = previous.find(
-        (n) =>
-          n.meta.key.kind === "private_note" &&
-          meta.key.kind === "private_note" &&
-          n.id === meta.key.note_id &&
-          sameDocumentVersion(n.meta, meta),
-      );
-      if (cached) {
-        rows.push(cached);
-        continue;
-      }
+      const id = meta.key.note_id;
+      const group = groups.get(id) ?? [];
+      group.push(meta);
+      groups.set(id, group);
+    }
+    after = page.next;
+  } while (after);
+  for (const [id, group] of groups) {
+    signal.throwIfAborted();
+    const prior = previous.filter((n) => n.id === id);
+    if (
+      prior.length === group.length &&
+      prior.every((n, i) => sameDocumentVersion(n.meta, group[i]))
+    ) {
+      rows.push(...prior);
+      continue;
+    }
+    for (const meta of group) {
+      signal.throwIfAborted();
       const data = await accountDocuments.read(
         owner,
         account,
@@ -69,16 +80,21 @@ export async function loadNotes(
         documentVersion(meta),
       );
       const payload = JSON.parse(new TextDecoder().decode(data));
-      rows.push({ ...payload, id: meta.key.note_id, meta });
+      rows.push({
+        ...payload,
+        ...(payload.protected ? { title: "", body: "" } : {}),
+        id,
+        meta,
+      });
     }
-    after = page.next;
-  } while (after);
+  }
   return rows;
 }
 export const NOTE_BYTE_LIMIT = 64 * 1024;
 function encodeNote(draft: Draft, clock: Record<string, number>) {
   const { title, body, pinned, state } = draft;
   const payload = {
+    ...(draft.protected ? { protected: true } : {}),
     ...(state === "deleted"
       ? { title: "", body: "", pinned: false }
       : { title, body, pinned }),
@@ -126,18 +142,54 @@ export function newId() {
   return crypto.randomUUID().replace(/-/g, "");
 }
 
-// A renderer may remount the sidebar before the save settles. Keep only the
-// unfinished interaction for each local identity. Native documents remain the
-// sole durable owner. A retired save can acknowledge only its exact draft.
-const interrupted = new Map<string, Draft>();
+// Ordinary edits resume automatically. Park protected edits by note so that
+// leaving an identity challenge never makes another note overwrite that draft.
+type PendingDraft = { draft: Draft; updated: number; sourceId: string };
+const interrupted = new Map<string, Map<string, PendingDraft>>();
 const scopeKey = ({ owner, account, device }: Scope) =>
   JSON.stringify([owner, account, device]);
-export function unfinished(scope: Scope) {
-  return interrupted.get(scopeKey(scope));
+export function unfinished(scope: Scope, slot = "") {
+  return interrupted.get(scopeKey(scope))?.get(slot)?.draft;
 }
-export function stageDraft(scope: Scope, draft: Draft) {
-  interrupted.set(scopeKey(scope), draft);
+export function protectedDrafts(scope: Scope) {
+  return Array.from(interrupted.get(scopeKey(scope)) ?? []).filter(
+    ([id]) => id !== "",
+  );
 }
-export function retireDraft(scope: Scope, draft: Draft) {
-  if (unfinished(scope) === draft) interrupted.delete(scopeKey(scope));
+export function stageDraft(
+  scope: Scope,
+  draft: Draft,
+  slot = "",
+  sourceId = slot,
+) {
+  const key = scopeKey(scope);
+  const drafts = interrupted.get(key) ?? new Map<string, PendingDraft>();
+  if (drafts.get(slot)?.draft !== draft)
+    drafts.set(slot, { draft, updated: Date.now(), sourceId });
+  interrupted.set(key, drafts);
+}
+export function retireDraft(scope: Scope, draft: Draft, slot = "") {
+  const key = scopeKey(scope);
+  const drafts = interrupted.get(key);
+  if (drafts?.get(slot)?.draft === draft) {
+    drafts.delete(slot);
+    if (!drafts.size) interrupted.delete(key);
+  }
+}
+
+// Reconcile a resumed edit with the latest locally available sibling versions
+// before the editor mounts. Keep any previously parked protected edit intact.
+export function resumeDraft(scope: Scope, rows: Note[]) {
+  const pending = interrupted.get(scopeKey(scope))?.get("");
+  if (!pending) return;
+  const { sourceId, draft } = pending;
+  if (!heads(rows.filter((n) => n.id === sourceId)).some((n) => n.protected))
+    return pending;
+  stageDraft(
+    scope,
+    { ...draft, protected: true },
+    unfinished(scope, sourceId) ? newId() : sourceId,
+    sourceId,
+  );
+  retireDraft(scope, draft);
 }

@@ -506,6 +506,14 @@ impl Node {
             .expect("documents mutex")
             .recent_calls(peer, limit.min(500), since)?)
     }
+    /// The desktop index depends on every writer of this note, including
+    /// protection changes that do not replace the requested writer's row.
+    pub fn private_note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
+        self.account_documents
+            .lock()
+            .expect("documents mutex")
+            .note_versions(note_id)
+    }
     pub fn account_document_meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.account_documents
             .lock()

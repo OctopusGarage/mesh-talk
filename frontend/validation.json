@@ -867,7 +867,7 @@
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
-            "name": "The desktop notebook retains divergent edits for explicit resolution. Only a chosen contact receives the approved static text snapshot.",
+            "name": "Protected note titles and bodies require fresh identity verification on each open. The desktop notebook retains divergent edits for explicit resolution. Only a chosen contact receives the approved static text snapshot.",
             "reference": "docs/multi-device-sync-design.md#desktop-private-notes"
           },
           {

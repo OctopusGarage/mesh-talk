@@ -1,5 +1,16 @@
 {
   "notes": {
+    "unconfirmed": "Protection is not confirmed. The saved copy may still open without verification. Retry Require verification.",
+    "searchPrivacy": "Protected notes are excluded from search.",
+    "stale": "This version is no longer available. Return to the list to refresh.",
+    "protect": "Require verification",
+    "protected": "Protected note",
+    "unprotect": "Remove protection",
+    "originalUnprotected": "Saving a protected copy leaves the original accessible. Open the original to protect it separately.",
+    "verifyHint": "Verify to view this note. Returning to the list hides it again.",
+    "verifyFailed": "Identity not verified. Try again.",
+    "verifyUnavailable": "Verification is unavailable. Return to the list and reopen the note.",
+    "protectionFailed": "Could not change protection. Check the note and try again.",
     "keepTrash": "Keep this version in Trash",
     "moveError": "Could not move the note to trash. Retry or reopen the list to check its current location.",
     "noContacts": "No contacts are available for sharing.",

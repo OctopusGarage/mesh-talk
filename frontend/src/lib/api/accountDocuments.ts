@@ -80,6 +80,22 @@ export function encodeDocumentBytes(bytes: Uint8Array) {
   return btoa(binary);
 }
 export const accountDocuments = {
+  revealNote: (
+    owner: string,
+    expectedAccount: string,
+    noteId: string,
+    versions: DocumentVersion[],
+    family: DocumentVersion[],
+    password?: string,
+  ) =>
+    invoke<{ title: string; body: string }[]>("reveal_private_note", {
+      owner,
+      expectedAccount,
+      noteId,
+      versions,
+      family,
+      password,
+    }),
   publishLegacyControls: (owner: string, expectedAccount: string) =>
     invoke<void>("publish_legacy_account_controls", { owner, expectedAccount }),
   list: (

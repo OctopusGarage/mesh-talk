@@ -1,5 +1,16 @@
 {
   "notes": {
+    "unconfirmed": "保护尚未生效，已保存的版本可能仍可直接查看。请重试「开启验证查看」。",
+    "searchPrivacy": "搜索不包含受保护的笔记。",
+    "stale": "此版本已失效，请返回列表刷新。",
+    "protect": "开启验证查看",
+    "protected": "受保护的笔记",
+    "unprotect": "取消保护",
+    "originalUnprotected": "保存受保护的副本后，原笔记仍可直接查看。请打开原笔记单独开启验证。",
+    "verifyHint": "验证后可查看这篇笔记，返回列表后将再次隐藏。",
+    "verifyFailed": "身份验证未通过，请重试。",
+    "verifyUnavailable": "暂时无法验证，请返回列表重新打开笔记。",
+    "protectionFailed": "未能更改保护设置，请检查笔记后重试。",
     "keepTrash": "保留此版本并留在回收站",
     "moveError": "移入回收站失败，请重试或返回列表确认笔记位置。",
     "noContacts": "暂无可分享的联系人。",

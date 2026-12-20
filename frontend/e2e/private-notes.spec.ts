@@ -418,3 +418,266 @@ test("a failed permanent deletion returns focus and retains the trashed text", a
   await expect(button("Delete permanently")).toBeFocused();
   await expect(dialog.locator("textarea")).toHaveValue("keep me");
 });
+
+test("only protected notes require verification, including trash and subsequent opens", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId("open-private-notes").click();
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  const body = dialog.locator("textarea");
+  const search = dialog.getByRole("searchbox");
+  const verify = async (password: string) => {
+    await dialog.locator("input[type=password]").fill(password);
+    await button("Verify and view").click();
+  };
+  await button("New note").click();
+  await body.fill("normal content");
+  await expect(dialog.getByText("Saved locally")).toBeVisible();
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await button("New note").click();
+  await dialog.locator("input").fill("private title");
+  await body.fill("secret content");
+  await button("Require verification").click();
+  await expect(
+    dialog.getByText("Protected note", { exact: true }),
+  ).toBeVisible();
+  await expect(dialog).not.toContainText("private title");
+  await expect(dialog).not.toContainText("secret content");
+  await search.fill("secret");
+  await expect(
+    dialog.getByText("Protected notes are excluded from search."),
+  ).toBeVisible();
+  await expect(dialog.getByText("No matching notes")).toBeVisible();
+  await search.fill("");
+  await dialog.getByText("normal content").click();
+  await expect(body).toHaveValue("normal content");
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await button("Cancel").click();
+  await expect(dialog.getByRole("searchbox")).toBeVisible();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  const protectedRow = dialog.getByRole("button", { name: /Protected note/ });
+  await page.keyboard.press("Escape");
+  await expect(protectedRow).toBeFocused();
+  await page.keyboard.press("Enter");
+  await button("Cancel").click();
+  await expect(protectedRow).toBeFocused();
+  await page.keyboard.press("Enter");
+  await verify("incorrect");
+  await expect(dialog.locator("input[type=password]")).toBeFocused();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(body).toHaveCount(0);
+  await verify("test-note-password");
+  await expect(body).toHaveValue("secret content");
+  await body.fill("revised secret");
+  await expect(dialog.getByText("Saved locally")).toBeVisible();
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await verify("test-note-password");
+  await expect(body).toHaveValue("revised secret");
+  await button("Move to trash").click();
+  await button("Trash").click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await verify("test-note-password");
+  await button("Restore").click();
+  await button("All notes").click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await verify("test-note-password");
+  await button("Remove protection").click();
+  await dialog.getByText("private title").click();
+  await expect(body).toHaveValue("revised secret");
+});
+
+test("canceling protected draft recovery preserves it while ordinary notes stay usable", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const trigger = page.getByTestId("open-private-notes");
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  const body = dialog.locator("textarea");
+  const verify = async (value: string) => {
+    await dialog.locator("input[type=password]").fill(value);
+    await button("Verify and view").click();
+  };
+  await trigger.click();
+  await button("New note").click();
+  await body.fill("first version");
+  await button("Require verification").click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await verify("test-note-password");
+  await body.fill("unsaved secret");
+  await button("Discard changes").click();
+  const changeDevice = (device: string) =>
+    page.evaluate(async (next) => {
+      const path = "/src/store/chat.ts";
+      const { useChat } = await import(/* @vite-ignore */ path);
+      const was = useChat.getState().myId;
+      useChat.setState({ myId: next });
+      return was;
+    }, device);
+  const original = await changeDevice("d".repeat(32));
+  await expect(dialog).toHaveCount(0);
+  await changeDevice(original);
+  await trigger.click();
+  const recover = dialog.getByRole("button", {
+    name: /Protected note.*Unsaved/,
+  });
+  await recover.click();
+  await verify("wrong");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await button("Cancel").click();
+  await dialog.getByText("Protected note", { exact: true }).click();
+  await verify("test-note-password");
+  await expect(body).toHaveValue("first version");
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await expect(recover).toHaveCount(1);
+  await button("New note").click();
+  await body.fill("ordinary note");
+  await expect(dialog.getByText("Saved locally")).toBeVisible();
+  await dialog.getByRole("button", { name: /All notes/ }).click();
+  await recover.click();
+  await expect(body).toHaveCount(0);
+  await verify("test-note-password");
+  await expect(body).toHaveValue("unsaved secret");
+  await expect(button("Remove protection")).toHaveCount(0);
+  await button("Save").click();
+  await expect(button("Remove protection")).toBeVisible();
+  await expect(dialog.getByText("Saved locally")).toBeVisible();
+  await body.fill("new draft");
+  await button("Discard changes").click();
+  await changeDevice("d".repeat(32));
+  await expect(dialog).toHaveCount(0);
+  await changeDevice(original);
+  await trigger.click();
+  await expect(recover).toHaveCount(1);
+  await recover.click();
+  await verify("test-note-password");
+  await expect(body).toHaveValue("new draft");
+});
+
+test("interrupting the first protection write cannot auto-open the pending text", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const trigger = page.getByTestId("open-private-notes");
+  await trigger.click();
+  const dialog = page.getByRole("dialog");
+  const button = (name: string) =>
+    dialog.getByRole("button", { name, exact: true });
+  await button("New note").click();
+  await page.evaluate(() => {
+    const host = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            command: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = host.invoke;
+    host.invoke = async (command, args) => {
+      if (
+        command === "put_account_document" &&
+        (args.key as { kind: string }).kind === "private_note"
+      ) {
+        await new Promise<void>((resolve) =>
+          window.addEventListener("fail-protect", () => resolve(), {
+            once: true,
+          }),
+        );
+        throw Error("interrupted");
+      }
+      return invoke(command, args);
+    };
+  });
+  await dialog.locator("textarea").fill("sensitive unfinished text");
+  await button("Require verification").click();
+  await expect(button("Close")).toBeDisabled();
+  const switchDevice = (device: string) =>
+    page.evaluate(async (next) => {
+      const path = "/src/store/chat.ts";
+      const { useChat } = await import(/* @vite-ignore */ path);
+      const was = useChat.getState().myId;
+      useChat.setState({ myId: next });
+      return was;
+    }, device);
+  const original = await switchDevice("d".repeat(32));
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("fail-protect")));
+  await switchDevice(original);
+  await trigger.click();
+  await expect(dialog.getByRole("searchbox")).toBeVisible();
+  await expect(dialog.locator("textarea")).toHaveCount(0);
+  await expect(
+    dialog.getByText("Create a note or import a Markdown file."),
+  ).toHaveCount(0);
+  await dialog.getByRole("searchbox").fill("sensitive");
+  await expect(
+    dialog.getByText("Protected notes are excluded from search."),
+  ).toBeVisible();
+  await dialog.getByRole("searchbox").fill("");
+  await dialog.getByRole("button", { name: /Protected note.*Unsaved/ }).click();
+  await dialog.locator("input[type=password]").fill("test-note-password");
+  await button("Verify and view").click();
+  await expect(dialog.locator("textarea")).toHaveValue(
+    "sensitive unfinished text",
+  );
+});
+
+for (const retry of ["keyboard", "autosave"])
+  test(
+    "a rejected protection change distinguishes the saved ordinary version and permits retry by " +
+      retry,
+    async ({ page }) => {
+      await enterChat(page);
+      await page.getByTestId("open-private-notes").click();
+      const dialog = page.getByRole("dialog");
+      const button = (name: string) =>
+        dialog.getByRole("button", { name, exact: true });
+      await button("New note").click();
+      await dialog.locator("textarea").fill("ordinary version");
+      await expect(dialog.getByText("Saved locally")).toBeVisible();
+      await page.evaluate(() => {
+        const host = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (
+                command: string,
+                args: Record<string, unknown>,
+              ) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = host.invoke;
+        let reject = true;
+        host.invoke = async (command, args) => {
+          if (
+            reject &&
+            command === "put_account_document" &&
+            (args.key as { kind: string }).kind === "private_note"
+          ) {
+            reject = false;
+            throw Error("failed");
+          }
+          return invoke(command, args);
+        };
+      });
+      await button("Require verification").click();
+      await expect(dialog.getByText(/saved copy may still open/)).toBeVisible();
+      await expect(button("Remove protection")).toHaveCount(0);
+      await expect(button("Require verification")).toBeFocused();
+      if (retry === "keyboard") await page.keyboard.press("Enter");
+      else await dialog.locator("textarea").fill("protected retry text");
+      await expect(
+        dialog.getByText("Protected note", { exact: true }),
+      ).toBeVisible();
+      await expect(dialog).not.toContainText("ordinary version");
+    },
+  );

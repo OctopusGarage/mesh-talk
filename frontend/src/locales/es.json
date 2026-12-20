@@ -1,5 +1,16 @@
 {
   "notes": {
+    "unconfirmed": "Protección sin confirmar. La copia guardada podría abrirse sin verificación. Vuelve a exigir verificación.",
+    "searchPrivacy": "La búsqueda excluye las notas protegidas.",
+    "stale": "Esta versión ya no está disponible. Vuelve a la lista para actualizarla.",
+    "protect": "Exigir verificación",
+    "protected": "Nota protegida",
+    "unprotect": "Quitar protección",
+    "originalUnprotected": "Guardar una copia protegida deja el original accesible. Abre la nota original para protegerla por separado.",
+    "verifyHint": "Verifica tu identidad para ver la nota. Se ocultará al volver a la lista.",
+    "verifyFailed": "No se verificó tu identidad. Inténtalo de nuevo.",
+    "verifyUnavailable": "Verificación no disponible. Vuelve a la lista y abre la nota de nuevo.",
+    "protectionFailed": "No se pudo cambiar la protección. Revisa la nota y vuelve a intentarlo.",
     "keepTrash": "Conservar esta versión en la papelera",
     "moveError": "No se pudo mover a la papelera. Reintenta o revisa la lista.",
     "noContacts": "No hay contactos disponibles para compartir.",

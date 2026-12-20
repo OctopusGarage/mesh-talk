@@ -12,6 +12,8 @@ use std::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NotePayload {
+    #[serde(default, rename = "protected")]
+    _protected: bool,
     title: String,
     body: String,
     updated: u64,
@@ -585,6 +587,19 @@ impl AccountDocumentStore {
         for entry in self.operation_publications.values_mut() {
             entry.repair_at = std::time::Instant::now();
         }
+    }
+    pub(super) fn note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
+        let start = AccountDocumentKey::PrivateNote {
+            note_id: note_id.to_owned(),
+            source_device: String::new(),
+        };
+        self.current
+            .range(start..)
+            .take_while(|(key, _)| {
+                matches!(key, AccountDocumentKey::PrivateNote { note_id: id, .. } if id == note_id)
+            })
+            .map(|(_, meta)| meta.version())
+            .collect()
     }
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()

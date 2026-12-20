@@ -328,7 +328,7 @@ it("preserves the open text and blocks stale shares after failed reads or newer 
   await i18nReady;
   await i18n.changeLanguage("en");
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  store();
+  const put = store();
   const first = await persist(scope, [], id, draft);
   const container = document.createElement("div");
   document.body.append(container);
@@ -380,8 +380,182 @@ it("preserves the open text and blocks stale shares after failed reads or newer 
         i18n.t("notes.incoming"),
       );
     }
+    await render(
+      await persist(sibling, first, id, { ...draft, protected: true }),
+    );
+    await act(async () => button(i18n.t("notes.pin")).click());
+    expect(button(i18n.t("notes.save")).disabled).toBe(true);
+    await act(async () => button(i18n.t("notes.copy")).click());
+    expect(
+      JSON.parse(
+        new TextDecoder().decode(put.mock.calls[put.mock.calls.length - 1][3]),
+      ),
+    ).toMatchObject({ protected: true, body: draft.body });
   } finally {
     await act(async () => root.unmount());
     container.remove();
   }
+});
+
+it("never puts protected text in the list cache and preserves protection across revisions", async () => {
+  const put = store();
+  const first = await persist(scope, [], id, { ...draft, protected: true });
+  const written = put.mock.calls[0][3];
+  expect(JSON.parse(new TextDecoder().decode(written))).toMatchObject({
+    protected: true,
+    body: draft.body,
+  });
+  vi.spyOn(accountDocuments, "list").mockResolvedValue({
+    items: [first[0].meta],
+    digest: [],
+    next: null,
+  });
+  vi.spyOn(accountDocuments, "read").mockResolvedValue(
+    Uint8Array.from(written).buffer,
+  );
+  const loaded = await loadNotes(scope, new AbortController().signal);
+  expect(loaded[0]).toMatchObject({ protected: true, title: "", body: "" });
+  const trash = await persist(scope, first, id, {
+    ...first[0],
+    state: "trash",
+  });
+  expect(trash[0].protected).toBe(true);
+  const ordinary = await persist(scope, trash, id, {
+    ...trash[0],
+    protected: false,
+  });
+  expect(ordinary[0].protected).toBeUndefined();
+  expect(ordinary[0].body).toBe(draft.body);
+});
+
+it.each(["Keep this version", "Save as new note"])(
+  "keeps verification for an ordinary branch of a protected conflict via %s",
+  async (action) => {
+    await i18nReady;
+    await i18n.changeLanguage("en");
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const put = store();
+    const ordinary = await persist(scope, [], id, draft);
+    const protectedRows = await persist(sibling, [], id, {
+      ...draft,
+      protected: true,
+    });
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(Editor, {
+            ...scope,
+            id,
+            initial: [...ordinary, ...protectedRows],
+            draft: ordinary[0],
+            conflict: true,
+            back: vi.fn(),
+            lock: vi.fn(),
+            accounts: [],
+          }),
+        ),
+      );
+      await act(async () =>
+        Array.from(container.querySelectorAll("button"))
+          .find((b) => b.textContent === action)!
+          .click(),
+      );
+      expect(
+        JSON.parse(new TextDecoder().decode(put.mock.calls[2][3])),
+      ).toMatchObject({ protected: true, body: draft.body });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it("invalidates an ordinary cached branch when another writer protects the note", async () => {
+  store();
+  const previous = await persist(scope, [], id, draft);
+  const protectedBranch = await persist(sibling, [], id, {
+    ...draft,
+    protected: true,
+  });
+  vi.spyOn(accountDocuments, "list").mockResolvedValue({
+    items: [previous[0].meta, protectedBranch[0].meta],
+    digest: [],
+    next: null,
+  });
+  const read = vi.spyOn(accountDocuments, "read").mockResolvedValue(
+    new TextEncoder().encode(
+      JSON.stringify({
+        protected: true,
+        title: "",
+        body: "",
+        state: "active",
+        clock: {},
+      }),
+    ).buffer,
+  );
+  const rows = await loadNotes(scope, new AbortController().signal, previous);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(rows.every((n) => n.protected && !n.body && !n.title)).toBe(true);
+});
+
+it("a rejected protection request on an ordinary recovered draft leaves a protected retry", async () => {
+  await i18nReady;
+  await i18n.changeLanguage("en");
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const put = store().mockRejectedValueOnce(Error("offline"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const back = vi.fn();
+  const button = (name: string) =>
+    Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === name,
+    );
+  const { unfinished } = await import("./notebook");
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Editor, {
+          ...scope,
+          id,
+          initial: [],
+          draft,
+          conflict: false,
+          recovered: true,
+          lock: vi.fn(),
+          back,
+          accounts: [],
+        }),
+      ),
+    );
+    await act(async () => button("Require verification")!.click());
+    expect(button("Remove protection")).toBeUndefined();
+    expect(container.querySelector("textarea")?.value).toBe(draft.body);
+    expect(unfinished(scope)).toBeUndefined();
+    expect(unfinished(scope, id)?.protected).toBe(true);
+    await act(async () => button("Require verification")!.click());
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(unfinished(scope, id)).toBeUndefined();
+    expect(back).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("checks sibling protection before resuming an interrupted ordinary edit", async () => {
+  const { stageDraft, resumeDraft, unfinished, retireDraft } =
+    await import("./notebook");
+  store();
+  const first = await persist(scope, [], id, draft);
+  stageDraft(scope, draft, "", id);
+  expect(resumeDraft(scope, first)?.draft).toBe(draft);
+  const locked = await persist(sibling, first, id, {
+    ...draft,
+    protected: true,
+  });
+  expect(resumeDraft(scope, locked)).toBeUndefined();
+  expect(unfinished(scope)).toBeUndefined();
+  const parked = unfinished(scope, id)!;
+  expect(parked).toEqual({ ...draft, protected: true });
+  retireDraft(scope, parked, id);
 });

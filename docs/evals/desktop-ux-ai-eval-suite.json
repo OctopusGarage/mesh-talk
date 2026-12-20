@@ -1380,6 +1380,35 @@
           "notes", "common"
         ]
       }
+    },
+    {
+      "id": "MT-UX-072",
+      "name": "Verify identity only when opening a protected note",
+      "subject_file": "frontend/src/features/chat/notes/NotesContents.tsx",
+      "min_score": 0.85,
+      "scenario": "Protect one of two desktop notes. Search, cancel or fail verification, reopen, edit, trash and restore. Consider draft recovery, conflicts and app lock during a pending identity check.",
+      "rubric": [
+        "Ordinary notes remain accessible. Protected titles and text must stay out of generic IPC reads, search, list and trash previews.",
+        "Require a fresh identity check per protected open and reject stale results. Keep proof scoped to the session, note and requested versions.",
+        "Retain protection across edits and recovery. Explain verification and give keyboard users a way to retry or leave without revealing content."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/notes/Editor.tsx",
+        "frontend/src/features/chat/notes/notebook.ts",
+        "frontend/src/features/chat/notes/notebook.test.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/lib/api/accountDocuments.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/e2e/private-notes.spec.ts",
+        "src-tauri/src/account_documents.rs",
+        "src-tauri/src/app_lock.rs",
+        "src-tauri/src/runtime_admission.rs",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["notes", "protectedMessage", "common"]
+      }
     }
   ]
 }

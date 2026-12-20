@@ -844,6 +844,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "private_note_index",
             "owner_commands::tests::registered_account_documents_preserve_account_scope_cas_and_queued_owner",
             "owner_commands::tests::registered_shared_drafts_reject_wrong_account_writer_and_queued_session",
             "owner_commands::tests::registered_avatar_overrides_keep_tombstones_and_refuse_other_account_writes",

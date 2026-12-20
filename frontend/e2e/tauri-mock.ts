@@ -2858,6 +2858,24 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           },
           get_account_document_meta: (a) =>
             structuredClone(documents(a)[JSON.stringify(a.key)]?.meta ?? null),
+          reveal_private_note: (a) => {
+            if (a.password !== "test-note-password")
+              throw { kind: "auth", message: "verification failed" };
+            return (a.versions as DocumentVersion[]).map((version) => {
+              const row = Object.values(documents(a)).find(
+                ({ meta }) =>
+                  meta.key.kind === "private_note" &&
+                  meta.key.note_id === a.noteId &&
+                  matchesVersion(meta, version),
+              );
+              if (!row) throw Error("note changed");
+              return JSON.parse(
+                new TextDecoder().decode(
+                  Uint8Array.from(atob(row.payload), (c) => c.charCodeAt(0)),
+                ),
+              );
+            });
+          },
           read_account_document: (a) => {
             const row = documents(a)[JSON.stringify(a.key)];
             if (
@@ -2866,6 +2884,19 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               !matchesVersion(row.meta, a.expected as DocumentVersion)
             )
               throw new Error("Document changed");
+            if (row.meta.key.kind === "private_note") {
+              const data = JSON.parse(
+                new TextDecoder().decode(
+                  Uint8Array.from(atob(row.payload), (c) => c.charCodeAt(0)),
+                ),
+              );
+              if (data.protected)
+                return Array.from(
+                  new TextEncoder().encode(
+                    JSON.stringify({ ...data, title: "", body: "" }),
+                  ),
+                );
+            }
             return Array.from(atob(row.payload), (character) =>
               character.charCodeAt(0),
             );

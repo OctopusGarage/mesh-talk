@@ -8,6 +8,8 @@ verification when they affect future work.
 Desktop Notes use the encrypted account document owner under History consent.
 One signed record per note and writing device retains divergent offline edits.
 Resolve only versions observed by the editor, including deletion markers.
+Verify to view applies per note. Reuse the desktop identity check on every
+open and keep unverified document reads free of protected text.
 Explicit sharing submits a text snapshot to a selected account. See
 [private notes](multi-device-sync-design.md#desktop-private-notes).
 

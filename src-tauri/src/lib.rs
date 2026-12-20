@@ -770,6 +770,7 @@ pub fn run_tauri_configured(
                 crate::account_documents::get_account_documents,
                 crate::account_documents::get_account_document_meta,
                 crate::account_documents::read_account_document,
+                crate::account_documents::reveal_private_note,
                 crate::account_documents::put_account_document,
                 crate::account_documents::remove_account_document,
                 crate::account_documents::mark_account_message_seen,

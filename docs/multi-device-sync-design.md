@@ -86,6 +86,24 @@ Both certified devices must allow History. The existing document exchange
 advertises nonempty note collections only with consent. Older readers skip
 the new domain. Unlinking stops future exchange and cannot erase offline copies.
 
+Authors can enable Require verification per note. The optional protected flag
+travels with the signed payload. Its absence means ordinary access. The
+desktop returns blank titles and bodies for protected versions in generic
+reads. The list hides all conflicting heads of that note from search and
+previews. One app-lock identity check opens only the selected note's exact
+versions. Returning to the list, closing Notes or replacing the session drops
+the editor's revealed versions. An interrupted protected draft requires a
+new check bound to the same unfinished edit. Canceling recovery leaves that
+edit available beside the ordinary list. Conflict resolution and new copies
+retain protection if any current head required it. Removing protection is an
+explicit action after opening the note. There is no persistent unlock token
+or idle polling.
+
+This is a viewing control within the desktop app. It adds no separate
+encryption key, cannot retract earlier unprotected revisions, exported files
+or shared copies, and takes effect on other devices after synchronization.
+Older builds with strict payload readers can reject the new field.
+
 Each device replaces only its own row using the expected document version.
 The payload records the highest observed revision of each other writer for
 that note. A revision remains visible until a later edit acknowledges it.
