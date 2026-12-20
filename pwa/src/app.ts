@@ -1371,10 +1371,7 @@ async function loadContacts() {
         throw new DOMException("Inactive", "AbortError");
     };
     let local = await localPreference<Directory>(key);
-    const previous =
-      local?.contacts ??
-      (await localPreference<Contact[]>("verified-contacts")) ??
-      [];
+    const previous = local?.contacts ?? [];
     const nodes = directoryNodes();
     try {
       const online = new Set<string>();

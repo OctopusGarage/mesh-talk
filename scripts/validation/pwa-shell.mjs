@@ -73,7 +73,20 @@ export async function verifyShell(browser, options, origin, useWebKit) {
               const data = window.measurements;
               if (type === "layout-shift") {
                 if (!entry.hadRecentInput) data[type] += entry.value;
-              } else if (type !== "event" || entry.interactionId)
+              } else if (type === "event") {
+                if (entry.interactionId && entry.duration > data.event) {
+                  data.event = entry.duration;
+                  data.slowestInteraction = {
+                    type: entry.name,
+                    element: entry.target?.tagName,
+                    startMs: Math.round(entry.startTime),
+                    inputMs: Math.round(entry.processingStart - entry.startTime),
+                    handlerMs: Math.round(
+                      entry.processingEnd - entry.processingStart,
+                    ),
+                  };
+                }
+              } else
                 data[type] = Math.max(
                   data[type],
                   type === "largest-contentful-paint"

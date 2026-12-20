@@ -2840,7 +2840,12 @@ try {
   if (await page.locator("#chat").isVisible())
     await page.locator("#return").click();
   else await page.locator("#reload-contacts").click();
-  await page.getByText(/contact permissions.*403/).waitFor();
+  // A concurrent chat read can also receive 403. Only the visible directory
+  // response proves that the revoked device cannot refresh its contacts.
+  await page
+    .locator("#recipient-status")
+    .getByText(/contact permissions.*403/)
+    .waitFor();
   assert.deepEqual(errors, []);
   await verifyPhoneAudit();
   console.log(
