@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import { useEffect, useRef, useState } from "react";
@@ -621,9 +622,9 @@ function OwnedLinkDeviceDialog({
             {rootHash && rootInfo(rootHash)}
             {fingerprint && (
               <details className="text-xs">
-                <summary className="cursor-pointer">
+                <DisclosureSummary className="cursor-pointer">
                   {t("linkDevice.gatewayFingerprint")} (SHA-256)
-                </summary>
+                </DisclosureSummary>
                 <code className="select-text">
                   {fingerprint.toUpperCase().match(/.{4}/g)?.join(" ")}
                 </code>
@@ -992,9 +993,9 @@ function OwnedLinkDeviceDialog({
                 {t("linkDevice.retryHint")}
               </p>
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer py-1">
+                <DisclosureSummary className="cursor-pointer py-1">
                   {t("linkDevice.technicalDetails")}
-                </summary>
+                </DisclosureSummary>
                 <p className="mt-1 whitespace-pre-wrap break-words">
                   {errorMessage(linkError)}
                 </p>
@@ -1002,9 +1003,9 @@ function OwnedLinkDeviceDialog({
             </div>
           )}
           <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer py-1">
+            <DisclosureSummary className="cursor-pointer py-1">
               {t("linkDevice.connectionTips")}
-            </summary>
+            </DisclosureSummary>
             <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed">
               <li>{t("linkDevice.networkTip")}</li>
               <li>{t("linkDevice.awakeTip")}</li>

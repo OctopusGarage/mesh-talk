@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Copy, LoaderCircle, Plug } from "lucide-react";
@@ -475,9 +476,9 @@ export function LocalAgentSettings({
                 className="min-w-0 text-xs"
                 key={access.instructions}
               >
-                <summary className="cursor-pointer rounded-sm py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <DisclosureSummary className="cursor-pointer rounded-sm py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {t("agentAccess.showInstructions")}
-                </summary>
+                </DisclosureSummary>
                 <pre className="my-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-xs leading-relaxed">
                   {access.instructions}
                 </pre>

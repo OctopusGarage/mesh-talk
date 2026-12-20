@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { PermissionLink } from "./DevicePermissions";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -72,9 +73,9 @@ export function CallConnectionNotice({
           )}
           {detail && (
             <details className="min-w-0 text-sm text-muted-foreground">
-              <summary className="cursor-pointer">
+              <DisclosureSummary className="cursor-pointer">
                 {t("call.technicalDetails")}
-              </summary>
+              </DisclosureSummary>
               <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words">
                 {detail}
               </p>

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useState } from "react";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
@@ -703,9 +704,9 @@ function RelayDetails({ relay }: { relay: RelayDiagnostics }) {
   const d = relay.directory;
   return (
     <details className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-      <summary className="cursor-pointer text-foreground">
+      <DisclosureSummary className="cursor-pointer text-foreground">
         {t("diagnostics.paths.title")} ({relay.routes.length})
-      </summary>
+      </DisclosureSummary>
       <div className="mt-1.5 space-y-1.5 border-l pl-2">
         {relay.routes.map((r) => (
           <div key={r.endpoint + r.gateway} className="flex flex-wrap gap-x-2">

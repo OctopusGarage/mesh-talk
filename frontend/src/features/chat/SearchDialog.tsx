@@ -1,3 +1,4 @@
+import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { isFindShortcut, looksLikeMac } from "@/lib/platform";
 import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
 import { isTemporaryId } from "./temporaryLifetime";
@@ -309,13 +310,17 @@ export function SearchDialog() {
           variant="ghost"
           data-testid="sidebar-action-search"
           aria-keyshortcuts={mac ? "Meta+f" : "Control+f"}
-          title={t("search.title") + (mac ? "  ⌘F" : "  Ctrl+F")}
           aria-label={t("search.title")}
           disabled={!ready}
           className="sidebar-search h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("search.title")}</span>
+          <kbd
+            aria-hidden="true"
+            data-shortcut={formatShortcut("CommandOrControl+KeyF", mac)}
+            className="ms-auto shrink-0 rounded border border-border/80 bg-background/60 px-1.5 py-0.5 font-sans text-[11px] before:content-[attr(data-shortcut)] [@media(hover:none)]:hidden"
+          />
         </Button>
       </DialogTrigger>
       <DialogContent

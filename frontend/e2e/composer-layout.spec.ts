@@ -102,6 +102,7 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
       await expectFlatRows();
       await rows.last().click();
       await expect(direct).toBeChecked();
+      await expect(direct).toBeFocused();
       await expectFlatRows();
       await expect(page.getByTestId("composer-attach-directory")).toHaveCount(
         0,

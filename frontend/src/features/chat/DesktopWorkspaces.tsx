@@ -1,3 +1,4 @@
+import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { isMacOverlay } from "@/lib/platform";
 import { AppBrand } from "@/components/Logo";
 import { useMomentDraft } from "./nearby/useMomentDraft";
@@ -334,32 +335,48 @@ export function DesktopWorkspaces({
           data-page-toolbar={!chatVisible || undefined}
         >
           {chatVisible && !focused && (
-            <Button
-              ref={list.trigger}
-              variant="ghost"
-              aria-label={listLabel}
-              title={listLabel + " (⌘/Ctrl+B)"}
-              aria-expanded={!closed}
-              aria-keyshortcuts="Control+B Meta+B"
-              aria-disabled={list.saving}
-              onClick={list.toggle}
+            <ControlHint
+              side="bottom"
+              content={
+                listLabel + " · " + formatShortcut("CommandOrControl+KeyB")
+              }
             >
-              {closed ? <PanelLeftOpen /> : <PanelLeftClose />}
-            </Button>
+              <Button
+                ref={list.trigger}
+                variant="ghost"
+                aria-label={listLabel}
+                aria-expanded={!closed}
+                aria-keyshortcuts="Control+B Meta+B"
+                aria-disabled={list.saving}
+                onClick={list.toggle}
+              >
+                {closed ? <PanelLeftOpen /> : <PanelLeftClose />}
+              </Button>
+            </ControlHint>
           )}
           {toggleFocus && (
-            <Button
-              variant="ghost"
-              aria-label={focusLabel}
-              aria-keyshortcuts={
-                focused ? "Control+Shift+B Meta+Shift+B" : undefined
+            <ControlHint
+              side="bottom"
+              content={
+                focused
+                  ? focusLabel +
+                    " · " +
+                    formatShortcut("CommandOrControl+Shift+KeyB")
+                  : focusLabel
               }
-              title={focused ? focusLabel + " (Ctrl/⌘+Shift+B)" : focusLabel}
-              aria-pressed={focused}
-              onClick={toggleFocus}
             >
-              {focused ? <Minimize2 /> : <Maximize2 />}
-            </Button>
+              <Button
+                variant="ghost"
+                aria-label={focusLabel}
+                aria-keyshortcuts={
+                  focused ? "Control+Shift+B Meta+Shift+B" : undefined
+                }
+                aria-pressed={focused}
+                onClick={toggleFocus}
+              >
+                {focused ? <Minimize2 /> : <Maximize2 />}
+              </Button>
+            </ControlHint>
           )}
           {chatVisible && closed && isMacOverlay() && <AppBrand />}
         </div>

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -145,9 +146,9 @@ export function GroupPreferences({
           className="space-y-2 border-t pt-3"
           aria-label={t("members.yourPreferences")}
         >
-          <summary className="cursor-pointer py-1 text-sm font-medium">
+          <DisclosureSummary className="cursor-pointer py-1 text-sm font-medium">
             {t("members.yourPreferences")}
-          </summary>
+          </DisclosureSummary>
           <p className="text-xs text-muted-foreground">
             {t("members.replicaHelp")}
           </p>

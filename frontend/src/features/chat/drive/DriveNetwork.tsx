@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
@@ -828,9 +829,9 @@ export function DriveNetwork({
           open={failed.length === 1}
           className="rounded-lg border p-3 text-sm"
         >
-          <summary className="cursor-pointer font-medium">
+          <DisclosureSummary className="cursor-pointer font-medium">
             {t("meshDrive.failedListings", { count: failed.length })}
-          </summary>
+          </DisclosureSummary>
           {failed.map((c) => (
             <div
               key={JSON.stringify([c.source, c.device, c.offset])}
@@ -980,7 +981,7 @@ export function DriveNetwork({
                       ))}
                       {channel?.owner_account_id && (
                         <details key={channel.channel_id}>
-                          <summary
+                          <DisclosureSummary
                             data-workspace-row={
                               "pin:" +
                               JSON.stringify([
@@ -993,7 +994,7 @@ export function DriveNetwork({
                             className="cursor-pointer text-primary"
                           >
                             {t("meshDrive.pin")} · {channel.name}
-                          </summary>
+                          </DisclosureSummary>
                           <p>{t("meshDrive.hostHint")}</p>
                           <Button
                             size="sm"

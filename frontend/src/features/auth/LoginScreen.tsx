@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useCallback, useEffect, useState } from "react";
 import { BookOpen, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
@@ -330,9 +331,9 @@ export function LoginScreen() {
                       </p>
                       {tab === "signin" && (
                         <details className="text-xs leading-5 text-foreground/80">
-                          <summary className="cursor-pointer font-medium">
+                          <DisclosureSummary className="cursor-pointer font-medium">
                             {t("login.forgotPassword")}
-                          </summary>
+                          </DisclosureSummary>
                           <p className="mt-1">{t("login.findSavedPassword")}</p>
                         </details>
                       )}

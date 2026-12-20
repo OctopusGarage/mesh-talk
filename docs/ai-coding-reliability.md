@@ -2019,6 +2019,9 @@ pointer opens the menu. A label-level `focus-within` ring then frames the entire
 description. Keep the label clickable and flat. Use the radio or checkmark for
 selection, subtle hover feedback and a visible `:focus-visible` indicator on
 the control itself. Preserve forced colors and native keyboard behavior.
+WebKit can activate a label without focusing the radio. Use the shared Radio
+control so the next arrow key stays in that group, including when the engine
+retains pointer modality. Check focus immediately after the label click.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.

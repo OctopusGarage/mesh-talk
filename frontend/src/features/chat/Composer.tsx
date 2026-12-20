@@ -1,3 +1,4 @@
+import { Radio } from "@/components/ui/radio";
 import { AppSelect } from "@/components/ui/app-select";
 import { hasEditedCaption, captions } from "@/lib/voiceCaption";
 import { useVoiceDraft, type VoicePanel } from "./useVoiceDraft";
@@ -1834,8 +1835,7 @@ function AttachmentChoices({
                       : "cursor-pointer hover:bg-accent/50",
                   )}
                 >
-                  <input
-                    type="radio"
+                  <Radio
                     name={group}
                     className="size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     checked={live === fast}

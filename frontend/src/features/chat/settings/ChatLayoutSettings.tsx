@@ -1,3 +1,4 @@
+import { Radio } from "@/components/ui/radio";
 import { ArrowDown } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -135,8 +136,7 @@ export function ChatLayoutSettings({
                     key={value}
                     className="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 has-checked:bg-background"
                   >
-                    <input
-                      type="radio"
+                    <Radio
                       className="peer size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       name={field}
                       aria-describedby={`feedback-${field}`}

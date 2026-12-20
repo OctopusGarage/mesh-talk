@@ -3887,6 +3887,11 @@
     {
       "id": "frontend-interaction-motion",
       "paths": [
+        "frontend/src/components/ui/button.tsx",
+        "frontend/src/components/ui/input.tsx",
+        "frontend/src/components/ui/switch.tsx",
+        "frontend/src/components/ui/disclosure-summary.tsx",
+        "frontend/src/components/ui/radio.tsx",
         "frontend/src/components/ui/tabs.tsx",
         "frontend/src/components/ui/tabs.test.ts",
         "frontend/src/index.css",

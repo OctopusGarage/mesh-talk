@@ -1025,3 +1025,60 @@ main header #avatar {
     color: var(--accent);
   }
 }
+
+/* Keep typing and clearing in the same field, without resizing the query. */
+#choose #chat-search {
+  padding-inline-end: 46px;
+}
+#choose #clear-search {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 2px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: 110%;
+  color: var(--muted);
+}
+#choose #clear-search::before,
+#choose #clear-search::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+#choose #clear-search::before {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#choose #clear-search::after {
+  width: 11px;
+  height: 11px;
+  background:
+    linear-gradient(var(--paper) 0 0) center / 2px 100% no-repeat,
+    linear-gradient(var(--paper) 0 0) center / 100% 2px no-repeat;
+  transform: rotate(45deg);
+}
+#choose #clear-search:active {
+  color: var(--accent);
+}
+#choose .search-box:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  summary::after {
+    transition: transform 140ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  #choose #clear-search::before,
+  #choose #clear-search::after {
+    forced-color-adjust: none;
+    color: ButtonText;
+    --paper: ButtonFace;
+  }
+}

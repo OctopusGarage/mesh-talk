@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useMemo, useState } from "react";
 import { Check, CheckCheck, Inbox, Loader2, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -148,9 +149,9 @@ export function UnreadMessages({
           >
             <p>{t("unread.badgeFailed")}</p>
             <details className="mt-1">
-              <summary className="cursor-pointer">
+              <DisclosureSummary className="cursor-pointer">
                 {t("unread.details")}
-              </summary>
+              </DisclosureSummary>
               <p className="mt-1 max-h-20 overflow-auto break-words">
                 {badgeError}
               </p>

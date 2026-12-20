@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Smartphone } from "lucide-react";
@@ -253,9 +254,9 @@ export function DeviceEnrollmentDialog() {
           </Button>
         </div>
         <details className="text-sm">
-          <summary className="cursor-pointer py-1 text-muted-foreground">
+          <DisclosureSummary className="cursor-pointer py-1 text-muted-foreground">
             {t("deviceEnrollment.directAddress")}
-          </summary>
+          </DisclosureSummary>
           <div className="mt-2 space-y-2">
             <Label htmlFor="enrollment-targets">
               {t("deviceEnrollment.addressLabel")}

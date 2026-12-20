@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { errorMessage } from "@/lib/error";
 import { useTranslation } from "react-i18next";
 import { useChat } from "@/store/chat";
@@ -70,9 +71,9 @@ export function GroupControlStatus({
       {waiting && "id" in outcome && outcome.id && (
         <>
           <details className="text-xs">
-            <summary className="cursor-pointer">
+            <DisclosureSummary className="cursor-pointer">
               {t("groupOperation.details")}
-            </summary>
+            </DisclosureSummary>
             <code className="mt-2 block break-all">{outcome.id}</code>
           </details>
           <div className="flex flex-wrap gap-2">

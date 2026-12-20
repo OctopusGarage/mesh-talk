@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { HostPermissionRecovery, PermissionLink } from "../DevicePermissions";
 import { LinkedClipboard } from "../LinkedClipboard";
@@ -48,9 +49,9 @@ function RecentVisits({ owner }: { owner: string }) {
   if (!visits?.length) return null;
   return (
     <details>
-      <summary className="cursor-pointer">
+      <DisclosureSummary className="cursor-pointer">
         {t("linkedView.recentVisits")}
-      </summary>
+      </DisclosureSummary>
       <ol className="max-h-56 overflow-y-auto text-xs">
         {visits.map((visit, index) => (
           <li key={index} className="py-2">

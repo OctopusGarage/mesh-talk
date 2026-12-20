@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { waitForDriveWindow } from "./driveScheduling";
@@ -1558,9 +1559,9 @@ export default function Contents({
               if (!e.currentTarget.open) confirmName(undefined);
             }}
           >
-            <summary ref={namesMenu} className="cursor-pointer">
+            <DisclosureSummary ref={namesMenu} className="cursor-pointer">
               {t("workspace.pendingNames")} · {pendingNames.size}
-            </summary>
+            </DisclosureSummary>
             {Array.from(pendingNames, ([key, proposal]) => {
               const [kind, parentId, fileId] = JSON.parse(key) as string[];
               return (
@@ -2043,11 +2044,11 @@ export default function Contents({
                 onKeyDown={closeDisclosure}
                 className="min-w-0 flex-1 text-sm"
               >
-                <summary className="cursor-pointer truncate py-1">
+                <DisclosureSummary className="cursor-pointer truncate py-1">
                   {trail
                     .map((e) => e.name || "… #" + e.id.slice(-8))
                     .join(" / ")}
-                </summary>
+                </DisclosureSummary>
                 <ol className="list-decimal pl-5 [overflow-wrap:anywhere]">
                   {trail.map((e) => (
                     <li key={e.id}>{e.name || "… #" + e.id.slice(-8)}</li>
@@ -2294,9 +2295,9 @@ export default function Contents({
                           onKeyDown={closeDisclosure}
                           className="min-w-0 break-all"
                         >
-                          <summary className="cursor-pointer text-primary">
+                          <DisclosureSummary className="cursor-pointer text-primary">
                             {t("meshDrive.pin")} · {c.label}
-                          </summary>
+                          </DisclosureSummary>
                           <p>{t("meshDrive.hostHint")}</p>
                           <Button
                             size="sm"
@@ -2881,7 +2882,7 @@ export default function Contents({
                       } else closeDisclosure(event);
                     }}
                   >
-                    <summary className="cursor-pointer">
+                    <DisclosureSummary className="cursor-pointer">
                       {t("meshDrive.stores")}
                       {pin && (
                         <span className="text-muted-foreground">
@@ -2889,7 +2890,7 @@ export default function Contents({
                           · {t("meshDrive.unsavedAddress")}
                         </span>
                       )}
-                    </summary>
+                    </DisclosureSummary>
                     <form
                       className="flex gap-2 my-2"
                       onSubmit={(e) => {

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { PermissionLink } from "../DevicePermissions";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -313,9 +314,9 @@ export function MediaDeviceCheck() {
         data-testid="media-check-advanced"
         className="text-xs"
       >
-        <summary className="cursor-pointer py-2 font-medium">
+        <DisclosureSummary className="cursor-pointer py-2 font-medium">
           {t("mediaCheck.advanced")}
-        </summary>
+        </DisclosureSummary>
         <p className="mb-3 leading-relaxed text-muted-foreground">
           {t("mediaCheck.advancedHint")}
         </p>

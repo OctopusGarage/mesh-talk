@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import type { useMomentDraft } from "./useMomentDraft";
 import { useShallow } from "zustand/react/shallow";
 import { usePrivacy } from "@/store/privacy";
@@ -821,9 +822,9 @@ export default function MomentsContents({
                 }}
                 className="text-sm"
               >
-                <summary className="cursor-pointer">
+                <DisclosureSummary className="cursor-pointer">
                   {t("moments.devices")}
-                </summary>
+                </DisclosureSummary>
                 <ul
                   className="max-h-36 overflow-auto space-y-1"
                   tabIndex={0}

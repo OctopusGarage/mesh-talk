@@ -1,3 +1,4 @@
+import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { AppSelect } from "@/components/ui/app-select";
 import {
   workspaceTools,
@@ -517,15 +518,18 @@ export function WorkspaceNavigation({
             {focused ? (
               <Button
                 aria-keyshortcuts="Control+Shift+B Meta+Shift+B"
-                title={t("workspace.exitFocus") + " (Ctrl/⌘+Shift+B)"}
+
                 variant="ghost"
-                className="w-full"
+                className="w-full justify-start"
                 onClick={() => {
                   close();
                   toggleFocus?.();
                 }}
               >
                 {t("workspace.exitFocus")}
+                <kbd aria-hidden="true" className="ms-auto text-[10px]">
+                  {formatShortcut("CommandOrControl+Shift+KeyB")}
+                </kbd>
               </Button>
             ) : (
               <>
@@ -540,7 +544,7 @@ export function WorkspaceNavigation({
                   {hidden ? <Pin /> : <PanelLeftClose />}
                   {t(hidden ? "workspace.pinNav" : "workspace.hideNav")}
                   <kbd aria-hidden="true" className="ms-auto text-[10px]">
-                    Ctrl/⌘⇧B
+                    {formatShortcut("CommandOrControl+Shift+KeyB")}
                   </kbd>
                 </Button>
               </>

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -195,11 +196,11 @@ function HostResourceReadings() {
         className="rounded-lg border border-border/65 text-xs"
         onToggle={(event) => setProcessDetailsOpen(event.currentTarget.open)}
       >
-        <summary className={DISCLOSURE_CLASS}>
+        <DisclosureSummary className={DISCLOSURE_CLASS}>
           {t("diagnostics.resources.processDetails", {
             count: sample.processes.length,
           })}
-        </summary>
+        </DisclosureSummary>
         {processDetailsOpen && (
           <ul className="grid gap-1.5 border-t border-border/65 px-3 py-2 tabular-nums">
             {sample.processes.map((process, index) => (
@@ -229,9 +230,9 @@ function HostResourceReadings() {
           className="rounded-lg border border-border/65 text-xs"
           onToggle={(event) => setMessageDetailsOpen(event.currentTarget.open)}
         >
-          <summary className={DISCLOSURE_CLASS}>
+          <DisclosureSummary className={DISCLOSURE_CLASS}>
             {t("diagnostics.resources.messages.title")}
-          </summary>
+          </DisclosureSummary>
           {messageDetailsOpen && (
             <MessageReadings
               metrics={sample.messages}

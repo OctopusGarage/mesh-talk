@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { FavoriteAttachment } from "./FavoriteAttachment";
 import { FavoritePages, FILE_PAGE } from "./FavoritePages";
 import { FavoriteProgress } from "./FavoriteProgress";
@@ -229,9 +230,9 @@ export function FavoriteEditor({
                         : undefined
                     }
                   >
-                    <summary className="cursor-pointer rounded py-1 text-xs font-medium text-signal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <DisclosureSummary className="cursor-pointer rounded py-1 text-xs font-medium text-signal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {t("messageFavorites.messageNote")}
-                    </summary>
+                    </DisclosureSummary>
                     <label className="mt-1 block">
                       <span className="sr-only">
                         {t("messageFavorites.noteFor", { index: index + 1 })}

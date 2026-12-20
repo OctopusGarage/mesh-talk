@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -70,9 +71,9 @@ export function LegalNotices() {
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <details className="rounded-md border p-3">
-        <summary className="cursor-pointer font-medium">
+        <DisclosureSummary className="cursor-pointer font-medium">
           {t("about.projectLicense")}
-        </summary>
+        </DisclosureSummary>
         <pre className="mt-3 max-h-[24vh] overflow-y-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed">
           {catalog.project}
         </pre>

@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -118,13 +119,13 @@ export function PersonalDownload({ file }: { file: string }) {
       }}
       className="my-1 text-xs"
     >
-      <summary className="cursor-pointer py-1 font-medium">
+      <DisclosureSummary className="cursor-pointer py-1 font-medium">
         {busy
           ? t("common.loading")
           : queued
             ? t("direct.queue")
             : t("direct.download")}
-      </summary>
+      </DisclosureSummary>
       {open && (
         <div className="space-y-2 py-1">
           <p>

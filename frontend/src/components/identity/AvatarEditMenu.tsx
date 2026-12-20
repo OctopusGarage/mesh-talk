@@ -148,12 +148,12 @@ export function AvatarEditMenu({
             )}
           >
             {children}
-            {/* Hover hint that this avatar is editable. */}
+            {/* Touch users need a persistent cue that leaves the portrait visible. */}
             <span
               aria-hidden
-              className="absolute inset-0 flex items-center justify-center rounded-[28%] bg-black/45 opacity-0 transition-opacity group-hover/avatar:opacity-100"
+              className="absolute inset-0 flex items-center justify-center rounded-[28%] bg-black/45 opacity-0 transition-opacity group-hover/avatar:opacity-100 group-focus-visible/avatar:opacity-100 [@media(hover:none)]:inset-auto [@media(hover:none)]:right-0 [@media(hover:none)]:bottom-0 [@media(hover:none)]:size-5 [@media(hover:none)]:rounded-full [@media(hover:none)]:bg-popover [@media(hover:none)]:opacity-100 [@media(hover:none)]:shadow-sm"
             >
-              <Camera className="h-4 w-4 text-white" />
+              <Camera className="h-4 w-4 text-white [@media(hover:none)]:size-3 [@media(hover:none)]:text-foreground" />
             </span>
           </button>
         </PopoverTrigger>

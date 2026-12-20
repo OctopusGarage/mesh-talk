@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { ControlHint } from "@/components/ui/control-hint";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { AccountProfilePanel } from "./AccountProfilePanel";
@@ -301,9 +302,9 @@ export function VerifyContactDialog({
 
           {trust && (
             <details className="text-sm">
-              <summary className="cursor-pointer py-1 font-medium">
+              <DisclosureSummary className="cursor-pointer py-1 font-medium">
                 {t("verify.privateHistory")}
-              </summary>
+              </DisclosureSummary>
               <div className="mt-2 space-y-2 text-xs text-muted-foreground">
                 <p>{t("verify.privateHistoryHint")}</p>
                 <p>

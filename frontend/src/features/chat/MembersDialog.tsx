@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus, PendingGroupControls } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
@@ -1006,9 +1007,9 @@ export function MembersDialog({
 
             {isOwner && capabilities.manageMembers && (
               <details className="space-y-1.5">
-                <summary className="cursor-pointer py-2 text-sm font-medium">
+                <DisclosureSummary className="cursor-pointer py-2 text-sm font-medium">
                   {t("members.addPeer")}
-                </summary>
+                </DisclosureSummary>
                 {!addable.length && (
                   <p role="status" className="text-xs text-muted-foreground">
                     {t(policyLoaded ? "members.noInvites" : "common.loading")}
@@ -1087,9 +1088,9 @@ export function MembersDialog({
         )}
         {settingsOpen && activity.length > 0 && (
           <details className="space-y-2 border-t pt-3">
-            <summary className="cursor-pointer py-1 text-sm font-medium">
+            <DisclosureSummary className="cursor-pointer py-1 text-sm font-medium">
               {t("members.activity")}
-            </summary>
+            </DisclosureSummary>
             <ol className="max-h-36 space-y-1.5 overflow-y-auto text-xs text-muted-foreground">
               {activity
                 .slice(-20)

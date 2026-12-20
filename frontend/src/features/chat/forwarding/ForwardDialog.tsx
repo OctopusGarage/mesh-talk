@@ -1,3 +1,4 @@
+import { Radio } from "@/components/ui/radio";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -252,8 +253,7 @@ export function ForwardDialog({
                     key={value}
                     className="flex min-h-11 items-center gap-2"
                   >
-                    <input
-                      type="radio"
+                    <Radio
                       name="forward-mode"
                       checked={mode === value}
                       onChange={() => setMode(value)}

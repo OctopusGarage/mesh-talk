@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { chat } from "@/lib/api/chat";
@@ -499,9 +500,9 @@ export function NetworkSettings({
                 )}
               </p>
               <details className="ml-7">
-                <summary className="cursor-pointer py-2 text-[13px] font-medium">
+                <DisclosureSummary className="cursor-pointer py-2 text-[13px] font-medium">
                   {t("settings.assist.advanced")}
-                </summary>
+                </DisclosureSummary>
                 {(
                   [
                     {

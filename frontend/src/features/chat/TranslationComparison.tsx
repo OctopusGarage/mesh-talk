@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import {
   Popover,
   PopoverTrigger,
@@ -122,10 +123,10 @@ export function ComparisonSettings({ state }: { state: State }) {
   );
   return (
     <details className="border-t pt-2" open={selected.length > 0 || undefined}>
-      <summary className="cursor-pointer py-1 font-medium">
+      <DisclosureSummary className="cursor-pointer py-1 font-medium">
         {t("translation.compare")}
         {selected.length > 0 && " · " + (selected.length + 1)}
-      </summary>
+      </DisclosureSummary>
       <p className="text-xs text-muted-foreground">
         {t("translation.compareVisible")} {t("translation.compareNotice")}
       </p>

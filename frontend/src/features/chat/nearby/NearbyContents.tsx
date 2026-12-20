@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
@@ -2071,9 +2072,9 @@ export default function NearbyContents({
                   }
                 }}
               >
-                <summary className="cursor-pointer text-sm text-muted-foreground">
+                <DisclosureSummary className="cursor-pointer text-sm text-muted-foreground">
                   {t("nearby.history")}
-                </summary>
+                </DisclosureSummary>
                 <div className="grid gap-2 pt-3">
                   {Object.entries(pages)
                     .filter(([, cursor]) => cursor != null)

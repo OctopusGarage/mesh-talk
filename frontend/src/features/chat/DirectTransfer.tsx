@@ -1,3 +1,5 @@
+import { Radio } from "@/components/ui/radio";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -66,8 +68,7 @@ export function TransferPresets({
             }
             className="flex cursor-pointer items-center gap-2 rounded-md py-2 text-[13px] font-medium hover:bg-accent/50"
           >
-            <input
-              type="radio"
+            <Radio
               name={group}
               checked={secure === encrypted}
               onChange={() => change(secure)}
@@ -245,10 +246,10 @@ export function DirectSend({
             </label>
           )}
           <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">
+            <DisclosureSummary className="cursor-pointer">
               {t("direct.advanced")}
               {checksum ? " · SHA-256" : ""}
-            </summary>
+            </DisclosureSummary>
             <label className="mt-2 flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"

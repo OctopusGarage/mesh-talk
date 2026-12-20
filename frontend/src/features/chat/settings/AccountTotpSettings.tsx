@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useRef, useState } from "react";
 import { CircleAlert, Shield, ShieldCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -250,9 +251,9 @@ function AccountTotpSession() {
                 <QRCodeSVG value={setup.otpauth_uri} size={160} />
               </div>
               <details>
-                <summary className="cursor-pointer text-sm">
+                <DisclosureSummary className="cursor-pointer text-sm">
                   {t("totp.seed")}
-                </summary>
+                </DisclosureSummary>
                 <p className="my-2 text-sm">{t("totp.manualHelp")}</p>
                 <code className="break-all select-all">
                   {setup.manual_seed}

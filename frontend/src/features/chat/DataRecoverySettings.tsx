@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { BackupContents } from "@/features/recovery/BackupContents";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -380,9 +381,9 @@ function BackupDialog({
                 />
               )}
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer py-1 font-medium text-foreground">
+                <DisclosureSummary className="cursor-pointer py-1 font-medium text-foreground">
                   {t("recovery.backupDetails")}
-                </summary>
+                </DisclosureSummary>
                 <div className="mt-2 space-y-2 leading-relaxed">
                   <p>{t("recovery.included")}</p>
                   {(!migration || destinationKind !== "local") && (

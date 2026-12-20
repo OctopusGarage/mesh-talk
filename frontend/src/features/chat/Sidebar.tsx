@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
@@ -710,11 +711,11 @@ export function Sidebar({
             data-testid="previous-account-groups"
             className="px-2.5 pt-3 text-xs text-muted-foreground"
           >
-            <summary className="cursor-pointer rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <DisclosureSummary className="cursor-pointer rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {t("sidebar.previousAccountGroups", {
                 count: previousAccountRows.length,
               })}
-            </summary>
+            </DisclosureSummary>
             <div className="space-y-1 pb-2">
               {previousAccountRows.map((row) => (
                 <button
@@ -732,9 +733,9 @@ export function Sidebar({
         )}
         {hiddenChannels.length > 0 && (
           <details className="px-2.5 pt-3 text-xs text-muted-foreground">
-            <summary className="cursor-pointer rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <DisclosureSummary className="cursor-pointer rounded-md py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               {t("sidebar.hiddenChannels", { count: hiddenChannels.length })}
-            </summary>
+            </DisclosureSummary>
             <div className="space-y-1 pb-2">
               {hiddenChannels.map((row) => (
                 <div

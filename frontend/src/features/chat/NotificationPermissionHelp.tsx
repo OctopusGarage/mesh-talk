@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useRef, useState } from "react";
 import { SettingsRow } from "./settings/primitives";
 import { Bell, Check, ExternalLink } from "lucide-react";
@@ -170,9 +171,9 @@ export function NotificationPermissionHelp({
               )}
             {canOpen && (
               <details>
-                <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+                <DisclosureSummary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
                   {t("permissions.more")}
-                </summary>
+                </DisclosureSummary>
                 <div className="mt-1 space-y-1 text-muted-foreground">
                   {!openFailed && !(attempted && status === "prompt") && (
                     <p>{instructions}</p>
