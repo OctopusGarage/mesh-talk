@@ -1746,11 +1746,19 @@ fn retirement_logical_visibility_precedes_physical_reclamation() {
         EventKind::Message,
     );
     repo.append(&e).unwrap();
+    let ids = [e.id, e.id, EventId::new([0; 32])];
+    let headers = repo.headers_by_id(&ids).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].id, e.id);
     repo.database.transaction(|c| {
         c.execute("UPDATE event_conversations SET lifecycle=1,destructive_epoch=1,revision=2 WHERE domain=?1 AND conversation=?2", params![repo.domain.0.as_slice(),e.conversation_id.as_bytes().as_slice()])?;
         c.execute("INSERT INTO event_retirement_jobs(domain,conversation,store_uuid,epoch,revision) VALUES(?1,?2,?3,1,2)",params![repo.domain.0.as_slice(),e.conversation_id.as_bytes().as_slice(),repo.store_uuid.as_slice()])?;
         Ok(())
     }).unwrap();
+    assert!(matches!(
+        repo.headers_by_id(&ids),
+        Err(LogError::ConversationRetiring)
+    ));
     assert!(
         repo.get(&e.id).is_err(),
         "hidden bodies must be unavailable before physical deletion"

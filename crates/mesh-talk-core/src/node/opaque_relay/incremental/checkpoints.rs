@@ -735,6 +735,80 @@ mod tests {
         assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 0);
     }
 
+    #[tokio::test]
+    async fn outbound_wrapper_lookup_batches_only_known_single_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([23; 32]);
+        let mut ids = Vec::new();
+        for seq in 1..=WRAPPER_PAGE_IDS {
+            let event = Event::new(
+                &node.identity,
+                mailbox,
+                seq as u64,
+                vec![],
+                seq as u64,
+                0,
+                EventKind::Message,
+                vec![7; if seq == 1 { MAX_INNER_BYTES } else { 64 }],
+            );
+            ids.push(event.id);
+            node.remember_upload_wrapper(mailbox, event.id, EventId::new([seq as u8; 32]));
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let before = reads();
+        SHAPE_PAGES.with(|count| count.set(0));
+        let page = node.history_wrapper_page(mailbox, &ids);
+        assert_eq!(page.len(), WRAPPER_PAGE_IDS);
+        let shape = |id| {
+            node.opaque_upload_cache
+                .lock()
+                .unwrap()
+                .history_wrappers
+                .pairs[&(mailbox, id)]
+                .1
+        };
+        assert_eq!(shape(ids[0]), WrapperShape::Unknown);
+        for id in &ids[1..] {
+            assert_eq!(shape(*id), WrapperShape::Single);
+        }
+        assert_eq!(node.history_wrapper_page(mailbox, &ids), page);
+        assert_eq!(SHAPE_PAGES.with(|count| count.get()), 1);
+        let missing = EventId::new([90; 32]);
+        node.remember_upload_wrapper(mailbox, missing, missing);
+        node.history_wrapper_page(mailbox, &[ids[0], missing]);
+        assert_eq!(shape(missing), WrapperShape::Unknown);
+        assert_eq!(reads(), before);
+        assert!(matches!(
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .headers_by_id(&[missing; 17]),
+            Err(LogError::InvalidPageBudget)
+        ));
+    }
+
     #[test]
     fn previous_receipt_preserves_receive_progress_without_upload_completion() {
         let cursor = MailboxCursor {

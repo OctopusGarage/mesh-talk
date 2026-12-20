@@ -4386,6 +4386,7 @@
             "empty_selection_cleanup_preserves_cached_read_plans",
             "history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded",
             "outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping",
+            "outbound_wrapper_lookup_batches_only_known_single_shapes",
             "completed_publication_survives_view_and_checkpoint_eviction",
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",

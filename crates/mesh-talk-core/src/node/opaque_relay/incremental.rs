@@ -279,6 +279,7 @@ use mesh_talk_protocol::mailbox::MAX_INNER_BYTES;
 
 #[cfg(test)]
 thread_local! {
+    static SHAPE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1143,19 +1144,49 @@ impl Node {
         ids: &[EventId],
     ) -> VecDeque<(EventId, Option<EventId>)> {
         self.warm_history_wrappers(mailbox, ids);
-        let cache = self.opaque_upload_cache.lock().expect("upload cache");
-        ids.iter()
-            .map(|&inner| {
-                (
-                    inner,
-                    cache
-                        .history_wrappers
-                        .pairs
-                        .get(&(mailbox, inner))
-                        .map(|pair| pair.0),
-                )
-            })
-            .collect()
+        let mut unknown = Vec::new();
+        let page: VecDeque<_> = {
+            let cache = self.opaque_upload_cache.lock().expect("upload cache");
+            ids.iter()
+                .map(|&inner| {
+                    let outer = cache.history_wrappers.pairs.get(&(mailbox, inner)).map(
+                        |&(outer, shape)| {
+                            if shape == WrapperShape::Unknown {
+                                unknown.push(inner);
+                            }
+                            outer
+                        },
+                    );
+                    (inner, outer)
+                })
+                .collect()
+        };
+        // Keep the single-item and failed lookup paths lazy. Do not hold
+        // the upload cache across log access or change a displaced mapping.
+        if unknown.len() >= 2 {
+            #[cfg(test)]
+            SHAPE_PAGES.with(|count| count.set(count.get() + 1));
+            let headers = self
+                .log
+                .lock()
+                .expect("log lock")
+                .repository()
+                .and_then(|repo| repo.headers_by_id(&unknown));
+            if let Ok(headers) = headers {
+                let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
+                for header in headers {
+                    if header.encoded_bytes <= MAX_INNER_BYTES
+                        && let Some(pair) =
+                            cache.history_wrappers.pairs.get_mut(&(mailbox, header.id))
+                        && pair.1 == WrapperShape::Unknown
+                        && page.contains(&(header.id, Some(pair.0)))
+                    {
+                        pair.1 = WrapperShape::Single;
+                    }
+                }
+            }
+        }
+        page
     }
 
     fn warm_history_wrappers(&self, mailbox: ConversationId, ids: &[EventId]) {

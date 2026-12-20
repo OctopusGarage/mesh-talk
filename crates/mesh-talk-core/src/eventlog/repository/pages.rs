@@ -168,6 +168,42 @@ impl EventRepository {
             },
         })
     }
+    /// Unordered, bodyless point lookups under one source guard. Missing
+    /// IDs are omitted. Never use the returned set as retention evidence.
+    pub(crate) fn headers_by_id(&self, ids: &[EventId]) -> Result<Vec<EventHeader>, LogError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() > 16 {
+            return Err(LogError::InvalidPageBudget);
+        }
+        self.database.read(|c| {
+            let mut statement = c.prepare_cached(&format!(
+                "SELECT {HEADER_COLUMNS} FROM retained_events WHERE domain=?1 AND id IN
+                 (?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)"
+            ))?;
+            // Duplicate keys cannot add results to IN. Keep a single cached VM.
+            let keys = ids
+                .iter()
+                .cycle()
+                .take(16)
+                .map(|id| id.as_bytes().as_slice());
+            let args = std::iter::once(self.domain.0.as_slice()).chain(keys);
+            let mut rows = statement.query(rusqlite::params_from_iter(args))?;
+            let mut headers = Vec::with_capacity(ids.len());
+            let mut active = None;
+            while let Some(row) = rows.next()? {
+                let conversation = ConversationId::new(blob(row, 1)?);
+                if active != Some(conversation) {
+                    self.require_active_on(c, &conversation)?;
+                    active = Some(conversation);
+                }
+                headers.push(read_header(row)?);
+            }
+            Ok(headers)
+        })
+    }
+
     pub(crate) fn headers_page(
         &self,
         conv: &ConversationId,

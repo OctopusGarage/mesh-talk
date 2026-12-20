@@ -799,6 +799,13 @@ separately on a populated profile.
    on revision change or capacity pressure and bypass unsupported versions.
    A session fallback queries only TEMP after the durable check. Neither a
    cached mapping nor a session hit proves current retention or delivery.
+   For two or more mapped IDs of unknown wrapper shape, use one indexed
+   header query per selected page (at most 16 IDs) under one database guard.
+   Check live conversation ownership before decoding each scope. Reuse only
+   confirmed single-part sizes for the same mailbox, inner and outer ID.
+   Missing or segmented headers keep the individual fallback. Verify zero
+   body reads and no second batch on replay with
+   `outbound_wrapper_lookup_batches_only_known_single_shapes`.
    With a pending mailbox admission rejection, count relay body reads across
    repeated drains. The initial fetch and first pending retry stay prompt.
    Further identical rejections wait 30, 60, 120, 240 and then 300 seconds.
