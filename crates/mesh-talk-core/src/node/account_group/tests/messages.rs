@@ -593,6 +593,10 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
                 )
             }
         };
+        use super::message_action_reference::OperationTrace;
+        let clock = std::time::Instant::now();
+        let reference_trace = OperationTrace::install(&reference, &source, clock);
+        let source_trace = OperationTrace::install(&source, &reference, clock);
         let admitted =
             submit().expect("a reference-only member must admit its own account message");
         assert!(admitted.committed_events.is_empty());
@@ -668,6 +672,8 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         })
         .await
         .unwrap_or_else(|_| {
+            reference_trace.report("reference");
+            source_trace.report("source");
             panic_account_send_timeout(&source, &reference, &external, &account, id)
         });
         let event_id = status

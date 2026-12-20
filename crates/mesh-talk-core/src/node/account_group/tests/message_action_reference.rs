@@ -258,6 +258,122 @@ fn reference_control_protocol_ready(
         && super::has_account_group_operation_support(target, source, kind)
 }
 
+// Keep each phase independently: repeated page polls must not evict the
+// publication or wake that preceded them. No payloads or IDs enter this map.
+#[derive(Debug, Default)]
+struct OperationProgress(std::collections::BTreeMap<&'static str, (u64, u128, String)>);
+
+impl OperationProgress {
+    fn observe(&mut self, phase: &'static str, elapsed: u128, detail: String) {
+        let entry = self.0.entry(phase).or_default();
+        *entry = (entry.0 + 1, elapsed, detail);
+    }
+}
+
+pub(super) struct OperationTrace<'a> {
+    target: &'a Node,
+    previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
+    installed: Arc<crate::node::account_session::AccountClientTestHook>,
+    progress: Arc<Mutex<OperationProgress>>,
+    initial_wake: u64,
+}
+
+impl<'a> OperationTrace<'a> {
+    pub(super) fn install(target: &'a Node, source: &Node, clock: std::time::Instant) -> Self {
+        let progress = Arc::new(Mutex::new(OperationProgress::default()));
+        let initial_wake = target.account_wake_token_for_test().1;
+        let mut owner = target.account_client_test_hook.lock().unwrap();
+        let previous = owner.clone();
+        let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
+            let local = target.identity.public();
+            let sibling = source.identity.public();
+            let previous = previous.clone();
+            let progress = progress.clone();
+            move |peer, event| {
+                let record = |phase, detail| {
+                    progress
+                        .lock()
+                        .unwrap()
+                        .observe(phase, clock.elapsed().as_millis(), detail);
+                };
+                if peer == local {
+                    if let Some(revision) = event
+                        .strip_prefix("operation_local_published revision=")
+                        .and_then(|r| r.parse::<u64>().ok())
+                    {
+                        record("published", revision.to_string());
+                    }
+                } else if peer == sibling {
+                    for phase in ["wake_send_begin", "wake_received", "wake_send_ack"] {
+                        if let Some(revision) = event
+                            .strip_prefix(phase)
+                            .and_then(|r| r.strip_prefix(" revision="))
+                            .and_then(|r| r.parse::<u64>().ok())
+                        {
+                            record(phase, revision.to_string());
+                        }
+                    }
+                    if let Some(encoded) = event.strip_prefix("control_request_body=")
+                        && let Ok(body) = hex::decode(encoded)
+                        && let Some(request) =
+                            crate::node::account_documents::wire::DocumentRequest::decode(&body)
+                    {
+                        let probe = request.operation.as_ref();
+                        record(
+                            "operation_request",
+                            format!(
+                                "probe={} after={} digest_zero={}",
+                                probe.is_some(),
+                                probe.is_some_and(|p| p.after.is_some()),
+                                probe.is_none_or(|p| p.known_digest == [0; 32])
+                            ),
+                        );
+                    }
+                    if event.contains("scope=Control") {
+                        for phase in ["page_begin", "page_end"] {
+                            if event.starts_with(phase) {
+                                record(phase, event.chars().take(256).collect());
+                            }
+                        }
+                    }
+                }
+                if let Some(previous) = &previous {
+                    previous(peer, event);
+                }
+            }
+        });
+        *owner = Some(installed.clone());
+        Self {
+            target,
+            previous,
+            installed,
+            progress,
+            initial_wake,
+        }
+    }
+
+    pub(super) fn report(&self, label: &str) {
+        let current = self.target.account_wake_token_for_test().1;
+        let progress = self.progress.lock().unwrap().0.clone();
+        eprintln!(
+            "{label} wake revision {} -> {current}, operation phases (count, last_ms, detail)={progress:?}",
+            self.initial_wake
+        );
+    }
+}
+
+impl Drop for OperationTrace<'_> {
+    fn drop(&mut self) {
+        let mut owner = self.target.account_client_test_hook.lock().unwrap();
+        if owner
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &self.installed))
+        {
+            *owner = self.previous.take();
+        }
+    }
+}
+
 pub(super) struct ColdReferenceTrace<'a> {
     target: &'a Node,
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
