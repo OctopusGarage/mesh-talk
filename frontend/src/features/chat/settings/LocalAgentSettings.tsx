@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Copy, LoaderCircle, Plug } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -304,7 +305,7 @@ export function LocalAgentSettings({
             >
               {t("agentAccess.duration")}
             </label>
-            <select
+            <AppSelect
               id="agent-access-duration"
               className={SELECT_CLASS}
               value={duration}
@@ -316,7 +317,7 @@ export function LocalAgentSettings({
             >
               <option value="one_hour">{t("agentAccess.oneHour")}</option>
               <option value="persistent">{t("agentAccess.persistent")}</option>
-            </select>
+            </AppSelect>
             {access.enabled && (
               <p className="text-muted-foreground">
                 {access.lifetime === "persistent" ? (

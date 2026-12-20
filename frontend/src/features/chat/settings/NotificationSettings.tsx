@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { PreparedViewSettings } from "./PreparedViewSettings";
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
@@ -104,7 +105,7 @@ export function NotificationSettings({
             <p>{t("settings.messageSoundDesc")}</p>
             {s.notifications && s.message_sound !== false && (
               <div className="flex flex-wrap gap-2 items-center">
-                <select
+                <AppSelect
                   id="setting-message-tone"
                   aria-label={t("settings.messageSound")}
                   className={SELECT_CLASS}
@@ -127,7 +128,7 @@ export function NotificationSettings({
                       {t("settings.messageTones.custom")}
                     </option>
                   )}
-                </select>
+                </AppSelect>
                 <label className="cursor-pointer underline focus-within:ring-2">
                   {t("settings.chooseTone")}
                   <input
@@ -260,7 +261,7 @@ export function NotificationSettings({
                   >
                     <Play className="h-3.5 w-3.5" />
                   </Button>
-                  <select
+                  <AppSelect
                     id="setting-ringtone"
                     data-testid="settings-ringtone-select"
                     aria-label={t("settings.ringtone")}
@@ -279,7 +280,7 @@ export function NotificationSettings({
                         {t(`call.ringtone.${id}`)}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </div>
               }
             />

@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useChat } from "@/store/chat";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { GroupControlStatus } from "./GroupControlStatus";
@@ -147,7 +148,7 @@ function HistoryPolicyControl({
             </Button>
           </div>
         ) : editable ? (
-          <select
+          <AppSelect
             id={id}
             value={info.history_policy}
             disabled={busy}
@@ -159,7 +160,7 @@ function HistoryPolicyControl({
                 {t(`members.historyPolicy.${policy}`)}
               </option>
             ))}
-          </select>
+          </AppSelect>
         ) : (
           <p className="text-sm">
             {t(`members.historyPolicy.${info.history_policy}`)}

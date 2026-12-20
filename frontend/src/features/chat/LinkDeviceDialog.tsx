@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -586,7 +587,7 @@ function OwnedLinkDeviceDialog({
           </DialogHeader>
           <div className="phone-pairing-code flex min-w-0 flex-col items-center gap-3 text-center">
             {contactPeers.length > 0 && (
-              <select
+              <AppSelect
                 aria-label={t("linkDevice.phoneTarget")}
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={phoneTarget}
@@ -604,7 +605,7 @@ function OwnedLinkDeviceDialog({
                       {p.name || t("common.unnamed")} ({shortId(p.user_id)})
                     </option>
                   ))}
-              </select>
+              </AppSelect>
             )}
             <QRCodeSVG
               data-testid="phone-qr"
@@ -834,7 +835,7 @@ function OwnedLinkDeviceDialog({
               )}
             </Button>
           </div>
-          <select
+          <AppSelect
             id="link-device-peer"
             value={selectedPeer?.user_id ?? ""}
             disabled={busy}
@@ -851,7 +852,7 @@ function OwnedLinkDeviceDialog({
                 {p.name || t("common.unnamed")} ({shortId(p.user_id)})
               </option>
             ))}
-          </select>
+          </AppSelect>
           <p
             id="link-device-route-hint"
             className="text-xs leading-relaxed text-muted-foreground"

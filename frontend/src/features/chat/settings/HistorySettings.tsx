@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useRef, useState } from "react";
 import { History } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -85,7 +86,7 @@ export function HistorySettings({
                     onChange={(e) => setAmount(e.target.value)}
                     disabled={c.saving}
                   />
-                  <select
+                  <AppSelect
                     className={SELECT_CLASS}
                     aria-label={t("settings.durationUnit")}
                     value={unit}
@@ -97,7 +98,7 @@ export function HistorySettings({
                         {t(label)}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                   <Button
                     size="sm"
                     disabled={
@@ -123,7 +124,7 @@ export function HistorySettings({
             </>
           }
           control={
-            <select
+            <AppSelect
               id="setting-retention"
               data-testid="settings-retention-select"
               value={
@@ -161,7 +162,7 @@ export function HistorySettings({
                 </option>
               )}
               <option value="custom">{t("settings.level_custom")}…</option>
-            </select>
+            </AppSelect>
           }
         />
       )}

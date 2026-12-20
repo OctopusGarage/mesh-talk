@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import {
   Dialog,
   DialogContent,
@@ -107,7 +108,7 @@ export function GeneralSettings({
                 title={t("voiceCapture.language")}
                 desc={t("voiceCapture.languageHint")}
                 control={
-                  <select
+                  <AppSelect
                     id="setting-speech-language"
                     className="max-w-40 rounded-md border bg-background px-2 py-1 text-sm"
                     disabled={c.saving}
@@ -124,7 +125,7 @@ export function GeneralSettings({
                     }
                   >
                     <SpeechOptions report={readiness.report} />
-                  </select>
+                  </AppSelect>
                 }
               />
               <SpeechSetup

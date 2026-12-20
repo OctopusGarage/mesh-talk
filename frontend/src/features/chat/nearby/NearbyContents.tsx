@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { resumeWorkspaceRow, visibleInPane } from "@/lib/chatLayout";
@@ -1845,7 +1846,7 @@ export default function NearbyContents({
                   )}
                   <label className="grid gap-1.5 text-sm font-medium">
                     {t("nearby.scope")}
-                    <select
+                    <AppSelect
                       className="w-full rounded-md border bg-background px-3 py-2 text-foreground"
                       disabled={busy}
                       value={scope}
@@ -1863,7 +1864,7 @@ export default function NearbyContents({
                       <option value="all_eligible">
                         {t("nearby.scopeAll")}
                       </option>
-                    </select>
+                    </AppSelect>
                   </label>
                   <p className="text-xs leading-5 text-muted-foreground">
                     {t("nearby.audience")}

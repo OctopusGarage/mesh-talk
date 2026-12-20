@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { PermissionLink } from "./DevicePermissions";
 import {
   speechLocale,
@@ -781,14 +782,14 @@ export function VoiceCaptureDialog({
                   {t(inline ? "voiceCapture.redo" : "voiceCapture.transcribe")}
                 </Button>
               )}
-              <select
+              <AppSelect
                 aria-label={t("voiceCapture.language")}
                 className="max-w-full rounded-md border bg-background px-2 py-1.5"
                 value={language}
                 onChange={(e) => changeTake(requested, e.target.value)}
               >
                 <SpeechOptions report={readiness.report} />
-              </select>
+              </AppSelect>
               {live && requested && replayLanguage.current && (
                 <span role="status">{t("voiceCapture.afterStop")}</span>
               )}

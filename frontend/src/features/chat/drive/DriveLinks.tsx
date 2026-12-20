@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { DriveAvatar } from "./DriveAvatar";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { DriveAudience } from "./DriveAudience";
@@ -336,7 +337,7 @@ export function DriveLinks({
             />
             <label>
               {t("meshDrive.duration")}{" "}
-              <select
+              <AppSelect
                 className="rounded-md border bg-background p-2"
                 value={hours}
                 onChange={(e) => setHours(Number(e.target.value))}
@@ -346,7 +347,7 @@ export function DriveLinks({
                     {h} h
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
             <label>
               <input

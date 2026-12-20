@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { useEffect } from "react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -134,7 +135,7 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
           {mode && (
             <label className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               {t("about.updates.background")}
-              <select
+              <AppSelect
                 className="h-8 max-w-full rounded-md border border-input bg-background px-2"
                 value={mode}
                 disabled={modePending || busy}
@@ -145,7 +146,7 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
                     {t(`about.updates.mode_${v}`)}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
           )}
           <div className="mt-3 space-y-2">
@@ -153,7 +154,7 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
               <label htmlFor="update-channel" className="text-xs font-medium">
                 {t("about.updates.channel")}
               </label>
-              <select
+              <AppSelect
                 id="update-channel"
                 className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 value={channel}
@@ -165,7 +166,7 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
               >
                 <option value="stable">{t("about.updates.stable")}</option>
                 <option value="nightly">{t("about.updates.nightly")}</option>
-              </select>
+              </AppSelect>
               {currentVersion && (
                 <p className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
                   {t("about.updates.installed", { version: currentVersion })}

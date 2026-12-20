@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { BackupContents } from "@/features/recovery/BackupContents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -311,7 +312,7 @@ function BackupDialog({
                 >
                   {t("drive.destination")}
                 </label>
-                <select
+                <AppSelect
                   id="backup-destination"
                   className="w-full rounded-md border bg-background p-2"
                   value={destinationKind}
@@ -324,7 +325,7 @@ function BackupDialog({
                 >
                   <option value="local">{t("drive.local")}</option>
                   <option value="drive">{t("drive.cloud")}</option>
-                </select>
+                </AppSelect>
                 {open && setup && destinationKind === "drive" && (
                   <GoogleDriveConnection
                     key={connectionId}

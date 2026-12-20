@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { ChevronDown, Store } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -87,7 +88,7 @@ export function AppearanceMarketplace({
                   ))}
               </div>
               {category === "avatar" && (
-                <select
+                <AppSelect
                   className={SELECT_CLASS}
                   aria-label={t("packs.marketAvatars")}
                   value={avatarKind}
@@ -101,7 +102,7 @@ export function AppearanceMarketplace({
                     {t("packs.marketPersonalAvatars")}
                   </option>
                   <option value="group">{t("packs.marketGroupAvatars")}</option>
-                </select>
+                </AppSelect>
               )}
               {category === "app-icon" ? (
                 iconMarketplace

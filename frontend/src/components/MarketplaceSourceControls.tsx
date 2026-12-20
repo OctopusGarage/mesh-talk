@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { captureRuntimeOwner } from "@/store/ownership";
@@ -80,7 +81,7 @@ export function MarketplaceSourceControls({
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <label>
           {t("packs.marketSource")}{" "}
-          <select
+          <AppSelect
             value={filter}
             disabled={!registry.loaded && !!filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -99,7 +100,7 @@ export function MarketplaceSourceControls({
                   : source.url}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
         {scope && (
           <button

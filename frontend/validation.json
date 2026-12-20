@@ -617,8 +617,10 @@
       "paths": [
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
+        "frontend/src/components/ui/app-select.test.ts",
         "frontend/src/lib/desktopScroll.ts",
         "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/app-select.tsx",
         "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
@@ -632,6 +634,7 @@
       ],
       "frontend": [
         "src/components/ui/dialog.test.ts",
+        "src/components/ui/app-select.test.ts",
         "src/components/ui/context-menu.test.ts"
       ],
       "capability": {
@@ -4863,6 +4866,7 @@
     {
       "id": "frontend-floating-controls-acceptance",
       "paths": [
+        "frontend/src/components/ui/app-select.tsx",
         "frontend/src/components/ui/popover.tsx",
         "frontend/src/components/ui/focus-restoration.ts",
         "frontend/src/components/ui/control-hint.tsx"

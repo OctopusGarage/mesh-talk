@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useState } from "react";
 import { Hourglass } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -33,7 +34,7 @@ function Duration({
   const [unit, setUnit] = useState(1);
   return (
     <div className="flex items-center gap-2">
-      <select
+      <AppSelect
         aria-label={t("temporary.duration")}
         className={field}
         value={custom ? "custom" : value}
@@ -50,7 +51,7 @@ function Duration({
           </option>
         ))}
         <option value="custom">{t("temporary.custom")}</option>
-      </select>
+      </AppSelect>
       {custom && (
         <>
           <Input
@@ -61,7 +62,7 @@ function Duration({
             value={value > 0 ? value / unit : ""}
             onChange={(e) => onChange(Number(e.target.value) * unit)}
           />
-          <select
+          <AppSelect
             className={field}
             aria-label={t("temporary.unit")}
             value={unit}
@@ -76,7 +77,7 @@ function Duration({
                 {lengthLabel(n, i18n.language)}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </>
       )}
     </div>
@@ -112,7 +113,7 @@ export function TemporaryOptions({
       )}
       {value.mode !== "normal" && (
         <div className="space-y-2 rounded-lg border p-3">
-          <select
+          <AppSelect
             className={field}
             aria-label={t("temporary.title")}
             value={value.mode}
@@ -125,7 +126,7 @@ export function TemporaryOptions({
                 {t(`temporary.${mode}`)}
               </option>
             ))}
-          </select>
+          </AppSelect>
           {value.mode === "until" ? (
             <Input
               type="datetime-local"

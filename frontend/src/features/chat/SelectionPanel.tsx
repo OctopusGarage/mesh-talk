@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import {
   type ComponentProps,
   useCallback,
@@ -223,7 +224,7 @@ export function SelectionPanel({
             }}
           />
           <div className="flex flex-wrap items-center gap-1">
-            <select
+            <AppSelect
               aria-label={zh ? "目标语言" : "Target language"}
               className="rounded-md border bg-background p-1 text-xs"
               value={target}
@@ -250,7 +251,7 @@ export function SelectionPanel({
                   {name}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             <button
               className={button + " bg-accent"}
               disabled={loading || !input.trim() || pending || stale}
@@ -258,7 +259,7 @@ export function SelectionPanel({
             >
               {pending ? "…" : zh ? "翻译" : "Translate"}
             </button>
-            <select
+            <AppSelect
               aria-label={zh ? "翻译服务" : "Translation service"}
               className="ml-auto max-w-44 rounded-md border bg-background p-1 text-xs"
               value={
@@ -315,7 +316,7 @@ export function SelectionPanel({
                   {c.label}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             {saveFailed && (
               <div role="alert" className="text-xs">
                 {zh ? "未能保存翻译服务" : "Could not save service"}

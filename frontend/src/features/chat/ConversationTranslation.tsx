@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { ComparisonSettings, ServiceName } from "./TranslationComparison";
 import { isTauri } from "@/lib/platform";
 import { SettingsDialog } from "./SettingsDialog";
@@ -85,7 +86,7 @@ export function ConversationMain({
   );
 }
 type State = NonNullable<ReturnType<typeof useConversationTranslation>>;
-// Keep native keyboard and picker behavior while letting the selected label wrap.
+// Let the selected label wrap while retaining the shared picker.
 function Choice({
   display,
   ...props
@@ -99,7 +100,7 @@ function Choice({
         {display}
       </span>
       <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
-      <select
+      <AppSelect
         {...props}
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
       />

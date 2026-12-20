@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useLayoutEffect, useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { nearbyApi } from "@/lib/api/nearby";
@@ -405,7 +406,7 @@ export function NearbyConflictEditor({
       )}
       {version && !chooseDraft && (
         <>
-          <select
+          <AppSelect
             className="min-w-0 max-w-full"
             autoFocus
             aria-label={t("nearby.versions")}
@@ -420,7 +421,7 @@ export function NearbyConflictEditor({
                 {v.head.slice(0, 12)}
               </option>
             ))}
-          </select>
+          </AppSelect>
           <ForumBody
             body={version.body}
             markdown={version.markdown}

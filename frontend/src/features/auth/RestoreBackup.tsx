@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { BackupContents } from "@/features/recovery/BackupContents";
 import { useEffect, useRef, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
@@ -204,7 +205,7 @@ export function RestoreBackup({
             <>
               <div className="space-y-2">
                 <Label htmlFor="backup-source">{t("drive.source")}</Label>
-                <select
+                <AppSelect
                   id="backup-source"
                   className="w-full rounded-md border bg-background p-2"
                   disabled={busy}
@@ -223,7 +224,7 @@ export function RestoreBackup({
                 >
                   <option value="local">{t("drive.local")}</option>
                   <option value="drive">{t("drive.cloud")}</option>
-                </select>
+                </AppSelect>
               </div>
               {open && source === "drive" && (
                 <div className="space-y-2">
@@ -263,7 +264,7 @@ export function RestoreBackup({
                           <Label htmlFor="drive-backup">
                             {t("drive.choose")}
                           </Label>
-                          <select
+                          <AppSelect
                             id="drive-backup"
                             className="w-full rounded-md border bg-background p-2"
                             value={selectedArchive}
@@ -282,7 +283,7 @@ export function RestoreBackup({
                                 MB)
                               </option>
                             ))}
-                          </select>
+                          </AppSelect>
                         </>
                       ) : (
                         !busy && <p role="status">{t("drive.empty")}</p>

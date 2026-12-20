@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { HostPermissionRecovery } from "./DevicePermissions";
 import { LinkedClipboard } from "./LinkedClipboard";
 import { supportsLinkedInputHost } from "@/lib/platform";
@@ -311,7 +312,7 @@ export function LinkedViewDialog({
           {!host && phase === "viewing" && monitors && (
             <label>
               {t("linkedView.monitor")}{" "}
-              <select
+              <AppSelect
                 value={monitor}
                 onChange={(e) => {
                   session.current?.close();
@@ -323,7 +324,7 @@ export function LinkedViewDialog({
                     {i + 1}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
           )}
           {host && phase === "sharing" && !control && (

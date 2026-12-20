@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -218,7 +219,7 @@ export function DirectSend({
           {devices.length > 1 && (
             <label className="block text-xs text-muted-foreground">
               {t("direct.device")}
-              <select
+              <AppSelect
                 className="mt-1 w-full rounded-md border bg-popover p-2 text-sm text-foreground"
                 value={device}
                 disabled={busy}
@@ -240,7 +241,7 @@ export function DirectSend({
                       : ""}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </label>
           )}
           <details className="text-xs text-muted-foreground">

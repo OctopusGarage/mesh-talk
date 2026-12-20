@@ -989,3 +989,39 @@ main header #avatar {
     gap: 8px;
   }
 }
+
+/* Keep the OS picker on platforms without customizable select support. */
+@supports (appearance: base-select) {
+  .language-row select,
+  #offices,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  select::picker(select) {
+    margin-block: 6px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: inherit;
+    background: var(--paper);
+    box-shadow: 0 6px 24px #102f2926;
+    max-height: min(22rem, 60dvh);
+    overscroll-behavior: contain;
+  }
+  select option {
+    min-height: 44px;
+    border-radius: 8px;
+    padding: 8px 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  select option:is(:hover, :focus-visible, :active) {
+    background: var(--soft);
+  }
+  select option::checkmark {
+    color: var(--accent);
+  }
+}

@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { AccountTotpSettings } from "./AccountTotpSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EyeOff, KeyRound, Plug, ShieldCheck } from "lucide-react";
@@ -52,7 +53,7 @@ export function SecuritySettings({
             draft ? "settings.presetEffects" : "settings.privacyLevelDesc",
           )}
           control={
-            <select
+            <AppSelect
               id="setting-privacy-level"
               value={preset}
               disabled={c.saving}
@@ -71,7 +72,7 @@ export function SecuritySettings({
                   {t(`settings.level_${level}`)}
                 </option>
               ))}
-            </select>
+            </AppSelect>
           }
         />
         {draft && (
@@ -98,7 +99,7 @@ export function SecuritySettings({
           title={t("settings.autoLock")}
           desc={t("settings.autoLockDesc")}
           control={
-            <select
+            <AppSelect
               id="setting-auto-lock"
               value={s.auto_lock_seconds}
               disabled={c.saving}
@@ -116,7 +117,7 @@ export function SecuritySettings({
               <option value={0}>{t("settings.lockOff")}</option>
               <option value={60}>{t("settings.lockOneMinute")}</option>
               <option value={600}>{t("settings.lockTenMinutes")}</option>
-            </select>
+            </AppSelect>
           }
         />
         <SettingsRow
@@ -218,7 +219,7 @@ export function SecuritySettings({
           title={t("settings.clipboardClear")}
           desc={t("settings.clipboardClearDesc")}
           control={
-            <select
+            <AppSelect
               id="setting-clipboard-clear"
               value={s.clipboard_clear_seconds}
               disabled={c.saving}
@@ -236,7 +237,7 @@ export function SecuritySettings({
               <option value={0}>{t("settings.clearOff")}</option>
               <option value={30}>{t("settings.clearThirtySeconds")}</option>
               <option value={60}>{t("settings.clearOneMinute")}</option>
-            </select>
+            </AppSelect>
           }
         />
       </SettingsSection>

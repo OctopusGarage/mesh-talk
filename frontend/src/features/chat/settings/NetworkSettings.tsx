@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { chat } from "@/lib/api/chat";
 import type { ChannelMemberInfo } from "@/lib/types";
@@ -90,7 +91,7 @@ function Preferences({
             }
             control={
               key === "files" ? (
-                <select
+                <AppSelect
                   id={id}
                   className={SELECT_CLASS}
                   disabled={disabled || c.saving}
@@ -123,7 +124,7 @@ function Preferences({
                   <option value="off">{t("groupVoice.relayOff")}</option>
                   <option value="auto">{t("groupVoice.relayAuto")}</option>
                   <option value="always">{t("groupVoice.relayAlways")}</option>
-                </select>
+                </AppSelect>
               ) : (
                 <Switch
                   id={id}
@@ -173,7 +174,7 @@ function Preferences({
               title={t("settings.assist.calls")}
               desc={t("groupVoice.relayDescription")}
               control={
-                <select
+                <AppSelect
                   id="setting-voice-relay"
                   aria-label={t("settings.assist.calls")}
                   value={s.voice_relay ?? "off"}
@@ -192,7 +193,7 @@ function Preferences({
                   <option value="off">{t("groupVoice.relayOff")}</option>
                   <option value="auto">{t("groupVoice.relayAuto")}</option>
                   <option value="always">{t("groupVoice.relayAlways")}</option>
-                </select>
+                </AppSelect>
               }
             />
           )}
@@ -364,7 +365,7 @@ export function NetworkSettings({
                     : "settings.discoveryScopeRoutedDesc",
                 )}
                 control={
-                  <select
+                  <AppSelect
                     id="setting-discovery-scope"
                     value={s.physical_lan_only ? "local" : "routed"}
                     disabled={c.saving}
@@ -382,7 +383,7 @@ export function NetworkSettings({
                     <option value="routed">
                       {t("settings.discoveryScopeRouted")}
                     </option>
-                  </select>
+                  </AppSelect>
                 }
               />
               <DiscoveryPortSetting
@@ -546,7 +547,7 @@ export function NetworkSettings({
                   }
                   reason={<InactiveHelp reason={availability.relay.reason} />}
                   control={
-                    <select
+                    <AppSelect
                       id="setting-bridge-hub"
                       value={s.bridge_hub_id}
                       disabled={availability.relay.disabled}
@@ -580,7 +581,7 @@ export function NetworkSettings({
                           {peer.name} · {peer.user_id.slice(0, 8)}
                         </option>
                       ))}
-                    </select>
+                    </AppSelect>
                   }
                 />
                 {(["call_turn_office", "alternate_turn_office"] as const).map(
@@ -607,7 +608,7 @@ export function NetworkSettings({
                           primary ? t("settings.callTurnOfficeDesc") : undefined
                         }
                         control={
-                          <select
+                          <AppSelect
                             id={id}
                             className={`${SELECT_CLASS} w-48`}
                             value={selected}
@@ -649,7 +650,7 @@ export function NetworkSettings({
                                 {peer.name} · {peer.user_id}
                               </option>
                             ))}
-                          </select>
+                          </AppSelect>
                         }
                       />
                     );

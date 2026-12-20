@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
 import {
@@ -707,7 +708,7 @@ export function DriveNetwork({
         </Button>
       </div>
       <div className="grid grid-cols-2 gap-2 @[660px]:grid-cols-4">
-        <select
+        <AppSelect
           className={selectStyle}
           aria-label={t("meshDrive.allAccess")}
           value={access}
@@ -727,8 +728,8 @@ export function DriveNetwork({
               {t("meshDrive." + tag)}
             </option>
           ))}
-        </select>
-        <select
+        </AppSelect>
+        <AppSelect
           className={selectStyle}
           aria-label={t("meshDrive.sources")}
           value={filter}
@@ -740,8 +741,8 @@ export function DriveNetwork({
               {label(o)}
             </option>
           ))}
-        </select>
-        <select
+        </AppSelect>
+        <AppSelect
           className={selectStyle}
           aria-label={t("meshDrive.types")}
           value={ext}
@@ -753,8 +754,8 @@ export function DriveNetwork({
               .{x}
             </option>
           ))}
-        </select>
-        <select
+        </AppSelect>
+        <AppSelect
           className={selectStyle}
           aria-label={t("meshDrive.order")}
           value={sort}
@@ -765,7 +766,7 @@ export function DriveNetwork({
               {t("meshDrive.order_" + x)}
             </option>
           ))}
-        </select>
+        </AppSelect>
       </div>
       {term && pending > 0 && (
         <Button

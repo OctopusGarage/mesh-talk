@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { HostPermissionRecovery, PermissionLink } from "../DevicePermissions";
 import { LinkedClipboard } from "../LinkedClipboard";
 import { RemoteViewStage } from "@/features/chat/FeatureStage";
@@ -450,7 +451,7 @@ function AccessSetup({
             </>
           ) : (
             <>
-              <select
+              <AppSelect
                 className={SELECT_CLASS + " w-full"}
                 value={peer}
                 aria-label={t("personal.devices")}
@@ -466,7 +467,7 @@ function AccessSetup({
                     {name} · {id}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
               {peer && <p className="break-all font-mono text-xs">{peer}</p>}
               {peer && (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -483,7 +484,7 @@ function AccessSetup({
                             ? "linkedView.accessDuration"
                             : "linkedView.visitDuration",
                         )}
-                        <select
+                        <AppSelect
                           className={SELECT_CLASS + " w-full"}
                           value={limits[field]}
                           onChange={(e) => {
@@ -511,7 +512,7 @@ function AccessSetup({
                                   )}
                             </option>
                           ))}
-                        </select>
+                        </AppSelect>
                       </label>
                     );
                   })}
@@ -603,7 +604,7 @@ function AccessSetup({
             {controls.settings?.remote_access_wake_enabled && (
               <label className="flex min-w-0 flex-col gap-1 text-xs">
                 {t("linkedView.wakeLead")}
-                <select
+                <AppSelect
                   id="setting-remote-wake-lead"
                   className={SELECT_CLASS + " w-full"}
                   value={String(
@@ -626,7 +627,7 @@ function AccessSetup({
                       {t("linkedView.wakeLeadMinutes", { count: minutes })}
                     </option>
                   ))}
-                </select>
+                </AppSelect>
               </label>
             )}
             <p className="text-xs text-muted-foreground">

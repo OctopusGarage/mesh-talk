@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
@@ -124,7 +125,7 @@ export function PersonalDownloadLimit({
         title={t("deviceSettings.limit")}
         desc={t("deviceSettings.limitHint")}
         control={
-          <select
+          <AppSelect
             id="setting-personal-download-limit"
             className={SELECT_CLASS}
             disabled={busy || limit === undefined}
@@ -154,7 +155,7 @@ export function PersonalDownloadLimit({
             ))}
             <option value="all">{t("deviceSettings.all")}</option>
             <option value="custom">{t("deviceSettings.custom")}</option>
-          </select>
+          </AppSelect>
         }
       />
       {custom && (

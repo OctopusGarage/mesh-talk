@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { hasEditedCaption, captions } from "@/lib/voiceCaption";
 import { useVoiceDraft, type VoicePanel } from "./useVoiceDraft";
 import { useDraftEditor } from "./useDraftEditor";
@@ -1509,7 +1510,7 @@ export function Composer({
             <label className="sr-only" htmlFor="composer-code-language">
               {t("codeBlock.language")}
             </label>
-            <select
+            <AppSelect
               id="composer-code-language"
               aria-label={t("codeBlock.language")}
               className="max-w-28 rounded border bg-background p-1 text-xs"
@@ -1535,7 +1536,7 @@ export function Composer({
                   {language}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             <Button
               variant="ghost"
               size="sm"

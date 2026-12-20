@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Single-choice menus follow the app theme
+
+Use AppSelect for desktop single-choice fields. Keep the labeled select as the
+form control and render its options in a themed menu while open. Arrow keys
+move focus, activation commits once, and Escape returns to the field without
+dismissing its parent. Editable search suggestions keep their own combobox
+behavior. The standalone phone client styles customizable selects where
+supported and otherwise uses the platform picker.
+
 ## Keep private Markdown notes separate from chat retention
 
 Desktop Notes use the encrypted account document owner under History consent.

@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { Inbox, Mail, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
@@ -98,7 +99,7 @@ export function PeerMailboxSettings({
               title={t("settings.mailbox.helper")}
               desc={null}
               control={
-                <select
+                <AppSelect
                   id="setting-mailbox-helper"
                   className={SELECT_CLASS + " max-w-48"}
                   disabled={disabled}
@@ -122,7 +123,7 @@ export function PeerMailboxSettings({
                         {label(peer.user_id)}
                       </option>
                     ))}
-                </select>
+                </AppSelect>
               }
             />
           )}
@@ -132,7 +133,7 @@ export function PeerMailboxSettings({
             title={t("settings.mailbox." + list)}
             desc={t("settings.mailbox.limit")}
             control={
-              <select
+              <AppSelect
                 id={"setting-mailbox-" + list}
                 className={SELECT_CLASS + " max-w-48"}
                 disabled={disabled || selected.length >= 16}
@@ -158,7 +159,7 @@ export function PeerMailboxSettings({
                       {label(peer.user_id)}
                     </option>
                   ))}
-              </select>
+              </AppSelect>
             }
           />
           {selected.length > 0 && (

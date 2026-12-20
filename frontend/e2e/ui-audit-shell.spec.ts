@@ -503,6 +503,34 @@ test("workspace navigation collapses independently, can be hidden and restored f
   await rail
     .getByRole("button", { name: "Navigation bar", exact: true })
     .click();
+  const picker = page.locator("[data-navigation-menu] select");
+  await picker.click();
+  const choices = page.getByRole("menuitemradio");
+  await expect(choices).toHaveCount(4);
+  await expect(choices.nth(1)).toHaveAttribute("aria-checked", "true");
+  await expect(choices.nth(1)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(choices.nth(2)).toBeFocused();
+  await expect(choices.nth(2)).toHaveCSS("outline-style", "none");
+  await expect(choices.nth(2)).toHaveCSS("box-shadow", "none");
+  await expect(choices.nth(2)).toHaveCSS("border-width", "0px");
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeFocused();
+  await picker.press("ArrowDown");
+  await choices.nth(2).click();
+  await expect(rail).toHaveAttribute("data-navigation", "icons");
+  await rail
+    .getByRole("button", { name: "Navigation bar", exact: true })
+    .click();
+  await picker.press("Enter");
+  await expect(choices.nth(2)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(choices.nth(1)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(rail).toHaveAttribute("data-navigation", "labels");
+  await rail
+    .getByRole("button", { name: "Navigation bar", exact: true })
+    .click();
   await page
     .getByRole("button", { name: "Hide navigation", exact: true })
     .click();
@@ -573,7 +601,16 @@ test("Appearance keeps long choices, pending layout and preview distinct", async
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "appearance");
   const dialog = page.getByTestId("settings-dialog");
-  await expect(dialog.getByTestId("settings-language-select")).toBeVisible();
+  const language = dialog.getByTestId("settings-language-select");
+  await language.click();
+  const selected = page.getByRole("menuitemradio", { checked: true });
+  await expect(selected).toBeFocused();
+  await expect(selected).toBeInViewport();
+  await page.keyboard.press("End");
+  await expect(page.getByRole("menuitemradio").last()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(language).toBeFocused();
+  await expect(language).toHaveValue("en");
   await expect(dialog.getByTestId("theme-dark")).toHaveAttribute(
     "aria-pressed",
     "true",

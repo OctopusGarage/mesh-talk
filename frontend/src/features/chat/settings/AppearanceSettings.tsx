@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { TranslationDefaults } from "../ConversationTranslation";
 import { flushSync } from "react-dom";
 import { useState, useRef, useLayoutEffect } from "react";
@@ -82,7 +83,7 @@ export function AppearanceSettings({
         title={t("settings.language")}
         desc={t("settings.languageDesc")}
         control={
-          <select
+          <AppSelect
             ref={control}
             aria-describedby={
               loadingLanguage || failedLanguage ? "language-status" : undefined
@@ -99,7 +100,7 @@ export function AppearanceSettings({
                 {LANGUAGE_LABELS[language]}
               </option>
             ))}
-          </select>
+          </AppSelect>
         }
       />
 

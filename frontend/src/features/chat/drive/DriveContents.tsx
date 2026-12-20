@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { isRefreshVisible } from "@/lib/recoveryRefresh";
 import { waitForDriveWindow } from "./driveScheduling";
 import { SourceAvatar } from "./DriveAvatar";
@@ -1793,7 +1794,7 @@ export default function Contents({
               </Button>
             )}
             {!moving && !archive && (
-              <select
+              <AppSelect
                 aria-label={t("meshDrive.incoming")}
                 className="h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm sm:ml-auto"
                 value={remote}
@@ -1849,7 +1850,7 @@ export default function Contents({
                       {p.name} · {p.user_id.slice(-6)}
                     </option>
                   ))}
-              </select>
+              </AppSelect>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1999,7 +2000,7 @@ export default function Contents({
             </div>
           )}
           {(archive || (remote && !sibling && source !== "office")) && (
-            <select
+            <AppSelect
               aria-label={t("meshDrive.group")}
               value={group}
               className="h-8 max-w-full rounded-md border bg-background px-2 text-sm"
@@ -2019,7 +2020,7 @@ export default function Contents({
                     {target.label}
                   </option>
                 ))}
-            </select>
+            </AppSelect>
           )}
           {trail.length > 0 && (
             <div className="flex min-w-0 items-start gap-2">
@@ -2685,7 +2686,7 @@ export default function Contents({
                       {selected?.name} · {selected?.id.slice(-8)}
                     </span>
                   )}
-                  <select
+                  <AppSelect
                     required
                     className="h-9 min-w-0 flex-1 rounded-md border bg-background px-2"
                     aria-label={t("meshDrive." + editor)}
@@ -2709,7 +2710,7 @@ export default function Contents({
                           {p.name} · {p.user_id.slice(-6)}
                         </option>
                       ))}
-                  </select>
+                  </AppSelect>
                 </>
               ) : editor === "send" || editor === "grant" ? (
                 <DriveAudience
@@ -2771,7 +2772,7 @@ export default function Contents({
               {editor === "grant" && (
                 <label className="grid gap-1 text-xs text-muted-foreground">
                   {t("meshDrive.duration")}
-                  <select
+                  <AppSelect
                     className="h-9 rounded-md border bg-background px-2 text-sm text-foreground"
                     aria-label={t("meshDrive.duration")}
                     value={days}
@@ -2787,7 +2788,7 @@ export default function Contents({
                         }).format(n)}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </label>
               )}
               <Button

@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useLayoutEffect, useEffect, useState, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { LockKeyhole, LockKeyholeOpen } from "lucide-react";
@@ -510,7 +511,7 @@ export function Editor(
               {selectedVersion.meta.writer_device} · {selectedVersion.title}
             </p>
           )}
-          <select
+          <AppSelect
             className="w-full min-w-0 rounded border bg-background p-2"
             aria-label={t("notes.conflict")}
             disabled={busy || sharing}
@@ -536,7 +537,7 @@ export function Editor(
                 {v.meta.writer_device.slice(0, 8)} · {v.title}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </div>
       )}
       {sharing && (
@@ -546,7 +547,7 @@ export function Editor(
           ) : (
             <>
               <p>{t("notes.disclosure")}</p>
-              <select
+              <AppSelect
                 autoFocus
                 disabled={busy}
                 aria-label={t("notes.recipient")}
@@ -563,7 +564,7 @@ export function Editor(
                     {a.names.join(", ")} · {a.account_id}
                   </option>
                 ))}
-              </select>
+              </AppSelect>
             </>
           )}
           <Button

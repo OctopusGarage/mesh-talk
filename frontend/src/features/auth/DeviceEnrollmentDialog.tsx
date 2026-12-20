@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -209,7 +210,7 @@ export function DeviceEnrollmentDialog() {
           <Label htmlFor="enrollment-source">
             {t("deviceEnrollment.source")}
           </Label>
-          <select
+          <AppSelect
             id="enrollment-source"
             value={sourceId}
             disabled={busy || !sources.length}
@@ -227,7 +228,7 @@ export function DeviceEnrollmentDialog() {
                 {shortId(source.device_id, 8)})
               </option>
             ))}
-          </select>
+          </AppSelect>
           {phase === "idle" && !sources.length && (
             <p className="text-xs leading-relaxed text-muted-foreground">
               {t("deviceEnrollment.noSources")}

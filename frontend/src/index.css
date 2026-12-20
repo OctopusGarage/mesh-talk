@@ -1420,3 +1420,24 @@ html[data-os="macos"] {
       height 170ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
+
+/* Keep the field's layout and replace the platform double arrow. */
+select.app-select {
+  appearance: none;
+  padding-inline-end: 1.9rem;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23778080' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.45rem center;
+  background-size: 1rem;
+}
+select.app-select:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+@media (forced-colors: active) {
+  select.app-select {
+    appearance: auto;
+    background-image: none;
+  }
+}

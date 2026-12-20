@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -138,7 +139,7 @@ export function PersonalDownload({ file }: { file: string }) {
               t("common.loading")
             )}
           </p>
-          <select
+          <AppSelect
             aria-label={t("composer.transferMode")}
             disabled={busy}
             className="w-full rounded-md border bg-popover p-2 text-foreground"
@@ -156,7 +157,7 @@ export function PersonalDownload({ file }: { file: string }) {
               {t("composer.plainSpeed")}
             </option>
             <option value="standard">{t("direct.standard")}</option>
-          </select>
+          </AppSelect>
           {mode === "plaintext" && (
             <p role="alert">{t("direct.plainWarning")}</p>
           )}

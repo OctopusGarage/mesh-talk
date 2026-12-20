@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useRef, useState } from "react";
 import { clearIdleMediaPreviews } from "./mediaFile";
 import { FileDown } from "lucide-react";
@@ -114,7 +115,7 @@ export function AttachmentReceiveSettings({
 
   const control = (
     <div className="space-y-1.5">
-      <select
+      <AppSelect
         id={account ? undefined : "setting-attachment-receive"}
         data-testid={
           account ? "contact-attachment-receive" : "global-attachment-receive"
@@ -137,7 +138,7 @@ export function AttachmentReceiveSettings({
         )}
         <option value="ask">{t("files.receiveAsk")}</option>
         <option value="auto">{t("files.receiveAuto")}</option>
-      </select>
+      </AppSelect>
       {!account && mode && (
         <>
           <label className="flex items-center gap-2 text-sm">

@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import {
   workspaceTools,
   navigationDisplay,
@@ -138,8 +139,12 @@ export function NavigationPreferences({
     </option>
   ));
   const select = (
-    <select
-      className={SELECT_CLASS}
+    <AppSelect
+      className={
+        menu
+          ? "h-10 w-full min-w-0 rounded-md bg-transparent pl-9 text-[13px] font-medium text-popover-foreground hover:bg-accent data-[state=open]:bg-accent"
+          : SELECT_CLASS
+      }
       id={menu ? undefined : "setting-navigation"}
       aria-label={t("workspace.navigation")}
       disabled={saving}
@@ -152,12 +157,15 @@ export function NavigationPreferences({
       }}
     >
       {choices}
-    </select>
+    </AppSelect>
   );
   if (menu)
     return (
-      <label className="grid gap-2 p-2 text-xs text-muted-foreground">
-        {t("workspace.navigation")}
+      <label className="relative mb-1 block border-b pb-1">
+        <PanelLeft
+          aria-hidden
+          className="pointer-events-none absolute top-3 left-3 size-4"
+        />
         {select}
       </label>
     );
