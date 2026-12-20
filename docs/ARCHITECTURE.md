@@ -3155,7 +3155,11 @@ commit and the interval from just before unlocking through notification,
 respectively. They may describe different operations. Never subtract maxima.
 `profile_reused` and `profile_appended` count successful local publication
 lookups and new appends per device and payload. `group_dial_busy` counts
-local admission deferrals included in group transport failures.
+local capacity deferrals during dialing. `group_dial_deferred` counts other
+dial deferrals without a remote timeout or I/O failure. Both are separate
+from `group_transport_failed`, which counts remote dial timeouts, dial I/O
+failures and exchange transport errors. These count attempts, including
+retried probes. They do not establish failed message delivery.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
 counts unchanged rejections that renew an extended pause.
 `rejection_busy` counts due retries of unchanged rejections deferred because
