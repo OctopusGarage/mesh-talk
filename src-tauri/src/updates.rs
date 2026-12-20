@@ -50,7 +50,7 @@ struct Release {
     assets: Vec<ReleaseAsset>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct ReleaseAsset {
     name: String,
     browser_download_url: String,
@@ -69,6 +69,7 @@ pub struct UpdateCheck {
     pub notes: String,
     pub package_name: Option<String>,
     pub package_size: Option<u64>,
+    pub estimated_patch_size: Option<u64>,
     // Retained for IPC compatibility; desktop packages have one canonical edition.
     pub edition: &'static str,
     pub channel: UpdateChannel,
@@ -191,6 +192,17 @@ fn describe_release(
         },
         package_size: if newer {
             asset.map(|asset| asset.size)
+        } else {
+            None
+        },
+        // Display hint only. The signed catalog and local executable determine eligibility.
+        estimated_patch_size: if automatic_install {
+            delta_catalog::patch_name(&release.tag_name, os, arch, env!("MESH_TALK_BUILD_TAG"))
+                .and_then(|name| selected_asset(release, &name))
+                .map(|patch| patch.size)
+                .filter(|size| {
+                    asset.is_some_and(|full| delta_catalog::worthwhile(full.size, *size, 0))
+                })
         } else {
             None
         },

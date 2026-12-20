@@ -295,7 +295,7 @@ test("Nightly choice persists, discards candidates and downloads the same deskto
   });
 });
 
-test("a signed update offers one-click installation and retries authorization without downloading again", async ({
+test("a signed update waits for restart consent and retries authorization without downloading again", async ({
   page,
 }) => {
   await enterChat(page);
@@ -360,7 +360,10 @@ test("a signed update offers one-click installation and retries authorization wi
   await openAbout(page);
   await page.getByTestId("check-for-updates").click();
   await page
-    .getByRole("button", { name: "Update and restart", exact: true })
+    .getByRole("button", { name: "Download update", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Restart to update", exact: true })
     .click();
   await expect(page.getByTestId("update-error")).toContainText(
     "Authorization canceled",
@@ -462,7 +465,7 @@ test("incremental preparation and full fallback show truthful progress and cance
   await openAbout(page);
   await page.getByTestId("check-for-updates").click();
   await page
-    .getByRole("button", { name: "Update and restart", exact: true })
+    .getByRole("button", { name: "Download update", exact: true })
     .click();
   await page.evaluate(() =>
     (
@@ -478,7 +481,9 @@ test("incremental preparation and full fallback show truthful progress and cance
   await expect(
     page.getByText("Preparing update…", { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("progress")).not.toHaveAttribute("value");
+  await expect(
+    page.getByTestId("update-panel").locator("progress"),
+  ).not.toHaveAttribute("value");
   await expect(
     page.getByLabel("Update channel", { exact: true }),
   ).toBeDisabled();
@@ -494,13 +499,15 @@ test("incremental preparation and full fallback show truthful progress and cance
   await expect(
     page.getByText("Downloading full update…", { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("progress")).toHaveAttribute("value", "0");
+  await expect(
+    page.getByTestId("update-panel").locator("progress"),
+  ).toHaveAttribute("value", "0");
   await expectDialogFitsViewport(page, "about-dialog");
   await page
     .getByRole("button", { name: "Cancel download", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Update and restart", exact: true }),
+    page.getByRole("button", { name: "Download update", exact: true }),
   ).toBeEnabled();
   await expect(page.getByTestId("update-error")).toHaveCount(0);
   expect(

@@ -597,6 +597,7 @@ export interface UpdateCheck {
   notes: string;
   package_name: string | null;
   package_size: number | null;
+  estimated_patch_size?: number | null;
   edition: "default";
 }
 

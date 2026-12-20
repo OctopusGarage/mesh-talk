@@ -400,6 +400,7 @@ impl Default for AppSettings {
 struct GlobalSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     update_channel: Option<crate::updates::UpdateChannel>,
+    update_mode: UpdateMode,
     discovery_port: Option<std::num::NonZeroU16>,
     minimize_to_tray: bool,
     stay_signed_in: bool,
@@ -411,6 +412,7 @@ impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: None,
             minimize_to_tray: true,
             stay_signed_in: true,
@@ -424,6 +426,7 @@ impl From<&AppSettings> for GlobalSettings {
     fn from(value: &AppSettings) -> Self {
         Self {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: value.discovery_port,
             minimize_to_tray: value.minimize_to_tray,
             stay_signed_in: value.stay_signed_in,
@@ -810,8 +813,10 @@ impl SettingsState {
         )
     }
     fn global_controls(&self, settings: &AppSettings) -> GlobalSettings {
+        let global = &self.0.lock().unwrap().global;
         GlobalSettings {
-            update_channel: self.0.lock().unwrap().global.update_channel,
+            update_channel: global.update_channel,
+            update_mode: global.update_mode,
             ..GlobalSettings::from(settings)
         }
     }
@@ -922,6 +927,7 @@ impl SettingsState {
         inner.revision += 1;
         inner.global = GlobalSettings {
             update_channel: inner.global.update_channel,
+            update_mode: inner.global.update_mode,
             ..GlobalSettings::from(&value)
         };
         inner.owner = None;
@@ -1057,6 +1063,35 @@ impl SettingsState {
 /// The persistence file for the two toggles, under the app config dir.
 const SETTINGS_FILE: &str = "settings.json";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UpdateMode {
+    Manual,
+    Check,
+    #[default]
+    Download,
+}
+
+#[tauri::command]
+pub(crate) async fn update_mode_preference<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, SettingsState>,
+    mode: Option<UpdateMode>,
+) -> Result<Option<UpdateMode>, CommandError> {
+    if !crate::updates::native::available() {
+        return Ok(None);
+    }
+    let state = state.inner().clone();
+    let path = state.global_path(&app)?;
+    let save = state.1.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _save = save;
+        state.mode_preference(&path, mode).map(Some)
+    })
+    .await
+    .map_err(|_| CommandError::Internal("Update preference worker stopped".into()))?
+}
+
 /// An explicit selection replaces the installation choice. A legacy channel
 /// initializes it only once, so replaying an interrupted import is harmless.
 #[tauri::command]
@@ -1078,6 +1113,23 @@ pub(crate) async fn update_channel_preference<R: tauri::Runtime>(
 }
 
 impl SettingsState {
+    fn mode_preference(
+        &self,
+        path: &std::path::Path,
+        mode: Option<UpdateMode>,
+    ) -> Result<UpdateMode, CommandError> {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(mode) = mode
+            && mode != inner.global.update_mode
+        {
+            let mut global = inner.global.clone();
+            global.update_mode = mode;
+            config_store::prepare_account_write(path, &global)?.commit_durable()?;
+            inner.global = global;
+        }
+        Ok(inner.global.update_mode)
+    }
+
     fn channel_preference(
         &self,
         path: &std::path::Path,
@@ -2083,6 +2135,41 @@ mod tests {
         assert_eq!(
             state.get_for_owner("alice").unwrap().download_dir,
             "my-files"
+        );
+    }
+
+    #[test]
+    fn installation_update_mode_survives_channel_and_account_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(SETTINGS_FILE);
+        let state = SettingsState::isolated(path.clone());
+        assert_eq!(
+            state.mode_preference(&path, None).unwrap(),
+            UpdateMode::Download
+        );
+        assert!(!path.exists());
+        state
+            .mode_preference(&path, Some(UpdateMode::Manual))
+            .unwrap();
+        state
+            .channel_preference(&path, Some(crate::updates::UpdateChannel::Nightly), None)
+            .unwrap();
+        state.set(AppSettings::default());
+        assert_eq!(
+            state.global_controls(&AppSettings::default()).update_mode,
+            UpdateMode::Manual
+        );
+        let reopened = SettingsState::isolated(path.clone());
+        let app = tauri::test::mock_app();
+        load_into_state(app.handle(), &reopened).unwrap();
+        assert!(
+            reopened
+                .mode_preference(root.path(), Some(UpdateMode::Check))
+                .is_err()
+        );
+        assert_eq!(
+            reopened.mode_preference(&path, None).unwrap(),
+            UpdateMode::Manual
         );
     }
 
@@ -3238,6 +3325,7 @@ mod tests {
         let bob = AccountSettings::default();
         let global = GlobalSettings {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: std::num::NonZeroU16::new(51000),
             minimize_to_tray: false,
             stay_signed_in: true,

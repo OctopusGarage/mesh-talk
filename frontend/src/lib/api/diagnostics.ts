@@ -114,7 +114,10 @@ export const obs = {
     invoke<void>("save_log_tail", { dest, summary: true }),
 };
 
+export type UpdateMode = "manual" | "check" | "download";
 export const updates = {
+  mode: (mode: UpdateMode | null) =>
+    invoke<UpdateMode | null>("update_mode_preference", { mode }),
   channelPreference: (
     channel: UpdateChannel | null,
     legacy: UpdateChannel | null,

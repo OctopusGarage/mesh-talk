@@ -26,6 +26,7 @@ import { LinkDeviceDialog } from "../LinkDeviceDialog";
 import { DiagnosticsDialog } from "../chatViews";
 import { settingsIntent } from "../settings/loadSettingsPage";
 import { SettingsDialog } from "../SettingsDialog";
+import { UpdateIndicator } from "../UpdateIndicator";
 import { AboutDialog } from "../AboutDialog";
 import { HelpDialog } from "@/features/help/HelpDialog";
 import { resolveHelpTarget } from "@/features/help/targets";
@@ -88,6 +89,7 @@ export function SidebarUtilities() {
 
   return (
     <>
+      <UpdateIndicator />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button

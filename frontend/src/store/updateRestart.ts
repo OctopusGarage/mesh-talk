@@ -3,7 +3,7 @@ import { useCalls } from "./calls";
 import { useDrafts } from "./drafts";
 import { useTransfers } from "./transfers";
 
-function assertNoActiveWork() {
+export function assertNoActiveWork() {
   const phase = useCalls.getState().phase;
   if (phase !== "idle" && phase !== "ended")
     throw new Error(i18n.t("about.updates.finishCall"));

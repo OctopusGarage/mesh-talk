@@ -227,7 +227,20 @@ def updater_name(tag, platform):
 def delta_asset_set(root, tag, platform):
     """Require an exact, bounded optional set before accepting any new roles."""
     full = updater_name(tag, platform)
-    catalog_path = root / (full + ".delta.json")
+    original = root / (full + ".delta.json")
+    extended = root / (full + ".delta-extended.json")
+    names = verify_delta_catalog(root, tag, platform, original, 2)
+    if extended.exists():
+        require(names and "-nightly." not in tag, "extended delta requires a stable legacy catalog")
+        names.update(verify_delta_catalog(root, tag, platform, extended, 5))
+        legacy = json.loads(original.read_bytes())
+        expanded = json.loads(extended.read_bytes())
+        require(len(expanded["bases"]) > 2 and legacy == {**expanded, "bases": expanded["bases"][:2]}, "inconsistent delta catalogs")
+    return names
+
+
+def verify_delta_catalog(root, tag, platform, catalog_path, maximum):
+    full = updater_name(tag, platform)
     if not catalog_path.exists():
         return set()
     require(not platform.startswith("linux_"), "delta unsupported on Linux")
@@ -255,7 +268,7 @@ def delta_asset_set(root, tag, platform):
         path = root / signature
         require(path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= 16384, "invalid delta signature file")
     bases = catalog["bases"]
-    require(isinstance(bases, list) and 0 < len(bases) <= 2, "invalid delta bases")
+    require(isinstance(bases, list) and 0 < len(bases) <= maximum, "invalid delta bases")
     def version(value):
         require(isinstance(value, str), "invalid delta base version")
         m = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-nightly\.([1-9][0-9]*)\.([1-9][0-9]*)|\.([1-9][0-9]*))?", value)

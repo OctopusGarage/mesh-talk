@@ -2899,6 +2899,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 writeDocument(a, key, "", null),
             );
           },
+          update_mode_preference: () => null,
           update_channel_preference: (a) => {
             const saved = sessionStorage.getItem("mock-native-update-channel");
             const selected = a.channel ?? saved ?? a.legacy;

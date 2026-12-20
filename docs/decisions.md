@@ -2316,3 +2316,10 @@ Schedule durable custody work only for mailboxes admitted by the current
 inventory. Apply signed device denials through the LAN denial owner before
 reconciling those routes. Retain absent cursors for one retention window.
 See the [implementation plan](shared-client-office-architecture.md).
+
+## Separate desktop update preparation from installation
+
+Eligible desktop installations can prepare signed releases while chat stays active.
+Only a user restart action may hand off to the installer. Keep cached bytes disposable
+and renew trust from the current release on reuse. Preserve the two-base catalog for
+existing clients when publishing [extended Stable coverage](updates.md#incremental-download-preparation).

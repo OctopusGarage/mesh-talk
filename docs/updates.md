@@ -1,8 +1,15 @@
 # Updating Mesh-Talk
 
 Open **More → About** and choose an **Update channel**, then **Check for updates**.
-Checks happen only when requested. Eligible installations offer **Update and restart**:
-Mesh-Talk downloads and verifies the signed update, installs it and restarts the application.
+Eligible packaged installations default to background checking and preparation. Change
+**Background updates** to automatic checks only or manual only. The installation's
+native global settings own this choice independently of accounts and WebView storage.
+The sidebar starts a single delayed check after 15 seconds, then waits one hour
+between attempts. It skips offline, reported cellular or data-saving connections,
+calls and unfinished transfers at admission. WebViews may omit network cost hints.
+No new checks run while an offer awaits action, including after cancellation.
+The sidebar indicator opens a dismissible progress panel. Closing it leaves the
+download running. Only **Restart to update** initiates installation.
 Other installations offer **Download update** with platform-specific manual instructions.
 Changing channels never starts a download or installation. Updates preserve the local data directory;
 storage compatibility remains a separate requirement.
@@ -58,7 +65,7 @@ The SDK enables TLS and system proxy support explicitly, with optional ZIP extra
 Windows receives the raw NSIS executable, Linux the raw AppImage, and macOS its `.app.tar.gz`
 payload through the SDK's unconditional macOS tar support. Release verification enforces these formats.
 
-**Update and restart** downloads into a private temporary folder, validates the exact release,
+**Download update** downloads into a private temporary folder, validates the exact release,
 channel, OS and architecture, checks size/SHA-256 and verifies the updater signature against the
 public key embedded in the running application. The signed version must equal the full logical
 release identity, including Nightly run and attempt. A renderer cannot provide URLs, paths, keys,
@@ -73,8 +80,12 @@ keep the prepared update retryable and offer **Download manually**. On Windows, 
 installer has successfully started, the SDK exits the old application. If installation is then
 canceled or fails, reopen Mesh-Talk and check again, or use the manual installer; the exited
 application cannot display an in-app retry. Window state is saved before this handoff, while
-native resources stay live until Windows accepts the installer launch. Prepared updates are session-local and temporary: restarting before
-installation requires downloading again. Restart requests use Tauri's lifecycle handling and macOS
+native resources stay live until Windows accepts the installer launch. Installation authority is session-local. A single disposable native cache file
+(up to 256 MiB, atomically replaced after verification) may avoid another payload transfer.
+On reuse the host obtains fresh release metadata and signatures, checks exact size
+and digest, stages a private copy and verifies the signed version again. A missing or
+damaged cache is a miss. Cache writes are best effort. Allow extra disk space for
+one replacement file while writing. Restart requests use Tauri's lifecycle handling and macOS
 LaunchServices rather than launching a child that inherits the login agent's process group.
 
 macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
@@ -96,9 +107,12 @@ through the ordinary full update; subsequent updates can use its installed execu
 
 The catalog is authenticated with the existing updater public key and full logical target
 version before its declarations are parsed. It binds the release kind, OS/architecture,
-canonical compressed fallback, optional native target and at most two older executable bases.
+canonical compressed fallback, optional native target and up to five older Stable executable bases or two Nightly bases.
+The original signed catalog contains at most two bases. When more qualify, a separate
+signed `.delta-extended.json` repeats those entries and adds the older bases.
+Legacy clients keep reading the original catalog.
 Release tooling reads at most 100 releases in 16 MiB of metadata and examines at most eight
-matching older candidates to find two authenticated bases. Prior payload downloads are bounded
+matching older candidates to find eligible authenticated bases. Prior payload downloads are bounded
 to 256 MiB and signatures to 16 KiB. Only a cryptographically valid legacy signature lacking
 a signed logical version is skipped as ineligible; other authentication failures stop the build.
 The host snapshots its own executable once; the renderer cannot select a base or a URL.
@@ -127,7 +141,11 @@ independently signed compressed full update once. Temporary delta files are disc
 Cancellation stops preparation, and catalog authentication, identity contradictions or final
 native signature failures stop the update. They never install failed bytes or silently downgrade.
 
-The UI distinguishes preparing the update from downloading a full fallback. Installation,
+Before download, a matching published patch name can supply a size estimate.
+Only authenticated metadata and the installed executable determine the actual route.
+The UI shows decimal MB from actual transfer progress. Native check metadata describes
+the full payload and is never presented as the patch download size. The UI distinguishes
+preparing the update from downloading a full fallback. Installation,
 authorization, draft/session guards, retries and restart remain the existing native flow.
 A successful full fallback is not evidence that an incremental update ran: native acceptance
 must record the actual patch route and transferred bytes, then verify the exact installed

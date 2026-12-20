@@ -9,6 +9,7 @@ import type {
   UpdateCheck,
 } from "@/lib/types";
 import { useUpdates } from "@/store/updates";
+import { UpdateIndicator } from "./UpdateIndicator";
 import { UpdatePanel } from "./UpdatePanel";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   revealItemInDir: vi.fn(),
 }));
 vi.mock("@/store/updateRestart", () => ({
+  assertNoActiveWork: vi.fn(),
   prepareUpdateRestart: vi.fn(async () => () => {}),
 }));
 vi.mock("@/lib/api", () => ({ updates: mocks }));
@@ -69,6 +71,7 @@ beforeEach(async () => {
   localStorage.clear();
   await i18n.changeLanguage("en");
   useUpdates.setState({
+    mode: null,
     phase: "idle",
     channelLoaded: false,
     channel: "stable",
@@ -145,7 +148,7 @@ it("keeps channel selection disabled during checks and verified downloads, then 
   expect(select().disabled).toBe(true);
   await act(async () => progress({ downloaded: 5242880, total: 10485760 }));
   expect(host.querySelector("progress")?.value).toBe(5242880);
-  expect(host.textContent).toContain("50%");
+  expect(host.textContent).toContain("50% · 5.24 MB / 10.49 MB");
   await act(async () =>
     progress({
       downloaded: 0,
@@ -216,8 +219,12 @@ it("reports a retryable check failure and an up-to-date installed identity", asy
   expect(host.querySelector('[data-testid="download-update"]')).toBeNull();
 });
 
-it("offers one-click updates only for eligible signed releases and shows native installation progress", async () => {
-  mocks.check.mockResolvedValue({ ...candidate, automatic_install: true });
+it("requires explicit restart only for eligible signed releases and shows native installation progress", async () => {
+  mocks.check.mockResolvedValue({
+    ...candidate,
+    automatic_install: true,
+    estimated_patch_size: 3842139,
+  });
   mocks.prepare.mockResolvedValue({
     path: "/private/payload",
     file_name: "app.tar.gz",
@@ -232,8 +239,12 @@ it("offers one-click updates only for eligible signed releases and shows native 
     });
   });
   await click("Check for updates");
-  expect(button("Update and restart").disabled).toBe(false);
-  await click("Update and restart");
+  expect(host.textContent).toContain("Estimated incremental download: 3.84 MB");
+  expect(host.textContent).not.toContain("10.49 MB");
+  expect(button("Download update").disabled).toBe(false);
+  await click("Download update");
+  expect(mocks.install).not.toHaveBeenCalled();
+  await click("Restart to update");
   expect(host.textContent).toContain("Installing update");
   expect(select().disabled).toBe(true);
   expect(
@@ -253,7 +264,9 @@ it("keeps native install failures recoverable with retry and a manual release li
   });
   mocks.install.mockRejectedValue(new Error("Authorization canceled"));
   await click("Check for updates");
-  await click("Update and restart");
+  await click("Download update");
+  expect(mocks.install).not.toHaveBeenCalled();
+  await click("Restart to update");
   expect(button("Restart to update").disabled).toBe(false);
   expect(host.textContent).toContain("Authorization canceled");
   expect(host.textContent).not.toContain("DEB or RPM");
@@ -340,4 +353,81 @@ it("renders supplied text inertly and keeps the release link for empty Nightly n
   expect(host.querySelector('[data-testid="update-notes"]')).toBeNull();
   await click("View release page");
   expect(mocks.openUrl).toHaveBeenCalledWith(candidate.release_url);
+});
+
+it.each(["manual", "check", "download"] as const)(
+  "schedules %s without ever installing in the background",
+  async (mode) => {
+    vi.useFakeTimers();
+    try {
+      mocks.check.mockResolvedValue({ ...candidate, automatic_install: true });
+      mocks.prepare.mockResolvedValue({
+        installable: true,
+        file_name: "payload",
+        path: "private",
+      });
+      await act(async () => {
+        useUpdates.setState({ mode });
+        root.render(createElement(UpdateIndicator));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14999);
+      });
+      expect(mocks.check).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(mocks.check).toHaveBeenCalledTimes(mode === "manual" ? 0 : 1);
+      expect(mocks.prepare).toHaveBeenCalledTimes(mode === "download" ? 1 : 0);
+      if (mode === "download")
+        expect(
+          host
+            .querySelector('[data-testid="sidebar-update"]')
+            ?.getAttribute("title"),
+        ).toContain("verified");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3600000);
+      });
+      expect(mocks.install).not.toHaveBeenCalled();
+      expect(mocks.prepare).toHaveBeenCalledTimes(mode === "download" ? 1 : 0);
+      await act(async () => root.render(null));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("skips background work while offline and drops a late check after unmount", async () => {
+  vi.useFakeTimers();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    let finish!: (release: UpdateCheck) => void;
+    mocks.check.mockImplementation(
+      () =>
+        new Promise<UpdateCheck>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => {
+      useUpdates.setState({ mode: "download" });
+      root.render(createElement(UpdateIndicator));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15000);
+    });
+    expect(mocks.check).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3600000);
+    });
+    expect(mocks.check).toHaveBeenCalledOnce();
+    await act(async () => root.render(null));
+    await act(async () => finish({ ...candidate, automatic_install: true }));
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    online.mockRestore();
+    vi.useRealTimers();
+  }
 });

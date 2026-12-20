@@ -1642,7 +1642,7 @@
             "reference": "docs/updates.md"
           },
           {
-            "name": "Optional signed executable-prefix deltas reconstruct exact signed native installer bytes within local bounds; missing or unsupported transport falls back once to the independently verified original compressed payload. Cancellation and authentication/identity failures never trigger fallback or installation.",
+            "name": "The native cache is disposable and reuse requires fresh release metadata, digest and signed-version verification. Extended Stable catalogs preserve the two-base legacy catalog. Optional signed executable-prefix deltas reconstruct exact signed native installer bytes within local bounds; missing or unsupported transport falls back once to the independently verified original compressed payload. Cancellation and authentication/identity failures never trigger fallback or installation.",
             "reference": "docs/updates.md#incremental-download-preparation"
           }
         ]

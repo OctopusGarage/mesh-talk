@@ -4,6 +4,7 @@ import type { UpdateCheck } from "@/lib/types";
 
 const api = vi.hoisted(() => ({
   check: vi.fn(),
+  mode: vi.fn(),
   channelPreference: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
@@ -145,6 +146,8 @@ it("downloads a signed update, saves drafts and delegates install/relaunch once"
     expect.any(Function),
     "stable",
   );
+  expect(api.install).not.toHaveBeenCalled();
+  await useUpdates.getState().install();
   expect(restart.prepare).toHaveBeenCalledOnce();
   expect(api.install).toHaveBeenCalledOnce();
   expect(useUpdates.getState().phase).toBe("restarting");
@@ -163,6 +166,7 @@ it("keeps a verified update ready when active work defers restart, and retries w
   );
   await useUpdates.getState().check();
   await useUpdates.getState().startDownload();
+  await useUpdates.getState().install();
   expect(useUpdates.getState()).toMatchObject({
     phase: "downloaded",
     error: "Finish the current call before updating.",
@@ -319,4 +323,21 @@ it("shares pending native channel reads and retries corrupted settings without c
   expect(useUpdates.getState().channel).toBe("stable");
   await useUpdates.getState().setChannel("stable");
   expect(useUpdates.getState().channelLoaded).toBe(true);
+});
+
+it("only acknowledges durable update preferences and preserves the previous choice on failure", async () => {
+  const { useUpdates } = await import("./updates");
+  api.mode
+    .mockResolvedValueOnce("manual")
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockResolvedValueOnce("check");
+  await useUpdates.getState().setMode(null);
+  await useUpdates.getState().setMode("download");
+  expect(useUpdates.getState()).toMatchObject({
+    mode: "manual",
+    modePending: false,
+    error: "disk full",
+  });
+  await useUpdates.getState().setMode("check");
+  expect(useUpdates.getState()).toMatchObject({ mode: "check", error: null });
 });

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { UpdateMode } from "@/lib/api/diagnostics";
 import { updates } from "@/lib/api";
 import { prepareUpdateRestart } from "./updateRestart";
 import { errorMessage } from "@/lib/error";
@@ -19,6 +20,9 @@ export type UpdatePhase =
   | "restarting";
 
 interface UpdateState {
+  mode: UpdateMode | null;
+  modePending: boolean;
+  setMode: (mode: UpdateMode | null) => Promise<void>;
   phase: UpdatePhase;
   channel: UpdateChannel;
   currentVersion: string | null;
@@ -56,6 +60,20 @@ let cancelRequested = false;
 
 /** Keep a running download observable when About is closed and reopened. */
 export const useUpdates = create<UpdateState>((set, get) => ({
+  mode: null,
+  modePending: false,
+  setMode: async (value) => {
+    if (get().modePending) return;
+    set({ modePending: true });
+    try {
+      const mode = await updates.mode(value);
+      set({ mode: mode ?? null, ...(value ? { error: null } : {}) });
+    } catch (cause) {
+      if (value) set({ error: errorMessage(cause) });
+    } finally {
+      set({ modePending: false });
+    }
+  },
   channel: "stable",
   channelPending: false,
   channelLoaded: false,
@@ -122,7 +140,12 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   error: null,
   canceling: false,
   check: async () => {
-    if (get().channelPending || isBusy(get().phase)) return;
+    if (
+      get().channelPending ||
+      isBusy(get().phase) ||
+      get().download?.installable
+    )
+      return;
     set({ phase: "checking", error: null, release: null, download: null });
     try {
       if (!get().channelLoaded && !(await get().loadChannel())) {
@@ -149,7 +172,9 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       phase: "downloading",
       canceling: false,
       error: null,
-      progress: { downloaded: 0, total: release.package_size ?? 0 },
+      progress: release.automatic_install
+        ? { phase: "preparing", downloaded: 0, total: 0 }
+        : { downloaded: 0, total: release.package_size ?? 0 },
     });
     try {
       const download = await (
@@ -160,7 +185,6 @@ export const useUpdates = create<UpdateState>((set, get) => ({
         return;
       }
       set({ download, phase: "downloaded", canceling: false });
-      if (download.installable) await get().install();
     } catch (cause) {
       set({
         error: cancelRequested ? null : errorMessage(cause),

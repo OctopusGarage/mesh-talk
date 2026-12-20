@@ -1,6 +1,9 @@
 # Check for and install updates
 
-Check for updates on demand. Eligible installations can update and restart; a manual download is also available.
+Eligible desktop installations check and download in the background by default.
+Open the sidebar update indicator to see progress or restart when ready. You can
+close the panel and keep chatting. In **More → About**, choose **Background updates**
+to switch to automatic checks only or manual updates.
 
 ## Check and download
 
@@ -10,8 +13,8 @@ Check for updates on demand. Eligible installations can update and restart; a ma
 4. Review the changes. Choose **Show more changes** for additional items. Upgrade notices and known issues stay visible.
 5. Open **View release page** or **Download manually** for the complete notes, then choose the update action offered for your installation.
 
-- **Update and restart** downloads and verifies the signed update. If a call or transfer delays installation, finish it and choose **Restart to update** when ready. **Download manually** opens the release page if you prefer a manual installation or need to retry after an installer error.
-- **Download update** downloads the release ZIP and verifies its size and SHA-256 digest. Choose **Show in Downloads**, then follow the manual steps below.
+- **Download update** prepares the signed update. Choose **Restart to update** to install it. If a call or transfer delays installation, finish it and choose **Restart to update** when ready. **Download manually** opens the release page if you prefer a manual installation or need to retry after an installer error.
+- On manual-only installations, **Download update** downloads the release ZIP and verifies its size and SHA-256 digest. Choose **Show in Downloads**, then follow the manual steps below.
 
 Switching back to Stable changes future checks; it does not automatically downgrade a Nightly installation. **Download Stable manually** opens the official Stable download if you want to return manually. Keep a backup before doing so. Stable and Nightly use the same local data directory.
 

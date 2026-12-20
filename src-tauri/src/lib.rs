@@ -753,6 +753,7 @@ pub fn run_tauri_configured(
                 crate::integrations::local_access::set_local_agent_access,
                 crate::settings::get_app_settings,
                 crate::settings::update_channel_preference,
+                crate::settings::update_mode_preference,
                 crate::settings::appearance::local_appearance,
                 crate::history_storage::history_storage_usage,
                 crate::settings::reconcile_account_settings,

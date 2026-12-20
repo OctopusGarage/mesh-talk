@@ -2058,6 +2058,7 @@
         "frontend/src/store/updateRestart.ts",
         "frontend/src/store/updateRestart.test.ts",
         "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/features/chat/UpdateIndicator.tsx",
         "docs/evals/update-notes-ai-eval-suite.json",
         "frontend/src/features/chat/UpdateNotes.tsx",
         "frontend/src/features/chat/UpdatePanel.test.ts",
@@ -2082,7 +2083,7 @@
             "reference": "docs/updates.md#in-app-release-notes"
           },
           {
-            "name": "About restores the installation channel before checking, imports a legacy choice only when absent, and acknowledges channel changes after native save. Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
+            "name": "About restores the installation channel before checking, imports a legacy choice only when absent, and acknowledges channel changes after native save. Only host-eligible signed updates can prepare in the background. Installation requires explicit restart consent. Cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
             "reference": "docs/updates.md#one-click-installation"
           },
           {
@@ -4420,6 +4421,7 @@
         "frontend/src/store/updateRestart.ts",
         "frontend/src/store/updateRestart.test.ts",
         "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/features/chat/UpdateIndicator.tsx",
         "frontend/src/features/chat/UpdateNotes.tsx",
         "frontend/src/features/chat/UpdatePanel.test.ts",
         "frontend/src/lib/api/diagnostics.ts",

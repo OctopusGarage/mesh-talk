@@ -168,6 +168,7 @@ impl HttpsRelease {
     ) -> PreparationHost<'a, tauri::test::MockRuntime> {
         PreparationHost {
             app,
+            cache_path: None,
             metadata_http: self.http.clone(),
             signature_http: self.http.clone(),
             payload_http: self.http.clone(),
@@ -505,3 +506,36 @@ async fn prepared_install_errors_preserve_the_stage_without_restarting() {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 #[path = "delta_https_tests.rs"]
 mod delta_https_tests;
+
+#[tokio::test]
+async fn https_cache_rechecks_metadata_and_signature_and_repairs_corruption() {
+    let _state = TEST_STATE.lock().await;
+    let app = test_app();
+    let server = HttpsRelease::new().await;
+    let payload = server.publish(VERSION, PAYLOAD, true);
+    let cache = app._profile.path().join("update.bin");
+    for (index, expected) in [1, 0, 1].into_iter().enumerate() {
+        clear_stage().await;
+        if index == 2 {
+            std::fs::write(&cache, vec![0; PAYLOAD.len()]).unwrap();
+        }
+        server.requests.lock().unwrap().clear();
+        let mut host = server.host(app.app.handle(), super::tests::FIXTURE_KEY);
+        host.cache_path = Some(cache.clone());
+        let result = prepare_from(
+            host,
+            VERSION.into(),
+            Some(UpdateChannel::Nightly),
+            Channel::new(|_| Ok(())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(&result.path).unwrap(), PAYLOAD);
+        assert_eq!(std::fs::read(&cache).unwrap(), PAYLOAD);
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 2 + expected);
+        assert!(requests.contains(&format!("{payload}.sig")));
+        assert_eq!(requests.iter().filter(|p| **p == payload).count(), expected);
+    }
+    clear_stage().await;
+}
