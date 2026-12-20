@@ -28,6 +28,13 @@ database commits supply no profile wake. A broad local mailbox source hint can
 unblock an unresolved parent, so the mailbox owner coalesces it for one second
 without extending the first deadline. An arriving relay change and explicit
 network or permission invalidation still use their existing immediate paths.
+For channel custody, compare canonical routes, lease transitions, signed
+roster metadata epoch, custody revision and sharing state before requesting
+a blocking projection read on a roster wake. Keep one pre-read hint after
+success and replace the lease map on every observation. Never skip a due
+deadline, a failed observation retry or another subscription. An unchanged
+heartbeat cannot postpone repair. Scheduling hints grant no authorization.
+
 Group recovery runs its local reception pass before the peer exchange and
 skips a second pass after a clean peer turn with no applied events. A targeted
 group wake does not reset the failure backoff of the broad repair sweep.

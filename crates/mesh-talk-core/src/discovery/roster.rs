@@ -305,6 +305,7 @@ pub struct Roster {
     conflicting_history: HashSet<UserId>,
     linked_bindings: HashMap<UserId, (PublicIdentity, crate::identity::account::DeviceCertificate)>,
     metadata_digest: Option<[u8; 32]>,
+    metadata_epoch: u64,
     #[cfg(test)]
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
@@ -326,6 +327,7 @@ impl Default for Roster {
             conflicting_history: HashSet::new(),
             linked_bindings: HashMap::new(),
             metadata_digest: None,
+            metadata_epoch: 0,
             #[cfg(test)]
             metadata_rebuilds: 0,
             changes: std::sync::Arc::new(Notify::new()),
@@ -341,6 +343,16 @@ impl Default for Roster {
 }
 
 impl Roster {
+    // A cheap scheduling hint. Never rebuild signed metadata on the async reactor.
+    pub(crate) fn metadata_epoch(&self) -> u64 {
+        self.metadata_epoch
+    }
+
+    fn invalidate_metadata(&mut self) {
+        self.metadata_epoch = self.metadata_epoch.wrapping_add(1);
+        self.metadata_digest = None;
+    }
+
     /// Content identity of exported signed metadata, never presence or authority.
     pub(crate) fn metadata_digest(&mut self) -> Result<[u8; 32], crate::eventlog::LogError> {
         use sha2::{Digest, Sha256};
@@ -368,7 +380,7 @@ impl Roster {
 
     fn store_live(&mut self, announce: &Announce) {
         if self.announcements.get(&announce.user_id) != Some(announce) {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.announcements
                 .insert(announce.user_id.clone(), announce.clone());
         }
@@ -380,13 +392,13 @@ impl Roster {
         self.opened_at.remove(id);
         self.pending_routes.remove(id);
         if self.announcements.remove(id).is_some() {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
         }
     }
 
     fn store_history(&mut self, announce: &Announce) {
         if self.historical.get(&announce.user_id) != Some(announce) {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.historical
                 .insert(announce.user_id.clone(), announce.clone());
         }
@@ -535,7 +547,7 @@ impl Roster {
             || self.conflicting_history.contains(&id);
         if changed {
             self.forget(public);
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.historical.remove(&id);
             self.conflicting_history.remove(&id);
         }
@@ -1034,7 +1046,7 @@ impl Roster {
                 || (old.account_id().is_some() && old.account_id() != announce.account_id())
         }) {
             if self.conflicting_history.insert(announce.user_id.clone()) {
-                self.metadata_digest = None;
+                self.invalidate_metadata();
             }
         } else if self.historical.len() < MAX_PEERS
             || self.historical.contains_key(&announce.user_id)
@@ -1279,7 +1291,7 @@ impl Roster {
         self.announcements
             .retain(|id, _| self.peers.contains_key(id));
         if live_before != self.announcements.len() {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
         }
         let after: usize = self.peers.values().map(|peer| peer.routes.len() + 1).sum();
         if before != after {

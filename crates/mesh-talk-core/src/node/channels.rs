@@ -386,7 +386,13 @@ impl ChannelRecoveryBackoff {
         )
     }
 }
-type ChannelControlDeadlines = HashMap<([u8; 32], [u8; 32]), Option<Instant>>;
+struct ChannelRouteInput {
+    digest: [u8; 32],
+    metadata_epoch: u64,
+    renewed: bool,
+}
+
+type ChannelRouteDeadlines = HashMap<([u8; 32], [u8; 32]), Option<Instant>>;
 
 /// One finite replay sweep. These are scheduling cursors, never remote ACKs.
 struct ChannelControlReplay {
@@ -467,7 +473,7 @@ struct ChannelControlInputs {
     maintenance: tokio::sync::watch::Receiver<u64>,
     roster_wake: ControlRosterWake,
     input: [u8; 32],
-    deadlines: ChannelControlDeadlines,
+    deadlines: ChannelRouteDeadlines,
 }
 impl ChannelControlInputs {
     fn new(node: &Node) -> Self {
@@ -477,7 +483,7 @@ impl ChannelControlInputs {
         let availability = node.subscribe_sibling_availability();
         let maintenance = node.storage.database().subscribe_maintenance_changes();
         let mut deadlines = HashMap::new();
-        let (input, _) = node.channel_control_route_input(&mut deadlines);
+        let input = node.channel_route_input(&mut deadlines).digest;
         Self {
             metadata,
             roster,
@@ -507,7 +513,11 @@ impl ChannelControlInputs {
             change = self.availability.changed() => { change.ok()?; (false, "availability", reason::REPLAY_AVAILABILITY_INPUT) },
             change = self.maintenance.changed() => { change.ok()?; (false, "maintenance", reason::REPLAY_MAINTENANCE_INPUT) },
         };
-        let (input, renewed) = node.channel_control_route_input(&mut self.deadlines);
+        let ChannelRouteInput {
+            digest: input,
+            renewed,
+            ..
+        } = node.channel_route_input(&mut self.deadlines);
         let changed = force || renewed || input != self.input;
         if changed {
             node.observe_mailbox_work(counter, None);
@@ -1251,13 +1261,14 @@ impl Node {
         periodic: bool,
         maintenance: impl std::future::Future<Output = ()>,
     ) {
+        use crate::storage::work_summary::DbOwner;
         let custody = Arc::clone(&self).run_channel_custody_recovery_loop(periodic);
         let controls = Arc::clone(&self).run_channel_control_recovery_loop(periodic);
         tokio::select! {
-            _ = Box::pin(controls) => {}
+            _ = Box::pin(DbOwner::Control.scope(controls)) => {}
             _ = Box::pin(self.run_local_channel_recovery_loop(changes, periodic)) => {}
-            _ = crate::storage::work_summary::DbOwner::Maintenance.scope(maintenance) => {}
-            _ = custody => {}
+            _ = DbOwner::Maintenance.scope(maintenance) => {}
+            _ = DbOwner::Custody.scope(custody) => {}
         }
     }
 
@@ -1429,44 +1440,6 @@ impl Node {
     }
 
     // Independent subscriptions never consume the local recovery Notify permit.
-    async fn channel_custody_work_input(self: &Arc<Self>) -> Result<[u8; 32], LogError> {
-        use sha2::{Digest, Sha256};
-        let projection = self.observe_channel_custody_revision().await?;
-        let custody = self
-            .channel_custody
-            .lock()
-            .expect("custody mutex")
-            .revision();
-        let now = Instant::now();
-        let mut peers: Vec<_> = self
-            .roster
-            .lock()
-            .expect("roster mutex")
-            .peer_records()
-            .map(|peer| {
-                let routes = peer.scheduling_endpoints();
-                let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
-                (
-                    peer.public.clone(),
-                    peer.account_id.clone(),
-                    peer.post_office,
-                    routes,
-                    online,
-                )
-            })
-            .collect();
-        peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-        let bytes = bincode::serialize(&(
-            projection,
-            custody,
-            peers,
-            self.group_file_sharing_status().paused,
-            self.sibling_availability_revision(),
-        ))
-        .map_err(|error| LogError::Serialization(error.to_string()))?;
-        Ok(Sha256::digest(bytes).into())
-    }
-
     async fn run_channel_custody_recovery_loop(self: Arc<Self>, periodic: bool) {
         let mut metadata = self.subscribe_channel_changes();
         let mut network = self.network_changes.subscribe();
@@ -1475,6 +1448,8 @@ impl Node {
         let mut roster = self.subscribe_roster_changes();
         let mut availability = self.subscribe_sibling_availability();
         let mut source = self.storage.database().subscribe_source_changes();
+        let mut deadlines = ChannelRouteDeadlines::new();
+        let mut last_hint = None;
         let mut custody_cursor = 0usize;
         let mut recheck_cursor = 0usize;
         let mut retry_cursors = HashMap::<ConversationId, CustodyRetryCursor>::new();
@@ -1486,6 +1461,7 @@ impl Node {
         let mut retry_at = tokio::time::Instant::now();
         let mut recheck_at = retry_at;
         loop {
+            let mut roster_wake = false;
             {
                 let timer = tokio::time::sleep_until(retry_at.min(recheck_at));
                 tokio::pin!(timer);
@@ -1505,7 +1481,7 @@ impl Node {
                     change = ui.changed() => { if change.is_err() { return; } },
                     change = source.changed() => { if change.is_err() { return; } },
                     change = documents.changed() => { if change.is_err() { return; } },
-                    change = roster.changed() => { if change.is_err() { return; } },
+                    change = roster.changed() => { if change.is_err() { return; } roster_wake = true; },
                     change = network.changed() => { if change.is_err() { return; } input = None; },
                     change = availability.changed() => { if change.is_err() { return; } },
                     change = metadata.recv() => match change {
@@ -1519,11 +1495,38 @@ impl Node {
                 recheck_at = retry_at;
                 continue;
             }
+            // Capture before awaiting storage. Concurrent changes retain their own
+            // watch permits. A failed read cannot establish a reusable baseline.
+            let routes = self.channel_route_input(&mut deadlines);
+            let custody = self
+                .channel_custody
+                .lock()
+                .expect("custody mutex")
+                .revision();
+            let paused = self.group_file_sharing_status().paused;
+            let hint = (routes.digest, routes.metadata_epoch, custody, paused);
+            if roster_wake
+                && !routes.renewed
+                && last_hint == Some(hint)
+                && tokio::time::Instant::now() < retry_at.min(recheck_at)
+            {
+                #[cfg(test)]
+                self.trace_account_client(&self.identity.public(), || {
+                    "channel_recovery_custody_heartbeat".into()
+                });
+                tokio::task::yield_now().await;
+                continue;
+            }
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 "channel_recovery_custody_input_begin".into()
             });
-            let observed = self.channel_custody_work_input().await.ok();
+            let observed = self
+                .observe_channel_custody_revision()
+                .await
+                .ok()
+                .map(|projection| (projection, routes.digest, custody, paused));
+            last_hint = observed.map(|_| hint);
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 format!(
@@ -1532,6 +1535,7 @@ impl Node {
                 )
             });
             if observed.is_none()
+                || routes.renewed
                 || observed != input
                 || (settled && tokio::time::Instant::now() >= retry_at)
             {
@@ -1605,18 +1609,14 @@ impl Node {
 
     // Raw observations do not grant replay credit. Canonical routing facts,
     // actual availability and privacy changes do; each dial still authorizes now.
-    fn channel_control_route_input(
-        &self,
-        deadlines: &mut ChannelControlDeadlines,
-    ) -> ([u8; 32], bool) {
+    fn channel_route_input(&self, deadlines: &mut ChannelRouteDeadlines) -> ChannelRouteInput {
         use sha2::{Digest, Sha256};
         let now = Instant::now();
         let mut current_deadlines = HashMap::new();
         let mut renewed = false;
-        let mut peers: Vec<_> = self
-            .roster
-            .lock()
-            .expect("roster mutex")
+        let roster = self.roster.lock().expect("roster mutex");
+        let metadata_epoch = roster.metadata_epoch();
+        let mut peers: Vec<_> = roster
             .peer_records()
             .map(|peer| {
                 let endpoints = peer.scheduling_endpoints();
@@ -1640,6 +1640,7 @@ impl Node {
                 )
             })
             .collect();
+        drop(roster);
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         let (routes, proof_revision) = self
             .privacy
@@ -1665,7 +1666,11 @@ impl Node {
         ))
         .expect("routing scheduling input serializes");
         *deadlines = current_deadlines;
-        (Sha256::digest(bytes).into(), renewed)
+        ChannelRouteInput {
+            digest: Sha256::digest(bytes).into(),
+            metadata_epoch,
+            renewed,
+        }
     }
 
     async fn replay_channel_controls_turn(self: &Arc<Self>, replay: &mut ChannelControlReplay) {
@@ -1879,6 +1884,7 @@ impl Node {
         changes: Arc<Notify>,
         periodic: bool,
     ) {
+        use crate::storage::work_summary::DbOwner;
         let mut cursor = 0usize;
         let mut last_target = None;
         let mut fallback_remaining = 0usize;
@@ -2101,7 +2107,13 @@ impl Node {
                     .map(|(channel, cycle, scope)| async move {
                         (
                             channel,
-                            node.pull_channel_from_members(channel, cycle, false, scope.members())
+                            DbOwner::Target
+                                .scope(node.pull_channel_from_members(
+                                    channel,
+                                    cycle,
+                                    false,
+                                    scope.members(),
+                                ))
                                 .await,
                         )
                     })
@@ -2180,17 +2192,23 @@ impl Node {
                             (channel, cycle, retry)
                         })
                         .collect();
+                    let owner = if retry_sweep {
+                        DbOwner::Retry
+                    } else {
+                        DbOwner::Sweep
+                    };
                     let mut pulls = stream::iter(targets)
                         .map(|(channel, cycle, retry)| async move {
                             (
                                 channel,
-                                node.pull_channel_from_members(
-                                    channel,
-                                    cycle,
-                                    true,
-                                    retry.as_ref().and_then(ChannelRetry::members),
-                                )
-                                .await,
+                                owner
+                                    .scope(node.pull_channel_from_members(
+                                        channel,
+                                        cycle,
+                                        true,
+                                        retry.as_ref().and_then(ChannelRetry::members),
+                                    ))
+                                    .await,
                             )
                         })
                         .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
@@ -8224,6 +8242,11 @@ mod fanout_tests {
                     "channel_recovery_custody_begin" => state.begun += 1,
                     "channel_recovery_custody_done" => state.scans += 1,
                     "channel_recovery_custody_recheck_begin" => state.rechecks += 1,
+                    "channel_recovery_custody_heartbeat" => {
+                        state.waiting = false;
+                        state.unchanged_input = true;
+                        state.cycles += 1;
+                    }
                     "channel_recovery_custody_cycle_done" => state.cycles += 1,
                     "channel_recovery_custody_wait" => state.waiting = true,
                     _ => {}
@@ -8252,7 +8275,7 @@ mod fanout_tests {
     }
 
     // A real same-proof heartbeat gives the owner an input cycle without
-    // manufacturing semantic demand. Wait through the async snapshot and rearm.
+    // manufacturing semantic demand. Wait through comparison and rearm.
     async fn observe_custody_heartbeat(
         node: &Node,
         proof: &Announce,
@@ -8286,7 +8309,8 @@ mod fanout_tests {
         use crate::{identity::account::Account, node::test_support::node_with_files};
         let dir = tempfile::tempdir().unwrap();
         let peer = DeviceIdentity::generate();
-        let proof = Announce::new_with_account(&peer, &Account::generate(), "known peer", 12345);
+        let peer_account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &peer_account, "known peer", 12345);
         let (node, _, _) = node_with_files(
             dir.path(),
             DeviceIdentity::generate(),
@@ -8324,7 +8348,8 @@ mod fanout_tests {
                 initial,
                 "settled unchanged custody must not rescan own-message keys every three seconds"
             );
-            for ip in ["127.0.0.1", "127.0.0.2"] {
+            let before = observed.lock().unwrap().entered;
+            for ip in ["127.0.0.1", "127.0.0.2"].into_iter().cycle().take(16) {
                 observe_custody_heartbeat(&node, &proof, ip, &observed).await;
                 assert_eq!(
                     observed.lock().unwrap().scans,
@@ -8332,6 +8357,11 @@ mod fanout_tests {
                     "known-route freshness/preference renewal must not admit custody scans"
                 );
             }
+            assert_eq!(
+                observed.lock().unwrap().entered,
+                before,
+                "equal heartbeats must skip the projection reader"
+            );
             tokio::time::advance(Duration::from_secs(45)).await;
             await_custody_observation(&observed, |state| state.rechecks >= 2 && state.waiting)
                 .await;
@@ -8361,6 +8391,17 @@ mod fanout_tests {
             );
             await_custody_observation(&observed, |state| {
                 state.scans > after_message && state.waiting
+            })
+            .await;
+            let after_route = observed.lock().unwrap().scans;
+            let renamed = Announce::new_with_account(&peer, &peer_account, "renamed", 12345);
+            node.roster.lock().unwrap().update(
+                &renamed,
+                "127.0.0.3".parse().unwrap(),
+                &node.user_id(),
+            );
+            await_custody_observation(&observed, |state| {
+                state.scans > after_route && state.waiting
             })
             .await;
         };

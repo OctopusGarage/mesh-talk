@@ -3150,13 +3150,19 @@ Nonblocking admission retains up to 1,024 static source sites and reports
 contention losses, overflow, missing page counts and skipped windows. The
 top three by each of pages, elapsed time and call count include a Rust
 basename and line number. The three rankings overlap. Each `frequent`
-entry gives the observed count as `n`. Never include paths, SQL, arguments, identities or message
+entry gives the observed count as `n`. Its adjacent `by_task` field splits that site
+across the same fixed owners with saturating 32-bit counts. These are
+subsets of the totals. For comparison with older windows, sum custody,
+control, target, sweep, retry and recovery once to reconstruct the former
+recovery total. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
 
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,
-`recovery` the other channel recovery branches, `account` account history
+`custody` channel custody reconciliation, `control` control replay, `target`
+targeted member pulls, `sweep` broad member repair, `retry` failed member
+repair, `recovery` remaining local channel work, `account` account history
 and wake loops, `profile` publication and compaction, and `expiry` expiry work.
 The innermost instrumented future owns the operation. Tracked runtime children
 capture the owner when wrapped, including blocking work. Unscoped operations

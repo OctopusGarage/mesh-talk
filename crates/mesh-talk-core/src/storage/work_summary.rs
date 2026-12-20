@@ -88,6 +88,11 @@ pub(crate) enum DbOwner {
     Mailbox,
     Delivery,
     Recovery,
+    Custody,
+    Control,
+    Target,
+    Sweep,
+    Retry,
     Maintenance,
     Account,
     Profile,
@@ -99,6 +104,11 @@ const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
     "mailbox",
     "delivery",
     "recovery",
+    "custody",
+    "control",
+    "target",
+    "sweep",
+    "retry",
     "maintenance",
     "account",
     "profile",
@@ -130,10 +140,16 @@ struct OwnerCost {
     wait_max_us: u64,
 }
 
+#[derive(Default)]
+struct SiteCost {
+    cost: Cost,
+    calls: [u32; OWNER_NAMES.len()],
+}
+
 struct Window {
     owners: [OwnerCost; OWNER_NAMES.len()],
     started: Instant,
-    sites: HashMap<Site, Cost>,
+    sites: HashMap<Site, SiteCost>,
     total: Cost,
     longest_commit_us: u64,
     longest_release_us: u64,
@@ -158,7 +174,8 @@ impl Window {
         }
     }
     fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64, wait_us: u64) {
-        let owner = &mut self.owners[DbOwner::current() as usize];
+        let index = DbOwner::current() as usize;
+        let owner = &mut self.owners[index];
         owner.cost.add(rows, pages.unwrap_or_default(), us);
         owner.wait_us = owner.wait_us.saturating_add(wait_us);
         owner.wait_max_us = owner.wait_max_us.max(wait_us);
@@ -168,7 +185,9 @@ impl Window {
         let pages = pages.unwrap_or_default();
         self.total.add(rows, pages, us);
         if self.sites.len() < LIMIT || self.sites.contains_key(&site) {
-            self.sites.entry(site).or_default().add(rows, pages, us);
+            let entry = self.sites.entry(site).or_default();
+            entry.cost.add(rows, pages, us);
+            entry.calls[index] = entry.calls[index].saturating_add(1);
         } else {
             self.overflow = self.overflow.saturating_add(1);
         }
@@ -378,7 +397,11 @@ impl fmt::Display for Summary {
                 )?;
             }
         }
-        let mut sites: Vec<_> = w.sites.iter().collect();
+        let mut sites: Vec<_> = w
+            .sites
+            .iter()
+            .map(|(site, entry)| (site, &entry.cost))
+            .collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
                 if label == "writes" {
@@ -396,7 +419,15 @@ impl fmt::Display for Summary {
             (std::cmp::Reverse(cost.calls), site.file, site.line)
         });
         for (site, cost) in sites.iter().take(3) {
-            write!(f, " frequent=[{site} n={}]", cost.calls)?;
+            write!(f, " frequent=[{site} n={}] by_task=[", cost.calls)?;
+            let mut separator = "";
+            for (name, count) in OWNER_NAMES.iter().zip(&w.sites[site].calls) {
+                if *count != 0 {
+                    write!(f, "{separator}{name}={count}")?;
+                    separator = " ";
+                }
+            }
+            write!(f, "]")?;
         }
         Ok(())
     }
@@ -595,6 +626,22 @@ impl Measurement {
 mod tests {
     use super::*;
     #[test]
+    fn recovery_lanes_have_exclusive_labels() {
+        for (owner, name) in [
+            (DbOwner::Custody, "custody"),
+            (DbOwner::Control, "control"),
+            (DbOwner::Target, "target"),
+            (DbOwner::Sweep, "sweep"),
+            (DbOwner::Retry, "retry"),
+        ] {
+            DbOwner::Recovery.run(|| {
+                owner.run(|| assert_eq!(OWNER_NAMES[DbOwner::current() as usize], name));
+                assert_eq!(DbOwner::current(), DbOwner::Recovery);
+            });
+        }
+    }
+
+    #[test]
     fn shared_site_counts_each_owner_once_and_separates_wait_from_work() {
         let now = Instant::now();
         let mut w = Window::new(now);
@@ -621,7 +668,7 @@ mod tests {
             "db_maintenance=[calls=1 rows=2 pages=1 us=20 max_us=20 wait_us=50 wait_max_us=50]"
         ));
         assert!(text.contains("db_other=[calls=4 "));
-        assert!(text.contains("frequent=[sync.rs:7 n=8]"));
+        assert!(text.contains("frequent=[sync.rs:7 n=8] by_task=[recovery=7 maintenance=1]"));
         assert!(!text.contains("private"));
         assert!(!text.contains("db_profile="));
         assert!(

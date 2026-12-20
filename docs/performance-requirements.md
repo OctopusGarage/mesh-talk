@@ -99,7 +99,11 @@ Replace the prior list on a miss. Larger lists retain global invalidation
 and cold indexes retain source fallback. Keep the global revisions intact.
 In `idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance`,
 16 unchanged observations must add zero VM steps to the scoped kind lookup.
-The observation still enters the database guard to verify the version.
+An admitted observation still enters the database guard to verify the version.
+In `settled_channel_custody_waits_for_semantic_change_instead_of_three_second_scan`,
+16 same-proof heartbeats across known routes must admit zero projection
+reads before the deadline. Recheck on a new route, changed proof or message.
+Retain one deadline per roster identity until the next snapshot or shutdown.
 For ranked headers, both parent membership checks and the per-row retention
 check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.

@@ -1560,8 +1560,10 @@ identity, current authority and a finite deadline; public invisibility must not
 disable authorized private recovery. A repeated live heartbeat is not new data,
 while expired-to-fresh evidence at the same endpoint is a reconnect. Preserve
 the previous lease deadline and refresh it on unchanged observations too; a
-sampled online boolean alone can miss the intervening expiry. Every semantic
-hash dependency needs a subscribed producer, including policy-only changes.
+sampled online boolean alone can miss the intervening expiry. Count scheduling reader entries
+as well as completed scans. The settled channel custody test checks both on
+unchanged heartbeats. Every semantic hash dependency needs a subscribed
+producer, including policy-only changes.
 The real accept-owner controls in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs)
 cover these edges and metadata progress while actual control I/O remains held.
 Preserve
