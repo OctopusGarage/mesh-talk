@@ -6,22 +6,37 @@ use crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS;
 use rusqlite::OptionalExtension;
 
 // Runtime-only sealed hints, scoped to one profile connection. No authority
-// or decoded payload is cached. Both absent and present rows expire on writes.
+// or decoded payload is cached. Both hits and misses expire on MAIN writes.
+// Keep the last full batch while filling the next, so one more key cannot
+// discard an entire recently read page at the capacity boundary.
 const WRAPPER_READ_LIMIT: usize = 512;
 #[derive(Default)]
 pub(super) struct WrapperReads {
-    revision: Option<(u32, u64)>,
+    revision: Option<crate::storage::database::MainWriteStamp>,
     entries: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
+    previous: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
     #[cfg(test)]
     queries: usize,
 }
 
 impl WrapperReads {
     fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
-        let revision = crate::storage::database::EncryptedDatabase::main_data_version_on(c)?
-            .map(|version| (version, c.total_changes()));
-        if revision != self.revision {
+        // This profile has one leased writer. TEMP session traffic and
+        // participant scratch also advance total_changes. Neither can
+        // change a sealed MAIN mapping. Never publish uncommitted hints.
+        // A temporary MAIN can commit without flushing a page to disk.
+        let revision = if c.is_autocommit() && c.path().is_some_and(|path| !path.is_empty()) {
+            crate::storage::database::EncryptedDatabase::main_write_stamp_on(c)?
+        } else {
+            None
+        };
+        if !self
+            .revision
+            .zip(revision)
+            .is_some_and(|(old, now)| old.unchanged_since(&now))
+        {
             self.entries.clear();
+            self.previous.clear();
             self.revision = revision;
         }
         if keys.len() > WRAPPER_PAGE_IDS {
@@ -31,7 +46,7 @@ impl WrapperReads {
         let mut values = Vec::with_capacity(keys.len());
         let mut misses = 0;
         for (index, &key) in keys.iter().enumerate() {
-            if let Some(value) = self.entries.get(key) {
+            if let Some(value) = self.entries.get(key).or_else(|| self.previous.get(key)) {
                 values.push(value.clone());
             } else {
                 missing[index] = Some(key);
@@ -76,8 +91,9 @@ impl WrapperReads {
         if revision.is_some() {
             for (key, value) in missing.into_iter().zip(&values) {
                 if let Some(key) = key {
-                    if self.entries.len() == WRAPPER_READ_LIMIT {
-                        self.entries.clear();
+                    if self.entries.len() == WRAPPER_READ_LIMIT / 2 {
+                        self.previous.clear();
+                        std::mem::swap(&mut self.previous, &mut self.entries);
                     }
                     self.entries.insert(key.to_vec(), value.clone());
                 }
@@ -643,7 +659,105 @@ mod tests {
         for n in 0..=WRAPPER_READ_LIMIT {
             cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
         }
-        assert!(cache.wrapper_reads.borrow().entries.len() <= WRAPPER_READ_LIMIT);
+        let reads = cache.wrapper_reads.borrow();
+        assert!(reads.entries.len() + reads.previous.len() <= WRAPPER_READ_LIMIT);
+    }
+
+    #[test]
+    fn wrapper_reads_survive_scratch_and_noop_but_refresh_on_committed_changes() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let keys = [b"a".to_vec(), b"missing".to_vec()];
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        let expected = vec![Some(b"first".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        cache.remember_session(ConversationId::new([7; 32]), &[EventId::new([8; 32])]);
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1, "TEMP progress");
+        profile
+            .database()
+            .transaction(|tx| {
+                tx.execute("UPDATE opaque_wrapper_ids SET value=value WHERE 0", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1, "zero-row UPDATE");
+        cache.put_wrapper_hint(b"missing", b"new").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint(b"missing").unwrap(),
+            Some(b"new".to_vec())
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+    }
+
+    #[test]
+    fn wrapper_reads_bypass_temporary_main_without_pager_evidence() {
+        for c in [
+            Connection::open("").unwrap(),
+            Connection::open_in_memory().unwrap(),
+        ] {
+            c.execute_batch(SCHEMA).unwrap();
+            let mut reads = WrapperReads::default();
+            assert_eq!(reads.select(&c, &[b"a"]).unwrap(), vec![None]);
+            c.execute(
+                "INSERT INTO opaque_wrapper_ids(key,value) VALUES(x'61',x'01')",
+                [],
+            )
+            .unwrap();
+            assert_eq!(reads.select(&c, &[b"a"]).unwrap(), vec![Some(vec![1])]);
+            assert!(reads.entries.is_empty() && reads.previous.is_empty());
+        }
+    }
+
+    #[test]
+    fn wrapper_reads_never_publish_rolled_back_values() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap(),
+            Some(b"first".to_vec())
+        );
+        let result: Result<(), LogError> = profile.database().transaction(|tx| {
+            tx.execute(
+                "UPDATE opaque_wrapper_ids SET value=?1 WHERE key=?2",
+                params![b"temporary", b"a"],
+            )?;
+            let mut reads = cache.wrapper_reads.borrow_mut();
+            assert_eq!(
+                reads.select(tx, &[b"a"])?,
+                vec![Some(b"temporary".to_vec())]
+            );
+            assert!(reads.entries.is_empty() && reads.previous.is_empty());
+            Err(invalid("roll back test mapping"))
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap(),
+            Some(b"first".to_vec())
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 3);
+    }
+
+    #[test]
+    fn wrapper_reads_keep_recent_page_across_capacity_boundary() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"hot", b"sealed").unwrap();
+        for n in 0..WRAPPER_READ_LIMIT - 1 {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        let keys = [b"hot".to_vec(), b"absent".to_vec()];
+        let expected = vec![Some(b"sealed".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let reads = cache.wrapper_reads.borrow().queries;
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, reads);
+        cache.put_wrapper_hint(b"hot", b"updated").unwrap();
+        cache.put_wrapper_hint(b"absent", b"present").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint_page(&keys).unwrap(),
+            vec![Some(b"updated".to_vec()), Some(b"present".to_vec())]
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, reads + 1);
     }
 
     #[test]

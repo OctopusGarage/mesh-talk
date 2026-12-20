@@ -645,7 +645,9 @@ impl EncryptedDatabase {
     pub(crate) fn main_write_stamp(&self) -> Result<Option<MainWriteStamp>, LogError> {
         self.read(Self::main_write_stamp_on)
     }
-    fn main_write_stamp_on(connection: &Connection) -> Result<Option<MainWriteStamp>, LogError> {
+    pub(crate) fn main_write_stamp_on(
+        connection: &Connection,
+    ) -> Result<Option<MainWriteStamp>, LogError> {
         let Some(version) = Self::main_data_version_on(connection)? else {
             return Ok(None);
         };

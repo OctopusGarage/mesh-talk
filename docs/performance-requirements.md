@@ -818,8 +818,13 @@ separately on a populated profile.
    and publish no partial results after a malformed row. Within one
    open profile, cache at most 512 exact sealed wrapper mappings or misses
    (256 bytes each for key and value). Check the publication barrier first.
-   Reuse only under unchanged MAIN version and connection change count. Clear
-   on revision change or capacity pressure and bypass unsupported versions.
+   Under the single leased profile guard, reuse the MAIN version and dirty-page
+   write stamp. TEMP session progress and zero-row updates must keep warm
+   hits and misses. Clear both batches on a real MAIN change and bypass
+   reuse inside transactions or without a supported stamp. Rotate two
+   256-key batches so crossing capacity preserves the latest page. Verify
+   with `wrapper_reads_survive_scratch_and_noop_but_refresh_on_committed_changes`
+   and `wrapper_reads_keep_recent_page_across_capacity_boundary`.
    A session fallback queries only TEMP after the durable check. Neither a
    cached mapping nor a session hit proves current retention or delivery.
    For two or more mapped IDs of unknown wrapper shape, use one indexed
