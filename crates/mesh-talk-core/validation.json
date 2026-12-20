@@ -2246,7 +2246,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Canonical signed-event generations use bounded encrypted Kahn work, atomic child-drain progress and source-bound publication; safe monotonic appends preserve progress while unsafe insertions invalidate stale order without exposing empty successful history",
+            "name": "Canonical signed-event generations use conversation-scoped indexed seed and tail seeks before and after ANALYZE, bounded encrypted Kahn work, atomic child-drain progress and source-bound publication; safe monotonic appends preserve progress while unsafe insertions invalidate stale order without exposing empty successful history",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

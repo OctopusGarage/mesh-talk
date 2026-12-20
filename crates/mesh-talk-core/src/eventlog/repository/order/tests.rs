@@ -650,6 +650,90 @@ fn obsolete_cleanup_is_paced_and_repeated_unsafe_writes_do_not_spawn_jobs() {
     );
 }
 #[test]
+fn sparse_order_seeks_skip_unrelated_commits_before_and_after_analyze() {
+    use rusqlite::StatementStatus::{RePrepare, Sort, VmStep};
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let sparse = ConversationId::new([2; 32]);
+    let make = |seq| {
+        Event::new(
+            &identity,
+            sparse,
+            seq,
+            vec![],
+            seq,
+            seq,
+            EventKind::Message,
+            vec![],
+        )
+    };
+    let first = make(1);
+    let last = make(2);
+    let (start, end) = db
+        .transaction(|c| {
+            repo.append_on(c, &first)?;
+            for seq in 1..=128 {
+                repo.append_on(c, &event(&identity, seq, vec![], seq, EventKind::Message))?;
+            }
+            repo.append_on(c, &last)?;
+            Ok(c.query_row(
+                "SELECT min(commit_ordinal),max(commit_ordinal) FROM retained_events
+             WHERE domain=?1 AND conversation=?2",
+                params![domain.0.as_slice(), sparse.as_bytes().as_slice()],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(end - start, 129);
+    for analyzed in [false, true] {
+        if analyzed {
+            db.transaction(|c| {
+                c.execute_batch("ANALYZE retained_events")?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        db.read(|c| {
+            let logical = engine::seed_sql(CausalOrder::Logical);
+            let wall = engine::seed_sql(CausalOrder::WallClock);
+            for sql in [logical.as_str(), wall.as_str(), engine::TAIL_SQL] {
+                let mut stmt = c.prepare(sql)?;
+                let n = stmt.parameter_count();
+                for (after, cutoff, expected) in [
+                    (start, end, Some(last.id)),
+                    (start, end - 1, None),
+                    (end, end, None),
+                    (-1, end, Some(first.id)),
+                ] {
+                    if n == 3 && cutoff != end {
+                        continue;
+                    }
+                    let args = params![
+                        domain.0.as_slice(),
+                        sparse.as_bytes().as_slice(),
+                        after,
+                        cutoff
+                    ];
+                    let got = stmt
+                        .query_row(&args[..n], |row| row.get::<_, [u8; 32]>(0))
+                        .optional()?;
+                    assert_eq!(got, expected.map(|id| *id.as_bytes()));
+                    let steps = stmt.reset_status(VmStep);
+                    assert!(steps < 64, "{sql}: {steps} steps, analyzed={analyzed}");
+                    assert_eq!(stmt.get_status(Sort), 0);
+                    assert_eq!(stmt.get_status(RePrepare), 0);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
+#[test]
 fn ready_selection_and_cutoff_edges_use_indexes_without_temp_sort() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);

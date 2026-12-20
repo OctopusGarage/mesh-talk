@@ -2456,7 +2456,12 @@ are required before that cutover.
 Canonical signed-event order uses a separate persisted Kahn generation for
 Lamport and wall-clock priorities. Encrypted ordinary work tables hold indegrees,
 the indexed ready queue, ranks and a partially drained parent's child cursor.
-Seed, vertex and edge work is bounded per step; child updates and their cursor
+Seed, vertex and edge work is bounded per step. Seed and safe-tail reads
+seek by domain, conversation and commit ordinal on `retained_events_commit`.
+A domain-wide commit index can traverse unrelated conversations to satisfy
+a one-row limit. The sparse order regression checks both priorities and tail
+continuations before and after `ANALYZE`, with fewer than 64 SQLite VM steps
+per lookup, no sort and no reprepare. Child updates and their cursor
 advance commit together. Pending or stale generations cannot masquerade as a
 successful empty or current history. Generation cursors bind their source and
 ordering, and publication checks the completed source boundary atomically.

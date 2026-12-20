@@ -119,7 +119,14 @@ and leave the missing check open. Installation alone proves no measurement.
 | [hyperfine](https://github.com/sharkdp/hyperfine) | Repeat a finite end-to-end command with a defined completion signal. Reset mutable state between trials and separate cold and warm runs. | Command timings, repetitions, warmups and failed exits. Measure GUI readiness independently of launcher exit. |
 
 On macOS, use `sample` for additional stack context, `vmmap -summary` for
-memory and bounded `fs_usage` traces for unexplained I/O. Waiting stacks
+memory and bounded `fs_usage` traces for unexplained I/O when permitted.
+For each verified family member, align `ri_diskio_bytesread` and `ri_pageins`
+deltas with `TASK_VM_INFO` swap-in and decompression counters when available.
+Check the returned revision before reading newer fields. Split read bytes by
+intervals with page-ins, swap-ins, both or neither. Keep the full OS read
+total for acceptance. Coincidence does not identify a file or prove which
+bytes came from swap. Record host memory pressure and concurrent builds,
+then repeat on a settled host before attributing a change to code. Waiting stacks
 cannot establish CPU share. Use the [performance measurement guidance](../../performance-requirements.md)
 for platform-specific collection. Repeat acceptance on the normal release
 build with profilers and extra tracing disabled.
