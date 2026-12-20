@@ -5081,17 +5081,19 @@ impl Node {
                 Err(error) => {
                     let remote_failure = super::session_pool::remote_dial_timed_out(&error)
                         || matches!(error, crate::transport::TransportError::Io(_));
-                    self.observe_mailbox_work(
-                        super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
-                        None,
-                    );
                     return Err(if super::session_pool::local_capacity_busy(&error) {
                         use crate::storage::work_summary::{Activity, activity};
                         activity(Activity::GroupDialBusy);
                         RecoveryFailure::LocalPressure
                     } else if remote_failure {
+                        self.observe_mailbox_work(
+                            super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
+                            None,
+                        );
                         RecoveryFailure::Transport
                     } else {
+                        use crate::storage::work_summary::{Activity, activity};
+                        activity(Activity::GroupDialDeferred);
                         RecoveryFailure::Deferred
                     });
                 }
@@ -5288,12 +5290,22 @@ impl Node {
         self.trace_account_client(&self.identity.public(), || {
             format!("channel_recovery_local_done channel={channel:?}")
         });
+        // Local repairs above must still run offline. A durable routing hint
+        // alone cannot qualify a member or arm the failed-member timer.
+        let now = Instant::now();
         let peers: Vec<_> = members
             .iter()
-            .filter(|member| member.user_id() != me)
             .filter_map(|member| {
-                self.routing_peer(&member.user_id())
-                    .filter(|peer| peer.public == *member)
+                let id = member.user_id();
+                if id == me {
+                    return None;
+                }
+                self.roster
+                    .lock()
+                    .expect("roster lock")
+                    .get(&id)
+                    .filter(|peer| peer.public == *member && peer.presence_deadline(now).is_some())
+                    .cloned()
             })
             .collect();
         if peers.is_empty() {
@@ -5384,13 +5396,12 @@ impl Node {
                         }
                         // The outer deadline includes local work. Pace duplicate
                         // wakes without assigning a new failure to the peer.
-                        Err(_) | Ok(Err(RecoveryFailure::LocalPressure)) => {
+                        Err(_) | Ok(Err(RecoveryFailure::LocalPressure | RecoveryFailure::Deferred)) => {
                             node.channel_recovery_retries.lock().unwrap().members.pause_ready(
                                 key, route, CHANNEL_RECOVERY_INTERVAL, now,
                             );
                         }
                         Ok(Ok(_)) => node.channel_recovery_retries.lock().unwrap().members.forget(&key),
-                        Ok(Err(RecoveryFailure::Deferred)) => {}
                     }
                     if result.is_err() {
                         node.observe_mailbox_work(
@@ -9849,6 +9860,46 @@ mod fanout_tests {
         })
         .await
         .expect("a changed network must bypass local deferral");
+    }
+
+    #[tokio::test]
+    async fn group_recovery_waits_for_live_members_before_arming_retries() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let peer = DeviceIdentity::generate();
+        let group = node
+            .create_channel("presence", vec![peer.public()])
+            .await
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof = Announce::new_with_account(
+            &peer,
+            &crate::identity::account::Account::generate(),
+            "peer",
+            addr.port(),
+        );
+        node.observe_directory_for_test(&proof);
+        node.roster.lock().unwrap().set_directory_expiry(
+            &proof.user_id,
+            "127.0.0.1:9".parse().unwrap(),
+            Instant::now(),
+            1,
+        );
+        assert!(
+            node.pull_channel_from_members(group, 0, true, None)
+                .await
+                .is_none()
+        );
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &node.user_id());
+        tokio::select! {
+            _ = node.pull_channel_from_members(group, 1, true, None) => panic!("live peer skipped"),
+            result = listener.accept() => { result.unwrap(); }
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("rediscovery did not resume recovery"),
+        }
     }
 
     #[tokio::test]

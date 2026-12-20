@@ -53,6 +53,11 @@ pub(super) struct OpaqueReceiveCache {
     record_bytes: u64,
     session_cleaned: bool,
     checkpoints_ready: bool,
+    // Append-only SQL keys, scoped to this open owner. This only suppresses
+    // duplicate inserts, never a retention check, a relay probe or delivery.
+    recorded: HashSet<(ConversationId, EventId)>,
+    #[cfg(test)]
+    retained_preflights: usize,
     wrapper_reads: std::cell::RefCell<checkpoints::WrapperReads>,
 }
 
@@ -80,6 +85,9 @@ impl OpaqueReceiveCache {
             record_bytes: 0,
             session_cleaned: false,
             checkpoints_ready: false,
+            recorded: HashSet::new(),
+            #[cfg(test)]
+            retained_preflights: 0,
             wrapper_reads: Default::default(),
         };
         if let Err(error) = Self::initialize(&profile) {
@@ -292,6 +300,16 @@ impl OpaqueReceiveCache {
             (|| {
                 for page in pairs.chunks(128) {
                     source.check_barrier()?;
+                    if page
+                        .iter()
+                        .all(|(outer, _)| self.recorded.contains(&(mailbox, *outer)))
+                    {
+                        continue;
+                    }
+                    #[cfg(test)]
+                    {
+                        self.retained_preflights += 1;
+                    }
                     let mut ids: Vec<_> = page.iter().map(|(outer, _)| outer.as_bytes()).collect();
                     ids.sort_unstable();
                     ids.dedup();
@@ -308,26 +326,31 @@ impl OpaqueReceiveCache {
                         )?;
                         Ok(retained == ids.len() as i64)
                     })?;
-                    if unchanged {
-                        continue;
-                    }
-                    // put_on rechecks each existing key in the transaction.
-                    // Parent synchronization stays outside the shared SQL guard.
-                    source.check_write()?;
-                    let full = source
-                        .profile()
-                        .database()
-                        .transport_hint_transaction(|c| {
-                            for &(outer, inner) in page {
-                                if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
-                                    return Ok(true);
+                    if !unchanged {
+                        // put_on rechecks each existing key in the transaction.
+                        // Parent synchronization stays outside the shared SQL guard.
+                        source.check_write()?;
+                        let full = source
+                            .profile()
+                            .database()
+                            .transport_hint_transaction(|c| {
+                                for &(outer, inner) in page {
+                                    if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
+                                        return Ok(true);
+                                    }
                                 }
-                            }
-                            Ok(false)
-                        })?;
-                    if full {
-                        return Ok(false);
+                                Ok(false)
+                            })?;
+                        if full {
+                            return Ok(false);
+                        }
                     }
+                    // Retire the advisory set as a unit. At most 256 KiB of key bytes.
+                    if self.recorded.len() + page.len() > 4096 {
+                        self.recorded.clear();
+                    }
+                    self.recorded
+                        .extend(page.iter().map(|(outer, _)| (mailbox, *outer)));
                 }
                 Ok(true)
             })()
@@ -1046,6 +1069,11 @@ mod tests {
             &account.account_id(),
         );
         cache.remember(mailbox, &[(id(10), event.id)]);
+        let reads = cache.retained_preflights;
+        cache.remember(mailbox, &[(id(10), event.id)]);
+        assert_eq!(cache.retained_preflights, reads);
+        cache.remember(ConversationId::new([91; 32]), &[(id(10), event.id)]);
+        assert_eq!(cache.retained_preflights, reads + 1);
         assert!(cache.seen(mailbox, &log).unwrap().is_empty());
         log.append_durable(event).unwrap();
         assert!(cache.seen(mailbox, &log).unwrap().contains(&id(10)));

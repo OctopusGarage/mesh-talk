@@ -358,7 +358,9 @@ impl UploadCache {
         if hint.scope == *scope && hint.until > now {
             return None;
         }
-        let delay = if hint.scope == *scope && now.saturating_duration_since(hint.until) < LIMIT {
+        // A sparse drain can arrive well after the deadline. It still runs
+        // immediately, but a fresh matching rejection keeps the earned delay.
+        let delay = if hint.scope == *scope {
             (hint.delay * 2).min(LIMIT)
         } else {
             INITIAL

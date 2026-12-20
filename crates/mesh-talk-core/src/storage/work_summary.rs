@@ -236,6 +236,32 @@ impl fmt::Display for Summary {
                 "group_probe_retry",
                 w.work[Activity::GroupProbeRetry as usize],
             ),
+            (
+                "group_dial_deferred",
+                w.work[Activity::GroupDialDeferred as usize],
+            ),
+            ("history_missing", w.work[Activity::HistoryMissing as usize]),
+            ("history_unknown", w.work[Activity::HistoryUnknown as usize]),
+            (
+                "history_local_changed",
+                w.work[Activity::HistoryLocalChanged as usize],
+            ),
+            (
+                "history_remote_changed",
+                w.work[Activity::HistoryRemoteChanged as usize],
+            ),
+            ("history_cleared", w.work[Activity::HistoryCleared as usize]),
+            ("history_skipped", w.work[Activity::HistorySkipped as usize]),
+            (
+                "slow_cached_handshake",
+                w.work[Activity::SlowCachedHandshake as usize],
+            ),
+            (
+                "slow_cached_connect",
+                w.work[Activity::SlowCachedConnect as usize],
+            ),
+            ("slow_handshake", w.work[Activity::SlowHandshake as usize]),
+            ("slow_connect", w.work[Activity::SlowConnect as usize]),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -330,6 +356,17 @@ pub(crate) enum Activity {
     RejectionPaused,
     RejectionRepeated,
     GroupCompleteZero,
+    GroupDialDeferred,
+    HistoryMissing,
+    HistoryUnknown,
+    HistoryLocalChanged,
+    HistoryRemoteChanged,
+    HistoryCleared,
+    HistorySkipped,
+    SlowCachedHandshake,
+    SlowCachedConnect,
+    SlowHandshake,
+    SlowConnect,
     GroupProbeRetry,
 }
 const ACTIVITY_COUNT: usize = Activity::GroupProbeRetry as usize + 1;
@@ -428,9 +465,12 @@ mod tests {
         w.longest_commit_us = 1234;
         w.longest_release_us = 4321;
         w.work[Activity::GroupCompleteZero as usize] = 7;
+        w.work[Activity::HistoryMissing as usize] = 2;
+        w.work[Activity::SlowHandshake as usize] = 1;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
         assert!(!text.contains("group_probe_retry="));
+        assert!(text.contains("history_missing=2 slow_handshake=1"));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));

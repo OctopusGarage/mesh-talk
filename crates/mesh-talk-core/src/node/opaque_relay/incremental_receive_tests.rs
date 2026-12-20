@@ -2976,6 +2976,15 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
         drain().await;
         assert!(office.state.body_read_counts().0 > before, "delay={delay}");
     }
+    // A sparse wake runs immediately without resetting an unchanged streak.
+    let before = office.state.body_read_counts().0;
+    age(601);
+    drain().await;
+    let sparse = office.state.body_read_counts().0;
+    assert!(sparse > before);
+    age(31);
+    drain().await;
+    assert_eq!(office.state.body_read_counts().0, sparse);
     // A new policy must interrupt even the longest wait, then start at 30 s.
     let before = office.state.body_read_counts().0;
     node.set_post_office_permissions(false, false);

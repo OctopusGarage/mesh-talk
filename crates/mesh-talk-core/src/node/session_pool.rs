@@ -485,6 +485,9 @@ pub(in crate::node) struct SessionPool {
     capacity_diagnostics: Mutex<CapacityDiagnostics>,
     historical_authentication_retries: Mutex<HistoricalAuthenticationRetries>,
     slow_authentication_diagnostics: Mutex<SlowAuthenticationDiagnostics>,
+    // Share slow endpoint evidence across speculative owners, never admission
+    // authority. Historical routes keep their separate, longer schedule.
+    slow_routes: Mutex<HistoricalAuthenticationRetries>,
     common: Arc<Semaphore>,
     send: Arc<Semaphore>,
     mail: Arc<Semaphore>,
@@ -522,6 +525,10 @@ impl Default for SessionPool {
                     HISTORICAL_REPAIR,
                 ),
             ),
+            slow_routes: Mutex::new(HistoricalAuthenticationRetries::with_failure_bounds(
+                Duration::from_secs(3),
+                Duration::from_secs(15),
+            )),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
             common: Arc::new(Semaphore::new(SHARED_TCP)),
             send: Arc::new(Semaphore::new(CHAT_SEND)),
@@ -590,6 +597,28 @@ impl SessionPool {
 
     /// Advisory skip before spawning periodic work. Admission repeats the
     /// check after waiting on the exact endpoint and re-evaluating freshness.
+    pub(super) fn slow_route_paused(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> bool {
+        self.slow_routes
+            .lock()
+            .unwrap()
+            .remaining(&historical_route_key(key), &(key.generation, network), now)
+            .is_some()
+    }
+
+    pub(super) fn note_slow_route(&self, key: &PeerEndpointKey, network: u64, now: Instant) {
+        self.slow_routes.lock().unwrap().finished(
+            historical_route_key(key),
+            (key.generation, network),
+            false,
+            now,
+        );
+    }
+
     pub(super) fn historical_probe_deferred(
         &self,
         key: &PeerEndpointKey,
@@ -816,6 +845,7 @@ impl SessionPool {
     }
 
     fn clear_sessions(&self, reason: crate::storage::work_summary::Activity) {
+        self.slow_routes.lock().unwrap().clear();
         self.idle.lock().unwrap().clear();
         self.account_unsupported.lock().unwrap().clear();
         self.file_identity_unsupported.lock().unwrap().clear();
@@ -856,6 +886,10 @@ impl SessionPool {
             .succeeded(&peer.user_id(), address, elapsed);
         let mut address = address;
         address.set_ip(crate::transport::net::canonical_peer_ip(address.ip()));
+        self.slow_routes
+            .lock()
+            .unwrap()
+            .forget(&(peer.ed25519_pub, peer.x25519_pub, address));
         self.historical_authentication_retries
             .lock()
             .unwrap()
@@ -1400,6 +1434,7 @@ pub(in crate::node) enum DialFailure {
     Peer,
     Historical,
     HistoricalCooldown,
+    SlowRouteCooldown,
     Watch,
     RemoteTimeout,
 }
@@ -1411,6 +1446,7 @@ impl DialFailure {
             Self::Tcp => "TCP connection capacity busy",
             Self::Peer => "peer socket capacity busy",
             Self::Historical => "historical route capacity busy",
+            Self::SlowRouteCooldown => "slow route retry deferred",
             Self::HistoricalCooldown => "historical route retry deferred",
             Self::Watch => "mailbox watch capacity busy",
             Self::RemoteTimeout => "dial timed out",
@@ -1440,6 +1476,7 @@ impl DialFailure {
             Self::Peer,
             Self::Historical,
             Self::HistoricalCooldown,
+            Self::SlowRouteCooldown,
             Self::Watch,
             Self::RemoteTimeout,
         ]
@@ -1457,6 +1494,7 @@ pub(in crate::node) fn local_capacity_busy(error: &TransportError) -> bool {
                 | DialFailure::Peer
                 | DialFailure::Historical
                 | DialFailure::HistoricalCooldown
+                | DialFailure::SlowRouteCooldown
                 | DialFailure::Watch
         )
     )
@@ -2465,6 +2503,28 @@ mod tests {
         drop(first);
         drop(live);
         assert_eq!(pool.historical.available_permits(), 2);
+    }
+
+    #[test]
+    fn slow_route_pause_is_short_exact_and_cleared_by_success() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let now = Instant::now();
+        pool.note_slow_route(&key, 2, now);
+        assert!(pool.slow_route_paused(&key, 2, now));
+        assert!(!pool.slow_route_paused(&key, 3, now));
+        let mut changed = key.clone();
+        changed.address.set_port(2);
+        assert!(!pool.slow_route_paused(&changed, 2, now));
+        changed = key.clone();
+        changed.generation += 1;
+        assert!(!pool.slow_route_paused(&changed, 2, now));
+        assert!(!pool.slow_route_paused(&key, 2, now + Duration::from_secs(4)));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
+        assert!(!pool.slow_route_paused(&key, 2, now));
+        let pause = DialFailure::SlowRouteCooldown.transport();
+        assert!(local_capacity_busy(&pause));
+        assert!(!DialFailure::shared_budget_exhausted(&pause));
     }
 
     #[test]

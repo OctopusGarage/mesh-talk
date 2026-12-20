@@ -1845,6 +1845,9 @@ impl Node {
                     if pacing == HistoricalPacing::Speculative {
                         let now = std::time::Instant::now();
                         let network = *self.network_changes.borrow();
+                        if self.sessions.slow_route_paused(&authentication_key, network, now) {
+                            return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                        }
                         if let Some(pause) = self.sessions.historical_probe_pause(&authentication_key, network, now)
                             && self.historical_route_candidate(candidate, expected, now)
                         {
@@ -1885,6 +1888,11 @@ impl Node {
                         !interactive && self.historical_route_candidate(candidate, expected, now)
                     };
                     let probe_epoch = (self.privacy.generation.load(Ordering::Acquire), *self.network_changes.borrow());
+                    if pacing == HistoricalPacing::Speculative
+                        && self.sessions.slow_route_paused(&authentication_key, probe_epoch.1, now)
+                    {
+                        return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                    }
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
                             *self.network_changes.borrow(), pacing, std::time::Instant::now())?)
@@ -2019,13 +2027,25 @@ impl Node {
                     });
                     let elapsed = started.elapsed();
                     if elapsed >= Duration::from_secs(2) {
-                        log::debug!(target: "mesh_talk::delivery",
-                            "slow peer authentication endpoint={} elapsed_ms={} authenticated={} historical={} interactive={}",
-                            candidate, elapsed.as_millis(), result.is_ok(), historical, interactive);
+                        if result.is_err() {
+                            use crate::storage::work_summary::{Activity, activity};
+                            if !historical && pacing == HistoricalPacing::Speculative
+                                && (result.as_ref().is_err_and(super::session_pool::remote_dial_timed_out)
+                                    || matches!(&result, Err(TransportError::Io(e)) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof)))
+                            {
+                                self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
+                            }
+                            activity(match (historical, tcp_connected) {
+                                (true, true) => Activity::SlowCachedHandshake,
+                                (true, false) => Activity::SlowCachedConnect,
+                                (false, true) => Activity::SlowHandshake,
+                                (false, false) => Activity::SlowConnect,
+                            });
+                        }
                         if let Some(summary) = self.sessions.observe_slow_authentication(elapsed, result.is_ok(), historical, interactive) {
                             log::warn!(target: "mesh_talk::delivery",
-                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} last_endpoint={} interactive={}",
-                                summary.attempts, summary.failures, summary.historical, summary.longest.as_millis(), candidate, interactive);
+                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} interactive={}",
+                                summary.attempts, summary.failures, summary.historical, summary.longest.as_millis(), interactive);
                         }
                     }
                     result.map(|channel| (channel, permits, started.elapsed()))

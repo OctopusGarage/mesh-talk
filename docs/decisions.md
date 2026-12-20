@@ -267,7 +267,9 @@ and background completion before raising the ceiling.
 Retain the durable pending ID and back off only after the same authenticated
 body is rejected again. Use the [existing bounded mailbox hints](network-design-reference.md)
 without a timer, persistent failure marker or new receive worker. Recheck
-changes to policy, cursor or local source on the next drain.
+changes to policy, cursor or local source on the next drain. A late drain may
+retry immediately. Preserve the bounded delay if the same body is rejected
+again with unchanged evidence, even after a long gap between drains.
 
 ## Separate private delivery progress from group custody reads
 

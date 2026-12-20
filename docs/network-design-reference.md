@@ -482,6 +482,15 @@ one-second retry base and nonce-derived jitter avoid permanently synchronized
 probes behind one source IP; inbound response allowances are unchanged. The
 query future owns its socket and timers, so cancellation leaves no retry task.
 
+Group pull selects only exact member keys with live presence. Expired directory
+entries and saved endpoints cannot start a member retry. Local projection
+continues offline. Count local pressure and deferred attempts separately from
+remote failures. For ordinary speculative authentication, a current route
+that fails slowly (at least two seconds before a timeout or selected socket
+error) gets a three to fifteen second pause keyed by device keys, endpoint,
+session generation and network. Success clears it. Foreground work and
+alternate endpoints remain eligible under their own admission rules.
+
 The directory's fifteen-second recovery-membership expiry is separate from
 presentation history. Expiry revokes recovery admission but does not impersonate
 explicit withdrawal by deleting the bounded public-origin history. Roster cleanup
@@ -3823,8 +3832,8 @@ returns an admission rejection, the node may defer another identical body GET
 for 30 seconds. Consecutive rejections under the same scope double that
 pause up to five minutes. Up to 256 volatile hints bind the mailbox key,
 wrapper, exact remote cursor, local repair and source revisions, privacy and
-bridge generations. A changed scope bypasses the pause. A retry more than
-five minutes past expiry starts at the initial delay again. Checking a live
+bridge generations. A changed scope bypasses the pause. A late wake runs immediately.
+Another rejection at that wake keeps the bounded streak for an identical scope. Checking a live
 pause never extends it or removes a pending ID. New arrivals, explicit
 parent repair, storage failures and staging do not create these hints.
 Pending capacity exhaustion fails before

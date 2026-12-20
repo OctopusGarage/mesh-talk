@@ -802,7 +802,15 @@ separately on a populated profile.
    With a pending mailbox admission rejection, count relay body reads across
    repeated drains. The initial fetch and first pending retry stay prompt.
    Further identical rejections wait 30, 60, 120, 240 and then 300 seconds.
+   Include a wake over five minutes late, then another identical rejection.
    Do not delay new arrivals, changed policy or explicit parent repair.
+   Within an open profile, suppress duplicate preflight reads for confirmed
+   append-only mailbox and outer ID pairs. Clear the set before exceeding
+   4,096 keys (256 KiB of key data). Verify a different mailbox still queries
+   storage, and recheck inner retention on reads. Compare completed history
+   skips with missing, unknown and changed stamps before attributing probes
+   to idle retries. Count local admission pressure separately from group
+   transport failures. Verify expired members stay quiet until rediscovery.
    Pending work still owns its retry deadline. Suppress unchanged ordinary wakes
    using scheduling evidence, independently of successful completion; preserve
    explicit drivers and event-only progress when no timer owns continuation.
