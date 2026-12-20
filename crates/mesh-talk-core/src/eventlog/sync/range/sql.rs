@@ -10,6 +10,10 @@ const SINGLETON_DEPTH: u16 = 16;
 const SUMMARY_LOOKUP: &str =
     "SELECT count,digest FROM participant_work.participant_sync_range_nodes
              WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4";
+const BEFORE: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1";
+const AFTER: &str = "SELECT id FROM participant_work.participant_sync_range_ids
+                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1";
 const FIRST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
             WHERE view=?1 AND lane=?2 AND id>=?3 AND id<=?4 ORDER BY id ASC LIMIT 1";
 const LAST: &str = "SELECT id FROM participant_work.participant_sync_range_ids
@@ -160,9 +164,19 @@ impl SqlIndex {
 
     #[cfg(test)]
     pub(crate) fn take_edge_runs(&self) -> Result<i32, LogError> {
+        self.take_runs([FIRST, LAST])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_neighbor_runs(&self) -> Result<i32, LogError> {
+        self.take_runs([BEFORE, AFTER])
+    }
+
+    #[cfg(test)]
+    fn take_runs(&self, queries: [&str; 2]) -> Result<i32, LogError> {
         self.database.read(|c| {
             let mut runs = 0;
-            for sql in [FIRST, LAST] {
+            for sql in queries {
                 runs += c
                     .prepare_cached(sql)?
                     .reset_status(rusqlite::StatementStatus::Run);
@@ -288,14 +302,8 @@ impl SqlIndex {
             let last = bound(
                 "SELECT id FROM participant_work.participant_sync_range_ids WHERE view=?1 AND lane=?2 ORDER BY id DESC LIMIT 1",
             )?;
-            let before = tx.prepare_cached(
-                "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id<?3 ORDER BY id DESC LIMIT 1",
-            )?;
-            let after = tx.prepare_cached(
-                "SELECT id FROM participant_work.participant_sync_range_ids
-                 WHERE view=?1 AND lane=?2 AND id>?3 ORDER BY id LIMIT 1",
-            )?;
+            let before = tx.prepare_cached(BEFORE)?;
+            let after = tx.prepare_cached(AFTER)?;
             (first, last, Some((before, after)))
         };
         let mut put = tx.prepare_cached(
@@ -307,6 +315,7 @@ impl SqlIndex {
         // to a distinct earlier ID in this page. Never reuse across commits.
         let empty = index::empty();
         let mut pending = Vec::with_capacity(page.len());
+        let mut previous_edge = None;
         for (i, id) in page.iter().enumerate() {
             let neighbor =
                 |stmt: &mut rusqlite::Statement<'_>| -> Result<Option<[u8; 32]>, LogError> {
@@ -325,7 +334,16 @@ impl SqlIndex {
             // a nonempty sibling can be, even across a long shared prefix.
             let (left, right) = if let Some((before, after)) = neighbors.as_mut() {
                 let depth = |n| (Prefix::common(*id, n).bits(), n);
-                (neighbor(before)?.map(depth), neighbor(after)?.map(depth))
+                // All IDs are already inserted. Only a strict successor
+                // equal to this ID proves that no older ID lies between.
+                let left = match previous_edge {
+                    Some((next, prev)) if next == *id => Some(prev),
+                    _ if *id == first => None,
+                    _ => neighbor(before)?,
+                };
+                let right = if *id == last { None } else { neighbor(after)? };
+                previous_edge = right.map(|next| (next, *id));
+                (left.map(depth), right.map(depth))
             } else {
                 (None, None)
             };

@@ -1151,6 +1151,23 @@ mod sql_range_tests {
                 canonical.summary(Prefix::root())
             );
         }
+        // The older ID 10 splits two runs of new IDs in the sorted page.
+        let mut split = selection.range_index(4);
+        let old = [0u8, 10, 255].map(|b| [b; 32]);
+        let new = [11u8, 2, 12, 3, 1].map(|b| [b; 32]);
+        split.insert_page(&old, true).unwrap();
+        split.take_neighbor_runs().unwrap();
+        split.insert_page(&new, false).unwrap();
+        // Five successors and only the two run heads need a predecessor.
+        assert_eq!(split.take_neighbor_runs().unwrap(), 7);
+        let mut canonical = RangeIndex::default();
+        for id in old.into_iter().chain(new) {
+            canonical.insert(id);
+        }
+        assert_eq!(
+            split.summary(Prefix::root()).unwrap(),
+            canonical.summary(Prefix::root())
+        );
         // An interior neighbor proves only one edge. Keep the far edge
         // even if the two IDs below that prefix share a long path.
         for mask in [0u8, 255] {

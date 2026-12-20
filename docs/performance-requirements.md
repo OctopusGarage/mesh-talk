@@ -1545,6 +1545,10 @@ inserting transaction. If it is also the opposite lane boundary, both edges
 are known and the extreme case needs zero extra edge reads. For an interior
 neighbor, still read the far edge. At shallower splits, recheck both edges
 of a compressed sibling. Always verify the stored summary.
+After inserting the whole sorted page, reuse the preceding ID only when
+its strict SQL successor equals the current ID. An intervening older ID
+requires a fresh predecessor lookup. The interleaved five-ID fixture in
+the same regression requires seven neighbor queries and the canonical root.
 
 For a nonterminal page, stage at most 32 singleton results and publish them
 only after commit. Each unfinished SQL lane can retain 256 direct-mapped
