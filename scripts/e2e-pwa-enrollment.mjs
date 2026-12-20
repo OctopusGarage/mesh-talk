@@ -815,10 +815,13 @@ try {
   const peerLines = peerOutput[Symbol.asyncIterator]();
   const recipient = await listenerInfo(peerLines);
   const [recipientId] = recipient;
+  function probe(node, udp) {
+    if (node.stdin.writable) node.stdin.write("/probe 127.0.0.1:" + udp + "\n");
+  }
   async function discoverListener(node, output, udp, [id, tcp], name) {
     // Directory entries can refer to an office or an old listener after a
     // restart. Wait for the signed loopback route of this process.
-    node.stdin.write("/probe 127.0.0.1:" + udp + "\n");
+    probe(node, udp);
     const poll = setInterval(() => node.stdin.write("/peers\n"), 250);
     try {
       await readMatch(
@@ -2686,59 +2689,93 @@ try {
         "Browser test",
       );
       await discoverRecipient();
-      const returnResponses = [];
-      const recordReturn = (r) => {
-        if (r.url().endsWith("/v1/account-chat") && returnResponses.length < 12)
-          returnResponses.push(r.status());
-      };
-      page.on("response", recordReturn);
-      try {
-        await queue("Return via paired computer");
-        const waiting = await pending();
-        console.log("Paired return after send", {
-          pending: waiting.length, retry: await page.locator("#deliver").isVisible(),
-          responses: returnResponses, observed: observed.get("Return via paired computer") ?? 0,
-        });
-        await readMatch(peerLines, /(Return via paired computer)/);
-      } finally {
-        page.off("response", recordReturn);
-      }
+      const returnText = "Return via paired computer";
+      const returnStatus = () =>
+        page.evaluate(async (text) => {
+          const { accountChat } = await import("./recipient.js");
+          const { localPreference, replies } = await import("./outbox.js");
+          const contact = await localPreference("last-recipient");
+          const local = (await replies(contact, false)).filter(
+            (row) => row.own && row.text === text,
+          );
+          const history = await accountChat(contact);
+          const matches = history.messages.filter(
+            (row) => row.own && row.text === text,
+          );
+          return {
+            local: local.length,
+            gateway: matches.length,
+            delivered: matches.some((row) => row.delivered),
+            online: history.online,
+          };
+        }, returnText);
       const returned = page
         .locator("#reply-list li.own")
-        .filter({ hasText: "Return via paired computer" });
-      await returned.getByText(/Delivered$/).waitFor();
-      peer.stdin.write(
-        "/account-msg " + account + " Reply after route change\n",
-      );
-      assert.equal(
-        await readMatch(
-          peerLines,
-          /(account message sent|account send failed:.*)/,
-        ),
-        "account message sent",
-      );
+        .filter({ hasText: returnText });
       const reply = page.getByText("Reply after route change", { exact: true });
-      // Record the gateway arrival separately from the foreground timer.
-      const started = Date.now();
-      const reads = [];
-      function recordRead(response) {
-        if (response.url().endsWith("/v1/account-chat"))
-          reads.push([Date.now() - started, response.status()]);
-      }
-      page.on("response", recordRead);
+      // These isolated discovery ports do not share multicast heartbeats.
+      // Maintain signed presence until both directions have completed.
+      const heartbeat = setInterval(() => {
+        probe(peer, gatewayDiscovery);
+        probe(child, port);
+      }, 5000);
       try {
-        await nextMatch(/from .*: (Reply after route change)$/);
-        console.log(
-          "Gateway received route change reply after ms",
-          Date.now() - started,
+        const sentAt = Date.now();
+        await queue(returnText);
+        const submittedMs = Date.now() - sentAt;
+        await readMatch(peerLines, /(Return via paired computer)/);
+        const receivedMs = Date.now() - sentAt;
+        await returned.getByText(/Delivered$/).waitFor();
+        console.log("Paired return timing", {
+          submittedMs,
+          receivedMs,
+          deliveredMs: Date.now() - sentAt,
+        });
+        const status = await returnStatus();
+        assert.equal(status.gateway, 1, "Expected one paired gateway history entry");
+        assert.equal(status.local, 1, "Expected one local outgoing message");
+        assert.ok(status.delivered, "Expected the gateway to record delivery");
+        peer.stdin.write(
+          "/account-msg " + account + " Reply after route change\n",
         );
-        await reply.waitFor({ timeout: 35000 });
+        assert.equal(
+          await readMatch(
+            peerLines,
+            /(account message sent|account send failed:.*)/,
+          ),
+          "account message sent",
+        );
+        // Record the gateway arrival separately from the foreground timer.
+        const started = Date.now();
+        const reads = [];
+        function recordRead(response) {
+          if (response.url().endsWith("/v1/account-chat"))
+            reads.push([Date.now() - started, response.status()]);
+        }
+        page.on("response", recordRead);
+        try {
+          await nextMatch(/from .*: (Reply after route change)$/);
+          console.log(
+            "Gateway received route change reply after ms",
+            Date.now() - started,
+          );
+          await reply.waitFor({ timeout: 35000 });
+        } finally {
+          page.off("response", recordRead);
+          console.log(
+            "Foreground account reads (ms, status)",
+            JSON.stringify(reads),
+          );
+        }
+      } catch (error) {
+        console.log("Paired return failure", {
+          pending: await pending().then((rows) => rows.length, () => null),
+          observed: observed.get(returnText) ?? 0,
+          ...(await returnStatus().catch(() => ({ unavailable: true }))),
+        });
+        throw error;
       } finally {
-        page.off("response", recordRead);
-        console.log(
-          "Foreground account reads (ms, status)",
-          JSON.stringify(reads),
-        );
+        clearInterval(heartbeat);
       }
       const rounds = Number(process.env.PWA_TEST_RECONNECT_ROUNDS ?? 1);
       assert.ok(Number.isSafeInteger(rounds) && rounds >= 1 && rounds <= 60);
