@@ -3,6 +3,7 @@
 mod export;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::Parser;
+use mesh_talk_core::browser_gateway::PwaOrigins;
 use mesh_talk_core::postoffice::public_custody::directory::DirectoryEntry;
 use mesh_talk_core::postoffice::public_custody::restore::{
     Authority, RetainedAlert, RetainedMail, RetainedRows,
@@ -42,9 +43,9 @@ struct Verify {
     /// Original pinned office signing public key in hex.
     #[arg(long)]
     office_key: String,
-    /// Exact origin recorded by the source.
-    #[arg(long,value_parser=super::browser_gateway::https_origin)]
-    origin: url::Url,
+    /// Ordered, comma-separated exact HTTPS origins recorded by the source.
+    #[arg(long)]
+    origin: PwaOrigins,
     /// Original push public key, when enabled.
     #[arg(long)]
     push_key: Option<String>,
@@ -105,6 +106,12 @@ struct SnapshotState {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OfficeCredential {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "explicit_origin"
+    )]
+    origin: Option<String>,
     id: String,
     public_key: Vec<u8>,
     counter: u32,
@@ -113,7 +120,23 @@ struct OfficeCredential {
     backup_state: bool,
 }
 
-fn import_passkey(encoded: &str) -> std::io::Result<Passkey> {
+// Only an absent tag selects the source's primary origin. Explicit null,
+// empty strings and lookalikes must fail before opening the target store.
+fn explicit_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn owner(origins: &PwaOrigins, tag: Option<&str>) -> std::io::Result<String> {
+    let mut values = origins.iter_origins();
+    match tag {
+        None => values.next(),
+        Some(tag) => values.find(|&value| value == tag),
+    }
+    .map(str::to_owned)
+    .ok_or_else(invalid)
+}
+
+fn import_passkey(encoded: &str, origins: &PwaOrigins) -> std::io::Result<(String, Passkey)> {
     if encoded.len() > 8192 {
         return Err(invalid());
     }
@@ -134,22 +157,25 @@ fn import_passkey(encoded: &str) -> std::io::Result<Passkey> {
     {
         return Err(invalid());
     }
-    Ok(Passkey::from(Credential {
-        cred_id,
-        cred,
-        counter: row.counter,
-        transports: None,
-        user_verified: row.user_verified,
-        registration_policy: UserVerificationPolicy::Required,
-        backup_eligible: row.backup_eligible,
-        backup_state: row.backup_state,
-        extensions: RegisteredExtensions::none(),
-        attestation: ParsedAttestation {
-            data: ParsedAttestationData::None,
-            metadata: AttestationMetadata::None,
-        },
-        attestation_format: AttestationFormat::None,
-    }))
+    Ok((
+        owner(origins, row.origin.as_deref())?,
+        Passkey::from(Credential {
+            cred_id,
+            cred,
+            counter: row.counter,
+            transports: None,
+            user_verified: row.user_verified,
+            registration_policy: UserVerificationPolicy::Required,
+            backup_eligible: row.backup_eligible,
+            backup_state: row.backup_state,
+            extensions: RegisteredExtensions::none(),
+            attestation: ParsedAttestation {
+                data: ParsedAttestationData::None,
+                metadata: AttestationMetadata::None,
+            },
+            attestation_format: AttestationFormat::None,
+        }),
+    ))
 }
 
 fn invalid() -> std::io::Error {
@@ -182,8 +208,7 @@ fn verify_snapshot(bytes: &[u8], expected: &Verify) -> std::io::Result<(Value, A
     if snapshot.version != 1
         || snapshot.account != expected.account
         || snapshot.identity != expected.office_key
-        || snapshot.origin != expected.origin.origin().ascii_serialization()
-        || expected.origin.scheme() != "https"
+        || snapshot.origin != expected.origin.iter_origins().collect::<Vec<_>>().join(",")
         || snapshot.push_key != expected.push_key
         || snapshot.cursor >= MAX_CURSOR
     {
@@ -401,6 +426,13 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
         }
         let subscription: Value = serde_json::from_str(subscription.as_str().ok_or_else(invalid)?)
             .map_err(|_| invalid())?;
+        let origin = owner(
+            &expected.origin,
+            subscription
+                .get("origin")
+                .map(|v| v.as_str().ok_or_else(invalid))
+                .transpose()?,
+        )?;
         let packet = json!({"subscription":subscription,"token":token});
         let (subscription, token) =
             super::office_http::push::registration(&packet).map_err(|_| invalid())?;
@@ -422,6 +454,7 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
             .ok_or_else(invalid)?
             .to_owned();
         alerts.push(RetainedAlert {
+            origin,
             device,
             mailbox,
             provider: snapshot.push_key.clone().ok_or_else(invalid)?,
@@ -437,7 +470,7 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
     let mut passkeys = Vec::new();
     for (device, encoded) in state.passkey {
         let device = decode::<32>(&device)?;
-        let key = import_passkey(&encoded)?;
+        let (origin, key) = import_passkey(&encoded, &expected.origin)?;
         if policy.disabled
             || policy.revoked.contains(&device)
             || !devices.insert(device)
@@ -445,7 +478,7 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
         {
             return Err(invalid());
         }
-        passkeys.push((device, key));
+        passkeys.push((device, origin, key));
     }
     let routes = state
         .routes
@@ -594,7 +627,7 @@ mod tests {
             snapshot: PathBuf::new(),
             account: "24".repeat(32),
             office_key: hex::encode(office.public().ed25519_pub),
-            origin: url::Url::parse("https://example.org").unwrap(),
+            origin: "https://example.org".parse().unwrap(),
             push_key: None,
             restore_keystore: None,
             export_keystore: None,
@@ -636,7 +669,27 @@ mod tests {
         expected.account = "42".repeat(32);
         assert!(verify_snapshot(envelope.as_bytes(), &expected).is_err());
         expected.account = "24".repeat(32);
-        expected.origin = url::Url::parse("https://moved.example.org").unwrap();
+        expected.origin = "https://moved.example.org".parse().unwrap();
+        assert!(verify_snapshot(envelope.as_bytes(), &expected).is_err());
+
+        let ordered = "https://example.org,https://preview.example.org";
+        let payload = payload.replace("https://example.org", ordered);
+        let signature = hex::encode(office.sign(format!("{DOMAIN}{payload}").as_bytes()));
+        let envelope = json!({"payload":payload,"signature":signature}).to_string();
+        expected.origin = ordered.parse().unwrap();
+        assert!(verify_snapshot(envelope.as_bytes(), &expected).is_ok());
+        assert_eq!(
+            owner(&expected.origin, None).unwrap(),
+            "https://example.org"
+        );
+        assert_eq!(
+            owner(&expected.origin, Some("https://preview.example.org")).unwrap(),
+            "https://preview.example.org"
+        );
+        assert!(owner(&expected.origin, Some("https://example.org.evil")).is_err());
+        expected.origin = "https://preview.example.org,https://example.org"
+            .parse()
+            .unwrap();
         assert!(verify_snapshot(envelope.as_bytes(), &expected).is_err());
     }
 }

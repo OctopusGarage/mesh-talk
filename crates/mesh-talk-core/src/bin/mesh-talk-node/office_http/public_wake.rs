@@ -74,6 +74,7 @@ pub(super) async fn wake(
     let _ = handler(
         State(office.clone()),
         Path("presence-bridge".into()),
+        None,
         Json(proof),
     )
     .await?;

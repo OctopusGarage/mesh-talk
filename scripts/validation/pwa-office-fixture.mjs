@@ -463,7 +463,7 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: grant.account,
-        PWA_ORIGIN: origin,
+        PWA_ORIGIN: "https://primary.example.org," + origin,
         NODE_SIGNING_PKCS8: secret,
       },
     });

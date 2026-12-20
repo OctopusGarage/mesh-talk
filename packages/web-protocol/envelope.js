@@ -34,6 +34,27 @@ export function custodyText(account, mailbox, id, cursor, expires) {
   ].join("\n");
 }
 
+export async function verifyCustodySignature(
+  office,
+  signature,
+  account,
+  mailbox,
+  id,
+  cursor,
+  expires,
+) {
+  if (!Number.isSafeInteger(cursor) || !Number.isSafeInteger(expires))
+    return false;
+  // Independent reference for the Node and browser conformance fixtures.
+  if (cursor <= 0 || expires <= 0 || office.length !== 32 || signature.length !== 64)
+    return false;
+  return verify(
+    office,
+    signature,
+    text(custodyText(account, mailbox, id, cursor, expires)),
+  );
+}
+
 export function verifyCertificate(account, device, signature) {
   if (account.length !== 32 || device.length !== 32 || signature.length !== 64)
     return false;

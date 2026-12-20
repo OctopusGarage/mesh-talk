@@ -232,7 +232,7 @@ section.
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separate HTTPS gateway origin. Use either the built-in LAN listener below or an HTTPS reverse proxy forwarding to the loopback port. Set the following environment variables for the desktop app before launching it.
 
 - `MESH_TALK_PWA_URL` is the gateway origin, for example `https://desktop.local`.
-- `MESH_TALK_PWA_ORIGIN` is the exact trusted PWA origin, without a path.
+- `MESH_TALK_PWA_ORIGIN` accepts one to eight exact HTTPS origins separated by commas, without spaces, paths or wildcards. Only list sites you trust. Enroll each installation separately.
 - `MESH_TALK_PWA_PORT` is the loopback port, default `8877`.
 
 For built-in LAN HTTPS on macOS, Windows or Linux, set `MESH_TALK_PWA_LAN_IP` to the

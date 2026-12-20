@@ -1,7 +1,7 @@
 //! Opt-in, profile-owned HTTPS endpoint for an installed post office.
 use super::{office_http, relay_runtime::BackgroundTasks};
 use mesh_talk_core::{
-    browser_gateway::https_origin,
+    browser_gateway::PwaOrigins,
     identity::{account::AccountPublic, device::DeviceIdentity},
     lan_https,
     postoffice::{IndexedPostOffice, federation::FederationDirectory},
@@ -75,7 +75,7 @@ impl Settings {
                 .request_account
                 .as_ref()
                 .is_some_and(|s| s.len() != 32 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
-            || https_origin(&self.origin).is_err()
+            || self.origin.parse::<PwaOrigins>().is_err()
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -120,10 +120,7 @@ pub(super) async fn attach(
     }
     let config: Settings = serde_json::from_slice(&data)?;
     config.validate()?;
-    let origin = https_origin(&config.origin)?
-        .origin()
-        .ascii_serialization()
-        .parse()?;
+    let origin = config.origin.parse::<PwaOrigins>()?;
     let inbox = config.request_account.map(|account| Inbox {
         require_approval: config.require_approval,
         account,
@@ -181,7 +178,8 @@ mod tests {
         settings.host = "office.local".into();
         settings.origin = "https://chat.example/path".into();
         assert!(settings.validate().is_err());
-        settings.origin = "https://chat.example".into();
+        settings.origin = "https://chat.example,https://preview.example".into();
+        settings.validate().unwrap();
         settings.ip = Ipv4Addr::UNSPECIFIED;
         assert!(settings.validate().is_err());
     }

@@ -19,6 +19,10 @@ impl IndexedPostOffice {
         origin: &str,
     ) -> Result<(u64, RetainedRows), LogError> {
         let invalid = || LogError::AdmissionRejected("invalid public office export".into());
+        let origins = origin
+            .parse::<crate::browser_gateway::PwaOrigins>()
+            .map_err(|_| invalid())?;
+        let trusted = |owner: &str| origins.iter_origins().any(|item| item == owner);
         let public = self.public_custody.as_ref().ok_or_else(invalid)?;
         if std::sync::Arc::strong_count(&self.state) != 1 || public.changes.sender_count() != 1 {
             return Err(invalid());
@@ -35,13 +39,15 @@ impl IndexedPostOffice {
                  FROM public_alerts WHERE account=?1 ORDER BY device,mailbox")?;
             let mut alerts = alerts.query([account])?;
             while let Some(row) = alerts.next()? {
-                if row.get_ref(8)?.as_str().ok() != Some(origin) { return Err(invalid()); }
+                let owner = row.get::<_, String>(8)?;
+                if !trusted(&owner) { return Err(invalid()); }
                 let due = row.get::<_, Option<i64>>(5)?;
                 let attempts = match (due, row.get::<_, u32>(6)?) {
                     (Some(_), super::alerts::UNSENT_TEST) => -1,
                     (_, count) => count as i32,
                 };
                 rows.alerts.push(RetainedAlert {
+                    origin:owner,
                     device:row.get(0)?, mailbox:row.get(1)?, provider:row.get(2)?,
                     subscription:row.get(3)?, token:row.get(4)?, due,
                     attempts, revision:row.get(7)?,
@@ -85,9 +91,10 @@ impl IndexedPostOffice {
             )?;
             let mut keys = keys.query([account])?;
             while let Some(row) = keys.next()? {
-                if row.get_ref(1)?.as_str().ok() != Some(origin) { return Err(invalid()); }
+                let owner = row.get::<_, String>(1)?;
+                if !trusted(&owner) { return Err(invalid()); }
                 let key = serde_json::from_str(&row.get::<_,String>(2)?).map_err(|_|invalid())?;
-                rows.passkeys.push((row.get(0)?,key));
+                rows.passkeys.push((row.get(0)?,owner,key));
             }
             Ok((cursor,rows))
         })

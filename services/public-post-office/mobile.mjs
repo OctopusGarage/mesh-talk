@@ -10,6 +10,22 @@ import {
 } from "@simplewebauthn/server/helpers";
 import { buildPushPayload } from "@block65/webcrypto-web-push";
 
+// Treat the whole configuration as invalid if any entry is ambiguous.
+export function pwaOrigins(value) {
+  if (typeof value !== "string" || value.length > 2048) return [];
+  const list = value.split(",");
+  if (list.length > 8 || new Set(list).size !== list.length) return [];
+  try {
+    for (const item of list) {
+      const url = new URL(item);
+      if (url.protocol !== "https:" || url.origin !== item || item.includes("*")) return [];
+    }
+    return list;
+  } catch {
+    return [];
+  }
+}
+
 const first = (sql, q, ...args) => sql.exec(q, ...args).toArray()[0];
 export function setup(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS passkey(device TEXT PRIMARY KEY,credential TEXT);
@@ -33,13 +49,14 @@ export function capabilities(env) {
   };
 }
 // Validate the current PWA ES256 registration before restoring any SQL rows.
-export async function snapshotCredentialId(encoded) {
+export async function snapshotCredentialId(encoded, origins) {
   if (typeof encoded !== "string" || encoded.length > 8192)
     throw Error("Invalid office credential size");
   const c = JSON.parse(encoded);
   if (
     !c ||
-    Object.keys(c).length !== 6 ||
+    Object.keys(c).length !== (Object.hasOwn(c, "origin") ? 7 : 6) ||
+    (Object.hasOwn(c, "origin") && !origins.includes(c.origin)) ||
     typeof c.id !== "string" ||
     !/^[A-Za-z0-9_-]{2,1364}$/.test(c.id) ||
     isoBase64URL.fromBuffer(isoBase64URL.toBuffer(c.id)) !== c.id ||
@@ -111,7 +128,10 @@ export async function subscriptionValid(s) {
   }
 }
 const random = () => crypto.randomUUID();
-export async function mobile(ctx, env, b, p, allowed, checks) {
+export async function mobile(ctx, env, b, p, allowed, checks, requestOrigin) {
+  const origins = pwaOrigins(env.PWA_ORIGIN);
+  const origin = requestOrigin ?? (origins.length === 1 ? origins[0] : null);
+  if (!origins.includes(origin)) return [403, {}];
   const sql = ctx.storage.sql,
     device = b.device,
     box = b.mailbox;
@@ -122,6 +142,16 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     first(sql, "SELECT credential FROM passkey WHERE device=?", device)
       ?.credential;
   const existing = saved();
+  const ownsAlert = () => {
+    const row = first(sql,
+      "SELECT subscription FROM alerts WHERE device=? AND mailbox=?", device, box);
+    return !row || (JSON.parse(row.subscription).origin ?? origins[0]) === origin;
+  };
+  if (!ownsAlert()) return [403, {}];
+  // A device has one credential. Unlabelled rows belong to the original
+  // deployment origin, which stays first when another site is admitted.
+  if (existing && (JSON.parse(existing).origin ?? origins[0]) !== origin)
+    return [403, {}];
   const features = capabilities(env);
   const info = () => ({
     ...features,
@@ -159,9 +189,10 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
         !(await subscriptionValid(subscription)))
       return [400, {}];
     purpose = JSON.stringify([p.op, token, endpoint, auth, p256dh]);
-    if (!allowed() || saved() !== existing || first(sql, "SELECT 1 FROM settings"))
+    if (!allowed() || !ownsAlert() || saved() !== existing || first(sql, "SELECT 1 FROM settings"))
       return [403, {}];
   }
+  purpose = JSON.stringify([origin, purpose]);
   let key;
   if (step !== "Apply") {
     if (step === "Challenge") {
@@ -198,8 +229,8 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     const options = {
       response: p.response,
       expectedChallenge: row.challenge,
-      expectedOrigin: env.PWA_ORIGIN,
-      expectedRPID: new URL(env.PWA_ORIGIN).hostname,
+      expectedOrigin: origin,
+      expectedRPID: new URL(origin).hostname,
       requireUserVerification: true,
     };
     try {
@@ -208,6 +239,7 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
         if (!r.verified) return [403, {}];
         const c = r.registrationInfo.credential;
         key = JSON.stringify({
+          origin,
           id: c.id,
           publicKey: Array.from(c.publicKey),
           counter: c.counter,
@@ -225,6 +257,7 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
         if (!r.verified) return [403, {}];
         key = JSON.stringify({
           ...c,
+          origin,
           counter: r.authenticationInfo.newCounter,
           backupEligible:
             r.authenticationInfo.credentialDeviceType === "multiDevice",
@@ -239,6 +272,7 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
   return ctx.storage.transactionSync(() => {
     if (
       !allowed() ||
+      !ownsAlert() ||
       saved() !== existing ||
       first(sql, "SELECT 1 FROM settings")
     )
@@ -260,7 +294,7 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
         "INSERT OR REPLACE INTO alerts VALUES(?,?,?,?,NULL,0,?)",
         device,
         box,
-        JSON.stringify(subscription),
+        JSON.stringify({ ...subscription, origin }),
         token,
         random(),
       );
@@ -309,7 +343,12 @@ export async function drain(ctx, env, checks) {
     rows.map(async (r) => {
       let status = 0;
       try {
-        const s = JSON.parse(r.subscription);
+        const { origin, ...s } = JSON.parse(r.subscription);
+        if (origin && !pwaOrigins(env.PWA_ORIGIN).includes(origin)) {
+          sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=? AND revision=?",
+            r.device, r.mailbox, r.revision);
+          return;
+        }
         const payload = await buildPushPayload(
           {
             data: JSON.stringify({ token: r.token }),

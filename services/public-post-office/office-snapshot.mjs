@@ -4,7 +4,7 @@ import {
   text,
   verify,
 } from "../../packages/web-protocol/envelope.js";
-import { capabilities, snapshotCredentialId, subscriptionValid } from "./mobile.mjs";
+import { pwaOrigins, capabilities, snapshotCredentialId, subscriptionValid } from "./mobile.mjs";
 
 const domain = "mesh-talk-public-office-snapshot-v1\n";
 const maxPayloadBytes = 20 * 1024 * 1024;
@@ -56,7 +56,7 @@ export async function officeSigningKey(env) {
 async function requireIdentity(env, account, identity) {
   if (
     !accountKey(account) ||
-    !env.PWA_ORIGIN?.startsWith("https://") ||
+    !pwaOrigins(env.PWA_ORIGIN).length ||
     !(env.ACCOUNT_KEYS ?? "").split(",").includes(account)
   )
     throw Error("Snapshot account unavailable");
@@ -74,7 +74,7 @@ async function requireIdentity(env, account, identity) {
   return { key, publicKey };
 }
 
-function readTables(sql) {
+function readTables(sql, origin) {
   let budget = maxPayloadBytes;
   const state = {};
   for (const [table, projection] of Object.entries(tables)) {
@@ -103,6 +103,20 @@ function readTables(sql) {
       .toArray()
       .map((row) => columns.map((column) => row[column]));
   }
+  // Single-origin snapshots carry the binding in the signed header, as
+  // does the native host. Never relabel a credential after a config change.
+  const origins = pwaOrigins(origin);
+  for (const [rows, column] of [[state.passkey, 1], [state.alerts, 2]]) {
+    for (const row of rows) {
+      const data = JSON.parse(row[column]);
+      if (!Object.hasOwn(data, "origin")) continue;
+      if (!origins.includes(data.origin)) throw Error("Untrusted credential origin");
+      if (origins.length === 1) {
+        delete data.origin;
+        row[column] = JSON.stringify(data);
+      }
+    }
+  }
   return state;
 }
 
@@ -116,7 +130,7 @@ export async function exportOfficeSnapshot(storage, env, account, identity) {
       origin: env.PWA_ORIGIN,
       pushKey: capabilities(env).pushKey,
       cursor: sequence(storage.sql),
-      state: readTables(storage.sql),
+      state: readTables(storage.sql, env.PWA_ORIGIN),
     }).replace(
       /[^\x00-\x7f]/g,
       (character) =>
@@ -225,6 +239,7 @@ export async function importOfficeSnapshot(
       !positiveInteger(row[1]))
   )
     throw Error("Invalid office account routes");
+  const origins = pwaOrigins(env.PWA_ORIGIN);
   const { passkey, revoked, settings } = record.state;
   if (!Array.isArray(passkey) || passkey.length > checks.mobileRecordLimit ||
       !Array.isArray(revoked) || revoked.length > maxRows ||
@@ -260,6 +275,7 @@ export async function importOfficeSnapshot(
     for (const pair of scoped)
       if (!granted.has(pair)) throw Error("Missing bridge grant");
     for (const [device, box, subscription, token, due, attempts, revision] of alerts) {
+      const push = JSON.parse(subscription);
       const writer = checks.publicWriter(
         account_bridges.some(([key]) => key === device),
         scoped.has(device + box), flag(account_access),
@@ -267,7 +283,8 @@ export async function importOfficeSnapshot(
       if (!accountKey(device) || !accountKey(box) || !box.startsWith("4d544633") ||
           !checks.restoreAlertAllowed(flag(settings), denied.has(device), writer,
             granted.has(device + box), paired.has(box)) ||
-          typeof subscription !== "string" || !(await subscriptionValid(JSON.parse(subscription))) ||
+          typeof subscription !== "string" || !push || (Object.hasOwn(push, "origin") && !origins.includes(push.origin)) ||
+          !(await subscriptionValid(push)) ||
           typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) ||
           (due !== null && !positiveInteger(due)) ||
           !Number.isInteger(attempts) || attempts < -1 || attempts > (due === null ? 5 : 4) ||
@@ -279,7 +296,7 @@ export async function importOfficeSnapshot(
   for (const row of passkey) {
     if (!Array.isArray(row) || !accountKey(row[0]) || denied.has(row[0]))
       throw Error("Invalid office credential owner");
-    const id = await snapshotCredentialId(row[1]);
+    const id = await snapshotCredentialId(row[1], origins);
     if (ids.has(id)) throw Error("Duplicate office credential");
     ids.add(id);
   }

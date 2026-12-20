@@ -147,7 +147,7 @@ impl Office {
         let config = serde_json::from_str(&raw).map_err(|_| invalid())?;
         let provider = Provider::new(config).ok_or_else(invalid)?;
         store
-            .check_alert_provider(&mobile.origin, &provider.public)
+            .check_alert_provider(|origin| mobile.accepts(origin), &provider.public)
             .map_err(|_| invalid())?;
         self.push.set(provider).map_err(|_| invalid())
     }
@@ -307,6 +307,20 @@ mod tests {
         let mut store = open();
         let db = store.enable_public_custody().unwrap();
         db.change_alert(id, origin, None, subscribe).unwrap();
+        let other = "https://preview.example.org";
+        assert!(db.alert_enabled(id, other).is_err());
+        for change in [Change::Test, Change::Unsubscribe, subscribe] {
+            assert!(db.change_alert(id, other, None, change).is_err());
+        }
+        assert!(db.alert_enabled(id, origin).unwrap());
+        assert!(
+            db.check_alert_provider(|v| [origin, other].contains(&v), &provider.public)
+                .is_ok()
+        );
+        assert!(
+            db.check_alert_provider(|v| v == other, &provider.public)
+                .is_err()
+        );
         let wire = bincode::serialize(&event).unwrap();
         let bridge = Access::ScopedBridge(sender.public().ed25519_pub);
         db.deposit(&id.account, &id.mailbox, &wire, Access::Scoped)
@@ -343,10 +357,10 @@ mod tests {
         assert!(read(last, id.device).items.is_empty());
         assert!(db.pending_alerts(i64::MAX).unwrap().0.is_empty());
         db.finish_alert(&items[0], 410, now()).unwrap();
-        assert!(db.alert_enabled(id).unwrap());
+        assert!(db.alert_enabled(id, origin).unwrap());
         db.change_alert(id, origin, None, subscribe).unwrap();
         db.finish_alert(&items[0], 410, now()).unwrap();
-        assert!(db.alert_enabled(id).unwrap());
+        assert!(db.alert_enabled(id, origin).unwrap());
         db.change_alert(id, origin, None, Change::Test).unwrap();
         assert!(read(last, id.device).items.is_empty());
         let mut at = now();
@@ -373,11 +387,56 @@ mod tests {
             DeviceIdentity::generate(),
             &grants,
             None,
-            origin.parse().unwrap(),
+            format!("{origin},{other}").parse().unwrap(),
             None,
             Some(db.clone()),
         )
         .unwrap();
+        let scope = Scope {
+            account: hex::encode(id.account),
+            mailbox: hex::encode(id.mailbox),
+            device: hex::encode(id.device),
+        };
+        let register = r#"{"op":"register"}"#;
+        let finish = r#"{"op":"register","response":{}}"#;
+        let primary = HeaderValue::from_static(origin);
+        let preview = HeaderValue::from_static(other);
+        assert_eq!(
+            office.mobile_request(&scope, register, None).unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        let fresh = Scope {
+            device: hex::encode([90; 32]),
+            ..scope
+        };
+        assert!(
+            office
+                .mobile_request(&fresh, register, Some(&primary))
+                .unwrap()
+                .0["challenge"]
+                .is_string()
+        );
+        assert_eq!(
+            office
+                .mobile_request(&fresh, finish, Some(&preview))
+                .unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(office.mobile.as_ref().unwrap().has_pending(&fresh));
+        assert_eq!(
+            office
+                .mobile_request(&fresh, finish, Some(&primary))
+                .unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(!office.mobile.as_ref().unwrap().has_pending(&fresh));
+        assert!(
+            office
+                .mobile_request(&fresh, register, Some(&preview))
+                .unwrap()
+                .0["challenge"]
+                .is_string()
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         provider.mock = Some(
             format!("http://{}/", listener.local_addr().unwrap())
@@ -416,7 +475,7 @@ mod tests {
             json!({"token":token})
         );
         tokio::time::timeout(Duration::from_secs(3), async {
-            while db.alert_enabled(id).unwrap() {
+            while db.alert_enabled(id, origin).unwrap() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -429,9 +488,12 @@ mod tests {
             token,
         };
         db.change_alert(id, origin, None, subscribe).unwrap();
-        assert!(db.check_alert_provider(origin, "different").is_err());
+        assert!(
+            db.check_alert_provider(|value| value == origin, "different")
+                .is_err()
+        );
         db.deny_device(&id.account, &id.device).unwrap();
-        assert!(!db.alert_enabled(id).unwrap());
+        assert!(!db.alert_enabled(id, origin).unwrap());
         assert!(db.change_alert(id, origin, None, subscribe).is_err());
         worker.abort();
         server.abort();

@@ -16,6 +16,7 @@ export function officeVerifier(binding, module) {
     typeof binding.verify_envelope !== "function" ||
     typeof binding.public_deposit !== "function" ||
     typeof binding.public_writer !== "function" ||
+    typeof binding.public_phone_writer !== "function" ||
     typeof binding.presence_update !== "function" ||
     typeof binding.live_visit_allowed !== "function" ||
     typeof binding.live_sealed_allowed !== "function" ||
@@ -103,6 +104,10 @@ export function officeVerifier(binding, module) {
       return binding.PublicWriter[
         binding.public_writer(accountBridge, scopedBridge, accountAccess)
       ];
+    },
+    publicPhoneWriter(writer) {
+      const role = binding.PublicWriter[writer];
+      return Number.isInteger(role) && binding.public_phone_writer(role);
     },
     publicDeposit(now, expiry, usage, incoming, writer) {
       if (!uint32(incoming) || (usage && (!uint32(usage.n) || !uint32(usage.bytes))))

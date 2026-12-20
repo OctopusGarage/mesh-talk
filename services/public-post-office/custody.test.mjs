@@ -41,6 +41,8 @@ test("WASM checks the current writer and admits a new alert only for a fresh sco
   ]) {
     const writer = checks.publicWriter(account, bridge, phone);
     assert.equal(writer, role);
+    assert.equal(checks.publicPhoneWriter(writer), role === "AccountPhone" || role === "Scoped");
+    assert.equal(checks.publicPhoneWriter("unknown"), false);
     const decide = (now, usage) => checks.publicDeposit(now, expiry, usage, 1, writer);
     assert.equal(decide(expiry - 1), "Reuse");
     assert.equal(decide(expiry - 1, full), "Reuse");
@@ -236,6 +238,39 @@ test("development PWA requires its exact origin on the production office", async
   const probe = (trusted) => (url, init) =>
     office.fetch(new Request(url, init), { PWA_ORIGIN: trusted }, checks);
   await checkBrowserOrigin(origin + "/mesh-talk/pwa/", host, probe(origin));
+  const release = "https://app.example.org";
+  const pair = origin + "," + release;
+  for (const site of [origin, release]) {
+    await checkBrowserOrigin(site, host, probe(pair));
+    const denied = await probe(pair)(host + "/v1/grant", {
+      method: "POST", headers: { Origin: site },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("Access-Control-Allow-Origin"), site);
+  }
+  for (const bad of ["*", "null", "", origin, release + "/", "http://app.example.org",
+    "https://*.example.org", "https://name@app.example.org", "https://x.example.org/path"]) {
+    const r = await probe(origin + "," + bad)(host + "/v1/identity", {
+      method: "OPTIONS", headers: { Origin: origin },
+    });
+    assert.equal(r.status, 403, bad);
+  }
+  const account = "55".repeat(32);
+  const headers = {
+    Upgrade: "websocket",
+    "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify({
+      account, packet: '{"subscribe":true}',
+    })).toString("base64url"),
+  };
+  for (const site of [origin, release, origin + ".invalid", "null", ""]) {
+    const result = await office.fetch(new Request(host + "/v1/events", {
+      headers: { ...headers, Origin: site },
+    }), {
+      PWA_ORIGIN: pair, ACCOUNT_KEYS: account,
+      MAIL: { getByName: () => ({ fetch: () => new Response(null, { status: 204 }) }) },
+    }, checks);
+    assert.equal(result.status, [origin, release].includes(site) ? 204 : 403);
+  }
   await assert.rejects(
     checkBrowserOrigin(origin, host, probe("https://other.example.org")),
     assert.AssertionError,
@@ -286,7 +321,7 @@ test("custody survives process replacement, retries and account revocation", asy
     await crypto.subtle.exportKey("raw", keys.publicKey),
   ).toString("base64url");
   const source = await officeModules();
-  function start() {
+  function start(origins = "https://example.org") {
     return new Miniflare({
       ...source,
       compatibilityDate: "2026-07-01",
@@ -296,7 +331,7 @@ test("custody survives process replacement, retries and account revocation", asy
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
         ACCOUNT_KEYS: [...roots, owner].join(","),
-        PWA_ORIGIN: "https://example.org",
+        PWA_ORIGIN: origins,
         ...(push
           ? {
               VAPID_PUBLIC_KEY: pubKey,
@@ -314,11 +349,13 @@ test("custody survives process replacement, retries and account revocation", asy
     params = {},
     manage = false,
     token = admin,
+    origin,
   ) {
     return runtime.dispatchFetch("https://office.test/v1/" + action, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(origin ? { Origin: origin } : {}),
         ...(manage ? { Authorization: "Bearer " + token } : {}),
       },
       body: JSON.stringify({ account, device: pub, mailbox, ...params }),
@@ -912,7 +949,7 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
     }
     let provider;
-    async function startProvider(maintenance, folder = "migration-worker", alerts = false) {
+    async function startProvider(maintenance, folder = "migration-worker", alerts = false, origins = settings.PWA_ORIGIN) {
       await provider?.dispose();
       provider = new Miniflare({
         durableObjectsPersist: pathJoin(dir, folder),
@@ -927,6 +964,7 @@ test("custody survives process replacement, retries and account revocation", asy
             },
             bindings: {
               ...settings,
+              PWA_ORIGIN: origins,
               ...(alerts ? {
                 VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
                 VAPID_SUBJECT: "https://example.org",
@@ -1079,6 +1117,30 @@ test("custody survives process replacement, retries and account revocation", asy
       withAlert.state.alerts.push([
         pub, contacts, subscription, "ab".repeat(16), Date.now() + 86400000, 1, "fixture-revision",
       ]);
+      // A signed multi-site export must preserve the second site's ownership.
+      const dual = structuredClone(withAlert);
+      dual.origin = "https://preview.example.org," + settings.PWA_ORIGIN;
+      await startProvider(true, "multi-site", true, dual.origin);
+      for (const [table, column] of [["passkey", 1], ["alerts", 2]]) {
+        const row = dual.state[table][0];
+        const value = JSON.parse(row[column]);
+        row[column] = JSON.stringify({ ...value, origin: "https://unknown.example.org" });
+        assert.equal((await rpc("import", await signSnapshot(dual))).status, 409);
+        row[column] = JSON.stringify({ ...value, origin: settings.PWA_ORIGIN });
+      }
+      assert.equal((await rpc("import", await signSnapshot(dual))).status, 200);
+      const transferred = await (await rpc("export")).json();
+      assert.deepEqual(JSON.parse(transferred.payload), dual);
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+        const input = pathJoin(from, "multi-site.snapshot");
+        await writeFile(input, JSON.stringify(transferred), { mode: 0o600 });
+        const verify = (origins) => promisify(execFile)(process.env.MESH_TALK_NODE, [
+          "office-snapshot", input, "--account", account, "--office-key", owner,
+          "--origin", origins, "--push-key", pubKey,
+        ], { timeout: 10000 });
+        await assert.rejects(verify(dual.origin.split(",").reverse().join(",")));
+        assert.equal(JSON.parse((await verify(dual.origin)).stdout).cursor, dual.cursor);
+      }
       await startProvider(true, "alert-policy", true);
       const deniedAlerts = [];
       for (const change of [
@@ -2145,7 +2207,10 @@ test("custody survives process replacement, retries and account revocation", asy
     );
     assert.equal((await call("revoke", owner, accountRule, true)).status, 200);
     await runtime.dispose();
-    runtime = start();
+    // Exercise the real browser proof on the second configured origin.
+    const preview = "https://preview.example.org";
+    const published = "https://example.org";
+    runtime = start(preview + "," + published);
     assert.equal((await call("challenge", owner, { certificate })).status, 403);
     assert.equal(
       (await call("grant", owner, { role: "device", certificate }, true))
@@ -2177,8 +2242,12 @@ test("custody survives process replacement, retries and account revocation", asy
         packet: JSON.stringify({ op, response }),
       });
     }
+    const browserMobile = (proof, site = published) =>
+      call("mobile", owner, proof, false, admin, site);
+    assert.equal((await call("mobile", owner, await mobileProof("status"))).status, 403);
+    assert.equal((await browserMobile(await mobileProof("status"), preview)).status, 200);
     const mobileStatus = await mobileProof("status");
-    const status = await call("mobile", owner, mobileStatus);
+    const status = await browserMobile(mobileStatus);
     assert.equal(status.status, 200);
     assert.deepEqual(await status.json(), {
       version: 1,
@@ -2187,15 +2256,15 @@ test("custody survives process replacement, retries and account revocation", asy
       id: null,
       enabled: false,
     });
-    assert.equal((await call("mobile", owner, mobileStatus)).status, 403);
-    const register = await call("mobile", owner, await mobileProof("register"));
+    assert.equal((await browserMobile(mobileStatus)).status, 403);
+    const register = await browserMobile(await mobileProof("register"));
     assert.match((await register.json()).challenge, /^[a-zA-Z0-9_-]{43}$/);
     assert.equal(
-      (await call("mobile", owner, await mobileProof("register", {}))).status,
+      (await browserMobile(await mobileProof("register", {}))).status,
       403,
     );
     assert.equal(
-      (await call("mobile", owner, await mobileProof("subscribe"))).status,
+      (await browserMobile(await mobileProof("subscribe"))).status,
       400,
     );
     if (process.env.PWA_TEST_AUTHENTICATOR === "1") {
@@ -2203,9 +2272,7 @@ test("custody survives process replacement, retries and account revocation", asy
         await import("../../scripts/validation/pwa-mobile.mjs");
       await checkMobile(async (data, expected = 200) => {
         const packet = JSON.stringify(data);
-        const result = await call(
-          "mobile",
-          owner,
+        const result = await browserMobile(
           await signed("mobile", owner, { packet, certificate }),
         );
         assert.equal(result.status, expected, data.op);
@@ -3183,6 +3250,20 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   assert.equal((await request("unsubscribe", { response: {} }))[0], 403);
   assert.equal((await request("test", { response: {} }))[0], 403);
   assert.equal((await request("remove"))[0], 409);
+  const second = "https://second.example.org";
+  const both = { ...env, PWA_ORIGIN: env.PWA_ORIGIN + "," + second };
+  const from = (origin, data) => mobile(ctx, both, b, data, () => true, checks, origin);
+  assert.equal((await from(null, { op: "register" }))[0], 403);
+  assert.equal((await from(second, { op: "register" }))[0], 200);
+  const answer = { op: "register", response: {} };
+  assert.equal((await from(env.PWA_ORIGIN, answer))[0], 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 1);
+  assert.equal((await from(second, answer))[0], 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 0);
+  db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, JSON.stringify({ id: "other", origin: second }));
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[0], 403);
+  assert.equal((await from(second, { op: "status" }))[1].id, "other");
+  db.exec("DELETE FROM passkey");
   const [, initial] = await request("register");
   assert.ok(initial.challenge);
   const fill = db.prepare("INSERT INTO ceremony VALUES(?,?,?,?,?)");
@@ -3205,19 +3286,24 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   p.subscription.keys.p256dh = validPoint;
   assert.equal((await mobile(ctx, env, b, p, () => false, checks))[0], 403);
   assert.equal((await call())[0], 200);
-  const unavailable = await mobile(ctx, {}, b, { op: "status" }, () => true, checks);
+  const unavailable = await mobile(ctx, { PWA_ORIGIN: env.PWA_ORIGIN }, b, { op: "status" }, () => true, checks);
   assert.equal(unavailable[1].enabled, false);
   const get = () => db.prepare("SELECT * FROM alerts").get();
   const expected = structuredClone(p.subscription);
   p.subscription.extra = "x".repeat(9000);
   p.subscription.keys.extra = "unused";
   assert.equal((await call())[0], 200);
-  assert.deepEqual(JSON.parse(get().subscription), expected);
+  assert.deepEqual(JSON.parse(get().subscription), { ...expected, origin: env.PWA_ORIGIN });
+  for (const op of ["status", "unsubscribe", "test", "register"]) {
+    assert.equal((await from(second, { op }))[0], 403);
+  }
+  assert.equal((await from(second, p))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[1].enabled, true);
   db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, '{"id":"credential"}');
   assert.ok((await call())[1].challenge);
   const bound = () => db.prepare("SELECT op FROM ceremony WHERE device=?").get(b.device)?.op;
   const { endpoint, keys } = expected;
-  assert.deepEqual(JSON.parse(bound()), [p.op, p.token, endpoint, keys.auth, keys.p256dh]);
+  assert.deepEqual(JSON.parse(bound()), [env.PWA_ORIGIN, JSON.stringify([p.op, p.token, endpoint, keys.auth, keys.p256dh])]);
   const proof = { ...p, response: {} };
   assert.equal((await request("subscribe", { ...proof, token: "cd".repeat(16) }))[0], 403);
   assert.ok(bound());

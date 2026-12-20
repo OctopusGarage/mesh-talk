@@ -18,38 +18,72 @@ enum Purpose {
 }
 
 struct Pending {
+    origin: String,
     expires: Instant,
     mailbox: String,
     purpose: Purpose,
 }
 
 pub(super) struct Mobile {
-    pub(super) origin: String,
-    verifier: Webauthn,
+    verifiers: HashMap<String, Webauthn>,
+    single_origin: bool,
     pending: Mutex<HashMap<AccountDevice, Pending>>,
 }
 
 impl Mobile {
-    pub(super) fn new(origin: &str) -> Option<Self> {
-        let url = url::Url::parse(origin).ok()?;
-        if url.scheme() != "https" || url.origin().ascii_serialization() != origin {
-            return None;
+    pub(super) fn new(origins: &PwaOrigins) -> Option<Self> {
+        let mut verifiers = HashMap::new();
+        for origin in origins.iter_origins() {
+            let url = url::Url::parse(origin).ok()?;
+            // HTTPS IP listeners cannot supply a WebAuthn RP domain. They
+            // must not disable ceremonies on other configured domains.
+            let Some(domain) = url.domain() else { continue };
+            let verifier = WebauthnBuilder::new(domain, &url).ok()?.build().ok()?;
+            verifiers.insert(origin.to_owned(), verifier);
         }
-        Some(Self {
-            origin: origin.to_owned(),
-            verifier: WebauthnBuilder::new(url.domain()?, &url)
-                .ok()?
-                .build()
-                .ok()?,
+        (!verifiers.is_empty()).then_some(Self {
+            single_origin: origins.iter_origins().count() == 1,
+            verifiers,
             pending: Mutex::default(),
         })
+    }
+
+    pub(super) fn accepts(&self, origin: &str) -> bool {
+        self.verifiers.contains_key(origin)
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_pending(&self, scope: &Scope) -> bool {
+        self.pending.lock().unwrap().contains_key(&(
+            decode(&scope.account).unwrap(),
+            decode(&scope.device).unwrap(),
+        ))
+    }
+
+    fn select(&self, header: Option<&HeaderValue>) -> Result<(&str, &Webauthn), Error> {
+        let selected = match header {
+            Some(value) => self
+                .verifiers
+                .get_key_value(value.to_str().map_err(|_| StatusCode::FORBIDDEN)?),
+            None if self.single_origin => self.verifiers.iter().next(),
+            None => None,
+        };
+        selected
+            .map(|(key, verifier)| (key.as_str(), verifier))
+            .ok_or(StatusCode::FORBIDDEN)
     }
 }
 
 impl Office {
-    pub(super) fn mobile_request(&self, scope: &Scope, packet: &str) -> Result<Json<Value>, Error> {
+    pub(super) fn mobile_request(
+        &self,
+        scope: &Scope,
+        packet: &str,
+        header: Option<&HeaderValue>,
+    ) -> Result<Json<Value>, Error> {
         let public = self.public_custody.as_ref().ok_or(StatusCode::FORBIDDEN)?;
         let mobile = self.mobile.as_ref().ok_or(StatusCode::NOT_IMPLEMENTED)?;
+        let (origin, verifier) = mobile.select(header)?;
         if packet.len() > 32768 {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
@@ -66,7 +100,7 @@ impl Office {
         };
         let writer = authorize()?;
         let saved = public
-            .passkey(&account, &device, &mobile.origin)
+            .passkey(&account, &device, origin)
             .map_err(public_rejection)?;
         let passkey: Option<Passkey> = saved
             .as_deref()
@@ -79,8 +113,9 @@ impl Office {
             mailbox: decode(&scope.mailbox)?,
         };
         let provider = self.push.get().map(|p| p.public.as_str());
+        let enabled = public.alert_enabled(id, origin).map_err(public_rejection)?;
         let mut info = json!({"version":1,"passkeys":true,
-            "enabled":provider.is_some() && public.alert_enabled(id).map_err(public_rejection)?,"pushKey":provider,
+            "enabled":provider.is_some() && enabled,"pushKey":provider,
             "id": passkey.as_ref().map(|k| URL_SAFE_NO_PAD.encode(k.cred_id()))});
         let response = request.get("response");
         let step = mobile_step(op, saved.is_some(), provider.is_some(), response.is_some());
@@ -110,7 +145,7 @@ impl Office {
         };
         let apply = |change, proof| {
             if !public
-                .change_alert(id, &mobile.origin, proof, change)
+                .change_alert(id, origin, proof, change)
                 .map_err(public_rejection)?
             {
                 return Err(StatusCode::NOT_FOUND);
@@ -132,7 +167,6 @@ impl Office {
         let now = Instant::now();
         pending.retain(|_, v| v.expires > now);
         let key = (account, device);
-        let verifier = &mobile.verifier;
         let Some(response) = response else {
             if !ceremony_allows(pending.len() as u32, pending.contains_key(&key)) {
                 return Err(StatusCode::TOO_MANY_REQUESTS);
@@ -159,6 +193,7 @@ impl Office {
             pending.insert(
                 key,
                 Pending {
+                    origin: origin.to_owned(),
                     expires: now + Duration::from_millis(ceremony_lifetime_ms().into()),
                     mailbox: scope.mailbox.clone(),
                     purpose,
@@ -175,7 +210,8 @@ impl Office {
             Purpose::Register(_) => "register",
             Purpose::Assert(_, _, bound) => bound.as_str(),
         };
-        if entry.get().mailbox != scope.mailbox || bound != purpose {
+        if entry.get().origin != origin || entry.get().mailbox != scope.mailbox || bound != purpose
+        {
             return Err(forbidden);
         }
         // Only a matching request consumes the challenge, even if verification fails.
@@ -197,8 +233,10 @@ impl Office {
                 let credential =
                     serde_json::to_string(&passkey).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
                 let _writer = authorize()?;
+                // The subscription may have changed during verification.
+                public.alert_enabled(id, origin).map_err(public_rejection)?;
                 public
-                    .register_passkey(&account, &device, &mobile.origin, &credential)
+                    .register_passkey(&account, &device, origin, &credential)
                     .map_err(public_rejection)?;
             }
             Purpose::Assert(state, expected, _) if saved.as_ref() == Some(&expected) => {
@@ -220,7 +258,7 @@ impl Office {
                     return apply(change, Some((&expected, &next)));
                 }
                 public
-                    .remove_passkey(&account, &device, &mobile.origin, &expected)
+                    .remove_passkey(&account, &device, origin, &expected)
                     .map_err(public_rejection)?;
             }
             _ => return Err(forbidden),

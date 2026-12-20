@@ -66,9 +66,9 @@ struct Args {
     /// Public HTTPS origin forwarding to the loopback browser API.
     #[arg(long, requires = "pwa_port", value_parser = browser_gateway::https_origin)]
     pwa_url: Option<url::Url>,
-    /// Exact PWA site origin allowed to read browser API responses.
-    #[arg(long, default_value = "https://octopusgarage.github.io", value_parser = browser_gateway::https_origin)]
-    pwa_origin: url::Url,
+    /// Comma-separated exact HTTPS PWA origins (at most eight).
+    #[arg(long, default_value = "https://octopusgarage.github.io")]
+    pwa_origin: browser_gateway::PwaOrigins,
     /// Loopback HTTPS-proxied opaque mailbox API for a dedicated post office.
     #[arg(long, requires_all = ["office_http_grants","post_office"])]
     office_http_port: Option<u16>,
@@ -512,10 +512,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             password,
         )?);
         browser_access = Some(access.clone());
-        let router = browser_gateway::router(
-            access,
-            args.pwa_origin.origin().ascii_serialization().parse()?,
-        );
+        let router = browser_gateway::router(access, args.pwa_origin.clone());
         emit(&format!(
             "browser gateway listening on {}",
             listener.local_addr()?
@@ -877,7 +874,7 @@ async fn run_post_office(
             DeviceIdentity::from_secret_bytes(ed, x),
             grants,
             directory.clone(),
-            args.pwa_origin.origin().ascii_serialization().parse()?,
+            args.pwa_origin.clone(),
             None,
             public_custody,
         )?;
@@ -1445,6 +1442,28 @@ mod tests {
             "grants.json",
         ];
         assert!(Args::try_parse_from(base.into_iter().chain(office)).is_ok());
+        for origin in ["https://app.test,https://preview.test", "https://app.test"] {
+            let parsed = Args::try_parse_from(
+                base.into_iter()
+                    .chain(office)
+                    .chain(["--pwa-origin", origin]),
+            )
+            .unwrap();
+            assert!(parsed.pwa_origin.iter_origins().eq(origin.split(',')));
+        }
+        for origin in [
+            "https://app.test,https://*.test",
+            "https://app.test,https://app.test",
+        ] {
+            assert!(
+                Args::try_parse_from(
+                    base.into_iter()
+                        .chain(office)
+                        .chain(["--pwa-origin", origin])
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]

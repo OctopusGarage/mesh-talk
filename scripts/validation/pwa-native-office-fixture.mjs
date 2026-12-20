@@ -103,7 +103,7 @@ export async function verifyNativeOffice({
       "--office-http-grants",
       grants,
       "--pwa-origin",
-      origin,
+      "https://primary.example.org," + origin,
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );

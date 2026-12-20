@@ -73,6 +73,12 @@ The host implementations own different network and storage code.
 | Native public office | Run `mesh-talk-node --post-office` with `--office-http-public`, the loopback HTTP port and grants file behind an HTTPS/WSS proxy. A self-host can run without Cloudflare credentials. | The relay owns its encrypted profile, account-scoped custody and expiry loop. Optional push uses the configured VAPID file. |
 | Cloudflare public office | The Worker handles HTTPS/WSS and dispatches requests to the account Durable Object. It loads protocol checks from the compiled WASM module. | The object owns SQLite transactions, socket authorization and alarms. Cloudflare bindings supply deployment secrets. |
 
+The prerelease and published sites serve the same PWA assets for a given
+revision. Each installation owns its device keys. A public office checks the
+actual HTTPS origin against its configured list on HTTP and WSS requests.
+WebAuthn challenges and credentials stay bound to that origin. Do not infer
+a site's identity from a field in the request body.
+
 A phone uses the office origin and pinned signing key. Two fresh deployments
 have independent identities and mailboxes. Repointing a URL does not transfer
 mail or grant authority. Follow the [offline restore procedure](post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay)

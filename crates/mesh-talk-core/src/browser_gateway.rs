@@ -22,6 +22,77 @@ pub fn https_origin(value: &str) -> Result<url::Url, String> {
     Ok(url)
 }
 
+/// A deployment can serve multiple installations. Only the first origin is
+/// advertised on desktop invitations. Each request still has a single origin.
+#[derive(Clone, Debug)]
+pub struct PwaOrigins(Vec<HeaderValue>);
+
+impl std::str::FromStr for PwaOrigins {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, String> {
+        let mut allowed = Vec::new();
+        for item in value.split(',') {
+            if allowed.len() == 8
+                || value.len() > 2048
+                || item.contains('*')
+                || https_origin(item)?.origin().ascii_serialization() != item
+            {
+                return Err("Expected up to eight exact HTTPS origins".into());
+            }
+            let header = HeaderValue::from_str(item).map_err(|_| "Invalid PWA origin")?;
+            if allowed.contains(&header) {
+                return Err("Duplicate PWA origin".into());
+            }
+            allowed.push(header);
+        }
+        Ok(Self(allowed))
+    }
+}
+
+impl PwaOrigins {
+    pub fn iter_origins(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .iter()
+            .map(|h| h.to_str().expect("canonical URL origin"))
+    }
+
+    fn select(&self, headers: &HeaderMap) -> Result<Option<HeaderValue>, StatusCode> {
+        let mut origins = headers.get_all(header::ORIGIN).iter();
+        match origins.next() {
+            None => Ok(None),
+            Some(value) if origins.next().is_none() && self.0.contains(value) => {
+                Ok(Some(value.clone()))
+            }
+            _ => Err(StatusCode::FORBIDDEN),
+        }
+    }
+
+    pub fn protect(self, router: Router) -> Router {
+        use axum::{
+            extract::Request,
+            middleware::{Next, from_fn_with_state},
+        };
+        async fn select_origin(
+            State(allowed): State<PwaOrigins>,
+            mut request: Request,
+            next: Next,
+        ) -> Result<axum::response::Response, StatusCode> {
+            if let Some(value) = allowed.select(request.headers())? {
+                request.extensions_mut().insert(value);
+            }
+            Ok(next.run(request).await)
+        }
+        let cors = CorsLayer::new()
+            .allow_origin(self.0.clone())
+            .allow_methods([Method::POST])
+            .allow_headers([header::CONTENT_TYPE]);
+        router
+            .layer(cors)
+            .layer(from_fn_with_state(self, select_origin))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Enrollment {
@@ -325,13 +396,13 @@ pub async fn serve_session<F, R>(
 
 async fn desktop_events(
     State(access): State<Arc<BrowserAccess>>,
-    Extension(origin): Extension<HeaderValue>,
+    origin: Option<Extension<HeaderValue>>,
     lifetime: Option<Extension<SocketLifetime>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Result<axum::response::Response, StatusCode> {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
-    let proof: ContactLookup = event_proof(&headers, &origin)?;
+    let proof: ContactLookup = event_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0)?;
     let mut signature = [0; 64];
     hex::decode_to_slice(proof.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     let (mut changes, mut roster) = access
@@ -384,33 +455,26 @@ async fn desktop_events(
         }))
 }
 
-pub fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
-    Router::new()
-        .route(
-            "/v1/events",
-            axum::routing::get(desktop_events).layer(Extension(origin.clone())),
-        )
-        .route("/v1/enroll", post(enroll))
-        .route("/v1/pull", post(pull))
-        .route("/v1/challenge", post(challenge))
-        .route("/v1/contacts", post(contacts))
-        .route("/v1/recipient", post(recipient))
-        .layer(DefaultBodyLimit::max(2048))
-        .route(
-            "/v1/account-chat",
-            post(account_command).layer(DefaultBodyLimit::max(128 * 1024)),
-        )
-        .route(
-            "/v1/submit",
-            post(submit).layer(DefaultBodyLimit::max(32 * 1024)),
-        )
-        .layer(
-            CorsLayer::new()
-                .allow_origin(origin)
-                .allow_methods([Method::POST])
-                .allow_headers([header::CONTENT_TYPE]),
-        )
-        .with_state(access)
+pub fn router(access: Arc<BrowserAccess>, origins: PwaOrigins) -> Router {
+    origins.protect(
+        Router::new()
+            .route("/v1/events", axum::routing::get(desktop_events))
+            .route("/v1/enroll", post(enroll))
+            .route("/v1/pull", post(pull))
+            .route("/v1/challenge", post(challenge))
+            .route("/v1/contacts", post(contacts))
+            .route("/v1/recipient", post(recipient))
+            .layer(DefaultBodyLimit::max(2048))
+            .route(
+                "/v1/account-chat",
+                post(account_command).layer(DefaultBodyLimit::max(128 * 1024)),
+            )
+            .route(
+                "/v1/submit",
+                post(submit).layer(DefaultBodyLimit::max(32 * 1024)),
+            )
+            .with_state(access),
+    )
 }
 
 use crate::node::{Node, NodeRuntime};
@@ -485,8 +549,12 @@ impl NodeRuntime {
         Serve: Future<Output = ()> + Send,
     {
         let gateway = https_origin(gateway)?.origin().ascii_serialization();
-        let app = https_origin(app)?.origin().ascii_serialization();
-        let origin = app.parse().map_err(|_| "Invalid PWA origin")?;
+        let origin: PwaOrigins = app.parse()?;
+        let app = origin
+            .iter_origins()
+            .next()
+            .expect("nonempty allowlist")
+            .to_owned();
         if self.phone_link.is_some() {
             return Err("Invalid phone listener".into());
         }
@@ -553,6 +621,45 @@ impl NodeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_pwa_origins_select_one_header_and_reject_ambiguous_configuration() {
+        for invalid in [
+            "",
+            "https://a.test,",
+            "http://a.test",
+            "https://a.test/",
+            "https://a.test:443",
+            "https://a.test,https://a.test",
+            "https://*.test",
+            "https://user@a.test",
+            "https://a.test/path",
+        ] {
+            assert!(invalid.parse::<PwaOrigins>().is_err(), "{invalid}");
+        }
+        let nine = (0..9)
+            .map(|index| format!("https://{index}.test"))
+            .collect::<Vec<_>>();
+        assert!(nine[..8].join(",").parse::<PwaOrigins>().is_ok());
+        assert!(nine.join(",").parse::<PwaOrigins>().is_err());
+        assert!(
+            format!("https://{}.test", "a".repeat(2048))
+                .parse::<PwaOrigins>()
+                .is_err()
+        );
+        let allowed: PwaOrigins = "https://a.test,https://b.test:8443".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(allowed.select(&headers).unwrap(), None);
+        for candidate in ["https://a.test", "https://b.test:8443"] {
+            let value = HeaderValue::from_static(candidate);
+            headers.insert(header::ORIGIN, value.clone());
+            assert_eq!(allowed.select(&headers).unwrap(), Some(value));
+        }
+        headers.append(header::ORIGIN, HeaderValue::from_static("https://a.test"));
+        assert_eq!(allowed.select(&headers), Err(StatusCode::FORBIDDEN));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("https://b.test"));
+        assert_eq!(allowed.select(&headers), Err(StatusCode::FORBIDDEN));
+    }
 
     #[test]
     fn phone_upgrade_requires_exact_origin_protocol_and_bounded_proof() {
@@ -631,7 +738,7 @@ mod tests {
             .unwrap()
             .port();
         let (installed, ready) = tokio::sync::watch::channel(false);
-        let app = "https://app.example";
+        let app = "https://app.example,https://preview.example";
         assert!(
             runtime
                 .attach_phone_gateway(root.path(), "http://pc.local", app, port, ready.clone())
@@ -655,6 +762,7 @@ mod tests {
         );
         assert!(runtime.phone_gateway_root().is_none());
         let url = url::Url::parse(&runtime.phone_invitation().unwrap()).unwrap();
+        assert_eq!(url.host_str(), Some("app.example"));
         assert_eq!(url.path(), "/mesh-talk/pwa/");
         assert!(url.query().is_none());
         let parts: Vec<_> = url

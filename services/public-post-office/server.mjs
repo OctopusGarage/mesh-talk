@@ -4,6 +4,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { WebSocketServer } from "ws";
 import { accountClass, office } from "./office-core.mjs";
+import { pwaOrigins } from "./mobile.mjs";
 import { checks } from "./node-office-verifier.mjs";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { acquireWriterLease } from "./node-writer-lease.mjs";
@@ -13,7 +14,7 @@ process.umask(0o077);
 const [settings, dir, port = "8787"] = process.argv.slice(2);
 const env = JSON.parse(readFileSync(settings, "utf8"));
 if (
-  !env.PWA_ORIGIN?.startsWith("https://") ||
+  !pwaOrigins(env.PWA_ORIGIN).length ||
   !env.NODE_SIGNING_PKCS8 ||
   !env.ADMIN_TOKEN_HASH
 )

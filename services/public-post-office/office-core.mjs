@@ -1,4 +1,4 @@
-import { setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
+import { pwaOrigins, setup, clear, mobile, arm, enqueue, drain } from "./mobile.mjs";
 import {
   officeSigningKey as signingKey,
   signOfficeMessage as nodeSignature,
@@ -86,6 +86,9 @@ function subscription(request) {
 export const office = {
   async fetch(request, env, checks) {
     if (env.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
+    const origin = request.headers.get("Origin");
+    if (origin !== null && !pwaOrigins(env.PWA_ORIGIN).includes(origin))
+      return response({}, 403);
     const phone = new URL(request.url).pathname === "/v1/events";
     if (phone || new URL(request.url).pathname === "/v1/wake") {
       const proof = subscription(request);
@@ -93,7 +96,7 @@ export const office = {
         request.method !== "GET" ||
         request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
         (phone
-          ? !env.PWA_ORIGIN || request.headers.get("Origin") !== env.PWA_ORIGIN
+          ? !origin
           : request.headers.has("Origin")) ||
         !proof ||
         !(env.ACCOUNT_KEYS ?? "").split(",").includes(proof.account)
@@ -107,10 +110,8 @@ export const office = {
       !actions.includes(action)
     )
       return response({}, 404);
-    const origin = request.headers.get("Origin");
-    if (origin && origin !== env.PWA_ORIGIN) return response({}, 403);
     const cors = {
-      "Access-Control-Allow-Origin": env.PWA_ORIGIN,
+      ...(origin ? { "Access-Control-Allow-Origin": origin } : {}),
       "Access-Control-Allow-Methods": "POST",
       "Access-Control-Allow-Headers": "Content-Type",
       Vary: "Origin",
@@ -154,7 +155,7 @@ export const office = {
     )
       return response({}, 403, cors);
     const box = env.MAIL.getByName(body.account);
-    const [status, value] = await box.handle(action, body);
+    const [status, value] = await box.handle(action, body, false, origin);
     await signReply(checks, env, action, body, status, value);
     return Response.json(value, {
       status,
@@ -197,10 +198,6 @@ function pruneAlerts(sql) {
       "DELETE FROM alerts WHERE NOT EXISTS (SELECT 1 FROM grants g WHERE g.device=alerts.device AND g.mailbox=alerts.mailbox) AND NOT EXISTS (SELECT 1 FROM paired_access p WHERE p.mailbox=alerts.mailbox)",
     );
   }
-}
-
-function phoneWriter(writer) {
-  return writer === "AccountPhone" || writer === "Scoped";
 }
 
 export function accountClass(Base, checks) {
@@ -321,7 +318,7 @@ export function accountClass(Base, checks) {
         )
           return response({}, 429);
         // Earlier scopes may have changed role while verifying later ones.
-        if (![b, ...(b.also ?? [])].every((scope) => phoneWriter(this.writer(scope))))
+        if (![b, ...(b.also ?? [])].every((scope) => checks.publicPhoneWriter(this.writer(scope))))
           return response({}, 403);
         tags.push("phone");
       } else {
@@ -562,7 +559,7 @@ export function accountClass(Base, checks) {
         }
       }
     }
-    async handle(action, b, inventorySocket = false) {
+    async handle(action, b, inventorySocket = false, requestOrigin = null) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return [503, {}];
       const sql = this.sql;
       if (action === "disable") {
@@ -773,7 +770,7 @@ export function accountClass(Base, checks) {
             directory: 1,
             events: 1,
             multi: 1,
-            live: Number(phoneWriter(writer)),
+            live: Number(checks.publicPhoneWriter(writer)),
             accountAccess: writer === "AccountPhone",
           },
         ];
@@ -936,7 +933,7 @@ export function accountClass(Base, checks) {
           action === "live" ||
           action === "events"
         ) {
-          if (!phoneWriter(writer)) return [403, {}];
+          if (!checks.publicPhoneWriter(writer)) return [403, {}];
           if (action === "directory") {
             let item;
             try {
@@ -1004,7 +1001,7 @@ export function accountClass(Base, checks) {
               },
             ];
           }
-          const bridge = !phoneWriter(writer);
+          const bridge = !checks.publicPhoneWriter(writer);
           if (bridge !== (action === "presence-bridge")) return [403, {}];
           for (const [id, v] of this.leases)
             if (v.expires * 1000 <= custodyNow) this.leases.delete(id);
@@ -1126,7 +1123,7 @@ export function accountClass(Base, checks) {
         }
         if (!data || typeof data !== "object") return [400, {}];
         return mobile(this.ctx, this.config, b, data,
-          () => allowed() && phoneWriter(this.writer(b)), checks);
+          () => allowed() && checks.publicPhoneWriter(this.writer(b)), checks, requestOrigin);
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {

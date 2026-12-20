@@ -1,6 +1,6 @@
 import {
   officeRequestText,
-  custodyText,
+  verifyCustodySignature,
   digest,
   mailPageFits,
   receiptIsLive,
@@ -295,22 +295,14 @@ export async function mailRequest(
   if (action === "deposit") {
     if (
       result.id !== hex(value.subarray(0, 32)) ||
-      !Number.isSafeInteger(result.cursor) ||
-      result.cursor <= 0 ||
-      !Number.isSafeInteger(result.expires) ||
-      result.expires <= 0 ||
-      !(await verify(
+      !(await verifyCustodySignature(
         unhex(office.key, 32),
         unhex(result.signature, 64),
-        utf8(
-          await custodyText(
-            account,
-            mailbox,
-            result.id,
-            result.cursor,
-            result.expires,
-          ),
-        ),
+        account,
+        mailbox,
+        result.id,
+        result.cursor,
+        result.expires,
       )) ||
       !(await receiptIsLive(Date.now(), result.expires))
     )

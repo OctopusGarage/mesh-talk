@@ -18,8 +18,8 @@ use mesh_talk_core::{
 use mesh_talk_protocol::mailbox::{
     RelayMailbox,
     browser::{
-        browser_mail_page_allows, browser_mail_page_max_rows, custody_text, office_request_text,
-        reuse_public_receipt, verify_envelope,
+        browser_mail_page_allows, browser_mail_page_max_rows, office_request_text,
+        reuse_public_receipt, verify_custody_signature, verify_envelope,
     },
 };
 use rand_core::{OsRng, RngCore};
@@ -674,24 +674,23 @@ impl OfficeUpstream {
             .ok_or(invalid("missing custody id"))?;
         let cursor = receipt["cursor"]
             .as_i64()
-            .filter(|value| (1..=MAX_CURSOR).contains(value))
             .ok_or(invalid("invalid custody cursor"))?;
         let expires = receipt["expires"]
             .as_i64()
-            .filter(|value| (1..=MAX_CURSOR).contains(value))
             .ok_or(invalid("invalid custody expiry"))?;
         let signature = receipt["signature"]
             .as_str()
             .ok_or(invalid("missing custody signature"))?;
-        let signed = custody_text(
-            &self.remote.account,
-            &self.mailbox,
-            receipt_id,
-            &cursor.to_string(),
-            &expires.to_string(),
-        );
         if &fixed_hex::<32>(receipt_id)? != id
-            || !DeviceIdentity::verify(&self.remote.key, signed.as_bytes(), &fixed_hex(signature)?)
+            || !verify_custody_signature(
+                &self.remote.key,
+                &fixed_hex::<64>(signature)?,
+                &self.remote.account,
+                &self.mailbox,
+                receipt_id,
+                cursor,
+                expires,
+            )
         {
             return Err(invalid("invalid upstream custody receipt"));
         }

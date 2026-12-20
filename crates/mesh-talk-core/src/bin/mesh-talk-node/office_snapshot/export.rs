@@ -2,7 +2,11 @@
 use super::*;
 use std::{collections::BTreeMap, io::Write, path::Path};
 
-fn credential(key: Passkey) -> std::io::Result<String> {
+fn credential(
+    key: Passkey,
+    origin: Option<String>,
+    origins: &PwaOrigins,
+) -> std::io::Result<String> {
     use serde_cbor_2::Value::{Bytes, Integer};
     let c = Credential::from(key);
     let COSEKeyType::EC_EC2(point) = c.cred.key else {
@@ -19,6 +23,7 @@ fn credential(key: Passkey) -> std::io::Result<String> {
         (Integer(-3), Bytes(point.y)),
     ]);
     let encoded = serde_json::to_string(&OfficeCredential {
+        origin,
         id: URL_SAFE_NO_PAD.encode(c.cred_id),
         public_key: serde_cbor_2::to_vec(&cose).map_err(|_| invalid())?,
         counter: c.counter,
@@ -26,12 +31,17 @@ fn credential(key: Passkey) -> std::io::Result<String> {
         backup_eligible: c.backup_eligible,
         backup_state: c.backup_state,
     })?;
-    import_passkey(&encoded)?;
+    import_passkey(&encoded, origins)?;
     Ok(encoded)
 }
 
-fn project(policy: Authority, rows: RetainedRows) -> std::io::Result<SnapshotState> {
+fn project(
+    policy: Authority,
+    rows: RetainedRows,
+    origins: &PwaOrigins,
+) -> std::io::Result<SnapshotState> {
     let mut state = SnapshotState::default();
+    let multiple = origins.iter_origins().nth(1).is_some();
     if policy.disabled {
         state.settings.push((1,));
     }
@@ -58,10 +68,17 @@ fn project(policy: Authority, rows: RetainedRows) -> std::io::Result<SnapshotSta
         if denied.contains(&row.device) {
             continue;
         }
+        let mut subscription: Value = serde_json::from_str(&row.subscription)?;
+        let data = subscription.as_object_mut().ok_or_else(invalid)?;
+        if multiple {
+            data.insert("origin".into(), Value::String(row.origin));
+        } else {
+            data.remove("origin");
+        }
         state.alerts.push(vec![
             json!(hex::encode(row.device)),
             json!(hex::encode(row.mailbox)),
-            json!(row.subscription),
+            json!(subscription.to_string()),
             json!(row.token),
             json!(row.due),
             json!(row.attempts),
@@ -94,14 +111,17 @@ fn project(policy: Authority, rows: RetainedRows) -> std::io::Result<SnapshotSta
         }
     }
     let mut ids = HashSet::new();
-    for (device, key) in rows.passkeys {
+    for (device, origin, key) in rows.passkeys {
         if denied.contains(&device) {
             continue;
         }
         if !ids.insert(key.cred_id().clone()) {
             return Err(invalid());
         }
-        state.passkey.push((hex::encode(device), credential(key)?));
+        state.passkey.push((
+            hex::encode(device),
+            credential(key, multiple.then_some(origin), origins)?,
+        ));
     }
     state.grants.sort();
     state.bridges.sort();
@@ -118,7 +138,7 @@ pub(super) fn run(
     grants: &Path,
 ) -> std::io::Result<()> {
     let account = decode(&expected.account)?;
-    let origin = expected.origin.origin().ascii_serialization();
+    let origin = expected.origin.iter_origins().collect::<Vec<_>>().join(",");
     let root = keystore.parent().ok_or_else(invalid)?;
     let password = Zeroizing::new(super::super::read_password_file(password_file)?);
     let lease = super::super::ProfileStorageLease::acquire(root).map_err(std::io::Error::other)?;
@@ -155,7 +175,7 @@ pub(super) fn run(
         origin,
         push_key: expected.push_key.clone(),
         cursor,
-        state: project(policy, rows)?,
+        state: project(policy, rows, &expected.origin)?,
     };
     // The shared signature covers ASCII JSON, including escaped UTF-16 pairs.
     let mut payload = String::new();
@@ -180,4 +200,36 @@ pub(super) fn run(
         .map_err(|e| e.error)?;
     println!("{summary}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_records_subscription_owner_only_when_the_header_is_ambiguous() {
+        let owner = "https://preview.example.org";
+        let project_subscription = |origins: &str| {
+            let rows = RetainedRows {
+                alerts: vec![RetainedAlert {
+                    origin: owner.into(),
+                    device: [1; 32],
+                    mailbox: [2; 32],
+                    provider: "provider".into(),
+                    subscription: r#"{"endpoint":"https://example.org"}"#.into(),
+                    token: "ab".repeat(16),
+                    due: None,
+                    attempts: 0,
+                    revision: "one".into(),
+                }],
+                ..Default::default()
+            };
+            let state = project(Authority::default(), rows, &origins.parse().unwrap()).unwrap();
+            serde_json::from_str::<Value>(state.alerts[0][2].as_str().unwrap()).unwrap()
+        };
+        assert!(project_subscription(owner).get("origin").is_none());
+        let subscription = project_subscription("https://example.org,https://preview.example.org");
+        assert_eq!(subscription["origin"], owner);
+        assert_eq!(subscription["endpoint"], "https://example.org");
+    }
 }

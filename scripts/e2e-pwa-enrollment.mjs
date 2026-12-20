@@ -630,7 +630,7 @@ try {
         "--pwa-url",
         gateway,
         "--pwa-origin",
-        origin,
+        origin + ",https://second.example.org",
       ],
       {
         stdio: ["pipe", "pipe", "inherit"],

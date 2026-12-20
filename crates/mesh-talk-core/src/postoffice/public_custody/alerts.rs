@@ -70,23 +70,39 @@ pub(super) fn enqueue(
 }
 
 impl PublicCustody {
-    pub fn check_alert_provider(&self, origin: &str, provider: &str) -> Result<(), LogError> {
+    pub fn check_alert_provider(
+        &self,
+        accepts: impl Fn(&str) -> bool,
+        provider: &str,
+    ) -> Result<(), LogError> {
         self.profile.database().read(|db| {
-            if db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM public_alerts WHERE origin<>?1 OR provider<>?2)",
-                params![origin, provider],
-                |r| r.get::<_, bool>(0),
-            )? {
-                return Err(LogError::RelayMailboxUnavailable);
+            let mut statement = db.prepare("SELECT origin,provider FROM public_alerts")?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                if !accepts(
+                    row.get_ref(0)?
+                        .as_str()
+                        .map_err(|_| LogError::RelayMailboxUnavailable)?,
+                ) || row.get_ref(1)?.as_str().ok() != Some(provider)
+                {
+                    return Err(LogError::RelayMailboxUnavailable);
+                }
             }
             Ok(())
         })
     }
 
-    pub fn alert_enabled(&self, id: AlertId) -> Result<bool, LogError> {
-        self.profile.database().read(|db|Ok(db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM public_alerts WHERE account=?1 AND device=?2 AND mailbox=?3)",
-            params![id.account,id.device,id.mailbox],|r|r.get(0))?))
+    pub fn alert_enabled(&self, id: AlertId, origin: &str) -> Result<bool, LogError> {
+        self.profile.database().read(|db| {
+            let saved = db.query_row(
+                "SELECT origin FROM public_alerts WHERE account=?1 AND device=?2 AND mailbox=?3",
+                params![id.account,id.device,id.mailbox], |r| r.get::<_, String>(0),
+            ).optional()?;
+            match saved {
+                Some(owner) if owner != origin => Err(LogError::RelayMailboxUnavailable),
+                _ => Ok(saved.is_some()),
+            }
+        })
     }
 
     /// Commit the assertion counter and its exact operation together.
@@ -103,6 +119,10 @@ impl PublicCustody {
             let AlertId{account,device,mailbox}=id;
             if db.query_row("SELECT EXISTS(SELECT 1 FROM public_denials WHERE account=?1 AND device=?2)",
                 params![account,device],|r|r.get::<_,bool>(0))? {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            if db.query_row("SELECT EXISTS(SELECT 1 FROM public_alerts WHERE account=?1 AND device=?2 AND mailbox=?3 AND origin<>?4)",
+                params![account,device,mailbox,origin],|r|r.get::<_,bool>(0))? {
                 return Err(LogError::RelayMailboxUnavailable);
             }
             if let Some((old,new))=credential {

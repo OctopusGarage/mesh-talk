@@ -52,6 +52,38 @@ pub fn custody_text(account: &str, mailbox: &str, id: &str, cursor: &str, expire
     .join("\n")
 }
 
+/// Validate signed public custody fields on both receiving clients. The caller
+/// binds the event ID to its upload and rechecks expiry after verification.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn verify_custody_signature(
+    office: &[u8],
+    signature: &[u8],
+    account: &str,
+    mailbox: &str,
+    id: &str,
+    cursor: i64,
+    expires: i64,
+) -> bool {
+    const SAFE: std::ops::RangeInclusive<i64> = 1..=((1_i64 << 53) - 1);
+    let (Ok(office), Ok(signature)) = (office.try_into(), signature.try_into()) else {
+        return false;
+    };
+    if !SAFE.contains(&cursor) || !SAFE.contains(&expires) {
+        return false;
+    }
+    let signed = custody_text(
+        account,
+        mailbox,
+        id,
+        &cursor.to_string(),
+        &expires.to_string(),
+    );
+    crate::device::DeviceIdentity::verify(office, signed.as_bytes(), signature)
+}
+
 /// After authorization, reuse the account's receipt for this event only
 /// while it is live. A replay neither extends custody nor consumes quota.
 #[cfg_attr(
@@ -116,6 +148,15 @@ pub enum PublicDeposit {
     Full,
     Append,
     AppendAndNotify,
+}
+
+/// Classify phone-only capabilities after the host authorizes the scope.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn public_phone_writer(writer: PublicWriter) -> bool {
+    matches!(writer, PublicWriter::AccountPhone | PublicWriter::Scoped)
 }
 
 /// Run inside the authorized transaction. Live retries avoid the usage scan,
@@ -491,6 +532,40 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn signed_custody_binds_scope_and_rejects_out_of_range_fields_even_when_signed() {
+        let office = DeviceIdentity::generate();
+        let key = office.public().ed25519_pub;
+        let max = (1_i64 << 53) - 1;
+        for (cursor, expires, valid) in [
+            (1, max, true),
+            (max, 1, true),
+            (0, 1, false),
+            (1, -1, false),
+            (max + 1, 1, false),
+            (1, max + 1, false),
+        ] {
+            let text = custody_text("a", "m", "i", &cursor.to_string(), &expires.to_string());
+            let signature = office.sign(text.as_bytes());
+            let check = |office: &[u8], proof: &[u8], mailbox| {
+                super::verify_custody_signature(office, proof, "a", mailbox, "i", cursor, expires)
+            };
+            assert_eq!(check(&key, &signature, "m"), valid);
+            assert!(!check(&key, &signature, "other"));
+            assert!(!check(&key[..31], &signature, "m"));
+            assert!(!check(&key, &signature[..63], "m"));
+        }
+    }
+
+    #[test]
+    fn phone_only_capabilities_exclude_both_bridge_roles() {
+        use super::{PublicWriter::*, public_phone_writer};
+        assert!(public_phone_writer(Scoped));
+        assert!(public_phone_writer(AccountPhone));
+        assert!(!public_phone_writer(AccountBridge));
+        assert!(!public_phone_writer(ScopedBridge));
+    }
 
     #[test]
     fn public_challenges_bound_attempts_and_outstanding_scopes_independently() {

@@ -522,16 +522,22 @@ before adding a route. The probe does not advance the chat cursor.
    [Office envelope verifier](#office-envelope-verifier). The Worker uses a
    SQLite-backed Durable Object per admitted account. The static PWA and the
    Worker have separate deployment lifecycles.
-   The development PWA connects directly to the production office. Keep
-   `PWA_ORIGIN` set to its stable origin
+   The prerelease site connects directly to the production office. Keep
+   its original address first in `PWA_ORIGIN`
    `https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev`. The hosted
    shortcut verifies the pinned production identity and an authorized read
    before adding a route. It grants no mailbox rights and never replaces a
    queued delivery's pin. Self-hosted frontends choose their own offices.
    The optional `MESH_TALK_OFFICE_DEVELOPMENT=1` Worker is a test fixture
    with independent keys, accounts and storage. Neither shell depends on it.
-   The current endpoint binds one origin. Before enabling Pages, validate
-   multi-origin routing and passkey isolation on the same production service.
+   To admit both hosted sites, set the Worker binding to
+   `https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev,https://octopusgarage.github.io`.
+   Trust every script publisher on each origin, including other paths. Keep
+   the original origin first for existing unlabelled device records. Enroll
+   each installation independently. When several origins are configured,
+   mobile operations require an Origin header. The request origin selects
+   the passkey RP ID and scopes the proof and push registration. A bridge
+   cannot use an Origin header on the wake socket.
    Never replace the development origin or use a wildcard. The command
    `make pwa-dev-deploy` checks the production identity and origin policy.
 4. Run `node office-cli.mjs keygen /private/directory/office-key.json` on
@@ -545,7 +551,7 @@ before adding a route. The probe does not advance the chat cursor.
 | `NODE_SIGNING_PKCS8` | Hex `pkcs8` from the private office key file |
 | `ADMIN_TOKEN_HASH` | Lowercase SHA-256 of the complete UTF-8 header value `Bearer <random-secret>`. Generate at least 32 random bytes for the secret. |
 | `ACCOUNT_KEYS` | Comma-separated lowercase account signing public keys from approved grants |
-| `PWA_ORIGIN` | Exact trusted PWA origin for this channel, independent of the post-office host |
+| `PWA_ORIGIN` | One to eight distinct canonical HTTPS origins separated by commas, without spaces, paths or wildcards (2048 characters total) |
 
 For public account admission, POST
 `{"role":"account","account":"<64 lowercase hex account signing public key>"}`
@@ -1542,7 +1548,9 @@ mail, original deadlines, cursor high water, sealed contact lists, grants
 and revocations together.
 The combined encoded access policies are limited to 128 KiB per profile.
 
-Start with `--office-http-public` and the exact `--pwa-origin`. Use an empty
+Start with `--office-http-public` and the exact `--pwa-origin`. For multiple
+origins use the same comma-separated list in the same order for the Worker,
+the offline `--origin` argument and the native service. Use an empty
 JSON array for the grants file unless other accounts or additional denials
 are needed. A second positive grant source for an imported account fails
 startup. Test reads, duplicate signed receipts and revoked devices before

@@ -119,6 +119,29 @@ try {
       )
         throw Error("Unexpected office signing input");
     }
+    const max = Number.MAX_SAFE_INTEGER;
+    for (const [cursor, expires, expected] of [
+      [max, 1, true],
+      [1, max, true],
+      [0, 1, false],
+      [1, -1, false],
+      [max + 1, 1, false],
+      [1, 1.5, false],
+      ["1", 1, false],
+    ]) {
+      const input = js.custodyText("A", "M", "E", cursor, expires);
+      const proof = new Uint8Array(
+        await crypto.subtle.sign("Ed25519", keys.privateKey, js.text(input)),
+      );
+      for (const verifier of [js, wasm]) {
+        const check = (box) =>
+          verifier.verifyCustodySignature(
+            author, proof, "A", box, "E", cursor, expires,
+          );
+        if ((await check("M")) !== expected || (await check("other")))
+          throw Error("Unexpected signed custody verdict");
+      }
+    }
     const mailbox = new Uint8Array(32);
     mailbox.set(js.text("MTF3"));
     for (const bucket of js.buckets) {

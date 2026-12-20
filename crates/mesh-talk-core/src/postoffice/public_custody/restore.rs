@@ -24,13 +24,14 @@ pub struct Authority {
 #[derive(Default)]
 pub struct RetainedRows {
     pub alerts: Vec<RetainedAlert>,
-    pub passkeys: Vec<(Key, webauthn_rs::prelude::Passkey)>,
+    pub passkeys: Vec<(Key, String, webauthn_rs::prelude::Passkey)>,
     pub mail: Vec<RetainedMail>,
     pub directory: Vec<DirectoryEntry>,
     pub routes: Vec<(Key, u64)>,
 }
 
 pub struct RetainedAlert {
+    pub origin: String,
     pub device: Key,
     pub mailbox: Key,
     pub provider: String,
@@ -63,6 +64,10 @@ impl IndexedPostOffice {
         policy: Authority,
         rows: RetainedRows,
     ) -> Result<(), LogError> {
+        let origins = origin
+            .parse::<crate::browser_gateway::PwaOrigins>()
+            .map_err(|_| rejected())?;
+        let trusted = |owner: &str| origins.iter_origins().any(|item| item == owner);
         let RetainedRows {
             alerts,
             passkeys,
@@ -89,7 +94,8 @@ impl IndexedPostOffice {
                     || !routes.is_empty()))
             || alerts.len() > mobile_record_limit() as usize
             || alerts.iter().any(|row| {
-                policy.revoked.contains(&row.device)
+                !trusted(&row.origin)
+                    || policy.revoked.contains(&row.device)
                     || !row.mailbox.starts_with(b"MTF3")
                     || !(-1..=5).contains(&row.attempts)
                     || row.revision.is_empty()
@@ -101,7 +107,7 @@ impl IndexedPostOffice {
             || passkeys.len() > mobile_record_limit() as usize
             || passkeys
                 .iter()
-                .any(|(device, _)| policy.revoked.contains(device))
+                .any(|(device, owner, _)| !trusted(owner) || policy.revoked.contains(device))
             || policy.account_bridges.len() > 4
             || routes.len() > super::routes::account_route_limit() as usize
             || routes.iter().any(|(key, expires)| {
@@ -113,8 +119,6 @@ impl IndexedPostOffice {
             || directory
                 .iter()
                 .any(|row| !row.valid() || policy.revoked.contains(&row.device))
-            || origin.len() > 2048
-            || !origin.starts_with("https://")
         {
             return Err(rejected());
         }
@@ -170,11 +174,19 @@ impl IndexedPostOffice {
             for (mailbox,expires) in routes {
                 db.execute("INSERT INTO public_routes VALUES(?1,?2,?3)",params![account,mailbox,expires as i64])?;
             }
-            if let Some(first) = alerts.first()
-                && (alerts.iter().any(|row| row.provider != first.provider)
-                    || db.query_row("SELECT EXISTS(SELECT 1 FROM public_alerts WHERE provider<>?1 OR origin<>?2)",
-                        params![first.provider,origin],|r|r.get::<_,bool>(0))?) {
-                return Err(rejected());
+            if let Some(first) = alerts.first() {
+                if alerts.iter().any(|row| row.provider != first.provider) {
+                    return Err(rejected());
+                }
+                let mut existing = db.prepare("SELECT provider,origin FROM public_alerts")?;
+                let mut current = existing.query([])?;
+                while let Some(row) = current.next()? {
+                    if row.get_ref(0)?.as_str().ok() != Some(first.provider.as_str())
+                        || !row.get_ref(1)?.as_str().ok().is_some_and(trusted)
+                    {
+                        return Err(rejected());
+                    }
+                }
             }
             for row in alerts {
                 let attempts = if row.due.is_some() && row.attempts == -1 {
@@ -183,12 +195,12 @@ impl IndexedPostOffice {
                     row.attempts.max(0) as u32
                 };
                 db.execute("INSERT INTO public_alerts VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                    params![account,row.device,row.mailbox,origin,row.provider,row.subscription,row.token,row.due,attempts,row.revision])?;
+                    params![account,row.device,row.mailbox,row.origin,row.provider,row.subscription,row.token,row.due,attempts,row.revision])?;
             }
-            for (device,key) in passkeys {
+            for (device,owner,key) in passkeys {
                 let credential = serde_json::to_string(&key).map_err(|_| rejected())?;
                 db.execute("INSERT INTO public_passkeys(account,device,origin,credential) VALUES(?1,?2,?3,?4)",
-                    params![account,device,origin,credential])?;
+                    params![account,device,owner,credential])?;
             }
             for row in directory {
                 db.execute("INSERT INTO public_directory VALUES(?1,?2,?3,?4,?5)",
@@ -273,9 +285,10 @@ mod tests {
         let device = [2; 32];
         let mut mailbox = [3; 32];
         mailbox[..4].copy_from_slice(b"MTF3");
-        let origin = "https://example.org";
+        let origin = "https://example.org,https://preview.example.org";
         let rows = RetainedRows {
             alerts: vec![RetainedAlert {
+                origin: "https://preview.example.org".into(),
                 device,
                 mailbox,
                 provider: "provider".into(),
@@ -299,6 +312,23 @@ mod tests {
                 rows,
             )
             .unwrap();
+        // An existing alert can belong to any member of the same ordered list.
+        let (_, mut second) = open().export_public_rows(&account, origin).unwrap();
+        second.alerts[0].origin = "https://example.org".into();
+        second.alerts[0].due = None;
+        second.alerts[0].attempts = 0;
+        open()
+            .restore_public_account(
+                [4; 32],
+                origin,
+                0,
+                Authority {
+                    grants: vec![(device, mailbox)],
+                    ..Default::default()
+                },
+                second,
+            )
+            .unwrap();
         let store = open();
         let db = store.existing_public_custody().unwrap();
         let read = || {
@@ -315,6 +345,12 @@ mod tests {
                 .remove(0)
         };
         let test = export();
+        assert_eq!(test.origin, "https://preview.example.org");
+        assert!(
+            store
+                .export_public_rows(&account, "https://example.org")
+                .is_err()
+        );
         assert_eq!((test.due, test.attempts), (Some(100), -1));
         let pending = db.pending_alerts(100).unwrap().0.remove(0);
         db.finish_alert(&pending, 503, 100).unwrap();

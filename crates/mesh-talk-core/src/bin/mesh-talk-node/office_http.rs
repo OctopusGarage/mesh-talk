@@ -12,10 +12,11 @@ pub(super) mod push;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{HeaderValue, StatusCode},
     routing::post,
 };
 use bincode::Options;
+use mesh_talk_core::browser_gateway::PwaOrigins;
 use mesh_talk_core::{
     eventlog::{ConversationId, Event, LogError, sync::network::NetworkSyncStore},
     identity::device::DeviceIdentity,
@@ -43,7 +44,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tower_http::cors::CorsLayer;
 
 #[derive(Deserialize, Clone, Eq, Hash, PartialEq)]
 struct Scope {
@@ -261,7 +261,7 @@ struct AccessRules {
 fn load_access(
     store: &IndexedPostOffice,
     grants: &std::path::Path,
-    origin: &HeaderValue,
+    origin: &str,
     inbox: Option<&super::office_lan::Inbox>,
     public_custody: Option<&PublicCustody>,
 ) -> std::io::Result<AccessRules> {
@@ -332,10 +332,7 @@ fn load_access(
     }
     // A stopped import is the initial grant owner for its account. Operators
     // can add denials but must not accidentally widen access via another file.
-    for (account, policy) in store
-        .restored_authorities(origin.to_str().map_err(|_| invalid())?)
-        .map_err(|_| invalid())?
-    {
+    for (account, policy) in store.restored_authorities(origin).map_err(|_| invalid())? {
         let account_hex = hex::encode(account);
         if public_custody.is_none()
             || inbox.is_some()
@@ -435,7 +432,7 @@ pub(super) fn export_authority(
     let rules = load_access(
         store,
         grants,
-        &HeaderValue::from_str(origin).map_err(|_| invalid())?,
+        origin,
         None,
         Some(store.existing_public_custody().ok_or_else(invalid)?),
     )?;
@@ -505,10 +502,12 @@ pub(super) fn router(
     identity: DeviceIdentity,
     grants: &std::path::Path,
     directory: Option<FederationDirectory>,
-    origin: HeaderValue,
+    origins: PwaOrigins,
     inbox: Option<super::office_lan::Inbox>,
     public_custody: Option<PublicCustody>,
 ) -> std::io::Result<(Router, Arc<Office>)> {
+    // A single-origin snapshot must not silently widen its restored grants.
+    let origin = origins.iter_origins().collect::<Vec<_>>().join(",");
     let AccessRules {
         watchers,
         accounts,
@@ -537,7 +536,7 @@ pub(super) fn router(
         exclusions,
         denial_writer: Mutex::new(()),
         push: Default::default(),
-        mobile: mobile::Mobile::new(origin.to_str().map_err(std::io::Error::other)?),
+        mobile: mobile::Mobile::new(&origins),
         denial_change: tokio::sync::watch::channel(()).0,
         grants: allowed,
         devices,
@@ -553,30 +552,22 @@ pub(super) fn router(
     let router = Router::new()
         .route("/v1/{action}", post(handler))
         .route("/v1/wake", axum::routing::get(public_wake::wake))
-        .route(
-            "/v1/events",
-            axum::routing::get(events).layer(axum::Extension(origin.clone())),
-        )
+        .route("/v1/events", axum::routing::get(events))
         .layer(DefaultBodyLimit::max(128 * 1024))
-        .layer(
-            CorsLayer::new()
-                .allow_origin(origin)
-                .allow_methods([Method::POST])
-                .allow_headers([header::CONTENT_TYPE]),
-        )
         .with_state(office.clone());
-    Ok((router, office))
+    Ok((origins.protect(router), office))
 }
 async fn events(
     State(office): State<Arc<Office>>,
-    axum::Extension(origin): axum::Extension<HeaderValue>,
+    origin: Option<axum::Extension<HeaderValue>>,
     lifetime: Option<axum::Extension<mesh_talk_core::lan_https::SocketLifetime>>,
     headers: axum::http::HeaderMap,
     ws: axum::extract::ws::WebSocketUpgrade,
 ) -> Result<axum::response::Response, Error> {
     use mesh_talk_core::browser_gateway::{protocol_proof, serve_session};
     let protocol = "mt-mail-v2";
-    let mut proof: Value = protocol_proof(&headers, &origin, protocol)?;
+    let mut proof: Value =
+        protocol_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0, protocol)?;
     let primary = request_scope(&proof)?;
     let more = proof
         .as_object_mut()
@@ -599,6 +590,7 @@ async fn events(
         let _ = handler(
             State(office.clone()),
             Path("events".into()),
+            None,
             Json(item.clone()),
         )
         .await?;
@@ -696,7 +688,7 @@ async fn mail_frame(
     {
         return None;
     }
-    let (status, value) = match handle(office.clone(), action, body, live).await {
+    let (status, value) = match handle(office.clone(), action, body, live, None).await {
         Ok(Json(value)) => (200, value),
         Err(status) => (status.as_u16(), json!({})),
     };
@@ -706,9 +698,10 @@ async fn mail_frame(
 async fn handler(
     State(office): State<Arc<Office>>,
     Path(action): Path<String>,
+    origin: Option<axum::Extension<HeaderValue>>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, Error> {
-    handle(office, action, body, None).await
+    handle(office, action, body, None, origin.map(|v| v.0)).await
 }
 
 async fn handle(
@@ -716,6 +709,7 @@ async fn handle(
     action: String,
     body: Value,
     live: Option<tokio::sync::mpsc::Sender<String>>,
+    origin: Option<HeaderValue>,
 ) -> Result<Json<Value>, Error> {
     if action == "identity" {
         let client = field(&body, "client")?;
@@ -773,16 +767,15 @@ async fn handle(
         return Err(StatusCode::FORBIDDEN);
     }
     if action == "challenge" {
-        let account_access = account_access
-            && !bridge
-            && !applying
-            && (!explicit || office.devices.contains(&scope));
-        let live = u8::from(
-            office.public_custody.is_some()
-                && !bridge
-                && !applying
-                && (!explicit || office.devices.contains(&scope)),
-        );
+        use mesh_talk_protocol::mailbox::browser::{public_phone_writer, public_writer};
+        let phone = !applying
+            && public_phone_writer(public_writer(
+                bridge,
+                explicit && !office.devices.contains(&scope),
+                account_access,
+            ));
+        let account_access = account_access && phone;
+        let live = u8::from(office.public_custody.is_some() && phone);
         let mut nonces = office.challenges.lock().expect("mailbox challenge");
         let now = Instant::now();
         nonces.pending.retain(|_, (_, expires)| *expires > now);
@@ -867,7 +860,7 @@ async fn handle(
     }
     if action == "mobile" {
         return tokio::task::spawn_blocking(move || {
-            office.mobile_request(&scope, field(&body, "packet")?)
+            office.mobile_request(&scope, field(&body, "packet")?, origin.as_ref())
         })
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -1702,7 +1695,13 @@ mod tests {
             DeviceIdentity::from_secret_bytes(ed, x),
             &grants,
             None,
-            HeaderValue::from_static("https://example.org"),
+            if restored {
+                "https://example.org"
+            } else {
+                "https://example.org,https://preview.example.org"
+            }
+            .parse()
+            .unwrap(),
             None,
             Some(public),
         )
@@ -1722,6 +1721,28 @@ mod tests {
             .timeout(Duration::from_secs(5))
             .build()
             .unwrap();
+        for (origin, allowed) in [
+            ("https://example.org", true),
+            ("https://preview.example.org", !restored),
+            ("https://example.org.invalid", false),
+            ("null", false),
+        ] {
+            let response = client
+                .request(reqwest::Method::OPTIONS, format!("{base}/v1/identity"))
+                .header("Origin", origin)
+                .header("Access-Control-Request-Method", "POST")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status().is_success(), allowed);
+            assert_eq!(
+                response
+                    .headers()
+                    .get("access-control-allow-origin")
+                    .map(|h| h.to_str().unwrap()),
+                allowed.then_some(origin)
+            );
+        }
         let wire_hex = hex::encode(&wire);
         let wire_hash = hex::encode(Sha256::digest(&wire));
         let post = |action: &str, body: Value| {

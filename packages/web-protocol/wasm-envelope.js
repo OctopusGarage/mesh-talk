@@ -4,6 +4,7 @@ import { bytes } from "./event.js";
 import init, {
   verify_envelope,
   verify_certificate,
+  verify_custody_signature,
   office_request_text,
   custody_text,
   reuse_public_receipt,
@@ -34,6 +35,29 @@ export async function officeRequestText(
 export async function custodyText(account, mailbox, id, cursor, expires) {
   await initialized();
   return custody_text(account, mailbox, id, String(cursor), String(expires));
+}
+
+export async function verifyCustodySignature(
+  office,
+  signature,
+  account,
+  mailbox,
+  id,
+  cursor,
+  expires,
+) {
+  if (!Number.isSafeInteger(cursor) || !Number.isSafeInteger(expires))
+    return false;
+  await initialized();
+  return verify_custody_signature(
+    office,
+    signature,
+    account,
+    mailbox,
+    id,
+    BigInt(cursor),
+    BigInt(expires),
+  );
 }
 
 export async function verifyCertificate(account, device, signature) {
