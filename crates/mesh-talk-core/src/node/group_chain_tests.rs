@@ -179,26 +179,55 @@ impl Chain {
             node.set_post_office_enabled(false);
             nodes.push(node);
         }
-        for i in 0..5 {
-            for (from, to) in [(i, i + 1), (i + 1, i)] {
-                nodes[from].roster.lock().unwrap().update(
-                    &Announce::new(&nodes[to].identity, "adjacent member", addresses[to].port()),
-                    IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    &nodes[from].user_id(),
-                );
-            }
-        }
         let servers = listeners
             .into_iter()
             .zip(&nodes)
             .map(|(listener, node)| Some(Self::serve(Arc::clone(node), listener)))
             .collect();
-        Self {
+        let chain = Self {
             _dir: dir,
             nodes,
             addresses,
             servers,
             recovery_trace: Arc::default(),
+        };
+        for index in 0..6 {
+            chain.refresh_adjacent_presence(index);
+        }
+        chain
+    }
+
+    // No discovery worker runs here. Long invitation and ancestry exchanges
+    // can outlive a presence lease. Renew only the two original live edges
+    // before a bounded pull, never the outsider or a stopped bridge.
+    fn refresh_adjacent_presence(&self, index: usize) {
+        self.refresh_live_neighbors(index, |peer| {
+            self.servers[peer]
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+        });
+    }
+
+    fn refresh_live_neighbors(&self, index: usize, live: impl Fn(usize) -> bool) {
+        assert!(index < 6);
+        let node = &self.nodes[index];
+        for adjacent in [index.checked_sub(1), Some(index + 1)]
+            .into_iter()
+            .flatten()
+        {
+            if adjacent >= 6 || !live(adjacent) {
+                continue;
+            }
+            let proof = Announce::new(
+                &self.nodes[adjacent].identity,
+                "adjacent member",
+                self.addresses[adjacent].port(),
+            );
+            node.roster.lock().unwrap().update(
+                &proof,
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                &node.user_id(),
+            );
         }
     }
 
@@ -353,6 +382,7 @@ impl Chain {
     async fn attempt_blocked_recovery(&self, index: usize, channel: ConversationId) {
         let phase = std::cell::Cell::new("adjacent network pull");
         tokio::time::timeout(Duration::from_secs(5), async {
+            self.refresh_adjacent_presence(index);
             let node = &self.nodes[index];
             node.channel_recovery_pending
                 .lock()
@@ -386,6 +416,7 @@ impl Chain {
         let phase = std::cell::Cell::new("admission");
         let iteration = std::cell::Cell::new(0usize);
         tokio::time::timeout(Duration::from_secs(5), async {
+            self.refresh_adjacent_presence(index);
             let node = &self.nodes[index];
             for turn in 0..128 {
                 iteration.set(turn + 1);
@@ -771,8 +802,11 @@ async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
         .send_channel_message(group, b"held behind C")
         .await
         .unwrap();
-    chain.recover_retained(1, group).await;
-    chain.recover_retained(2, group).await;
+    for index in 1..=2 {
+        chain
+            .recover_until(index, group, Some(&[b"held behind C"]))
+            .await;
+    }
     assert!(
         chain.has_text(2, group, b"held behind C"),
         "share off still receives its own copy"
@@ -1902,6 +1936,12 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
     for host in hosts.iter_mut().flatten() {
         host.launch();
     }
+    let refresh_hosts = || {
+        for index in 0..6 {
+            chain.refresh_live_neighbors(index, |peer| hosts[peer].is_some());
+        }
+    };
+    refresh_hosts();
     // Cold setup uses normal recovery, then drains already-started maintenance,
     // custody and fallback work before installing measurement hooks.
     // The unchanged post-send window starts with periodic work disabled on all nodes.
@@ -1940,6 +1980,10 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
         node.channel_recovery_periodic_disabled
             .load(std::sync::atomic::Ordering::Relaxed)
     }));
+    // Cold invitation and preparation can outlast the original LAN lease.
+    // Establish the live baseline before observation. No discovery, roster
+    // update or periodic rescue is driven during the measured propagation.
+    refresh_hosts();
     let periodic_work = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let route_trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
     let route_started = std::time::Instant::now();

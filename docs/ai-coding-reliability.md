@@ -3790,6 +3790,10 @@ Retain the ordinary lease and business deadlines. Start publication only for liv
 hosts, capture no Node/profile owners, and stop and join it before host/profile
 retirement on success or panic. The linked-device reconnect fixture and private
 availability policy/reannouncement control own this boundary.
+For manually driven recovery without discovery, renew signed presence on the
+original live edges before each bounded recovery window. Exclude stopped bridges
+and outsiders. The three-LAN group chain tests check exact message arrival, a
+sharing barrier and partition recovery without creating extra routes.
 The
 growing-history fixture measures exact durable originals during continuation,
 then checks the full public
