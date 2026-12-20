@@ -1,7 +1,7 @@
 # Windows post-office service
 
 The machine reached through SSH alias `windows10` currently runs Windows 11
-Home (build 26200). Its `MeshTalk-PostOffice` Scheduled Task runs the headless
+Home. Its `MeshTalk-PostOffice` Scheduled Task runs the headless
 relay as `SYSTEM` at boot. The default installer path is
 `D:\ProgramData\MeshTalk\PostOffice\mesh-talk-node.exe`; its keystore, password
 file, indexed `profile.db`, and `node.lock` are in the `data` subdirectory. TCP 47479
@@ -117,6 +117,34 @@ listener and process inventory to identify the live owner.
 reports the relay device ID; signed discovery can also verify that ID from a
 different LAN node. If a task fails, inspect Task Scheduler history and the
 data directory's access permissions before changing the keystore or password.
+
+### Measure a connected hour
+
+For the [headless budgets](performance-requirements.md#headless-post-office-nodes),
+record the OS build from `Get-CimInstance Win32_OperatingSystem` and the SHA-256
+of the scheduled task executable. Match its path to the listener above. Keep
+the same PID and creation time throughout the window. Start a fresh window
+after a replacement and keep the interrupted samples as separate evidence.
+
+Sample cumulative process CPU seconds against elapsed wall time. Report
+`PrivateMemorySize64` separately from `WorkingSet64` and count handles with
+`HandleCount`. A single memory snapshot cannot establish the hourly peak.
+
+For disk attribution, a compatible elevated collector can read
+`SystemFullProcessInformation` and take deltas of the listener's
+[`DiskCounters`](https://ntdoc.m417z.com/system_process_information_extension)
+[`BytesRead` and `BytesWritten`](https://ntdoc.m417z.com/process_disk_counters).
+Validate the native record layout for the OS build and architecture. Before
+sampling, check a known-size write-through operation in a disposable process
+outside the relay profile. Its own counter should advance by at least the
+payload size. Filesystem metadata can add bytes. Reject a mismatched creation
+time, decreasing counters or an unsupported layout. Keep only aggregate values
+for the measured process. If disk attribution is unavailable, leave the disk
+verdict open. The `Win32_Process` transfer counts also include non-file I/O.
+
+Correlate writes with custody work, expiry and federation recovery. A peer
+restart can cause fresh writes even when the local listener never changes.
+Preserve that interval as recovery evidence and measure again after convergence.
 
 ### Stop or restart the installed relay
 
