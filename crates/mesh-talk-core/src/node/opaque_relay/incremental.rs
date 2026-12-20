@@ -2456,10 +2456,12 @@ impl Node {
         if matches!(p.incremental, Mode::Legacy) {
             return Ok(None);
         }
+        observe.phase(DrainPhase::Turn);
         // Cold metadata turns may perform no socket I/O. Give other runtime
         // work a turn between bounded steps rather than monopolizing a worker.
         tokio::task::yield_now().await;
         if matches!(p.incremental, Mode::Unknown) {
+            observe.phase(DrainPhase::Negotiate);
             if !mailbox::negotiate(channel, p.mailbox.id()).await? {
                 p.incremental = Mode::Legacy;
                 return Ok(None);
@@ -2471,12 +2473,14 @@ impl Node {
             } else {
                 UploadScope::History
             };
+            observe.phase(DrainPhase::Lease);
             let (lease, retired) = {
                 self.opaque_upload_cache
                     .lock()
                     .expect("upload cache")
                     .acquire(&key, scope, generation, std::time::Instant::now())?
             };
+            observe.phase(DrainPhase::Receipt);
             self.retire_mailbox_upload_entry(retired);
             let (hot, repair_reset_epoch) = {
                 let mut entry = lease.0.lock().expect("upload entry");
@@ -2543,6 +2547,7 @@ impl Node {
             return Ok(Some(false));
         }
         if !state(p).remote_done && state(p).page.is_none() {
+            observe.phase(DrainPhase::Delta);
             // A send-only probe observes the current finite upper, never an old
             // receive window; it does not advance the incoming receive cursor.
             let prior = if self.incremental_receive_allowed(p) {
@@ -2652,6 +2657,7 @@ impl Node {
             }
         }
         if p.intent == MailboxIntent::Duplex {
+            observe.phase(DrainPhase::Entry);
             // Account for verified entries before a subsequent GET, repair or
             // control exchange can suspend this step. Neither retries nor an
             // empty page can extend the idle deadline.
@@ -2674,6 +2680,7 @@ impl Node {
             if state(p).incoming.is_empty() && state(p).page.is_some() {
                 let page = state_mut(p).page.take().expect("active page");
                 state_mut(p).receipt.cursor = Some(page.cursor);
+                observe.phase(DrainPhase::Receipt);
                 state_mut(p).remote_done = page.complete;
                 self.save_mailbox_receipt(p)?;
             }
@@ -2694,6 +2701,7 @@ impl Node {
                     state_mut(p).retry = Some(retry);
                 }
                 if let Some(id) = state(p).retry.as_ref().and_then(|ids| ids.front().copied()) {
+                    observe.phase(DrainPhase::Retry);
                     self.incremental_receive_one(channel, p, id, true).await?;
                     state_mut(p)
                         .retry
@@ -2708,6 +2716,7 @@ impl Node {
             // local queue is not evidence that any persisted pending ID arrived.
             state_mut(p).retry = Some(VecDeque::new());
         }
+        observe.phase(DrainPhase::Control);
         if let Some((selected, event)) = self.next_incremental_control(p, current)?
             && self.upload_permitted(p, current)
         {

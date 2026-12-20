@@ -8,6 +8,7 @@ use crate::eventlog::sync::SyncStore;
 use crate::eventlog::{AppendOutcome, ConversationId, Event, EventId, EventKind, LogError};
 use crate::identity::device::PublicIdentity;
 use crate::postoffice::opaque::RelayMailbox;
+use crate::storage::work_summary::DrainPhase;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, atomic::Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -220,11 +221,20 @@ enum RoundObservation<'a> {
     Drain(&'a DrainBudget),
 }
 
+impl RoundObservation<'_> {
+    fn phase(self, phase: DrainPhase) {
+        if let Self::Drain(budget) = self {
+            budget.set_phase(phase);
+        }
+    }
+}
+
 /// One authenticated peer turn, including dial and both mailbox generations.
 /// Only the owning future can report progress. No timer or task survives it.
 pub(super) struct DrainBudget {
     allowance: std::time::Duration,
     idle: Mutex<tokio::time::Instant>,
+    phase: Mutex<DrainPhase>,
     hard: tokio::time::Instant,
 }
 
@@ -234,8 +244,19 @@ impl DrainBudget {
         Self {
             allowance,
             idle: Mutex::new(now + allowance),
+            phase: Mutex::new(DrainPhase::Gate),
             hard: now + (allowance * 3).min(super::route_timing::MAX_CONTROL_DEADLINE),
         }
+    }
+
+    // Only the owning future writes the phase. Read it after the attempt
+    // returns or is dropped. Phase changes never renew the idle deadline.
+    pub(super) fn set_phase(&self, phase: DrainPhase) {
+        *self.phase.lock().expect("drain phase") = phase;
+    }
+
+    pub(super) fn phase(&self) -> DrainPhase {
+        *self.phase.lock().expect("drain phase")
     }
 
     fn admitted(&self) {
@@ -1064,6 +1085,7 @@ impl Node {
         {
             return Ok(complete);
         }
+        observe.phase(DrainPhase::Legacy);
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
             if let Some(file) = progress.conversation
                 && progress.intent == MailboxIntent::FileDispatch
@@ -1628,7 +1650,25 @@ impl Node {
 
 #[cfg(test)]
 mod drain_budget_tests {
-    use super::{DrainBudget, DrainExpiry};
+    use super::{DrainBudget, DrainExpiry, DrainPhase, RoundObservation};
+
+    #[tokio::test(start_paused = true)]
+    async fn phase_survives_cancellation_without_renewing_the_budget() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let start = Instant::now();
+        let result = budget
+            .run(async {
+                let observe = RoundObservation::Drain(&budget);
+                observe.phase(DrainPhase::Negotiate);
+                sleep(Duration::from_secs(4)).await;
+                observe.phase(DrainPhase::Delta);
+                sleep(Duration::from_secs(2)).await;
+            })
+            .await;
+        assert_eq!(result, Err(DrainExpiry::Stalled));
+        assert_eq!(budget.phase(), DrainPhase::Delta);
+        assert_eq!(start.elapsed(), Duration::from_secs(5));
+    }
     use std::time::Duration;
     use tokio::time::{Instant, sleep};
 

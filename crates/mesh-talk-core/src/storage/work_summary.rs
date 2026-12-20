@@ -88,6 +88,7 @@ struct Window {
     overflow: u64,
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
+    phases: [[u64; PHASE_COUNT]; 2],
 }
 impl Window {
     fn new(started: Instant) -> Self {
@@ -100,6 +101,7 @@ impl Window {
             overflow: 0,
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
+            phases: [[0; PHASE_COUNT]; 2],
         }
     }
     fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64) {
@@ -188,6 +190,30 @@ impl fmt::Display for Summary {
             let count = w.work[event as usize];
             if count != 0 {
                 write!(f, " drain_{label}={count}")?;
+            }
+        }
+        for (failure, prefix) in [
+            (DrainFailure::Stall, "stall"),
+            (DrainFailure::Resource, "resource"),
+        ] {
+            let labels: [&str; PHASE_COUNT] = [
+                "gate",
+                "history",
+                "foreground",
+                "turn",
+                "negotiate",
+                "lease",
+                "receipt",
+                "delta",
+                "entry",
+                "retry",
+                "control",
+                "legacy",
+            ];
+            for (label, count) in labels.into_iter().zip(w.phases[failure as usize]) {
+                if count != 0 {
+                    write!(f, " drain_{prefix}_{label}={count}")?;
+                }
             }
         }
         for (event, label) in [
@@ -302,6 +328,35 @@ impl Collector {
         summary.dropped = self.dropped.swap(0, Ordering::Relaxed);
         drop(window);
         (self.emit)(summary);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrainPhase {
+    Gate,
+    History,
+    Foreground,
+    Turn,
+    Negotiate,
+    Lease,
+    Receipt,
+    Delta,
+    Entry,
+    Retry,
+    Control,
+    Legacy,
+}
+const PHASE_COUNT: usize = DrainPhase::Legacy as usize + 1;
+pub(crate) enum DrainFailure {
+    Stall,
+    Resource,
+}
+pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| {
+            let count = &mut w.phases[failure as usize][phase as usize];
+            *count = count.saturating_add(1);
+        });
     }
 }
 
@@ -455,6 +510,8 @@ mod tests {
             w.take_due(now + INTERVAL - Duration::from_millis(1))
                 .is_none()
         );
+        w.phases[DrainFailure::Stall as usize][DrainPhase::Delta as usize] = 2;
+        w.phases[DrainFailure::Resource as usize][DrainPhase::Lease as usize] = 1;
         w.work[Activity::Yielded as usize] = 2;
         w.work[Activity::Success as usize] = 1;
         w.work[Activity::Capacity as usize] = 3;
@@ -480,6 +537,8 @@ mod tests {
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
         assert!(text.contains("drain_timeout_dial=3 drain_timeout_history=2"));
+        assert!(text.contains("drain_stall_delta=2 drain_resource_lease=1"));
+        assert!(!text.contains("drain_stall_lease="));
         assert!(!text.contains("drain_timeout_exchange="));
         assert!(!text.contains("drain_transport="));
         assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));

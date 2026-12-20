@@ -4087,6 +4087,7 @@ impl Node {
                 }
             }
             let budget = DrainBudget::new(self.mailbox_exchange_budget(po));
+            use crate::storage::work_summary::{DrainFailure, DrainPhase, drain_phase};
             let attempt = async {
                 if channel.is_none() {
                     channel = Some(
@@ -4104,6 +4105,7 @@ impl Node {
                     return Err(super::session::SessionError::ResourceUnavailable);
                 }
                 if peer.history_only {
+                    budget.set_phase(DrainPhase::History);
                     return self
                         .receive_sibling_history(channel.as_mut().unwrap(), &peer.public)
                         .await;
@@ -4112,6 +4114,7 @@ impl Node {
                     self.drain_opaque_relay(channel.as_mut().unwrap(), &peer.public, &budget)
                         .await
                 } else {
+                    budget.set_phase(DrainPhase::Foreground);
                     self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
                         .await
                         .map(|_| ())
@@ -4120,7 +4123,12 @@ impl Node {
             let result = budget.run(attempt).await;
             let reason = match &result {
                 Ok(Ok(())) => None,
-                Ok(Err(error)) => Some(super::work_observation::reason::drain_error(error)),
+                Ok(Err(error)) => {
+                    if matches!(error, super::session::SessionError::ResourceUnavailable) {
+                        drain_phase(DrainFailure::Resource, budget.phase());
+                    }
+                    Some(super::work_observation::reason::drain_error(error))
+                }
                 Err(DrainExpiry::Stalled) => {
                     use crate::storage::work_summary::{Activity, activity};
                     // The dial publishes a channel only after authentication.
@@ -4130,6 +4138,7 @@ impl Node {
                     } else if peer.history_only {
                         Activity::TimeoutHistory
                     } else {
+                        drain_phase(DrainFailure::Stall, budget.phase());
                         Activity::TimeoutExchange
                     });
                     Some(super::work_observation::reason::DRAIN_TIMEOUT)
