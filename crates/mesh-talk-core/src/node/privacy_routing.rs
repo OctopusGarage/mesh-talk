@@ -664,10 +664,10 @@ mod tests {
         let node = routing_point_node(dir.path());
         let peer = crate::identity::device::DeviceIdentity::generate();
         let account = crate::identity::account::Account::generate();
-        // Reserve the port without listening so the loopback connect is refused.
-        let socket = tokio::net::TcpSocket::new_v4().unwrap();
-        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let addr = socket.local_addr().unwrap();
+        // A bound, non-listening socket can silently drop SYNs on macOS.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
         let proof =
             crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
         {
