@@ -487,8 +487,10 @@ entries and saved endpoints cannot start a member retry. Local projection
 continues offline. Count local pressure and deferred attempts separately from
 remote failures. For ordinary speculative authentication, a current route
 that fails slowly (at least two seconds before a timeout or selected socket
-error) gets a three to fifteen second pause keyed by device keys, endpoint,
-session generation and network. Success clears it. Foreground work and
+error) gets a three to sixty second pause keyed by device keys, endpoint,
+session generation and network. Only sustained failures reach the one-minute
+cap. Scheduled probes skip reservation and launch when every candidate is
+paused. A skipped attempt never renews the pause. Success clears it. Foreground work and
 alternate endpoints remain eligible under their own admission rules.
 After two slow failures on that route, limit only speculative TCP establishment
 to four seconds. Leave the enclosing adaptive authentication deadline intact.

@@ -464,18 +464,26 @@ impl Node {
                     // consume a launch slot ahead of a fresh suffix.
                     let now = Instant::now();
                     if !forced
-                        && all_historical
+                        && !routes.is_empty()
                         && routes.iter().all(|address| {
-                            self.sessions.historical_probe_deferred(
-                                &self.peer_endpoint_key(*address, &peer.public),
-                                network,
-                                now,
-                            )
+                            let endpoint = self.peer_endpoint_key(*address, &peer.public);
+                            self.sessions.slow_route_paused(&endpoint, network, now)
+                                || (self
+                                    .sessions
+                                    .historical_probe_deferred(&endpoint, network, now)
+                                    && (all_historical
+                                        || self.historical_route_candidate(
+                                            *address,
+                                            &peer.public,
+                                            now,
+                                        )))
                         })
                     {
-                        crate::storage::work_summary::activity(
-                            crate::storage::work_summary::Activity::HistoricalSkip,
-                        );
+                        if all_historical {
+                            crate::storage::work_summary::activity(
+                                crate::storage::work_summary::Activity::HistoricalSkip,
+                            );
+                        }
                         self.privacy
                             .route_probe_cursor
                             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -780,6 +788,45 @@ mod tests {
                 .failed_probe(&peer.public(), addr.ip(), addr.port(), epoch);
         }
         node.observe_directory_for_test(&proof);
+        // A slow current route can become historical while still paused.
+        // Do not reserve a device retry or consume its second refusal.
+        let endpoint = node.peer_endpoint_key(addr, &peer.public());
+        let network = *node.network_changes.borrow();
+        node.sessions
+            .note_slow_route(&endpoint, network, Instant::now());
+        node.probe_private_routes_round(Duration::from_secs(2), false)
+            .await;
+        let public = peer.public();
+        let generation = node
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        assert!(
+            node.privacy
+                .route_probe_retries
+                .lock()
+                .unwrap()
+                .remaining(
+                    &(public.ed25519_pub, public.x25519_pub),
+                    &(generation, network, vec![addr]),
+                    Instant::now()
+                )
+                .is_none()
+        );
+        assert!(
+            node.privacy
+                .state
+                .read()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .routes
+                .contains(&public, addr.ip())
+        );
+        // Clear only the session pool hint. The route owner still holds its
+        // first refusal, so a real dial must now reach the pruning threshold.
+        node.sessions
+            .authentication_succeeded(&public, addr, Duration::from_millis(10));
         node.probe_private_routes_round(Duration::from_secs(2), false)
             .await;
         let guard = node.privacy.state.read().unwrap();

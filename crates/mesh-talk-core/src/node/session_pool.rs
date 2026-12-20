@@ -528,7 +528,7 @@ impl Default for SessionPool {
             ),
             slow_routes: Mutex::new(HistoricalAuthenticationRetries::with_failure_bounds(
                 Duration::from_secs(3),
-                Duration::from_secs(15),
+                Duration::from_secs(60),
             )),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
             common: Arc::new(Semaphore::new(SHARED_TCP)),
@@ -2553,6 +2553,29 @@ mod tests {
         assert!(pool.short_connect_retry(&key, 2, now));
         pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
         assert!(!pool.short_connect_retry(&key, 2, now));
+    }
+
+    #[test]
+    fn slow_route_sustained_failure_limits_speculative_attempts_without_renewing_on_skip() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        // Even with a producer every second, a skip cannot push out recovery.
+        for second in 0..300 {
+            let now = start + Duration::from_secs(second);
+            if !pool.slow_route_paused(&key, 2, now) {
+                attempts.push(second);
+                pool.note_slow_route(&key, 2, now);
+            }
+        }
+        assert!((9..=10).contains(&attempts.len()), "{attempts:?}");
+        let last = start + Duration::from_secs(*attempts.last().unwrap());
+        assert!(pool.slow_route_paused(&key, 2, last + Duration::from_secs(59)));
+        assert!(!pool.slow_route_paused(&key, 2, last + Duration::from_secs(60)));
+        assert!(!pool.slow_route_paused(&key, 3, last));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(10));
+        assert!(!pool.slow_route_paused(&key, 2, last));
     }
 
     #[test]
