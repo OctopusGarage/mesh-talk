@@ -613,7 +613,24 @@ try {
     resolve(process.env.MESH_TALK_NODE || join("target", "debug", executable)),
     gatewayBinary,
   );
+  async function discoveryPort() {
+    const socket = createSocket("udp4");
+    socket.bind(0, "127.0.0.1");
+    await once(socket, "listening");
+    const port = socket.address().port;
+    await new Promise((done) => socket.close(done));
+    return port;
+  }
+  async function listenerInfo(output) {
+    const listener = await readMatch(
+      output,
+      /^node ([0-9a-f]{32} listening on tcp\/\d+), discovery udp\//,
+    );
+    return listener.split(" listening on tcp/");
+  }
+  let gatewayDiscovery, gatewayListener;
   async function startGateway() {
+    gatewayDiscovery = await discoveryPort();
     child = spawn(
       gatewayBinary,
       [
@@ -624,7 +641,7 @@ try {
         "--password",
         "test-only",
         "--discovery-port",
-        "0",
+        String(gatewayDiscovery),
         "--pwa-port",
         "0",
         "--pwa-url",
@@ -659,6 +676,7 @@ try {
     upstreamPort = Number(
       await nextMatch(/browser gateway listening on 127\.0\.0\.1:(\d+)/),
     );
+    gatewayListener = await listenerInfo(lines);
   }
   await startGateway();
   async function invite() {
@@ -760,13 +778,9 @@ try {
     false,
     "the native node accepted before its response was lost",
   );
-  const socket = createSocket("udp4");
-  socket.bind(0, "127.0.0.1");
-  await once(socket, "listening");
-  const port = socket.address().port;
-  await new Promise((done) => socket.close(done));
+  const port = await discoveryPort();
   peer = spawn(
-    resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
+    gatewayBinary,
     [
       "--name",
       "Recipient",
@@ -799,20 +813,24 @@ try {
         observed.set(text, (observed.get(text) || 0) + 1);
   });
   const peerLines = peerOutput[Symbol.asyncIterator]();
-  const recipientId = await readMatch(
-    peerLines,
-    /node ([0-9a-f]{32}) listening/,
-  );
-  async function discoverRecipient() {
-    // A completed probe only means the query was sent. Require the exact
-    // recipient in this gateway's peer list before exercising a desktop send.
-    child.stdin.write("/probe 127.0.0.1:" + port + "\n");
-    const poll = setInterval(() => child.stdin.write("/peers\n"), 250);
+  const recipient = await listenerInfo(peerLines);
+  const [recipientId] = recipient;
+  async function discoverListener(node, output, udp, [id, tcp], name) {
+    // Directory entries can refer to an office or an old listener after a
+    // restart. Wait for the signed loopback route of this process.
+    node.stdin.write("/probe 127.0.0.1:" + udp + "\n");
+    const poll = setInterval(() => node.stdin.write("/peers\n"), 250);
     try {
-      await nextMatch(new RegExp("peer (" + recipientId + ") Recipient"));
+      await readMatch(
+        output,
+        new RegExp("^peer (" + id + ") " + name + " 127\\.0\\.0\\.1:" + tcp + "$"),
+      );
     } finally {
       clearInterval(poll);
     }
+  }
+  async function discoverRecipient() {
+    await discoverListener(child, lines, port, recipient, "Recipient");
   }
   await discoverRecipient();
   const replacement = await invite();
@@ -2660,6 +2678,13 @@ try {
       // stopped both relays. Exercise the same conversation without a retry.
       await page.locator("#close").click();
       await page.waitForFunction(() => history.state?.view === "chat");
+      await discoverListener(
+        peer,
+        peerLines,
+        gatewayDiscovery,
+        gatewayListener,
+        "Browser test",
+      );
       await discoverRecipient();
       const returnResponses = [];
       const recordReturn = (r) => {
