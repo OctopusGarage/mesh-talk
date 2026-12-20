@@ -4328,6 +4328,7 @@
         "crates/mesh-talk-core/src/storage/database/query_scratch.rs",
         "crates/mesh-talk-core/src/eventlog/repository/selection/export.rs",
         "crates/mesh-talk-core/src/eventlog/repository/selection/metadata.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/order/read.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/work.rs",
         "crates/mesh-talk-core/src/node/session/mailbox_watch.rs",
         "crates/mesh-talk-core/src/node/serving/"

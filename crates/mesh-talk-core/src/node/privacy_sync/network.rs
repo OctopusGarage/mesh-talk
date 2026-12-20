@@ -7,6 +7,7 @@ use super::prepared_views::Purpose;
 use super::*;
 use crate::eventlog::{
     repository::network::{ExportCursor, HaveCursor, NetworkView},
+    repository::order::OrderGeneration,
     sync::{
         FileConsentStatus,
         network::{
@@ -955,29 +956,12 @@ impl GuardedSyncStore<'_> {
         {
             return Err(LogError::StaleCursor);
         }
-        self.validate_view(&upload.view)?;
-        let captured = upload
-            .view
-            .preparation
-            .lock()
-            .expect("view preparation lock")
-            .history_generation();
-        if let Some(captured) = captured {
-            let current = self
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .order_generation(
-                    &upload.view.conversation,
-                    crate::eventlog::repository::order::CausalOrder::Logical,
-                )?;
-            if !current.is_some_and(|current| {
-                current.job == captured.job && current.count >= captured.count
-            }) {
-                return Err(LogError::StaleCursor);
-            }
+        let generation = upload.history_generation();
+        self.validate_participant_view(&upload.view, generation)?;
+        // Never hold preparation across log or database acquisition. A concurrent
+        // replacement cannot inherit a check against the old order.
+        if upload.history_generation() != generation {
+            return Err(LogError::StaleCursor);
         }
         Ok(())
     }
@@ -1299,7 +1283,92 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    fn validate_participant_view(
+        &self,
+        view: &ParticipantView,
+        generation: Option<OrderGeneration>,
+    ) -> Result<(), LogError> {
+        #[cfg(test)]
+        VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
+        let current = self
+            .observe_network_state(&view.conversation, Some((&view.repository, generation)))
+            .inspect_err(|_error| {
+                self.node
+                    .observe_mailbox_work(query_reason::VIEW_REJECT_REPOSITORY, None);
+                #[cfg(test)]
+                self.node.trace_account_client(&self.peer, || {
+                    format!("history_view_failed stage=repository error={_error}")
+                });
+            })?;
+        // Recheck the live device and sharing policy after any wait for storage.
+        // No connection or log guard is held while consulting runtime owners.
+        if !self.policy_unchanged(&view.conversation, &view.policy) {
+            self.node
+                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
+            #[cfg(test)]
+            self.node
+                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
+            return Err(LogError::StaleCursor);
+        }
+        let ready = view
+            .preparation
+            .lock()
+            .expect("view preparation lock")
+            .ready();
+        let mut observed = view.observed.lock().expect("view observation lock");
+        let unchanged = if ready {
+            // Ordinary appends preserve the finite cutoff. Raw control changes,
+            // including rejected controls, and all mutable policy owners do not.
+            let mut expected = observed.clone();
+            expected.source = current.source;
+            expected == current
+        } else {
+            observed.permits_preparation_progress(&current)
+        };
+        if !unchanged {
+            let changed = (
+                observed.destructive_policy != current.destructive_policy,
+                observed.roster != current.roster,
+                observed.proofs != current.proofs,
+                observed.file_scopes != current.file_scopes,
+                observed.controls != current.controls,
+                observed.delivery_controls != current.delivery_controls,
+                observed.established != current.established,
+            );
+            drop(observed);
+            for (different, reason) in [
+                (changed.0, query_reason::VIEW_CHANGED_DESTRUCTIVE),
+                (changed.1, query_reason::VIEW_CHANGED_ROSTER),
+                (changed.2, query_reason::VIEW_CHANGED_PROOFS),
+                (changed.3, query_reason::VIEW_CHANGED_FILES),
+                (changed.4, query_reason::VIEW_CHANGED_CONTROLS),
+                (changed.5, query_reason::VIEW_CHANGED_RECEIPTS),
+                (changed.6, query_reason::VIEW_CHANGED_MEMBERS),
+            ] {
+                if different {
+                    self.node.observe_mailbox_work(reason, None);
+                }
+            }
+            #[cfg(test)]
+            self.node.trace_account_client(&self.peer, || {
+                let preparation = view.preparation.lock().expect("preparation");
+                format!("history_view_failed stage=observation ready={ready} scope={} changed(destructive,roster,proofs,files,controls,receipts,established)={changed:?} phase={} generation={:?}", hex::encode(view.conversation.as_bytes()), preparation.progress_phase(), preparation.history_generation().map(|value| (value.source_revision, value.count)))
+            });
+            return Err(LogError::StaleCursor);
+        }
+        *observed = current;
+        Ok(())
+    }
+
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
+        self.observe_network_state(conversation, None)
+    }
+
+    fn observe_network_state(
+        &self,
+        conversation: &ConversationId,
+        validation: Option<(&NetworkView, Option<OrderGeneration>)>,
+    ) -> Result<Observation, LogError> {
         let established = self
             .node
             .channels
@@ -1329,7 +1398,7 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("log lock")
             .repository()?
-            .network_authority_revisions_with(|database, c, committed| {
+            .network_authority_revisions_with(validation, |database, c, committed| {
                 self.node
                     .manifest_scopes
                     .revisions_with_offers_on(&book, database, c, committed)
@@ -1815,80 +1884,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         self.prepare_validated_view_step(view, budget)
     }
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError> {
-        #[cfg(test)]
-        VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
-        let binding = NetworkSyncStore::validate_view(
-            self.node.log.lock().expect("log lock").repository()?,
-            &view.repository,
-        );
-        #[cfg(test)]
-        if let Err(error) = &binding {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_view_failed stage=repository error={error}")
-            });
-        }
-        if binding.is_err() {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_REPOSITORY, None);
-        }
-        binding?;
-        if !self.policy_unchanged(&view.conversation, &view.policy) {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
-            #[cfg(test)]
-            self.node
-                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
-            return Err(LogError::StaleCursor);
-        }
-        let current = self.network_observation(&view.conversation)?;
-        let ready = view
-            .preparation
-            .lock()
-            .expect("view preparation lock")
-            .ready();
-        let mut observed = view.observed.lock().expect("view observation lock");
-        let unchanged = if ready {
-            // Ordinary appends preserve the finite cutoff. Raw control changes,
-            // including rejected controls, and all mutable policy owners do not.
-            let mut expected = observed.clone();
-            expected.source = current.source;
-            expected == current
-        } else {
-            observed.permits_preparation_progress(&current)
-        };
-        if !unchanged {
-            let changed = (
-                observed.destructive_policy != current.destructive_policy,
-                observed.roster != current.roster,
-                observed.proofs != current.proofs,
-                observed.file_scopes != current.file_scopes,
-                observed.controls != current.controls,
-                observed.delivery_controls != current.delivery_controls,
-                observed.established != current.established,
-            );
-            drop(observed);
-            for (different, reason) in [
-                (changed.0, query_reason::VIEW_CHANGED_DESTRUCTIVE),
-                (changed.1, query_reason::VIEW_CHANGED_ROSTER),
-                (changed.2, query_reason::VIEW_CHANGED_PROOFS),
-                (changed.3, query_reason::VIEW_CHANGED_FILES),
-                (changed.4, query_reason::VIEW_CHANGED_CONTROLS),
-                (changed.5, query_reason::VIEW_CHANGED_RECEIPTS),
-                (changed.6, query_reason::VIEW_CHANGED_MEMBERS),
-            ] {
-                if different {
-                    self.node.observe_mailbox_work(reason, None);
-                }
-            }
-            #[cfg(test)]
-            self.node.trace_account_client(&self.peer, || {
-                let preparation = view.preparation.lock().expect("preparation");
-                format!("history_view_failed stage=observation ready={ready} scope={} changed(destructive,roster,proofs,files,controls,receipts,established)={changed:?} phase={} generation={:?}", hex::encode(view.conversation.as_bytes()), preparation.progress_phase(), preparation.history_generation().map(|value| (value.source_revision, value.count)))
-            });
-            return Err(LogError::StaleCursor);
-        }
-        *observed = current;
-        Ok(())
+        self.validate_participant_view(view, None)
     }
     fn supports_file_chunk_scope(&self, file: &ConversationId) -> Result<bool, LogError> {
         self.node.has_file_scope(*file)

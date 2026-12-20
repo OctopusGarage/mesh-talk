@@ -3453,7 +3453,11 @@ Outbound history publishes optional retained hints in batches of up to 16
 acknowledgements. An interrupted page can lose its buffered hints and recover
 through ordinary reads. Local history validation reads the published order
 pointer and its job together and still checks it against current scope metadata
-and the captured generation after network waits. Ranked header reads share up to
+and the captured generation after network waits. Each participant validation
+reads the view binding and authority revisions together. A history upload also
+requires its current logical job and at least the captured prefix length under
+that guard. Reject replacement of the captured generation during validation.
+Check runtime policy after releasing the database. Ranked header reads share up to
 256 entries per repository. Reuse requires the same order job, rank and database
 source epoch. Each finite view applies its own commit cutoff.
 A standalone validation may reuse its own successful repository check on the

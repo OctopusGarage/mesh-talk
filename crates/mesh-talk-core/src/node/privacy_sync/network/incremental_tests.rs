@@ -93,6 +93,17 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
         "check the participant view once before and once after a history step"
     );
     prepare_upload(&store, &upload);
+    use crate::storage::database::observations::READ_GUARDS;
+    assert!(upload.history_generation().is_some());
+    let before = READ_GUARDS.get();
+    for _ in 0..32 {
+        store.validate_history_upload(&upload).unwrap();
+    }
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        32,
+        "one connection guard per history validation, including order and file authority"
+    );
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();

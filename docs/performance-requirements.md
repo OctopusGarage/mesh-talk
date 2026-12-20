@@ -76,7 +76,11 @@ the existing retry owner. Never add a polling loop to reclaim capacity.
 
 Validate the participant view once before and once after each history upload
 preparation step. Keep the captured logical order check at both boundaries
-and compare policy and source observations across the work. Exercise
+and compare policy and source observations across the work. Each validation
+of a ready history upload should acquire the shared database connection once
+for the view, published order, network authority and file scope revisions.
+Do not carry a guard or assume unchanged authority across a network wait.
+Exercise
 `ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.

@@ -168,6 +168,16 @@ impl EventRepository {
         view: &NetworkView,
         logical_job: Option<[u8; 16]>,
     ) -> Result<(), LogError> {
+        self.validated_view_source_on(c, view, logical_job)
+            .map(|_| ())
+    }
+
+    pub(super) fn validated_view_source_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        logical_job: Option<[u8; 16]>,
+    ) -> Result<Option<CommittedSource>, LogError> {
         let source = if std::ptr::eq(&*self.database, &*view.lease)
             && self.domain == view.binding.domain
             && self.store_uuid == view.binding.store_uuid
@@ -182,7 +192,7 @@ impl EventRepository {
             && last.source == source
             && (logical_job.is_none() || last.logical_job == logical_job)
         {
-            return Ok(());
+            return Ok(Some(source));
         }
         self.validate_network_on(c, view)?;
         if let Some(job) = logical_job {
@@ -196,7 +206,7 @@ impl EventRepository {
                 logical_job,
             });
         }
-        Ok(())
+        Ok(source)
     }
 
     pub(crate) fn validate_network_on(

@@ -3106,6 +3106,10 @@ and actual export cursor before entering a write guard. The
 checks zero `RePrepare` for both upload and direct-network consumers, alongside
 zero commits/body reads and rejection after authority changes. A no-op SQL UPDATE
 is insufficient when installing its guard invalidates unrelated read plans.
+Count connection acquisitions even when all SQL lookups hit revision caches.
+The same regression requires 32 reads for 32 ready history validations.
+Release preparation and file locks before taking the log and database guards.
+Repeat validation after each network wait, including successful custody probes.
 
 Reuse compiled static SQL through the existing bounded connection cache rather
 than caching authorization results. Every execution must still bind the current

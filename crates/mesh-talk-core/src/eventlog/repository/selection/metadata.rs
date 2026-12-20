@@ -260,6 +260,7 @@ impl EventRepository {
     /// connection. It cannot acquire another owner lock or reenter storage.
     pub(crate) fn network_authority_revisions_with<T>(
         &self,
+        validation: Option<(&NetworkView, Option<order::OrderGeneration>)>,
         observe: impl FnOnce(
             &EncryptedDatabase,
             &Connection,
@@ -267,7 +268,25 @@ impl EventRepository {
         ) -> Result<T, LogError>,
     ) -> Result<(NetworkAuthorityRevisions, T), LogError> {
         self.database.read(|c| {
-            let committed = self.committed_source_on(c)?;
+            let committed = if let Some((view, generation)) = validation {
+                let source = self.validated_view_source_on(c, view, None)?;
+                if let Some(captured) = generation {
+                    let current = self.published_order_on(
+                        c,
+                        &view.binding.conversation,
+                        order::CausalOrder::Logical,
+                        source,
+                    )?;
+                    if !current.is_some_and(|order| {
+                        order.job == captured.job && order.count >= captured.count
+                    }) {
+                        return Err(LogError::StaleCursor);
+                    }
+                }
+                source
+            } else {
+                self.committed_source_on(c)?
+            };
             let authority = self.authority_revisions_on(c, committed)?;
             Ok((authority, observe(&self.database, c, committed)?))
         })

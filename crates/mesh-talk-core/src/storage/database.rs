@@ -591,6 +591,8 @@ impl EncryptedDatabase {
             return Err(invalid("database connection faulted; reopen required"));
         }
         let measurement = waiting.map(super::work_summary::Measurement::acquired);
+        #[cfg(test)]
+        observations::READ_GUARDS.set(observations::READ_GUARDS.get() + 1);
         let before = connection.total_changes();
         let result = self.checked_operation(operation(&connection));
         let rows = connection.total_changes().saturating_sub(before);
@@ -1019,6 +1021,7 @@ pub(crate) mod observations {
         pub static VACUUM_ATTEMPTS: std::cell::RefCell<Vec<tokio::time::Instant>> = const {std::cell::RefCell::new(Vec::new())};
         pub static VACUUM_STATEMENTS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
         pub static VACUUM_VM_STEPS: std::cell::Cell<i32> = const {std::cell::Cell::new(0)};
+        pub static READ_GUARDS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
         pub static CONNECTION_OPENS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
     }
 }
