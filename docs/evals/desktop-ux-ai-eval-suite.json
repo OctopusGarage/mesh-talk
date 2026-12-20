@@ -1350,6 +1350,36 @@
         "frontend/src/lib/externalSelection.ts",
         "src-tauri/src/selection_overlay.rs"
       ]
+    },
+    {
+      "id": "MT-UX-071",
+      "name": "Write, recover and share a private Markdown note",
+      "subject_file": "frontend/src/features/chat/notes/Editor.tsx",
+      "min_score": 0.85,
+      "scenario": "Open desktop Notes from chat, write offline, preview and search. Recover from a rejected write, resolve two versions, share a snapshot, then trash, restore and delete.",
+      "rubric": [
+        "Trace keyboard entry, focus, dismissal and return. Keep long notes and actions reachable in a short window.",
+        "Distinguish local save from sync. Keep newer edits across pending writes, leave failed text recoverable and prevent accidental loss.",
+        "Keep concurrent revisions explicit. Require deliberate deletion and recipient selection. Explain the lifetime of static copies.",
+        "Keep Markdown inert and scope document reads and writes to the active account."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/notes/NotesContents.tsx",
+        "frontend/src/features/chat/notes/notebook.ts",
+        "frontend/src/features/chat/notes/notebook.test.ts",
+        "frontend/e2e/private-notes.spec.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/index.css",
+        "frontend/src/lib/api/accountDocuments.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "notes", "common"
+        ]
+      }
     }
   ]
 }

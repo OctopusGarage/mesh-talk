@@ -495,19 +495,12 @@ and delegated group hosting without a member device remain open.
 
 ## Private Markdown notes across linked devices
 
-**Status:** Future exploration. Explore letting users create, edit and read
-private Markdown notes in Mesh Talk and access them from linked devices on
-the same account. Notes are private by default. Let authors explicitly share
-individual notes with selected people for read-only viewing.
-
-Revisit the use cases and first deliverable through brainstorming based on
-the project's linked-device trust, account synchronization and storage
-capabilities at that time. Define how notes sync after offline edits, how
-concurrent edits and deletions are handled, and what happens when a device
-is unlinked. For shared notes, decide how recipients are selected, whether
-they see a snapshot or later edits, and how access revocation affects copies
-already available offline. Decide which Markdown editing, rendering and
-import or export features belong in the first version.
+**Status:** [Desktop implementation](multi-device-sync-design.md#desktop-private-notes)
+with offline Markdown editing, search, preview, pinning, trash, import and
+export, linked-device conflict handling and explicit text snapshots.
+Validate native file downloads, restart and recovery on physical desktops.
+Mobile editing, larger collections and marker reclamation remain open.
+Live sharing would require separate recipient access and revocation rules.
 
 ## Contribution incentives and resource priority
 

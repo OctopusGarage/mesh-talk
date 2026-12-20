@@ -1543,6 +1543,10 @@
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
           {
+            "name": "Private notes require matching source and writer identities, bounded signed versions and History consent on both certified devices. Other document domains remain independently available.",
+            "reference": "docs/multi-device-sync-design.md#desktop-private-notes"
+          },
+          {
             "name": "Exact read-receipt writes and imports wake document consumers without advancing broad chat presentation. Duplicate local receipts produce no notification.",
             "reference": "docs/event-driven-design.md"
           },

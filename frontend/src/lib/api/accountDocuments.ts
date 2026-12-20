@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type DocumentConversation =
   { kind: "account"; id: string } | { kind: "channel"; id: string };
 export type AccountDocumentDomain =
+  | "private_note"
   | "call_history"
   | "draft"
   | "read_receipt"
@@ -11,6 +12,7 @@ export type AccountDocumentDomain =
   | "dm_reaction"
   | "dm_recall";
 export type AccountDocumentKey =
+  | { kind: "private_note"; note_id: string; source_device: string }
   | {
       kind: "call_history";
       floor?: string | null;

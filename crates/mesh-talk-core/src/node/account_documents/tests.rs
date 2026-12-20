@@ -3823,6 +3823,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    private_notes: true,
                     call_history: true,
                     recall_agreement: false,
                     enabled: true,
@@ -10312,5 +10313,43 @@ fn idle_resource_nonlocal_inventory_listing_reads_and_checks_live_sources() {
     assert!(
         !target.list_channels().unwrap().iter().any(|c| c.id == id),
         "warm validation must not hide missing durable inventory"
+    );
+}
+
+#[tokio::test]
+async fn private_notes_keep_independent_certified_writers_and_reject_stale_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let sibling = node(&dir.path().join("sibling"), &account);
+    let key = |device: &Node| AccountDocumentKey::PrivateNote {
+        note_id: "c".repeat(32),
+        source_device: device.identity.public().user_id(),
+    };
+    let payload=br##"{"title":"private","body":"# Hello","updated":1,"pinned":false,"state":"active","clock":{}}"##;
+    let put = |n: &Node, k, bytes: &[u8]| {
+        n.put_account_document_if(k, bytes.to_vec(), None, |commit| commit())
+    };
+    assert!(put(&source, key(&sibling), payload).is_err());
+    assert!(put(&source, key(&source), b"{}").is_err());
+    put(&source, key(&source), payload).unwrap();
+    assert!(put(&source, key(&source), payload).is_err());
+    put(&sibling, key(&sibling), payload).unwrap();
+    source
+        .set_device_sync_category(SyncCategory::History, false)
+        .unwrap();
+    pull_document_cycle(&source, &sibling, &account).await;
+    assert!(sibling.account_document(&key(&source)).unwrap().is_none());
+    source
+        .set_device_sync_category(SyncCategory::History, true)
+        .unwrap();
+    pull_document_cycle(&source, &sibling, &account).await;
+    assert_eq!(
+        sibling
+            .account_documents(AccountDocumentDomain::PrivateNote, None, 64)
+            .unwrap()
+            .items
+            .len(),
+        2
     );
 }

@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep private Markdown notes separate from chat retention
+
+Desktop Notes use the encrypted account document owner under History consent.
+One signed record per note and writing device retains divergent offline edits.
+Resolve only versions observed by the editor, including deletion markers.
+Explicit sharing submits a text snapshot to a selected account. See
+[private notes](multi-device-sync-design.md#desktop-private-notes).
+
 ## Keep desktop build inputs in source archives
 
 The default Git archive must include the desktop help catalog and topics,

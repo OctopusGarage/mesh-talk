@@ -67,8 +67,9 @@ pub enum AccountDocumentDomain {
     GroupActivity,
     CallHistory,
     RecallAgreement,
+    PrivateNote,
 }
-const DOMAIN_COUNT: usize = AccountDocumentDomain::RecallAgreement as usize + 1;
+const DOMAIN_COUNT: usize = AccountDocumentDomain::PrivateNote as usize + 1;
 impl AccountDocumentDomain {
     /// Hostname and group-control domains independently shipped digest byte8.
     /// Preserve those opaque, explicitly domain-scoped hints independently of
@@ -159,6 +160,10 @@ pub enum AccountDocumentKey {
     RecallAgreement {
         fact: String,
     },
+    PrivateNote {
+        note_id: String,
+        source_device: String,
+    },
 }
 impl DocumentConversation {
     fn valid(&self) -> bool {
@@ -177,6 +182,7 @@ fn hex(value: &str, len: usize) -> bool {
 impl AccountDocumentKey {
     pub fn domain(&self) -> AccountDocumentDomain {
         match self {
+            Self::PrivateNote { .. } => AccountDocumentDomain::PrivateNote,
             Self::CallHistory { .. } => AccountDocumentDomain::CallHistory,
             Self::RecallAgreement { .. } => AccountDocumentDomain::RecallAgreement,
             Self::ConversationPersonal { .. } => AccountDocumentDomain::GroupControl,
@@ -198,6 +204,10 @@ impl AccountDocumentKey {
     }
     fn valid(&self) -> bool {
         match self {
+            Self::PrivateNote {
+                note_id,
+                source_device,
+            } => hex(note_id, 32) && hex(source_device, 32),
             Self::RecallAgreement { fact } => hex(fact, 64),
             Self::CallHistory {
                 peer_account,
@@ -291,6 +301,7 @@ impl AccountDocumentKey {
     }
     fn limit(&self) -> usize {
         match self {
+            Self::PrivateNote { .. } => 64 * 1024,
             Self::CallHistory { .. } => 512,
             Self::RecallAgreement { .. } => 2048,
             Self::ConversationPersonal { .. } => 64 * 1024,
@@ -327,6 +338,7 @@ impl AccountDocumentKey {
     }
     fn protocol_version(&self) -> u8 {
         match self {
+            Self::PrivateNote { .. } => 9,
             Self::RecallAgreement { .. } => 8,
             Self::ConversationPersonal { .. } => 7,
             Self::PublicProfile { .. } | Self::GroupActivity { .. } => 6,
@@ -388,6 +400,7 @@ impl AccountDocumentMeta {
         self.version == self.key.protocol_version()
             && self.account_public == *account
             && self.key.valid()
+            && !matches!(&self.key, AccountDocumentKey::PrivateNote {source_device,..} if self.tombstone || source_device != &self.writer_device)
             && self.revision > 0
             && self.revision <= 9_007_199_254_740_991
             && hex(&self.writer_device, 32)
@@ -566,6 +579,7 @@ impl Node {
             domain,
             Some(
                 AccountDocumentDomain::Draft
+                    | AccountDocumentDomain::PrivateNote
                     | AccountDocumentDomain::CallHistory
                     | AccountDocumentDomain::RecallAgreement
                     | AccountDocumentDomain::ReadReceipt
@@ -588,9 +602,11 @@ impl Node {
         use super::ui_state::DocumentUiScope;
         let scope = match domain {
             Some(AccountDocumentDomain::ReadReceipt) => DocumentUiScope::ReadReceipts,
-            Some(AccountDocumentDomain::Draft | AccountDocumentDomain::CustomizationPack) => {
-                DocumentUiScope::Documents
-            }
+            Some(
+                AccountDocumentDomain::Draft
+                | AccountDocumentDomain::PrivateNote
+                | AccountDocumentDomain::CustomizationPack,
+            ) => DocumentUiScope::Documents,
             _ => DocumentUiScope::State,
         };
         // One legacy wake and one cumulative desktop update; an actual phase

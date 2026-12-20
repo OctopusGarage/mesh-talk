@@ -1,3 +1,4 @@
+import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
@@ -515,6 +516,13 @@ export function Sidebar({
           <Logo size={24} />
           <SidebarBrandText />
           <div className="ms-auto flex shrink-0">
+            {owner && (
+              <NotesDialog
+                key={JSON.stringify([sessionScope, myAccountId, myId])}
+                owner={owner}
+                accounts={accounts}
+              />
+            )}
             <TemporaryLauncher />
             <CreateChannelDialog />
           </div>

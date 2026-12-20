@@ -76,6 +76,47 @@ files. Maintain these contracts when extending their existing owners:
 - State attachment-byte availability independently of message metadata. Missing
   files need an honest visible state, authorized recovery and integrity checks.
 
+### Desktop private notes
+
+The notebook in the chat sidebar reads account documents on demand. Each
+private_note v9 key names a random note ID and its source device. The source
+must match the signed writer. The encrypted profile owns the content across
+WebView resets. Clearing conversations or Favorites leaves notes intact.
+Both certified devices must allow History. The existing document exchange
+advertises nonempty note collections only with consent. Older readers skip
+the new domain. Unlinking stops future exchange and cannot erase offline copies.
+
+Each device replaces only its own row using the expected document version.
+The payload records the highest observed revision of each other writer for
+that note. A revision remains visible until a later edit acknowledges it.
+Concurrent heads remain separate until the user selects a version. Saving
+another copy creates a new ID. A stale local save keeps the editor open.
+Trash retains the text. Permanent deletion replaces the local branch with
+an empty deletion marker that supersedes observed versions. Older branches
+can remain in encrypted storage. Deletion provides no secure erasure guarantee.
+
+The store admits 256 note and writer pairs including deletion markers, each
+up to 64 KiB of JSON with at most 128 other writer revisions. These limits
+bound retained payloads to 16 MiB before the shared storage budget. The list
+loads metadata in pages of 64 and reads changed bodies serially. While open,
+the list coalesces document invalidations. An unexpected revision from any
+device blocks sharing and conflict resolution until the user reopens the
+note. A failed refresh can be retried without discarding edits. Saving uses
+the versions seen at open plus the editor's own acknowledged writes. A
+700 ms quiet interval or explicit save commits an edit. Closing the dialog
+releases the list cache. An interrupted, unsaved edit stays in renderer
+memory under its local user, account and device until saved or discarded.
+Reopening Notes in the same window offers it as a new note so a stale editor
+cannot replace newer versions. Quitting or clearing the WebView loses this
+uncommitted text. There is no independent background timer.
+Imports use the same serialized UTF-8 size check as writes, including title,
+metadata and JSON escaping. If an accepted file exceeds the record budget,
+the editor keeps its text available for shortening or export before saving.
+Markdown preview disables raw HTML, images and link navigation. Export writes
+the body as plain Markdown. A shared snapshot is a normal account text
+message with the title and body, subject to ordinary send limits and retention.
+Recipients may copy it. Later edits and deletions do not propagate to them.
+
 ## Offline behavior and retention
 
 A linked device can only obtain retained content from reachable authorized

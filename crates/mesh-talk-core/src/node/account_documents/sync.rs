@@ -162,6 +162,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     // The legacy digest remains access-only, even when the peer ignores the
     // optional operation probe. Its digest and continuation have a separate scope.
     operation_digest: [u8; 32],
+    notes_supported: bool,
     call_history_supported: bool,
     recall_supported: bool,
     personal_supported: bool,
@@ -203,6 +204,7 @@ impl Default for DocumentSyncCursor {
             after: None,
             digests: [[0; 32]; super::DOMAIN_COUNT],
             operation_digest: [0; 32],
+            notes_supported: false,
             call_history_supported: false,
             recall_supported: false,
             personal_supported: false,
@@ -588,6 +590,7 @@ const DOMAINS: [AccountDocumentDomain; super::DOMAIN_COUNT] = [
     AccountDocumentDomain::GroupActivity,
     AccountDocumentDomain::CallHistory,
     AccountDocumentDomain::RecallAgreement,
+    AccountDocumentDomain::PrivateNote,
 ];
 fn category(domain: AccountDocumentDomain) -> SyncCategory {
     match domain {
@@ -599,6 +602,7 @@ fn category(domain: AccountDocumentDomain) -> SyncCategory {
         | AccountDocumentDomain::ChannelCustody
         | AccountDocumentDomain::GroupInventory
         | AccountDocumentDomain::GroupControl
+        | AccountDocumentDomain::PrivateNote
         | AccountDocumentDomain::CallHistory
         | AccountDocumentDomain::GroupActivity => SyncCategory::History,
         _ => SyncCategory::Appearance,
@@ -671,7 +675,7 @@ impl Node {
             legacy_leave: probe.legacy_leave,
             personal: probe.personal,
         });
-        let Ok((items, digest, recall_agreement)) = self
+        let Ok((items, digest, recall_agreement, private_notes)) = self
             .account_blocking(move |node| {
                 let store = node.account_documents.lock().expect("documents mutex");
                 let digest = if enabled {
@@ -704,7 +708,12 @@ impl Node {
                         include_personal,
                     )
                 };
-                Ok((rows, digest, store.has_recall_agreements()))
+                Ok((
+                    rows,
+                    digest,
+                    store.has_recall_agreements(),
+                    policy.history && store.has_private_notes(),
+                ))
             })
             .await
         else {
@@ -848,6 +857,7 @@ impl Node {
                 }
             }
             let body = serde_json::to_vec(&DocumentComplete {
+                private_notes,
                 call_history: true,
                 recall_agreement,
                 domain,
@@ -1009,6 +1019,8 @@ impl Node {
                 || cursor.call_history_supported)
                 && (DOMAINS[cursor.domain] != AccountDocumentDomain::RecallAgreement
                     || cursor.recall_supported)
+                && (DOMAINS[cursor.domain] != AccountDocumentDomain::PrivateNote
+                    || cursor.notes_supported)
                 && document_enabled(DOMAINS[cursor.domain], policy)
             {
                 eligible = true;
@@ -1215,6 +1227,7 @@ impl Node {
         };
         let request = DocumentRequest {
             version: match domain {
+                AccountDocumentDomain::PrivateNote => 9,
                 AccountDocumentDomain::RecallAgreement => 8,
                 AccountDocumentDomain::PublicProfile | AccountDocumentDomain::GroupActivity => 6,
                 AccountDocumentDomain::DeviceHostname => 5,
@@ -1263,7 +1276,10 @@ impl Node {
                 if request.version == 7 {
                     cursor.personal_supported = false;
                 }
-                if request.version >= 2
+                // Notes require a prior advertisement. A closed page is a
+                // transfer failure and says nothing about DM control support.
+                if domain != AccountDocumentDomain::PrivateNote
+                    && request.version >= 2
                     && matches!(&error,NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(e))) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
                 {
                     if cursor.retry_optional_close(request.version) {
@@ -1322,7 +1338,10 @@ impl Node {
                         cursor.personal_supported = false;
                     }
                     let pre_reply_close = matches!(&error,TransportError::Io(e) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe));
-                    if request.version >= 2 && pre_reply_close {
+                    if domain != AccountDocumentDomain::PrivateNote
+                        && request.version >= 2
+                        && pre_reply_close
+                    {
                         if records == 0 && cursor.retry_optional_close(request.version) {
                             return Err(failure());
                         }
@@ -1504,6 +1523,7 @@ impl Node {
                     {
                         return Err(failure());
                     }
+                    cursor.notes_supported = complete.private_notes;
                     cursor.call_history_supported = complete.call_history;
                     // An empty directory needs no additional exchange. A later
                     // publication wakes the existing mandatory refresh owner.
@@ -1740,6 +1760,9 @@ impl Node {
                     let mut supported_mask = cursor.scope.mask();
                     if !cursor.recall_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::RecallAgreement as usize);
+                    }
+                    if !cursor.notes_supported {
+                        supported_mask &= !(1 << AccountDocumentDomain::PrivateNote as usize);
                     }
                     if !cursor.call_history_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::CallHistory as usize);
@@ -4652,6 +4675,7 @@ mod group_control_tests {
             release_rx.await.unwrap();
             if !close {
                 let complete = DocumentComplete {
+                    private_notes: true,
                     call_history: true,
                     recall_agreement: true,
                     enabled: true,

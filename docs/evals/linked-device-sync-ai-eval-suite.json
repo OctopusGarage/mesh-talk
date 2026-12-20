@@ -300,6 +300,35 @@
         "The existing delivery event signature, conversation, account and receipt binding checks remain enforced."
       ],
       "min_score": 0.85
+    },
+    {
+      "id": "MT-SYNC-AI-013",
+      "name": "Desktop private note synchronization and offline conflicts",
+      "subject_file": "frontend/src/features/chat/notes/notebook.ts",
+      "min_score": 0.85,
+      "scenario": "Trace a private note from the desktop to a certified sibling. Consider independent offline edits, a deletion, stale writes, no history consent and older peers. Check supplied code only and separate missing native evidence from defects.",
+      "rubric": [
+        "Require account and device checks, signed writer matching the key and History consent for transfer.",
+        "Use bounded versioned pages and payloads with no new idle loop or unsupported request to a legacy peer.",
+        "Keep concurrent branches and suppress observed revisions after explicit resolution or deletion. Avoid silently replacing an unseen concurrent edit.",
+        "Only explicit sharing sends a static copy to an external contact."
+      ],
+      "context_files": [
+        "frontend/src/lib/syncInvalidation.ts",
+        "frontend/src/lib/api/chat.ts",
+        "src-tauri/src/runtime_admission.rs",
+        "crates/mesh-talk-core/src/node/account_session.rs",
+        "crates/mesh-talk-core/src/node/dm.rs",
+        "frontend/src/features/chat/notes/notebook.test.ts",
+        "crates/mesh-talk-core/src/node/account_documents/mod.rs",
+        "crates/mesh-talk-core/src/node/account_documents/wire.rs",
+        "crates/mesh-talk-core/src/node/account_documents/store.rs",
+        "crates/mesh-talk-core/src/node/account_documents/sync.rs",
+        "src-tauri/src/account_documents.rs",
+        "frontend/src/features/chat/notes/Editor.tsx",
+        "frontend/src/features/chat/notes/NotesContents.tsx",
+        "frontend/src/lib/api/accountDocuments.ts"
+      ]
     }
   ]
 }

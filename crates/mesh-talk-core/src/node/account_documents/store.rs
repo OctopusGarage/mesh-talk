@@ -9,6 +9,31 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
 };
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotePayload {
+    title: String,
+    body: String,
+    updated: u64,
+    pinned: bool,
+    state: String,
+    clock: BTreeMap<String, u64>,
+}
+fn valid_note(payload: &[u8], writer: &str) -> bool {
+    serde_json::from_slice::<NotePayload>(payload).is_ok_and(|n| {
+        n.title.chars().count() <= 200
+            && n.updated <= 9_007_199_254_740_991
+            && (matches!(n.state.as_str(), "active" | "trash")
+                || (n.state == "deleted" && n.body.is_empty() && n.title.is_empty() && !n.pinned))
+            && n.clock.len() <= 128
+            && !n.clock.contains_key(writer)
+            && n.clock
+                .iter()
+                .all(|(id, v)| hex(id, 32) && (1..=9_007_199_254_740_991).contains(v))
+    })
+}
+
+const MAX_NOTE_KEYS: usize = 256;
 const MAX_ORDINARY_KEYS: usize = 4096;
 const MAX_MESSAGE_KEYS: usize = 65536;
 const MAX_REFERENCE_KEYS: usize = 4096;
@@ -22,6 +47,7 @@ const MAX_OWNED_BLOBS: usize = MAX_ORDINARY_KEYS
     + MAX_REFERENCE_KEYS
     + MAX_GROUP_CONTROL_KEYS
     + MAX_GROUP_OPERATION_KEYS
+    + MAX_NOTE_KEYS
     + 3 * MAX_PRESENTATION_KEYS;
 // Include key.salt and one replacement/partial blob interrupted before cleanup.
 const MAX_MEDIA_ENTRIES: usize = MAX_OWNED_BLOBS + 2;
@@ -726,6 +752,9 @@ impl AccountDocumentStore {
         .cloned()
         .collect()
     }
+    pub(super) fn has_private_notes(&self) -> bool {
+        self.counts[AccountDocumentDomain::PrivateNote as usize] != 0
+    }
     pub(super) fn has_recall_agreements(&self) -> bool {
         self.counts[AccountDocumentDomain::RecallAgreement as usize] != 0
     }
@@ -1372,6 +1401,11 @@ impl AccountDocumentStore {
         receipt: Option<LocalPublicationReceipt>,
     ) -> Result<bool, LogError> {
         self.validate(&meta)?;
+        if matches!(meta.key, AccountDocumentKey::PrivateNote { .. })
+            && !valid_note(payload, &meta.writer_device)
+        {
+            return Err(corrupt());
+        }
         if matches!(meta.key, AccountDocumentKey::CallHistory { .. })
             && !meta.tombstone
             && !CallSummary::valid_payload(payload)
@@ -1628,7 +1662,8 @@ impl AccountDocumentStore {
                 | AccountDocumentKey::ConversationPersonal { .. }
         );
         let call = matches!(meta.key, AccountDocumentKey::CallHistory { .. });
-        let count = if presentation || call {
+        let note = matches!(meta.key, AccountDocumentKey::PrivateNote { .. });
+        let count = if note || presentation || call {
             self.counts[meta.key.domain() as usize]
         } else if operation {
             self.operation_keys
@@ -1649,11 +1684,14 @@ impl AccountDocumentStore {
                 - self.counts[AccountDocumentDomain::GroupControl as usize]
                 - self.counts[AccountDocumentDomain::PublicProfile as usize]
                 - self.counts[AccountDocumentDomain::GroupActivity as usize]
+                - self.counts[AccountDocumentDomain::PrivateNote as usize]
                 - self.counts[AccountDocumentDomain::CallHistory as usize]
         };
         if !self.current.contains_key(&meta.key)
             && count
-                >= if presentation || call {
+                >= if note {
+                    MAX_NOTE_KEYS
+                } else if presentation || call {
                     MAX_PRESENTATION_KEYS
                 } else if operation {
                     MAX_GROUP_OPERATION_KEYS
@@ -2586,6 +2624,7 @@ mod tests {
                 + MAX_REFERENCE_KEYS
                 + MAX_GROUP_CONTROL_KEYS
                 + MAX_GROUP_OPERATION_KEYS
+                + MAX_NOTE_KEYS
                 + 3 * MAX_PRESENTATION_KEYS
         );
     }

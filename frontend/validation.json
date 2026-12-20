@@ -825,6 +825,8 @@
     {
       "id": "frontend-account-documents",
       "paths": [
+        "frontend/src/features/chat/notes/",
+        "frontend/e2e/private-notes.spec.ts",
         "frontend/src/lib/api/accountDocuments.ts",
         "frontend/src/lib/linkedAvatarOverrides.ts",
         "frontend/src/lib/linkedAvatarOverrides.test.ts",
@@ -849,6 +851,7 @@
         "docs/CUSTOMIZATION_PACKS.md"
       ],
       "frontend": [
+        "src/features/chat/notes/notebook.test.ts",
         "src/lib/linkedAvatarOverrides.test.ts",
         "src/lib/linkedReadReceipts.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
@@ -863,6 +866,10 @@
         "summary": "Project private linked-account documents and validated customization assets without stale-owner publication or remote echo.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "The desktop notebook retains divergent edits for explicit resolution. Only a chosen contact receives the approved static text snapshot.",
+            "reference": "docs/multi-device-sync-design.md#desktop-private-notes"
+          },
           {
             "name": "Certified same-account authority, bounded versioned records and deletion tombstones preserve convergence without exposing private records to other group members",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
