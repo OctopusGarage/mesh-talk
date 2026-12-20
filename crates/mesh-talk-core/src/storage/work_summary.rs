@@ -149,13 +149,18 @@ impl fmt::Display for Summary {
             rejected,
             empty,
             applied,
-            transport,
+            exchange_failed,
             ipc,
             yielded,
             success,
             timeout,
             ..,
         ] = w.work;
+        let dial_timeout = w.work[Activity::GroupDialTimeout as usize];
+        let dial_io = w.work[Activity::GroupDialIo as usize];
+        let transport = exchange_failed
+            .saturating_add(dial_timeout)
+            .saturating_add(dial_io);
         write!(
             f,
             "window_ms={} sql=[{}] unknown_pages={} overflow={} dropped={} drains={drains} drain_failed={failed} topology_cancel={topology} history_checks={authority} probes={probes} misses={misses} retries={retries} rejected={rejected} group_empty={empty} group_applied={applied} group_transport_failed={transport} ipc={ipc} drain_yielded={yielded} drain_success={success} drain_timeout={timeout}",
@@ -267,6 +272,13 @@ impl fmt::Display for Summary {
                 "group_dial_deferred",
                 w.work[Activity::GroupDialDeferred as usize],
             ),
+            ("group_dial_timeout", dial_timeout),
+            ("group_dial_io", dial_io),
+            ("group_exchange_failed", exchange_failed),
+            (
+                "group_attempt_timeout",
+                w.work[Activity::GroupAttemptTimeout as usize],
+            ),
             ("history_missing", w.work[Activity::HistoryMissing as usize]),
             ("history_unknown", w.work[Activity::HistoryUnknown as usize]),
             (
@@ -372,7 +384,7 @@ pub(crate) enum Activity {
     Rejected,
     Empty,
     Applied,
-    Transport,
+    GroupExchangeFailed,
     Ipc,
     Yielded,
     Success,
@@ -430,8 +442,11 @@ pub(crate) enum Activity {
     SlowConnect,
     SlowRetryExpired,
     GroupProbeRetry,
+    GroupDialTimeout,
+    GroupDialIo,
+    GroupAttemptTimeout,
 }
-const ACTIVITY_COUNT: usize = Activity::GroupProbeRetry as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::GroupAttemptTimeout as usize + 1;
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -492,6 +507,29 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn group_transport_total_excludes_local_pressure_and_outer_deadlines() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::GroupDialTimeout as usize] = 2;
+        w.work[Activity::GroupDialIo as usize] = 3;
+        w.work[Activity::GroupExchangeFailed as usize] = 4;
+        w.work[Activity::GroupProbeRetry as usize] = 1;
+        w.work[Activity::GroupDialBusy as usize] = 7;
+        w.work[Activity::GroupAttemptTimeout as usize] = 5;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("group_transport_failed=9 "));
+        assert!(text.contains(
+            "group_dial_timeout=2 group_dial_io=3 group_exchange_failed=4 group_attempt_timeout=5"
+        ));
+        w.work[Activity::GroupDialIo as usize] = u64::MAX;
+        w.work[Activity::GroupExchangeFailed as usize] = 1;
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
+        assert!(!text.contains("group_dial_timeout="));
+        assert!(!text.contains("group_attempt_timeout="));
+    }
+
     #[test]
     fn window_is_bounded_redacted_and_keeps_write_and_latency_outliers() {
         let now = Instant::now();

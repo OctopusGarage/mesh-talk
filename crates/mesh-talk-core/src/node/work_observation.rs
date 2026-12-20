@@ -435,9 +435,26 @@ impl Node {
             reason::ADMISSION_POLICY => activity(Activity::Rejected),
             reason::CHANNEL_SYNC_OK_ZERO => activity(Activity::Empty),
             reason::CHANNEL_SYNC_OK_APPLIED => activity(Activity::Applied),
-            reason::CHANNEL_SYNC_TRANSPORT_FAILED => activity(Activity::Transport),
+            reason::CHANNEL_SYNC_TRANSPORT_FAILED => activity(Activity::GroupExchangeFailed),
+            reason::CHANNEL_SYNC_TIMEOUT => activity(Activity::GroupAttemptTimeout),
             _ => {}
         }
+        self.record_work_trace(class, outer);
+    }
+
+    pub(super) fn observe_group_dial_failure(&self, remote_timeout: bool) {
+        use crate::storage::work_summary::{Activity, activity};
+        activity(if remote_timeout {
+            Activity::GroupDialTimeout
+        } else {
+            Activity::GroupDialIo
+        });
+        // Keep the optional trace's existing combined class without charging
+        // the host's exchange counter for a dial that never opened a stream.
+        self.record_work_trace(reason::CHANNEL_SYNC_TRANSPORT_FAILED, None);
+    }
+
+    fn record_work_trace(&self, class: usize, outer: Option<(ConversationId, EventId)>) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };

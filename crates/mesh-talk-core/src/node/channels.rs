@@ -5151,17 +5151,15 @@ impl Node {
             let (mut conn, origin) = match exchange.dial(self, peer).await {
                 Ok(conn) => conn,
                 Err(error) => {
-                    let remote_failure = super::session_pool::remote_dial_timed_out(&error)
-                        || matches!(error, crate::transport::TransportError::Io(_));
+                    let remote_timeout = super::session_pool::remote_dial_timed_out(&error);
                     return Err(if super::session_pool::local_capacity_busy(&error) {
                         use crate::storage::work_summary::{Activity, activity};
                         activity(Activity::GroupDialBusy);
                         RecoveryFailure::LocalPressure
-                    } else if remote_failure {
-                        self.observe_mailbox_work(
-                            super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED,
-                            None,
-                        );
+                    } else if remote_timeout
+                        || matches!(error, crate::transport::TransportError::Io(_))
+                    {
+                        self.observe_group_dial_failure(remote_timeout);
                         RecoveryFailure::Transport
                     } else {
                         use crate::storage::work_summary::{Activity, activity};

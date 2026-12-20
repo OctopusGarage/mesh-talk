@@ -3158,7 +3158,10 @@ lookups and new appends per device and payload. `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
 dial deferrals without a remote timeout or I/O failure. Both are separate
 from `group_transport_failed`, which counts remote dial timeouts, dial I/O
-failures and exchange transport errors. These count attempts, including
+failures and exchange transport errors. The nonzero components are
+`group_dial_timeout`, `group_dial_io` and `group_exchange_failed`, respectively.
+`group_attempt_timeout` separately counts whole-attempt deadlines that can
+include local work. These count attempts, including
 retried probes. They do not establish failed message delivery.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
 counts unchanged rejections that renew an extended pause.

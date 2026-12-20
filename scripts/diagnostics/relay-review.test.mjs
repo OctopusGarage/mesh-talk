@@ -140,3 +140,25 @@ test("successful windows retain concurrent failures and allowlisted phase eviden
   assert.equal(totals.drain_stall_lease, 0);
   assert.ok(!Object.hasOwn(totals, "drain_stall_private"));
 });
+
+test("group failures keep legacy totals distinct from phase and retry evidence", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=0 drain_success=0 drain_timeout=0 ${details}`;
+  const current = row(
+    "12:01:00",
+    "group_transport_failed=6 group_dial_timeout=1 group_dial_io=2 group_exchange_failed=3 group_attempt_timeout=4 group_probe_retry=1 group_dial_busy=5 group_dial_deferred=7",
+  );
+  const { totals } = client([
+    row("12:00:30", "group_transport_failed=2"),
+    current,
+    current,
+  ]);
+  assert.equal(totals.group_transport_failed, 8);
+  assert.equal(totals.group_dial_timeout, 1);
+  assert.equal(totals.group_dial_io, 2);
+  assert.equal(totals.group_exchange_failed, 3);
+  assert.equal(totals.group_attempt_timeout, 4);
+  assert.equal(totals.group_probe_retry, 1);
+  assert.equal(totals.group_dial_busy, 5);
+  assert.equal(totals.group_dial_deferred, 7);
+});
