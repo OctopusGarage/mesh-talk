@@ -569,6 +569,53 @@ impl Node {
                 .expect("probe retry lock")
                 .complete(&key, token, false, Instant::now());
         }
+        if self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock")
+            .as_ref()
+            .is_some_and(|state| state.routes.prune_due())
+            && let Some(work) = self.runtime_work.admit()
+        {
+            let node = self.clone();
+            let _ = work
+                .spawn_blocking(move || {
+                    let mut guard = node.privacy.state.write().expect("privacy lock");
+                    let Some(state) = guard.as_mut() else {
+                        return;
+                    };
+                    let epoch = (
+                        node.privacy
+                            .generation
+                            .load(std::sync::atomic::Ordering::Acquire),
+                        *node.network_changes.borrow(),
+                    );
+                    let own = state.own.account_id();
+                    let changed = state
+                        .routes
+                        .prune_failed(epoch, |public| {
+                            let proof = state
+                                .proofs
+                                .by_author(&public.ed25519_pub)
+                                .filter(|a| a.public() == *public)?;
+                            let account = proof.account_id()?;
+                            Some((
+                                proof.tcp_port,
+                                own.as_ref() == Some(&account) || state.policy.allows(&account),
+                            ))
+                        })
+                        .unwrap_or_else(|_| {
+                            log::warn!("private route cache cleanup failed");
+                            false
+                        });
+                    drop(guard);
+                    if changed {
+                        node.storage.database().maintenance_waker().notify();
+                    }
+                })
+                .await;
+        }
         repair
     }
 }
@@ -609,6 +656,41 @@ mod tests {
             .unwrap();
         worker.abort();
         assert!(worker.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn scheduled_private_probe_prunes_repeated_refusal_but_preserves_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = routing_point_node(dir.path());
+        let peer = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        // Reserve the port without listening so the loopback connect is refused.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = socket.local_addr().unwrap();
+        let proof =
+            crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
+        {
+            let mut guard = node.privacy.state.write().unwrap();
+            let state = guard.as_mut().unwrap();
+            state.proofs.record(&proof).unwrap();
+            state.routes.record(&peer.public(), addr.ip()).unwrap();
+            let epoch = (
+                node.privacy
+                    .generation
+                    .load(std::sync::atomic::Ordering::Acquire),
+                *node.network_changes.borrow(),
+            );
+            state
+                .routes
+                .failed_probe(&peer.public(), addr.ip(), addr.port(), epoch);
+        }
+        node.probe_private_routes_round(Duration::from_secs(2), false)
+            .await;
+        let guard = node.privacy.state.read().unwrap();
+        let state = guard.as_ref().unwrap();
+        assert!(state.routes.is_empty());
+        assert_eq!(state.proofs.account_for(&peer.public()), proof.account_id());
     }
 
     fn routing_point_node(path: &std::path::Path) -> Arc<Node> {

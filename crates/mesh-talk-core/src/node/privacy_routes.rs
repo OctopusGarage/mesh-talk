@@ -65,7 +65,17 @@ struct Snapshot {
     version: u32,
     routes: Vec<Route>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProbeFailure {
+    port: u16,
+    epoch: (u64, u64),
+    repeated: bool,
+}
+
 pub(crate) struct RouteCache {
+    // At most one entry per retained IP. Never write a snapshot for a strike.
+    failures: std::collections::HashMap<([u8; 32], IpAddr), ProbeFailure>,
+    prune_due: bool,
     path: PathBuf,
     salt: [u8; SALT_SIZE],
     key: EncryptionKey,
@@ -82,6 +92,8 @@ impl RouteCache {
                 salt,
                 key: EncryptionKey::from_password(password, &salt).map_err(bad)?,
                 routes: Vec::new(),
+                failures: Default::default(),
+                prune_due: false,
                 scheduling_digest: Default::default(),
                 first_route: None,
             };
@@ -154,6 +166,8 @@ impl RouteCache {
             salt,
             key,
             routes: snapshot.routes,
+            failures: Default::default(),
+            prune_due: false,
             scheduling_digest: Default::default(),
             first_route: None,
         })
@@ -180,18 +194,20 @@ impl RouteCache {
                     return Err(invalid());
                 }
                 if self.routes[i].ips.contains(&ip) {
+                    self.clear_failure(public, ip);
                     return Ok(());
                 }
             }
             Err(_) if self.routes.len() == 1024 => return Err(invalid()),
             Err(_) => {}
         }
+        let mut evicted = None;
         let mut next = self.routes.clone();
         match position {
             Ok(i) => {
                 next[i].ips.push(ip);
                 if next[i].ips.len() > 8 {
-                    next[i].ips.remove(0);
+                    evicted = Some(next[i].ips.remove(0));
                 }
             }
             Err(i) => next.insert(
@@ -203,6 +219,9 @@ impl RouteCache {
             ),
         }
         self.save(&next)?;
+        if let Some(ip) = evicted {
+            self.clear_failure(public, ip);
+        }
         let was_empty = self.routes.is_empty();
         self.routes = next;
         self.scheduling_digest.take();
@@ -211,6 +230,100 @@ impl RouteCache {
         }
         Ok(())
     }
+    pub(super) fn has_failure(&self, public: &PublicIdentity, ip: IpAddr) -> bool {
+        self.failures.contains_key(&(public.ed25519_pub, ip))
+    }
+
+    pub(super) fn clear_failure(&mut self, public: &PublicIdentity, ip: IpAddr) {
+        self.failures.remove(&(public.ed25519_pub, ip));
+    }
+
+    pub(super) fn failed_probe(
+        &mut self,
+        public: &PublicIdentity,
+        ip: IpAddr,
+        port: u16,
+        epoch: (u64, u64),
+    ) {
+        if !self.contains(public, ip) {
+            return;
+        }
+        let key = (public.ed25519_pub, ip);
+        let repeated = self
+            .failures
+            .get(&key)
+            .is_some_and(|old| old.port == port && old.epoch == epoch);
+        self.failures.insert(
+            key,
+            ProbeFailure {
+                port,
+                epoch,
+                repeated,
+            },
+        );
+        self.prune_due |= repeated;
+    }
+
+    pub(super) fn prune_due(&self) -> bool {
+        self.prune_due
+    }
+
+    pub(super) fn prune_failed(
+        &mut self,
+        epoch: (u64, u64),
+        policy: impl Fn(&PublicIdentity) -> Option<(u16, bool)>,
+    ) -> io::Result<bool> {
+        if !self.prune_due {
+            return Ok(false);
+        }
+        self.prune_due = false;
+        let mut removed = std::collections::HashSet::new();
+        for route in &self.routes {
+            let key = route.public.ed25519_pub;
+            if !route
+                .ips
+                .iter()
+                .any(|ip| self.failures.get(&(key, *ip)).is_some_and(|f| f.repeated))
+            {
+                continue;
+            }
+            let Some((port, protect_last)) = policy(&route.public) else {
+                continue;
+            };
+            let expired = ProbeFailure {
+                port,
+                epoch,
+                repeated: true,
+            };
+            let mut remaining = route.ips.len();
+            for ip in &route.ips {
+                if (protect_last && remaining == 1)
+                    || self.failures.get(&(key, *ip)) != Some(&expired)
+                {
+                    continue;
+                }
+                remaining -= 1;
+                removed.insert((key, *ip));
+            }
+        }
+        if !removed.is_empty() {
+            let mut next = self.routes.clone();
+            for route in &mut next {
+                route
+                    .ips
+                    .retain(|ip| !removed.contains(&(route.public.ed25519_pub, *ip)));
+            }
+            next.retain(|route| !route.ips.is_empty());
+            self.save(&next)?;
+            self.routes = next;
+            self.scheduling_digest.take();
+            for key in &removed {
+                self.failures.remove(key);
+            }
+        }
+        Ok(!removed.is_empty())
+    }
+
     /// Scheduling evidence for the endpoint set. Only a committed route change
     /// invalidates it. Connection and eligibility checks still use live inputs.
     pub(super) fn scheduling_digest(&self) -> [u8; 32] {
@@ -369,6 +482,48 @@ mod tests {
         assert_eq!(reopened.scheduling_digest(), changed);
         assert_eq!(reopened.routes.len(), 1024);
         assert!(reopened.contains(&public, next_ip));
+        assert!(reopened.contains(&public, ip));
+    }
+
+    #[test]
+    fn repeated_probe_failures_prune_only_unchanged_ips_and_allow_rediscovery() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("routes");
+        let public = DeviceIdentity::generate().public();
+        let mut cache = RouteCache::open(&path, "pw").unwrap();
+        let epoch = (1, 2);
+        let ip = IpAddr::from([127, 0, 0, 1]);
+        let other = IpAddr::from([127, 0, 0, 2]);
+        let policy = |_: &PublicIdentity| Some((42, false));
+        cache.record(&public, ip).unwrap();
+        cache.record(&public, other).unwrap();
+        for (port, generation) in [(42, (0, 2)), (42, (1, 1)), (41, epoch), (42, epoch)] {
+            cache.failed_probe(&public, ip, port, generation);
+            assert!(!cache.prune_due());
+        }
+        cache.failed_probe(&public, ip, 42, epoch);
+        cache.record(&public, ip).unwrap();
+        assert!(!cache.prune_failed(epoch, policy).unwrap());
+        let before = cache.scheduling_digest();
+        for addr in [ip, other] {
+            for _ in 0..2 {
+                cache.failed_probe(&public, addr, 42, epoch);
+            }
+        }
+        assert!(cache.prune_failed(epoch, |_| Some((42, true))).unwrap());
+        assert_ne!(before, cache.scheduling_digest());
+        assert_eq!(cache.routes(), vec![(public.clone(), other)]);
+        cache.failed_probe(&public, other, 42, epoch);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(cache.prune_failed(epoch, policy).is_err());
+        assert!(cache.contains(&public, other));
+        fs::remove_dir(&path).unwrap();
+        cache.failed_probe(&public, other, 42, epoch);
+        assert!(cache.prune_failed(epoch, policy).unwrap());
+        let mut reopened = RouteCache::open(&path, "pw").unwrap();
+        assert!(reopened.is_empty());
+        reopened.record(&public, ip).unwrap();
         assert!(reopened.contains(&public, ip));
     }
 

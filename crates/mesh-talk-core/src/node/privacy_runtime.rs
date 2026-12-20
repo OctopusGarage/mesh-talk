@@ -1885,6 +1885,7 @@ impl Node {
                     } else {
                         !interactive && self.historical_route_candidate(candidate, expected, now)
                     };
+                    let probe_epoch = (self.privacy.generation.load(Ordering::Acquire), *self.network_changes.borrow());
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
                             *self.network_changes.borrow(), pacing, std::time::Instant::now())?)
@@ -1934,9 +1935,22 @@ impl Node {
                             }
                             let stream = {
                                 let _connecting = (!watch).then(|| self.sessions.connecting());
-                                purpose.connect(historical, TcpStream::connect(candidate)).await?
+                                let connection = purpose.connect(historical, TcpStream::connect(candidate)).await;
+                                if historical && purpose == DialPurpose::ScheduledProbe
+                                    && connection.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut))
+                                    && self.historical_route_candidate(candidate, expected, std::time::Instant::now())
+                                    && let Some(state) = self.privacy.state.write().expect("privacy lock").as_mut()
+                                {
+                                    state.routes.failed_probe(expected, candidate.ip(), candidate.port(), probe_epoch);
+                                }
+                                connection?
                             };
                             tcp_connected = true;
+                            let recovering = self.privacy.state.read().expect("privacy lock").as_ref()
+                                .is_some_and(|state| state.routes.has_failure(expected, candidate.ip()));
+                            if recovering && let Some(state) = self.privacy.state.write().expect("privacy lock").as_mut() {
+                                state.routes.clear_failure(expected, candidate.ip());
+                            }
                             let connected = std::time::Instant::now();
                             if live {
                                 crate::transport::diagnostics::record_message(|m| m.chat_connect.observe(connected.duration_since(started)));
@@ -1983,6 +1997,7 @@ impl Node {
                         self.sessions.authentication_timed_out(expected, candidate);
                         Err(super::session_pool::DialFailure::RemoteTimeout.transport())
                     });
+
                     if let Some(attempt) = &mut historical_attempt {
                         attempt.complete(result.is_ok(), std::time::Instant::now());
                         if result.is_err() {
