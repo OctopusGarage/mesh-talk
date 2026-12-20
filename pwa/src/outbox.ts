@@ -551,10 +551,11 @@ async function pinRoute(
   await done;
   return current;
 }
-// Stored receipts were verified on admission. Recheck only their lifetime
-// when deciding whether to offer or perform a retry or show custody.
+// An explicit transfer pins its destination before I/O. Keep earlier proof
+// for history, but only the pinned office can settle the new attempt.
 function hasLiveCustody(row: Row, now: number) {
-  const expires = row.custody?.receipt.expires;
+  if (!row.officeKey || row.custody?.office !== row.officeKey) return false;
+  const expires = row.custody.receipt.expires;
   return (
     expires !== undefined &&
     Number.isSafeInteger(expires) &&
@@ -621,10 +622,7 @@ export async function deliverPending(
       let delivered = 0;
       const key = await storageKey(db);
       for (let row of rows) {
-        if (
-          recoveryOnly &&
-          (!office || row.recoveryOffice !== office.key || row.custody)
-        )
+        if (recoveryOnly && (!office || row.recoveryOffice !== office.key))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
         if (!canSubmit(row, office, transfer)) continue;
@@ -1225,7 +1223,8 @@ export async function replies(
                 .objectStore("outbox")
                 .get(inbox.recoveryHead.id),
             );
-            if (!head || head.custody) delete inbox.recoveryHead;
+            if (!head || (await hasLiveCustody(head, Date.now())))
+              delete inbox.recoveryHead;
           }
           // Consume a bounded page in order. A later failure leaves the last
           // authenticated cursor durable and the unprocessed tail retrievable.

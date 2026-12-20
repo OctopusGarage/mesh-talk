@@ -1445,11 +1445,12 @@ try {
   // rendered inbox. Stay offline and remove only this synthetic marker.
   await page.evaluate(async () => {
     const { openDatabase } = await import("./device.js");
-    const { pendingWork, localPreference } = await import("./outbox.js");
+    const { pendingWork, localPreference, deliverPending } =
+      await import("./outbox.js");
     const peer = await localPreference("last-recipient");
     const db = await openDatabase();
     const eventId = "synthetic-hidden-entry";
-    async function change(add, officeKey, expires) {
+    async function change(add, officeKey, expires, issuer = officeKey) {
       const tx = db.transaction("outbox", "readwrite");
       const done = new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
@@ -1467,7 +1468,9 @@ try {
             route: "office",
             officeKey,
             custody:
-              expires === undefined ? undefined : { receipt: { expires } },
+              expires === undefined
+                ? undefined
+                : { office: issuer, receipt: { expires } },
             requiresRetry: true,
           });
         };
@@ -1482,6 +1485,16 @@ try {
       await change(true, office.key, Date.now() + 60_000);
       if ((await pendingWork(peer, office)) !== "route")
         throw Error("Live custody must suppress a manual retry");
+      await change(true, office.key, Date.now() + 60_000, "previous-office");
+      if ((await pendingWork(peer, office)) !== "manual")
+        throw Error("Prior custody must not hide a lost transfer response");
+      if ((await pendingWork(peer, { key: "previous-office" })) !== "route")
+        throw Error("Only the pinned destination can resolve a lost transfer");
+      const paused = await deliverPending(office, peer).then(
+        () => false,
+        (error) => error.retryRequired === true,
+      );
+      if (!paused) throw Error("Transferred row must reach the retry guard");
       await change(true, office.key, Date.now());
       if ((await pendingWork(peer, office)) !== "manual")
         throw Error("Expired custody must release the original retry");

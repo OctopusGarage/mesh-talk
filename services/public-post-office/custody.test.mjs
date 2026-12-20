@@ -573,6 +573,13 @@ test("custody survives process replacement, retries and account revocation", asy
       assert.equal(reply.status, expected, "migration " + data.op);
       if (expected === 200) return reply.json();
     };
+    async function checkBoundResponse(data, expected) {
+      if (!data.response) return mobile(data, expected);
+      await mobile({ op: "remove", response: data.response }, 403);
+      const result = await mobile(data, expected);
+      await mobile(data, 403);
+      return result;
+    }
     async function signSnapshot(value) {
       const payload = JSON.stringify(value).replace(
         /[^\x00-\x7f]/g,
@@ -818,7 +825,7 @@ test("custody survives process replacement, retries and account revocation", asy
           );
           await authenticator.submit(swapped, "subscribe", 403, params);
           assert.equal((await mobile({ op: "status" })).enabled, false);
-          await authenticator.submit(mobile, "subscribe", 200, params);
+          await authenticator.submit(checkBoundResponse, "subscribe", 200, params);
           assert.equal((await mobile({ op: "status" })).enabled, true);
         }, true);
         const alertFile = pathJoin(from, "native-alert.json");
@@ -1126,7 +1133,7 @@ test("custody survives process replacement, retries and account revocation", asy
           await authenticator.saveCounter();
           // The Worker verifies and advances the counter before reporting
           // that this mailbox has no alert subscription.
-          assert.equal(await authenticator.submit(mobile, "test", 404), sourceId);
+          assert.equal(await authenticator.submit(checkBoundResponse, "test", 404), sourceId);
           await startProvider(true, folder);
           const result = await rpc("export");
           assert.equal(result.status, 200);
@@ -3063,6 +3070,7 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   };
   const vapid = await pair();
   const env = {
+    PWA_ORIGIN: "https://example.org",
     VAPID_PRIVATE_KEY: vapid.privateKey,
     VAPID_PUBLIC_KEY: vapid.publicKey,
     VAPID_SUBJECT: "https://example.org",
@@ -3096,6 +3104,8 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   db.exec("DELETE FROM ceremony");
   const call = () => mobile(ctx, env, b, p, () => true, checks);
   assert.equal((await call())[0], 400);
+  p.subscription.endpoint = "https://web.push.apple.com/fake#";
+  assert.equal((await call())[0], 400);
   p.subscription.endpoint = "https://web.push.apple.com/fake";
   const validPoint = p.subscription.keys.p256dh;
   p.subscription.keys.p256dh = Buffer.from([4, ...new Uint8Array(64)]).toString("base64url");
@@ -3106,6 +3116,23 @@ test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (
   const unavailable = await mobile(ctx, {}, b, { op: "status" }, () => true, checks);
   assert.equal(unavailable[1].enabled, false);
   const get = () => db.prepare("SELECT * FROM alerts").get();
+  const expected = structuredClone(p.subscription);
+  p.subscription.extra = "x".repeat(9000);
+  p.subscription.keys.extra = "unused";
+  assert.equal((await call())[0], 200);
+  assert.deepEqual(JSON.parse(get().subscription), expected);
+  db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, '{"id":"credential"}');
+  assert.ok((await call())[1].challenge);
+  const bound = () => db.prepare("SELECT op FROM ceremony WHERE device=?").get(b.device)?.op;
+  const { endpoint, keys } = expected;
+  assert.deepEqual(JSON.parse(bound()), [p.op, p.token, endpoint, keys.auth, keys.p256dh]);
+  const proof = { ...p, response: {} };
+  assert.equal((await request("subscribe", { ...proof, token: "cd".repeat(16) }))[0], 403);
+  assert.ok(bound());
+  // Extra fields do not bind the assertion. A matching but invalid proof consumes it.
+  assert.equal((await request("subscribe", { ...proof, subscription: expected }))[0], 403);
+  assert.equal(bound(), undefined);
+  db.exec("DELETE FROM passkey");
   enqueue(sql, b);
   assert.equal(get().due, null);
   const bridge = { ...b, device: "bridge" };

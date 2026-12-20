@@ -977,6 +977,9 @@ The outbox retains the selected office and original event for reconciliation.
 An office submission requires its pinned office key. A missing key blocks
 submission, even when the user selects a new route. Only a custody receipt
 from the pinned office permits an explicit transfer to another office.
+Once the transfer pins a new office, an earlier office's receipt remains
+historical evidence. It cannot suppress retries to the new office if the
+transfer response is lost.
 The Node development adapter counts queued transport bytes before sending
 each reply, hint or heartbeat. It drops a connection if the next frame would
 take its queue beyond 512 KiB. Reconnect resumes from the committed cursor or
@@ -1257,7 +1260,9 @@ origin blocks use of an existing credential. Device denial deletes it in
 the same transaction as the sealed directory. Only signed requests trigger
 verification. At most 256 ceremonies remain in memory across accounts.
 A new challenge replaces the previous challenge for that device and account.
-A response consumes it once. Challenges expire after two minutes and are
+Only a response for the same mailbox and operation (including the bound
+subscription and token) consumes it, even if verification then fails.
+Challenges expire after two minutes and are
 discarded at restart.
 
 For private alerts configure three additional office secrets. Use a dedicated
@@ -1275,6 +1280,8 @@ the key pair matches and that stored subscriptions use the configured PWA
 origin and provider key. Omitting the file suspends sending. Muting remains
 available. Retain the same key and origin when resuming.
 
+Both hosts retain only the endpoint and the two push keys from a browser
+subscription. Reject endpoints with a fragment, even an empty one.
 The encrypted profile holds up to 256 subscriptions per account. A new
 deposit from an exact mailbox bridge queues a hint in the custody transaction.
 Only the random token enters the encrypted payload. New hints share the

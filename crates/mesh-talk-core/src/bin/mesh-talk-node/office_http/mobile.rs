@@ -5,6 +5,7 @@ use mesh_talk_core::postoffice::public_custody::alerts::{AlertId, Change};
 use mesh_talk_protocol::mailbox::browser::{
     MobileStep, ceremony_allows, ceremony_lifetime_ms, mobile_step,
 };
+use std::collections::hash_map::Entry;
 use webauthn_rs::prelude::{
     Passkey, PasskeyAuthentication, PasskeyRegistration, Uuid, Webauthn, WebauthnBuilder,
 };
@@ -167,15 +168,23 @@ impl Office {
             return Ok(Json(info));
         };
         let forbidden = StatusCode::FORBIDDEN;
-        let ceremony = pending
-            .remove(&key)
-            .filter(|p| p.mailbox == scope.mailbox)
-            .ok_or(forbidden)?;
+        let Entry::Occupied(entry) = pending.entry(key) else {
+            return Err(forbidden);
+        };
+        let bound = match &entry.get().purpose {
+            Purpose::Register(_) => "register",
+            Purpose::Assert(_, _, bound) => bound.as_str(),
+        };
+        if entry.get().mailbox != scope.mailbox || bound != purpose {
+            return Err(forbidden);
+        }
+        // Only a matching request consumes the challenge, even if verification fails.
+        let ceremony = entry.remove();
         drop(pending);
         drop(writer);
         // Never hold the grant or ceremony locks through authenticator verification.
         match ceremony.purpose {
-            Purpose::Register(state) if op == "register" => {
+            Purpose::Register(state) => {
                 let response = serde_json::from_value(response.clone()).map_err(|_| forbidden)?;
                 let passkey = verifier
                     .finish_passkey_registration(&response, &state)
@@ -192,9 +201,7 @@ impl Office {
                     .register_passkey(&account, &device, &mobile.origin, &credential)
                     .map_err(public_rejection)?;
             }
-            Purpose::Assert(state, expected, bound)
-                if purpose == bound && saved.as_ref() == Some(&expected) =>
-            {
+            Purpose::Assert(state, expected, _) if saved.as_ref() == Some(&expected) => {
                 let response = serde_json::from_value(response.clone()).map_err(|_| forbidden)?;
                 let verified = verifier
                     .finish_passkey_authentication(&response, &state)

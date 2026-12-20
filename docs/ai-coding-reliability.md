@@ -1728,7 +1728,9 @@ A cached intrinsic fact never renews presence, authorizes an account or validate
 a fresh transport challenge. Bind a one-time challenge to its issuing scope
 on consumption as well as on issue. Test two scopes that both admit the same
 device, then a valid request and a replay. The [office custody suite](../services/public-post-office/custody.test.mjs)
-checks the mailbox boundary separately from grant denial.
+checks the mailbox boundary separately from grant denial. For WebAuthn,
+submit a response for the wrong operation before the intended one. Only the
+matching operation may consume the challenge, before verifying the response.
 Bound actual retained allocations; oversized inputs,
 cache contention and poison preserve the original verification path. Test real
 cryptographic call counts, every changed field and fixed-capacity recovery.

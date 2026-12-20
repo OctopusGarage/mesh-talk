@@ -89,7 +89,7 @@ export async function subscriptionValid(s) {
       !u.port &&
       !u.username &&
       !u.password &&
-      !u.hash &&
+      !u.href.includes("#") &&
       [
         "fcm.googleapis.com",
         "updates.push.services.mozilla.com",
@@ -115,16 +115,9 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
   const sql = ctx.storage.sql,
     device = b.device,
     box = b.mailbox;
-  const purpose =
-    p.op === "subscribe"
-      ? JSON.stringify([
-          p.op,
-          p.token,
-          p.subscription?.endpoint,
-          p.subscription?.keys?.auth,
-          p.subscription?.keys?.p256dh,
-        ])
-      : p.op;
+  let purpose = p.op;
+  let subscription;
+  const token = p.token;
   const saved = () =>
     first(sql, "SELECT credential FROM passkey WHERE device=?", device)
       ?.credential;
@@ -158,9 +151,14 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
     return [200, { ok: true }];
   }
   if (p.op === "subscribe") {
-    if (typeof p.token !== "string" || !/^[a-f0-9]{32}$/.test(p.token) ||
-        !(await subscriptionValid(p.subscription)))
+    // Bind and persist only the fields accepted by the native push registration.
+    const endpoint = p.subscription?.endpoint;
+    const { auth, p256dh } = p.subscription?.keys ?? {};
+    subscription = { endpoint, keys: { auth, p256dh } };
+    if (typeof token !== "string" || !/^[a-f0-9]{32}$/.test(token) ||
+        !(await subscriptionValid(subscription)))
       return [400, {}];
+    purpose = JSON.stringify([p.op, token, endpoint, auth, p256dh]);
     if (!allowed() || saved() !== existing || first(sql, "SELECT 1 FROM settings"))
       return [403, {}];
   }
@@ -262,8 +260,8 @@ export async function mobile(ctx, env, b, p, allowed, checks) {
         "INSERT OR REPLACE INTO alerts VALUES(?,?,?,?,NULL,0,?)",
         device,
         box,
-        JSON.stringify(p.subscription),
-        p.token,
+        JSON.stringify(subscription),
+        token,
         random(),
       );
     }
