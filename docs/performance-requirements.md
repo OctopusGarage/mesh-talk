@@ -1483,6 +1483,15 @@ not age-filter authorization, key or control history. No seven-day cutoff is
 implemented. Cold authorized preparation and index construction remain O(N) overall,
 spread across bounded turns; subsequent qualified ordinary appends reuse prefixes.
 
+When a member exhausts four turns with More and no application, rejection
+or reception, continue only that member through the existing recovery queue.
+Coalesce up to three exact identities per group for up to 256 of the 4,096
+pending groups. Broaden on overflow or any fresh group wake, in either order.
+Take and retire the hint together with its queue entry. Recheck membership,
+sharing, live presence and current routes before dialing. Preserve independent
+periodic rotation and failure deadlines. Exercise `group_recovery_continuation`
+with a quiet member, a stalled member, fresh input and bounded overflow.
+
 ### Indexed range preparation and continuation
 
 The new range profile owns no timer or perpetual task. Existing group recovery,

@@ -269,6 +269,72 @@ where
     (checked, clean, applied_progress)
 }
 
+/// The queue coalesces by group. Only pure protocol continuations narrow
+/// the audience. A fresh group wake always wins, in either arrival order.
+#[derive(Default)]
+pub(super) struct PendingRecovery {
+    groups: HashSet<ConversationId>,
+    continuations: HashMap<ConversationId, ChannelRetry>,
+}
+
+impl PendingRecovery {
+    fn enqueue(&mut self, channel: ConversationId, member: Option<PublicIdentity>) {
+        if self.groups.len() >= 4096 && !self.groups.contains(&channel) {
+            return;
+        }
+        let fresh = self.groups.insert(channel);
+        let Some(member) = member else {
+            self.continuations.remove(&channel);
+            return;
+        };
+        let next = ChannelRetry::Members(vec![member], None);
+        if let Some(existing) = self.continuations.get_mut(&channel) {
+            existing.merge(next);
+            if matches!(existing, ChannelRetry::Group) {
+                self.continuations.remove(&channel);
+            }
+        } else if fresh && self.continuations.len() < 256 {
+            self.continuations.insert(channel, next);
+        }
+    }
+
+    fn take(
+        &mut self,
+        last: &mut Option<(ConversationId, usize)>,
+    ) -> Vec<(ConversationId, usize, ChannelRetry)> {
+        take_channel_recovery_targets(&mut self.groups, last)
+            .into_iter()
+            .map(|(group, cycle)| {
+                let scope = self
+                    .continuations
+                    .remove(&group)
+                    .unwrap_or(ChannelRetry::Group);
+                (group, cycle, scope)
+            })
+            .collect()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(super) fn contains(&self, channel: &ConversationId) -> bool {
+        self.groups.contains(channel)
+    }
+
+    #[cfg(test)]
+    pub(super) fn remove(&mut self, channel: &ConversationId) -> bool {
+        self.continuations.remove(channel);
+        self.groups.remove(channel)
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Select a bounded lexical successor batch. A hot requeued low ID cannot
 /// displace later pending groups, even when the previously served ID was removed.
 fn take_channel_recovery_targets(
@@ -930,14 +996,14 @@ impl Node {
     }
 
     pub(in crate::node) fn schedule_channel_recovery(&self, channel: ConversationId) {
-        let mut pending = self
-            .channel_recovery_pending
+        self.enqueue_channel_recovery(channel, None);
+    }
+
+    fn enqueue_channel_recovery(&self, channel: ConversationId, member: Option<PublicIdentity>) {
+        self.channel_recovery_pending
             .lock()
-            .expect("recovery queue not poisoned");
-        // Overflow is repaired by the rotating anti-entropy fallback.
-        if pending.len() < 4096 {
-            pending.insert(channel);
-        }
+            .expect("recovery queue not poisoned")
+            .enqueue(channel, member);
         self.channel_recovery_notify.notify_one();
     }
 
@@ -2010,7 +2076,7 @@ impl Node {
                         .channel_recovery_pending
                         .lock()
                         .expect("recovery queue not poisoned");
-                    let targets = take_channel_recovery_targets(&mut pending, &mut last_target);
+                    let targets = pending.take(&mut last_target);
                     if !pending.is_empty() {
                         self.channel_recovery_notify.notify_one();
                     }
@@ -2027,10 +2093,10 @@ impl Node {
                 });
                 let mut targeted: Option<RecoverySweep> = None;
                 let mut attempts = stream::iter(targets)
-                    .map(|(channel, cycle)| async move {
+                    .map(|(channel, cycle, scope)| async move {
                         (
                             channel,
-                            node.pull_channel_from_members(channel, cycle, false, None)
+                            node.pull_channel_from_members(channel, cycle, false, scope.members())
                                 .await,
                         )
                     })
@@ -5075,6 +5141,7 @@ impl Node {
         let mut exchange = super::session_pool::SyncExchange::default();
         // A fresh connection consumes the remaining turns of the same peer budget.
         let mut turns = 0..CHANNEL_FANOUT_PEER_TURNS;
+        let mut had_reception = false;
         'connect: loop {
             let (mut conn, origin) = match exchange.dial(self, peer).await {
                 Ok(conn) => conn,
@@ -5138,6 +5205,7 @@ impl Node {
                 )
                 .await;
                 let received = reception.dispatch();
+                had_reception |= received;
                 let reason = match &round {
                     Ok(report) if report.applied > 0 => {
                         super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
@@ -5235,7 +5303,11 @@ impl Node {
                     continue;
                 }
                 if !report.complete && !report.limited {
-                    self.schedule_channel_recovery(channel);
+                    // Only this peer exhausted its comparison turns. Applied
+                    // data, reception or rejection still merits group repair.
+                    let pure_more =
+                        report.applied == 0 && report.rejected.is_empty() && !had_reception;
+                    self.enqueue_channel_recovery(channel, pure_more.then(|| peer.public.clone()));
                 }
                 self.recycle_sync_channel(conn);
                 return Ok(RecoveryProgress {
@@ -9577,7 +9649,7 @@ mod fanout_tests {
         for _ in 0..1000 {
             node.schedule_channel_recovery(target);
         }
-        let coalesced = node.channel_recovery_pending.lock().unwrap().len();
+        let coalesced = node.channel_recovery_pending.lock().unwrap().groups.len();
         let target_completed = await_owner_phase(Duration::from_secs(5), || {
             node.channel_recovery.lock().unwrap().contains_key(&target)
                 && probe.local_idle.try_recv().is_ok()
@@ -9860,6 +9932,111 @@ mod fanout_tests {
         })
         .await
         .expect("a changed network must bypass local deferral");
+    }
+
+    #[test]
+    fn group_recovery_continuations_merge_without_narrowing_a_fresh_wake() {
+        let group = ConversationId::new([1; 32]);
+        let peers: Vec<_> = (0..=CHANNEL_RECOVERY_PEERS_PER_TICK)
+            .map(|_| DeviceIdentity::generate().public())
+            .collect();
+        let mut queue = PendingRecovery::default();
+        let mut last = None;
+        for i in [0, 1, 0] {
+            queue.enqueue(group, Some(peers[i].clone()));
+        }
+        assert_eq!(queue.take(&mut last)[0].2.members(), Some(&peers[..2]));
+        for broad_first in [true, false] {
+            if broad_first {
+                queue.enqueue(group, None);
+            }
+            queue.enqueue(group, Some(peers[0].clone()));
+            if !broad_first {
+                queue.enqueue(group, None);
+            }
+            assert!(queue.take(&mut last)[0].2.members().is_none());
+        }
+        for peer in peers {
+            queue.enqueue(group, Some(peer));
+        }
+        assert!(queue.take(&mut last)[0].2.members().is_none());
+        assert!(queue.continuations.is_empty());
+        let peer = DeviceIdentity::generate().public();
+        for i in 0..4097u64 {
+            let mut id = [0; 32];
+            id[..8].copy_from_slice(&i.to_le_bytes());
+            queue.enqueue(ConversationId::new(id), Some(peer.clone()));
+        }
+        assert_eq!(queue.groups.len(), 4096);
+        assert_eq!(queue.continuations.len(), 256);
+        queue.enqueue(ConversationId::new([0; 32]), None);
+        assert_eq!(queue.continuations.len(), 255);
+    }
+
+    #[tokio::test]
+    async fn group_recovery_continuation_dials_only_the_unfinished_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let first = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let group = node
+            .create_channel("mixed", vec![first.public(), second.public()])
+            .await
+            .unwrap();
+        node.channel_recovery_pending.lock().unwrap().clear();
+        let quiet = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let unfinished = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        for (device, listener) in [(&first, &quiet), (&second, &unfinished)] {
+            let addr = listener.local_addr().unwrap();
+            let proof = Announce::new(device, "member", addr.port());
+            node.roster
+                .lock()
+                .unwrap()
+                .update(&proof, addr.ip(), &node.user_id());
+        }
+        node.enqueue_channel_recovery(group, Some(second.public()));
+        let (id, cycle, scope) = node
+            .channel_recovery_pending
+            .lock()
+            .unwrap()
+            .take(&mut None)
+            .pop()
+            .unwrap();
+        let server = async {
+            let (socket, _) = unfinished.accept().await.unwrap();
+            drop(socket);
+        };
+        let (_, retry) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(
+                server,
+                node.pull_channel_from_members(id, cycle, false, scope.members())
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            retry.as_ref().and_then(ChannelRetry::members),
+            Some([second.public()].as_slice())
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(30), quiet.accept())
+                .await
+                .is_err()
+        );
+        node.schedule_channel_recovery(group);
+        let (_, _, scope) = node
+            .channel_recovery_pending
+            .lock()
+            .unwrap()
+            .take(&mut None)
+            .pop()
+            .unwrap();
+        assert!(scope.members().is_none());
+        tokio::select! {
+            _ = node.pull_channel_from_members(group, cycle, false, scope.members()) => panic!("fresh wake skipped healthy member"),
+            result = quiet.accept() => { result.unwrap(); }
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("fresh wake stalled"),
+        }
     }
 
     #[tokio::test]

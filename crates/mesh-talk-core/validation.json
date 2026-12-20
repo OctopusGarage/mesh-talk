@@ -438,6 +438,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "group_recovery_continuation",
             "group_recovery_waits_for_live_members_before_arming_retries",
             "group_recovery_reconnect_resets_idle_backoff_immediately",
             "group_recovery_reused_close_",
