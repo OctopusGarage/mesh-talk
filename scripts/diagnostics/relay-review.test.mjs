@@ -42,6 +42,29 @@ test("rotation, conflicts, loss and malformed transitions remain visible without
   assert.ok(!JSON.stringify(run).includes("private"));
 });
 
+test("federation keeps the original cause across retries and reads legacy classes", () => {
+  for (const cause of [
+    "state_changed",
+    "stale_cursor",
+    "conversation_retiring",
+    "mailbox_unavailable",
+    "no_progress",
+    "resource_unavailable",
+    "reuse_closed",
+    "conditional_closed",
+    "exchange_timeout",
+  ]) {
+    const [run] = service([
+      start,
+      event(1).replace("transport", cause),
+      event(2, "recovered", 2),
+    ]);
+    assert.equal(run.episodes[0].initialClass, cause);
+    assert.equal(run.episodes[0].class, "transport");
+    assert.equal(run.episodes[0].failures, 2);
+  }
+});
+
 test("interleaved peers and operations have independent lifetimes", () => {
   const [run] = service([
     start,
@@ -84,4 +107,14 @@ test("desktop windows use exclusive local cutoff, sparse phases, duplicates and 
   assert.equal(report.exhausted, 1);
   assert.equal(report.maxWait, 123);
   assert.ok(!JSON.stringify(report).includes("private"));
+});
+
+test("sibling history stalls stay separate from mailbox exchange timeouts", () => {
+  const { totals } = client([
+    "[2026-12-20][13:45:11][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30008 skipped_windows=0 dropped=9 drain_failed=3 drain_success=0 drain_timeout=3 drain_timeout_history=1 drain_timeout_exchange=2",
+  ]);
+  assert.equal(totals.drain_timeout, 3);
+  assert.equal(totals.drain_timeout_history, 1);
+  assert.equal(totals.drain_timeout_exchange, 2);
+  assert.equal(totals.drain_timeout_dial, 0);
 });

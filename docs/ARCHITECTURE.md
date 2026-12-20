@@ -3211,7 +3211,15 @@ monotonic elapsed milliseconds. Only a newly committed append establishes
 ingest recovery. A federation exchange tracks its episode per known peer across
 route aliases. A completed exchange with that peer establishes recovery;
 expected preparation waits leave the episode unchanged. Eviction discards an
-edge's in-memory episode. Episode numbers correlate records without a peer
+edge's in-memory episode. Federation distinguishes stale cursors, retiring
+conversations and unavailable mailboxes (previously grouped as `state_changed`).
+Session storage and transport errors retain their underlying class. Local resource
+pressure and lack of progress have distinct labels. Known reuse closures,
+conditional negotiation closures and exchange deadlines use fixed categories.
+Other legacy protocol strings remain `protocol` and their text is never exported.
+A recovery reports the last failure class. Use the first retained transition
+for the initial class and count the cumulative failures once per episode.
+Episode numbers correlate records without a peer
 identifier. Process-local sequence numbers order health transitions even when
 concurrent writers publish in reverse order. Both reset at process restart.
 A terminal service error gets a sanitized exit category. SQL and physical
