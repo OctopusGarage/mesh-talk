@@ -28,8 +28,8 @@ use mesh_talk_core::{
 };
 use mesh_talk_protocol::mailbox::{
     browser::{
-        custody_text, directory_max_bytes, directory_max_rows, office_request_text,
-        verify_certificate,
+        challenge_attempt, challenge_lifetime_ms, challenge_window_ms, custody_text,
+        directory_max_bytes, directory_max_rows, office_request_text, verify_certificate,
     },
     watch::MailboxWatchToken,
 };
@@ -152,7 +152,62 @@ pub(super) struct Office {
     sessions: public_wake::Sessions,
     leases: Mutex<HashMap<(String, String), public_presence::Packet>>,
     snapshots: Mutex<HashMap<Scope, (u64, String)>>,
-    challenges: Mutex<HashMap<String, (Scope, Instant)>>,
+    challenges: Mutex<Challenges>,
+}
+
+#[derive(Default)]
+struct Challenges {
+    pending: HashMap<String, (Scope, Instant)>,
+    window: u64,
+    attempts: HashMap<String, HashMap<String, u32>>,
+    devices: usize,
+}
+
+impl Challenges {
+    fn public_lifetime(&mut self, scope: &Scope, now_ms: u64) -> Result<Duration, Error> {
+        let window = now_ms / u64::from(challenge_window_ms());
+        if window != self.window {
+            self.window = window;
+            self.attempts.clear();
+            self.devices = 0;
+        }
+        let account = self.attempts.get(&scope.account);
+        let previous = account
+            .and_then(|devices| devices.get(&scope.device))
+            .copied()
+            .unwrap_or(0);
+        // Bound aggregate memory across all accounts served by this process.
+        if previous == 0 && self.devices >= 4096 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let next = challenge_attempt(account.map_or(0, |a| a.len() as u32), previous)
+            .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
+        self.attempts
+            .entry(scope.account.clone())
+            .or_default()
+            .insert(scope.device.clone(), next);
+        self.devices += usize::from(previous == 0);
+        let mut total = 0;
+        let mut scoped = 0;
+        for (other, _) in self.pending.values() {
+            total += u32::from(other.account == scope.account);
+            scoped += u32::from(other == scope);
+        }
+        challenge_lifetime_ms(total, scoped)
+            .map(|ms| Duration::from_millis(ms.into()))
+            .ok_or(StatusCode::TOO_MANY_REQUESTS)
+    }
+    fn consume(&mut self, nonce: &str, scope: &Scope) -> bool {
+        if self
+            .pending
+            .get(nonce)
+            .is_some_and(|(owner, expires)| owner == scope && *expires > Instant::now())
+        {
+            self.pending.remove(nonce);
+            return true;
+        }
+        false
+    }
 }
 #[derive(PartialEq)]
 enum OfficeMailboxStamp {
@@ -730,14 +785,28 @@ async fn handle(
         );
         let mut nonces = office.challenges.lock().expect("mailbox challenge");
         let now = Instant::now();
-        nonces.retain(|_, (_, expires)| *expires > now);
-        if nonces.len() >= 256 || nonces.values().filter(|(s, _)| s == &scope).count() >= 16 {
+        nonces.pending.retain(|_, (_, expires)| *expires > now);
+        if nonces.pending.len() >= 256 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
+        let lifetime = if office.public_custody.is_some() {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            nonces.public_lifetime(&scope, now_ms)?
+        } else {
+            if nonces.pending.values().filter(|(s, _)| s == &scope).count() >= 16 {
+                return Err(StatusCode::TOO_MANY_REQUESTS);
+            }
+            Duration::from_secs(30)
+        };
         let mut random = [0u8; 32];
         OsRng.fill_bytes(&mut random);
         let nonce = hex::encode(random);
-        nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
+        nonces
+            .pending
+            .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
             json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"live":live,"accountAccess":account_access}),
         ));
@@ -792,8 +861,7 @@ async fn handle(
         .challenges
         .lock()
         .expect("mailbox challenge")
-        .remove(nonce)
-        .is_some_and(|(s, t)| s == scope && t > Instant::now())
+        .consume(nonce, &scope)
     {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -1465,6 +1533,40 @@ fn custody_rejection(error: LogError) -> StatusCode {
 mod tests {
     use super::*;
 
+    #[test]
+    fn public_challenge_windows_reset_without_spending_another_scopes_nonce() {
+        let mut state = Challenges::default();
+        let scope = Scope {
+            account: "first".into(),
+            device: "device".into(),
+            mailbox: "mail".into(),
+        };
+        let other = Scope {
+            account: "second".into(),
+            ..scope.clone()
+        };
+        for _ in 0..60 {
+            assert_eq!(
+                state.public_lifetime(&scope, 59_999),
+                Ok(Duration::from_secs(30))
+            );
+        }
+        assert_eq!(
+            state.public_lifetime(&scope, 59_999),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        assert!(state.public_lifetime(&other, 59_999).is_ok());
+        assert!(state.public_lifetime(&scope, 60_000).is_ok());
+        assert_eq!(state.devices, 1);
+        state.pending.insert(
+            "proof".into(),
+            (scope.clone(), Instant::now() + Duration::from_secs(30)),
+        );
+        assert!(!state.consume("proof", &other));
+        assert!(state.consume("proof", &scope));
+        assert!(!state.consume("proof", &scope));
+    }
+
     #[tokio::test]
     async fn public_custody_http_scopes_the_same_event_to_its_granted_account() {
         custody_round_trip(false).await;
@@ -1689,6 +1791,20 @@ mod tests {
             let retry = operation("deposit", first.clone()).await?;
             let independent = operation("deposit", second.clone()).await?;
             let read = operation("read", first.clone()).await?;
+            for _ in 0..16 {
+                assert_eq!(
+                    post("challenge", grant(&first)).await?.status(),
+                    StatusCode::OK
+                );
+            }
+            assert_eq!(
+                post("challenge", grant(&first)).await?.status(),
+                StatusCode::TOO_MANY_REQUESTS
+            );
+            assert_eq!(
+                post("challenge", grant(&second)).await?.status(),
+                StatusCode::OK
+            );
             let signature =
                 authority.sign(format!("mesh-talk-office-deny-v1\n{first}\n{device}").as_bytes());
             let denied = post(

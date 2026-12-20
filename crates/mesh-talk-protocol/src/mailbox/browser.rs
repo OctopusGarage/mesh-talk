@@ -190,6 +190,34 @@ pub fn mobile_step(op: &str, registered: bool, push: bool, response: bool) -> Mo
     }
 }
 
+/// UTC fixed window for public mailbox proofs, independent of passkey ceremonies.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn challenge_window_ms() -> u32 {
+    60_000
+}
+
+/// Charge authorized attempts even when outstanding nonces exhaust capacity.
+/// A zero count denotes a device not yet present in this account's window.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn challenge_attempt(devices: u32, attempts: u32) -> Option<u32> {
+    (attempts < 60 && (attempts != 0 || devices < 256)).then(|| attempts + 1)
+}
+
+/// Outstanding proofs are scoped to the account and exact device/mailbox.
+#[cfg_attr(
+    all(target_arch = "wasm32", target_os = "unknown"),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
+pub fn challenge_lifetime_ms(account_pending: u32, scope_pending: u32) -> Option<u32> {
+    (account_pending < 128 && scope_pending < 16).then_some(30_000)
+}
+
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
     wasm_bindgen::prelude::wasm_bindgen
@@ -463,6 +491,20 @@ pub fn verify_certificate(account: &[u8], device: &[u8], signature: &[u8]) -> bo
 mod tests {
     use super::{custody_text, office_request_text, public_custody_allows, verify_certificate};
     use crate::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn public_challenges_bound_attempts_and_outstanding_scopes_independently() {
+        use super::{challenge_attempt, challenge_lifetime_ms, challenge_window_ms};
+        assert_eq!(challenge_window_ms(), 60_000);
+        assert_eq!(challenge_attempt(255, 0), Some(1));
+        assert_eq!(challenge_attempt(256, 0), None);
+        assert_eq!(challenge_attempt(256, 59), Some(60));
+        assert_eq!(challenge_attempt(1, 60), None);
+        assert_eq!(challenge_attempt(1, u32::MAX), None);
+        assert_eq!(challenge_lifetime_ms(127, 15), Some(30_000));
+        assert_eq!(challenge_lifetime_ms(128, 0), None);
+        assert_eq!(challenge_lifetime_ms(16, 16), None);
+    }
 
     #[test]
     fn push_retry_budget_and_terminal_responses() {

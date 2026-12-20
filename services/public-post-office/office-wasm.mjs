@@ -7,6 +7,9 @@ const uint32 = (value) => Number.isInteger(value) && value >= 0 && value <= 0xff
 export function officeVerifier(binding, module) {
   binding.initSync({ module });
   if (
+    typeof binding.challenge_window_ms !== "function" ||
+    typeof binding.challenge_attempt !== "function" ||
+    typeof binding.challenge_lifetime_ms !== "function" ||
     typeof binding.office_request_text !== "function" ||
     typeof binding.custody_text !== "function" ||
     typeof binding.verify_certificate !== "function" ||
@@ -41,6 +44,15 @@ export function officeVerifier(binding, module) {
         String(cursor),
         String(expires),
       );
+    },
+    challengeWindowMs: binding.challenge_window_ms(),
+    challengeAttempt(devices, attempts) {
+      if (uint32(devices) && uint32(attempts))
+        return binding.challenge_attempt(devices, attempts);
+    },
+    challengeLifetimeMs(total, scoped) {
+      if (uint32(total) && uint32(scoped))
+        return binding.challenge_lifetime_ms(total, scoped);
     },
     retentionMs: binding.public_retention_ms(),
     alertRetryMs: binding.alert_retry_ms,

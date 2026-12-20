@@ -705,31 +705,38 @@ export function accountClass(Base, checks) {
       if (!allowed()) return [403, {}];
       const now = Date.now();
       if (action === "challenge") {
-        const window = Math.floor(now / 60000);
+        const window = Math.floor(now / checks.challengeWindowMs);
         sql.exec("DELETE FROM rate WHERE window<>?", window);
-        if (
-          !sql.exec("SELECT 1 FROM rate WHERE device=?", b.device).toArray()
-            .length &&
-          sql.exec("SELECT COUNT(*) AS n FROM rate").one().n >= maximumRows
-        )
-          return [429, {}];
-        const count = sql
-          .exec(
-            "INSERT INTO rate(device,window,attempts) VALUES(?,?,1) ON CONFLICT(device) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN MIN(attempts+1,61) ELSE 1 END,window=excluded.window RETURNING attempts",
-            b.device,
-            window,
-          )
-          .one().attempts;
-        if (count > 60) return [429, {}];
+        const previous = sql
+          .exec("SELECT attempts FROM rate WHERE device=?", b.device)
+          .toArray()[0]?.attempts;
+        const attempts = checks.challengeAttempt(
+          previous == null ? sql.exec("SELECT COUNT(*) AS n FROM rate").one().n : 0,
+          previous ?? 0,
+        );
+        if (attempts == null) return [429, {}];
+        sql.exec(
+          "INSERT INTO rate(device,window,attempts) VALUES(?,?,?) ON CONFLICT(device) DO UPDATE SET attempts=excluded.attempts,window=excluded.window",
+          b.device,
+          window,
+          attempts,
+        );
         sql.exec("DELETE FROM challenge WHERE expires<=?", now);
-        if (sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n >= 128)
-          return [429, {}];
+        const { total, scoped } = sql
+          .exec(
+            "SELECT COUNT(*) AS total, COUNT(CASE WHEN device=? AND instr(nonce,?)=1 THEN 1 END) AS scoped FROM challenge",
+            b.device,
+            challengeKey(b.mailbox, ""),
+          )
+          .one();
+        const lifetime = checks.challengeLifetimeMs(total, scoped);
+        if (lifetime == null) return [429, {}];
         const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
         sql.exec(
           "INSERT INTO challenge VALUES(?,?,?)",
           challengeKey(b.mailbox, nonce),
           b.device,
-          now + 30000,
+          now + lifetime,
         );
         return [
           200,

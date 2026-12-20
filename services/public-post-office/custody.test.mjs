@@ -267,7 +267,7 @@ test("custody survives process replacement, retries and account revocation", asy
   let pub = hex(
     new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
   );
-  const roots = [1, 2, 3, 4].map((n) => n.toString().padStart(64, "0"));
+  const roots = [1, 2, 3, 4, 5].map((n) => n.toString().padStart(64, "0"));
   const quotaKeys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   roots[2] = hex(new Uint8Array(await crypto.subtle.exportKey("raw", quotaKeys.publicKey)));
   const owner = hex(
@@ -1281,6 +1281,21 @@ test("custody survives process replacement, retries and account revocation", asy
         (await call("grant", account, { role: "bridge" }, true)).status,
         200,
       );
+    // Fill a single scope without spending any of its proofs. Another
+    // account remains independent and an authenticated read frees one slot.
+    const limited = roots[4];
+    assert.equal(
+      (await call("grant", limited, { role: "bridge" }, true)).status,
+      200,
+    );
+    const retained = await signed("read", limited, { after: 0 });
+    for (let i = 1; i < 16; i++)
+      assert.equal((await call("challenge", limited)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 429);
+    assert.equal((await call("challenge", roots[1])).status, 200);
+    assert.equal((await call("read", limited, retained)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 429);
     async function rejectInvalidCertificates() {
       for (const invalid of [
         { certificate: "00".repeat(64) },

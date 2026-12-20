@@ -909,6 +909,15 @@ The desktop gateway still uses receive-only `mt-wake-v1` for its UI
 invalidation notifications. The reverse proxy forwards the subprotocol for
 the endpoint it fronts. Identity checks and fresh nonces use HTTPS. Each
 nonce is valid for the issuing account, device and mailbox for at most 30 seconds.
+Both public hosts allow 16 outstanding proofs per exact scope and 128 per
+account. Each account admits 256 distinct devices per UTC minute and charges
+up to 60 authorized challenge attempts per device in that window, including
+attempts rejected for outstanding proof capacity. A successful use releases
+the proof slot without refunding an attempt. A different scope cannot spend
+the proof. The native process also bounds aggregate state across accounts
+at 256 live proofs and 4,096 rate entries. Expired entries are reclaimed on
+demand without a background sweep. Native counters are process-local while
+Worker counters live in the account object.
 A mailbox socket can carry a JSON request with a positive integer
 `id`, an `action` of `read` or `deposit` and the same signed `body` as HTTPS.
 Correlate the reply by ID and pass its status and value through the same page
