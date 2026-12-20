@@ -3185,7 +3185,12 @@ For mailbox exchange stalls and unavailable resources, sparse
 `drain_stall_*` and `drain_resource_*` counters identify the last phase
 entered by the owning attempt. Background phases cover the scheduler turn,
 negotiation, lease acquisition, receipt work, delta, incoming entry, pending
-retry, control work and legacy fallback. Separate labels cover the receive
+retry, control work and legacy fallback. Within background control work,
+`control_have` covers a durable custody query and its permission recheck,
+`control_upload` covers the upload operation, and `control` covers selection
+and local bookkeeping. Final receipt saves use `receipt`. Older builds
+reported the whole sequence as `control`. Background drains have no target
+conversation and skip history upload. Separate labels cover the receive
 gate, sibling history and foreground exchanges. A phase includes local work
 and any wait within that step. It does not establish a remote fault.
 Only verified progress can renew the idle deadline. Phase changes never do.

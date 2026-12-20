@@ -2745,20 +2745,23 @@ impl Node {
         if let Some((selected, event)) = self.next_incremental_control(p, current)?
             && self.upload_permitted(p, current)
         {
-            let outer = match self.known_upload_wrapper(p.mailbox.id(), event.id) {
-                Some(outer)
-                    if session::request_durable_have(channel, p.mailbox.id(), outer).await? =>
-                {
-                    if !self.upload_permitted(p, current) {
-                        return Err(session::SessionError::UnexpectedMessage);
-                    }
-                    outer
+            let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
+            if known.is_some() {
+                observe.phase(DrainPhase::ControlHave);
+            }
+            let outer = if let Some(outer) = known
+                && session::request_durable_have(channel, p.mailbox.id(), outer).await?
+            {
+                if !self.upload_permitted(p, current) {
+                    return Err(session::SessionError::UnexpectedMessage);
                 }
-                _ => {
-                    self.upload_mailbox_event(channel, p, event, current, false)
-                        .await?
-                }
+                outer
+            } else {
+                observe.phase(DrainPhase::ControlUpload);
+                self.upload_mailbox_event(channel, p, event, current, false)
+                    .await?
             };
+            observe.phase(DrainPhase::Control);
             self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
             self.remember_quiet_consent(p, &selected)?;
             self.opaque_receive_cache
@@ -2778,37 +2781,35 @@ impl Node {
             return Ok(Some(false));
         }
         if done && self.upload_permitted(p, current) {
-            let captured = {
-                let entry = state(p).lease.0.lock().expect("upload entry");
-                if entry.complete {
-                    entry.stamp.clone()
-                } else {
-                    None
+            observe.phase(DrainPhase::Receipt);
+            // Receive-only drains have no conversation to certify. Keep the
+            // receipt save below, but skip the upload lease and stamp copies.
+            if let Some(conv) = p.conversation
+                && let Some((upper, revision)) = state(p).remote_floor
+                && let Some(remote) = state(p).remote.as_ref()
+                && let Some(local) = {
+                    let entry = state(p).lease.0.lock().expect("upload entry");
+                    entry.stamp.as_ref().filter(|_| entry.complete).cloned()
                 }
-            };
-            if let (Some(local), Some(remote), Some((upper, revision)), Some(conv)) = (
-                captured,
-                state(p).remote.clone(),
-                state(p).remote_floor,
-                p.conversation,
-            ) && self
-                .sync_store(&p.recipient)
-                .lock()
-                .expect("projection")
-                .history_sync_stamp(&conv)?
-                == Some(local.clone())
+                && self
+                    .sync_store(&p.recipient)
+                    .lock()
+                    .expect("projection")
+                    .history_sync_stamp(&conv)?
+                    == Some(local.clone())
                 && !state(p)
                     .receipt
                     .completed
                     .as_ref()
                     .is_some_and(|completed| {
-                        completed.local == local && completed.accepts(&remote, (upper, revision))
+                        completed.local == local && completed.accepts(remote, (upper, revision))
                     })
             {
                 // Keep sufficient proof unchanged when unrelated remote data grows.
                 // These bounded results came only from IDs selected by the
                 // completed upload view under this exact captured stamp.
                 let targets = p.uploaded.clone();
+                let remote = remote.clone();
                 state_mut(p).receipt.dispatched = state(p).dispatched;
                 state_mut(p).receipt.completed = Some(CompletedUpload {
                     local,

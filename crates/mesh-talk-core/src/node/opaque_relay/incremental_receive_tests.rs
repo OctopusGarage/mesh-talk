@@ -2857,7 +2857,10 @@ async fn retained_prefix_exchange(new_tail: bool) {
     if !new_tail {
         // A whole page can advance through retained hints, without a body GET.
         // Repeating the same drain with an empty delta must not renew it.
-        for changed in [true, false] {
+        for (changed, send) in [(true, false), (false, false), (false, true)] {
+            if send {
+                node.set_post_office_permissions(true, true);
+            }
             let (mut channel, task) = connect(&node, &relay, office.clone()).await;
             let budget = DrainBudget::new(std::time::Duration::from_secs(30));
             let initial = *budget.idle.lock().unwrap();
@@ -2872,6 +2875,12 @@ async fn retained_prefix_exchange(new_tail: bool) {
             )
             .await
             .unwrap();
+            let expected = if send {
+                DrainPhase::Receipt
+            } else {
+                DrainPhase::Control
+            };
+            assert_eq!(budget.phase(), expected);
             drop(channel);
             join(task).await;
             assert_eq!(

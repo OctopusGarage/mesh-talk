@@ -119,6 +119,16 @@ test("sibling history stalls stay separate from mailbox exchange timeouts", () =
   assert.equal(totals.drain_timeout_dial, 0);
 });
 
+test("distinguishes local control work from custody probes and uploads", () => {
+  const { totals } = client([
+    "[2026-12-20][12:00:30][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=0 drain_failed=6 drain_success=0 drain_timeout=3 drain_stall_control=1 drain_stall_control_have=2 drain_resource_control_upload=3",
+  ]);
+  assert.equal(totals.drain_stall_control, 1);
+  assert.equal(totals.drain_stall_control_have, 2);
+  assert.equal(totals.drain_resource_control_upload, 3);
+  assert.equal(totals.drain_stall_control_upload, 0);
+});
+
 test("successful windows retain concurrent failures and allowlisted phase evidence", () => {
   const row = (time, details) =>
     `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=4 drain_failed=2 drain_success=1 drain_timeout=1 ${details}`;

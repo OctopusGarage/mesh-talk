@@ -166,6 +166,8 @@ const drainPhases = [
   "entry",
   "retry",
   "control",
+  "control_have",
+  "control_upload",
   "legacy",
 ];
 const counters = [
