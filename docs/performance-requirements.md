@@ -820,7 +820,10 @@ separately on a populated profile.
    Include a wake over five minutes late, then another identical rejection.
    Do not delay new arrivals, changed policy or explicit parent repair.
    Within an open profile, suppress duplicate preflight reads for confirmed
-   append-only mailbox and outer ID pairs. Clear the set before exceeding
+   append-only mailbox and outer ID pairs. On mixed pages, preflight only
+   distinct unconfirmed keys after the publication barrier. Charge only these
+   keys against remaining capacity. Verify replay and overflow with
+   `hints_require_retained_inner_and_exact_owner`. Clear the set before exceeding
    4,096 keys (256 KiB of key data). Verify a different mailbox still queries
    storage, and recheck inner retention on reads. Compare completed history
    skips with missing, unknown and changed stamps before attributing probes

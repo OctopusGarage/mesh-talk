@@ -58,6 +58,8 @@ pub(super) struct OpaqueReceiveCache {
     recorded: HashSet<(ConversationId, EventId)>,
     #[cfg(test)]
     retained_preflights: usize,
+    #[cfg(test)]
+    retained_preflight_keys: usize,
     wrapper_reads: std::cell::RefCell<checkpoints::WrapperReads>,
 }
 
@@ -88,6 +90,8 @@ impl OpaqueReceiveCache {
             recorded: HashSet::new(),
             #[cfg(test)]
             retained_preflights: 0,
+            #[cfg(test)]
+            retained_preflight_keys: 0,
             wrapper_reads: Default::default(),
         };
         if let Err(error) = Self::initialize(&profile) {
@@ -300,19 +304,24 @@ impl OpaqueReceiveCache {
             (|| {
                 for page in pairs.chunks(128) {
                     source.check_barrier()?;
-                    if page
+                    // A mixed page needs SQL only for keys not yet confirmed
+                    // by this append-only owner. Keep the barrier above even
+                    // when every key is warm.
+                    let mut ids: Vec<_> = page
                         .iter()
-                        .all(|(outer, _)| self.recorded.contains(&(mailbox, *outer)))
-                    {
+                        .filter(|(outer, _)| !self.recorded.contains(&(mailbox, *outer)))
+                        .map(|(outer, _)| outer.as_bytes())
+                        .collect();
+                    if ids.is_empty() {
                         continue;
                     }
+                    ids.sort_unstable();
+                    ids.dedup();
                     #[cfg(test)]
                     {
                         self.retained_preflights += 1;
+                        self.retained_preflight_keys += ids.len();
                     }
-                    let mut ids: Vec<_> = page.iter().map(|(outer, _)| outer.as_bytes()).collect();
-                    ids.sort_unstable();
-                    ids.dedup();
                     let placeholders = vec!["?"; ids.len()].join(",");
                     let unchanged = source.profile().database().read(|c| {
                         let mut statement = c.prepare_cached(&format!(
@@ -335,6 +344,9 @@ impl OpaqueReceiveCache {
                             .database()
                             .transport_hint_transaction(|c| {
                                 for &(outer, inner) in page {
+                                    if self.recorded.contains(&(mailbox, outer)) {
+                                        continue;
+                                    }
                                     if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
                                         return Ok(true);
                                     }
@@ -346,7 +358,7 @@ impl OpaqueReceiveCache {
                         }
                     }
                     // Retire the advisory set as a unit. At most 256 KiB of key bytes.
-                    if self.recorded.len() + page.len() > 4096 {
+                    if self.recorded.len() + ids.len() > 4096 {
                         self.recorded.clear();
                     }
                     self.recorded
@@ -1074,9 +1086,23 @@ mod tests {
         assert_eq!(cache.retained_preflights, reads);
         cache.remember(ConversationId::new([91; 32]), &[(id(10), event.id)]);
         assert_eq!(cache.retained_preflights, reads + 1);
+        // A single new key must not make an otherwise warm page cold.
+        // Simulate unrelated warm entries with one free slot left.
+        cache.recorded.extend((100..4193).map(|n| (mailbox, id(n))));
+        assert_eq!(cache.recorded.len(), 4095);
+        let keys = cache.retained_preflight_keys;
+        let mixed = [(id(10), event.id), (id(12), event.id), (id(12), event.id)];
+        cache.remember(mailbox, &mixed);
+        assert_eq!(cache.retained_preflight_keys, keys + 1);
+        assert_eq!(cache.recorded.len(), 4096);
+        cache.remember(mailbox, &mixed);
+        assert_eq!(cache.retained_preflights, reads + 2);
+        cache.remember(mailbox, &[(id(13), event.id)]);
+        assert_eq!(cache.recorded.len(), 1, "clear only on actual overflow");
         assert!(cache.seen(mailbox, &log).unwrap().is_empty());
         log.append_durable(event).unwrap();
         assert!(cache.seen(mailbox, &log).unwrap().contains(&id(10)));
+        assert!(cache.seen(mailbox, &log).unwrap().contains(&id(12)));
         for (device, account) in [
             (device.public(), "foreign-account".to_string()),
             (DeviceIdentity::generate().public(), account.account_id()),
