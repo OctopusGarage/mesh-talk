@@ -9,6 +9,7 @@ use crate::eventlog::sync::SyncStore;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use crate::node::bridge_directory::{
     BridgeDirectory, FederatedPresence, FederatedPresenceSource, FederatedPresenceWithOrigin,
+    VerifiedPresence,
 };
 use crate::node::session::request_round;
 #[cfg(test)]
@@ -364,14 +365,14 @@ fn encode_origin_page(
         .ok_or_else(|| "federation origin page is too large".into())
 }
 
-fn decode_origin_page(bytes: &[u8]) -> Result<(Vec<FederatedPresenceWithOrigin>, bool), String> {
+fn decode_origin_page(bytes: &[u8]) -> Result<(Vec<VerifiedPresence>, bool), String> {
     let body = bytes
         .strip_prefix(PRESENCE_ORIGIN_FRAME)
         .ok_or("invalid federation origin frame")?;
     if bytes.len() > MAX_PLAINTEXT || body.is_empty() || body[0] > 1 {
         return Err("invalid federation origin page".into());
     }
-    let mut proofs: Vec<FederatedPresenceWithOrigin> = bincode::DefaultOptions::new()
+    let proofs: Vec<FederatedPresenceWithOrigin> = bincode::DefaultOptions::new()
         .with_fixint_encoding()
         .with_limit(MAX_PLAINTEXT as u64)
         .reject_trailing_bytes()
@@ -387,13 +388,13 @@ fn decode_origin_page(bytes: &[u8]) -> Result<(Vec<FederatedPresenceWithOrigin>,
     {
         return Err("federation origin count exceeds bound".into());
     }
-    for entry in &mut proofs {
-        entry.origin = entry
-            .origin
-            .take()
-            .filter(|origin| origin.valid_for(&entry.presence.announce.public(), now));
-    }
-    Ok((proofs, body[0] == 1))
+    Ok((
+        proofs
+            .into_iter()
+            .map(|entry| entry.verify_origin(now))
+            .collect(),
+        body[0] == 1,
+    ))
 }
 
 async fn send_presence_pages<IO>(
@@ -495,7 +496,7 @@ where
                 .lock()
                 .map_err(|error| error.to_string())?
                 .import_from(channel.peer_identity(), |d| {
-                    d.import_with_origins(&proofs, unix_now())
+                    d.import_verified_origins(&proofs, unix_now())
                 });
         }
         return Ok(());
@@ -1034,11 +1035,54 @@ mod tests {
                 assert!(last);
                 assert_eq!(entries[0].origin_hops, Some(0));
                 assert_eq!(
-                    entries[0].origin.as_ref().unwrap().office_name(),
+                    entries[0]
+                        .origin
+                        .as_ref()
+                        .unwrap()
+                        .current_for(&user.public(), unix_now())
+                        .unwrap()
+                        .office_name(),
                     "Windows 10 office"
                 );
             }
         }
+    }
+
+    #[test]
+    fn forwarding_a_verified_origin_rechecks_lease_without_repeating_signatures() {
+        use crate::node::discovery_origin::{
+            ORIGIN_SIGNATURE_CHECKS, OriginConsent, RegistrationOrigin,
+        };
+        let user = DeviceIdentity::generate();
+        let office = DeviceIdentity::generate();
+        let now = unix_now();
+        let consent = OriginConsent::new(&user, &office.public(), now + 10);
+        let origin = RegistrationOrigin::new(&office, "Office", consent).unwrap();
+        let entry = FederatedPresenceWithOrigin {
+            presence: FederatedPresence {
+                announce: Announce::new_with_account(&user, &Account::generate(), "Peer", 47474),
+                expires_at_secs: now + 12,
+            },
+            origin: Some(origin.clone()),
+            origin_hops: Some(0),
+        };
+        let frame = encode_origin_page(&[entry], true).unwrap();
+        let before = ORIGIN_SIGNATURE_CHECKS.get();
+        let (entries, _) = decode_origin_page(&frame).unwrap();
+        assert_eq!(ORIGIN_SIGNATURE_CHECKS.get() - before, 2);
+        let mut directory = BridgeDirectory::default();
+        directory.import_verified_origins(&entries, now);
+        let observed = Instant::now();
+        for _ in 0..8 {
+            let exported = directory.export_with_origins(observed, now + 9);
+            assert_eq!(exported[0].origin.as_ref(), Some(&origin));
+        }
+        assert!(
+            directory.export_with_origins(observed, now + 10)[0]
+                .origin
+                .is_none()
+        );
+        assert_eq!(ORIGIN_SIGNATURE_CHECKS.get() - before, 2);
     }
 
     #[test]

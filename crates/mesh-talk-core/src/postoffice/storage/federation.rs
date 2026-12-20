@@ -289,13 +289,17 @@ impl SessionLease {
             let bytes=bytes.checked_add(cost).ok_or(LogError::RepositoryCounterExhausted)?;
             if global_rows>MAX_ROWS || global_bytes>MAX_BYTES { return Err(LogError::RelayCapacityUnavailable); }
             if !unique.is_empty() {
-                let mut insert=c.prepare("INSERT INTO relay_federation_entries(session_id,conversation,digest,first_seen) VALUES(?1,?2,?3,?4) ON CONFLICT(session_id,conversation) DO UPDATE SET first_seen=min(first_seen,excluded.first_seen)")?;
+                let mut insert=c.prepare("INSERT INTO relay_federation_entries(session_id,conversation,digest,first_seen) VALUES(?1,?2,?3,?4) ON CONFLICT(session_id,conversation) DO UPDATE SET first_seen=excluded.first_seen WHERE excluded.first_seen < first_seen")?;
                 for (id,(digest,first)) in unique {
                     insert.execute(params![self.session_id,id.as_slice(),digest.as_slice(),first.to_be_bytes().as_slice()])?;
                 }
             }
             c.execute("UPDATE relay_federation_sessions SET receive_pages=?2,receive_entries=?3,complete=?4,row_charge=?5,byte_charge=?6 WHERE session_id=?1",params![self.session_id,pages,received,i64::from(last),rows,bytes])?;
-            c.execute("UPDATE relay_federation_runtime SET staged_rows=?1,staged_bytes=?2 WHERE singleton=1",params![global_rows,global_bytes])?;
+            // Raw progress is mandatory even for duplicate pages. Only new keys
+            // change the aggregate reservation shared by all active sessions.
+            if additional != 0 {
+                c.execute("UPDATE relay_federation_runtime SET staged_rows=?1,staged_bytes=?2 WHERE singleton=1",params![global_rows,global_bytes])?;
+            }
             self.validate_on(c,false)
         })
     }

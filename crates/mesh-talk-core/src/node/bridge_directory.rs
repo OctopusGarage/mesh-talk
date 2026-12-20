@@ -2,7 +2,9 @@
 //! only short-lived, self-authored identity proofs; it never speaks for a peer or
 //! learns the peer's LAN address from the directory protocol.
 
-use super::discovery_origin::{ORIGIN_LEASE_SECS, OriginConsent, RegistrationOrigin};
+use super::discovery_origin::{
+    ORIGIN_LEASE_SECS, OriginConsent, RegistrationOrigin, VerifiedRegistrationOrigin,
+};
 use crate::discovery::Announce;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 #[cfg(test)]
@@ -67,10 +69,25 @@ pub struct FederatedPresenceSource {
 
 /// Additive envelope; legacy FederatedPresence layouts remain unchanged.
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct FederatedPresenceWithOrigin {
+pub(crate) struct PresenceWithOrigin<O> {
     pub presence: FederatedPresence,
-    pub origin: Option<RegistrationOrigin>,
+    pub origin: Option<O>,
     pub origin_hops: Option<u8>,
+}
+
+pub(crate) type FederatedPresenceWithOrigin = PresenceWithOrigin<RegistrationOrigin>;
+pub(crate) type VerifiedPresence = PresenceWithOrigin<VerifiedRegistrationOrigin>;
+
+impl FederatedPresenceWithOrigin {
+    pub(crate) fn verify_origin(self, now: u64) -> VerifiedPresence {
+        VerifiedPresence {
+            origin: self
+                .origin
+                .and_then(|origin| origin.into_verified(&self.presence.announce.public(), now)),
+            presence: self.presence,
+            origin_hops: self.origin_hops,
+        }
+    }
 }
 
 pub(crate) fn origin_request_header() -> &'static [u8] {
@@ -124,7 +141,7 @@ pub type GatewayRoute = (String, u16);
 pub type DirectoryPage = (Vec<Announce>, Option<GatewayRoute>, bool);
 
 fn valid_directory_proof(proof: &Announce) -> bool {
-    proof.valid_presence() && proof.account_id().is_some()
+    proof.account_cert.is_some() && proof.valid_presence()
 }
 
 fn valid_gateway_route(proofs: &[Announce], gateway: &(String, u16)) -> bool {
@@ -146,7 +163,7 @@ pub struct BridgeDirectory {
     importing_from: Option<PublicIdentity>,
     reuse_slots: Arc<tokio::sync::Semaphore>,
     members: HashMap<String, (Announce, Instant)>,
-    origins: HashMap<String, RegistrationOrigin>,
+    origins: HashMap<String, VerifiedRegistrationOrigin>,
     office_name: Option<String>,
     office_public: Option<PublicIdentity>,
     remote_members: HashMap<String, FederatedPresence>,
@@ -199,7 +216,7 @@ impl BridgeDirectory {
         participant: &PublicIdentity,
         office: Option<&DeviceIdentity>,
         unix_now: u64,
-    ) -> Result<Option<RegistrationOrigin>, ()> {
+    ) -> Result<Option<VerifiedRegistrationOrigin>, ()> {
         let Some(body) = origin_body(request) else {
             return Ok(None);
         };
@@ -216,8 +233,8 @@ impl BridgeDirectory {
         };
         let origin = RegistrationOrigin::new(office, name, consent).ok_or(())?;
         origin
-            .valid_for(participant, unix_now)
-            .then_some(Some(origin))
+            .into_verified(participant, unix_now)
+            .map(Some)
             .ok_or(())
     }
 
@@ -225,7 +242,7 @@ impl BridgeDirectory {
         &mut self,
         id: &str,
         office: Option<&DeviceIdentity>,
-        origin: Option<RegistrationOrigin>,
+        origin: Option<VerifiedRegistrationOrigin>,
     ) {
         let Some(office) = office else { return };
         let public = office.public();
@@ -270,7 +287,7 @@ impl BridgeDirectory {
                 let origin = self
                     .origins
                     .get(&presence.announce.user_id)
-                    .filter(|origin| origin.valid_for(&presence.announce.public(), unix_now))
+                    .and_then(|origin| origin.current_for(&presence.announce.public(), unix_now))
                     .cloned();
                 FederatedPresenceWithOrigin {
                     presence,
@@ -281,45 +298,50 @@ impl BridgeDirectory {
             .collect()
     }
 
-    pub(crate) fn import_with_origins(
-        &mut self,
-        entries: &[FederatedPresenceWithOrigin],
-        unix_now: u64,
-    ) {
-        let presence: Vec<_> = entries
+    #[cfg(test)]
+    fn import_with_origins(&mut self, entries: &[FederatedPresenceWithOrigin], unix_now: u64) {
+        let verified: Vec<_> = entries
             .iter()
-            .take(MAX_MEMBERS)
-            .map(|entry| FederatedPresenceSource {
-                presence: entry.presence.clone(),
-                origin_hops: entry.origin_hops,
-            })
+            .cloned()
+            .map(|entry| entry.verify_origin(unix_now))
             .collect();
-        self.import_presence_sources(&presence, unix_now);
+        self.import_verified_origins(&verified, unix_now);
+    }
+
+    pub(crate) fn import_verified_origins(&mut self, entries: &[VerifiedPresence], unix_now: u64) {
+        // Complete the presence merge before resolving overlapping routes. A valid
+        // origin alone cannot admit a participant or extend a presence lease.
+        self.import_presence(
+            entries
+                .iter()
+                .map(|entry| (&entry.presence, entry.origin_hops)),
+            unix_now,
+        );
         for entry in entries.iter().take(MAX_MEMBERS) {
+            let Some(verified) = &entry.origin else {
+                continue;
+            };
+            let participant = entry.presence.announce.public();
+            let Some(origin) = verified.current_for(&participant, unix_now) else {
+                continue;
+            };
             let id = &entry.presence.announce.user_id;
-            let valid_presence = valid_directory_proof(&entry.presence.announce)
-                && !entry.presence.announce.post_office
-                && entry.presence.expires_at_secs > unix_now
-                && entry.presence.expires_at_secs
-                    <= unix_now.saturating_add(MAX_WIRE_TTL.as_secs());
             let known_participant = self
                 .members
                 .get(id)
-                .is_some_and(|(local, _)| local.public() == entry.presence.announce.public())
+                .is_some_and(|(local, _)| local.public() == participant)
                 || self.remote_members.get(id).is_some_and(|stored| {
                     stored.expires_at_secs == entry.presence.expires_at_secs
-                        && stored.announce.public() == entry.presence.announce.public()
+                        && stored.announce.public() == participant
                 });
-            if !valid_presence || !known_participant {
+            if !known_participant
+                || entry.presence.announce.post_office
+                || entry.presence.expires_at_secs <= unix_now
+                || entry.presence.expires_at_secs > unix_now.saturating_add(MAX_WIRE_TTL.as_secs())
+                || !valid_directory_proof(&entry.presence.announce)
+            {
                 continue;
             }
-            let Some(origin) = entry
-                .origin
-                .as_ref()
-                .filter(|origin| origin.valid_for(&entry.presence.announce.public(), unix_now))
-            else {
-                continue;
-            };
             // Our own attestations are created only by the live consent path,
             // never resurrected from a federation loop after local withdrawal.
             if self
@@ -331,14 +353,20 @@ impl BridgeDirectory {
             }
             // Preserve valid independent evidence through locally refreshed routes
             // and unsigned omissions. Only an original fixed lease bounds copies.
-            let replace = self.origins.get(id).is_none_or(|old| {
-                !old.valid_for(&entry.presence.announce.public(), unix_now)
-                    || origin.expires_at_secs() > old.expires_at_secs()
-                    || (origin.expires_at_secs() == old.expires_at_secs()
-                        && origin.office_user_id() <= old.office_user_id())
-            });
-            if replace && self.origins.get(id) != Some(origin) {
-                self.origins.insert(id.clone(), origin.clone());
+            if self.origins.get(id) == Some(verified) {
+                continue;
+            }
+            let replace = self
+                .origins
+                .get(id)
+                .and_then(|old| old.current_for(&participant, unix_now))
+                .is_none_or(|old| {
+                    origin.expires_at_secs() > old.expires_at_secs()
+                        || (origin.expires_at_secs() == old.expires_at_secs()
+                            && origin.office_user_id() <= old.office_user_id())
+                });
+            if replace {
+                self.origins.insert(id.clone(), verified.clone());
                 self.changes
                     .send_modify(|generation| *generation = generation.wrapping_add(1));
             }
@@ -404,7 +432,7 @@ impl BridgeDirectory {
         publicly_visible: bool,
         now: Instant,
         office: Option<&DeviceIdentity>,
-        origin: Option<RegistrationOrigin>,
+        origin: Option<VerifiedRegistrationOrigin>,
     ) -> Option<Vec<Announce>> {
         let unix_now = unix_seconds_now();
         self.members

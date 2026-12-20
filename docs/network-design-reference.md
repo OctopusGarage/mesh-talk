@@ -562,6 +562,14 @@ Before publishing the route, it rechecks the exact participant and both lease
 bounds against the current clock. This evidence lives only in the response and
 does not change the wire format or authorize another registration.
 
+A relay verifies each incoming origin at page decode, before taking the
+directory lock. Local registration verifies the consent and office signature
+before admission. The directory retains that immutable evidence in its
+existing origin slot. Import and forwarding check the full participant keys
+and both time bounds again. An expired proof, a changed device key or a
+clock rollback outside the original lease prevents disclosure. No verified
+marker crosses a wire or survives process restart.
+
 Registration origin is separate from the immediate directory introducer. A
 participant can opt in to sharing the identity and display name of the post
 office with which that device registered. The device-local setting defaults off,

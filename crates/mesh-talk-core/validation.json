@@ -2412,6 +2412,10 @@
         "guide": "docs/post-office-federation.md",
         "invariants": [
           {
+            "name": "Repeated inventory entries consume raw session progress without rewriting shared reservations or unchanged origins. Earlier remote arrival and conflicting digest checks remain transactional.",
+            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+          },
+          {
             "name": "Unchanged mailbox metadata probes reuse persistent indexes and digests without exporting ciphertext; network validation reads arrival once within its guarded transaction while retaining current owner, lifecycle, cutoff and storage checks; bounded responses clone only their causal page; rejected inner events are deferred only within a bounded mailbox operation and retried by a later operation",
             "reference": "docs/network-design-reference.md#idle-mailbox-work-and-rejected-pages"
           },
@@ -3390,7 +3394,7 @@
         "guide": "docs/network-design-reference.md#optional-registration-origin-disclosure",
         "invariants": [
           {
-            "name": "Both signatures bind the exact participant and office at decode. Roster publication rechecks the participant and original lease after persistence using the same immutable proof. Optional origin never establishes physical location or transport authority",
+            "name": "Both signatures bind the exact participant and office at decode. Roster publication rechecks the participant and original lease after persistence using the same immutable proof. Relay forwarding rechecks exact participant and lease bounds without repeating the signature checks. Optional origin never establishes physical location or transport authority",
             "reference": "docs/network-design-reference.md#optional-registration-origin-disclosure"
           },
           {

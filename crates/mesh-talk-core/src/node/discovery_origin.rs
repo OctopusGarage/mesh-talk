@@ -87,11 +87,19 @@ pub struct RegistrationOrigin {
     signature: Vec<u8>,
 }
 
-/// Local evidence for one immutable, fully verified directory response entry.
-#[derive(Clone)]
+/// Immutable evidence created only by checking both signatures. Never deserialized.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct VerifiedRegistrationOrigin(RegistrationOrigin);
 
 impl VerifiedRegistrationOrigin {
+    pub(crate) fn expires_at_secs(&self) -> u64 {
+        self.0.expires_at_secs()
+    }
+
+    pub(crate) fn is_from(&self, office: &PublicIdentity) -> bool {
+        self.0.is_from(office)
+    }
+
     pub(crate) fn current_for(
         &self,
         participant: &PublicIdentity,

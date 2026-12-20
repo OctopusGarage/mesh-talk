@@ -256,6 +256,12 @@ remain charged until bounded cleanup. Each federation exchange retains its
 absolute 30-second deadline across pages and version attempts. Existing frame,
 Have aggregate, round and file-burst limits remain unchanged.
 
+Within an inventory session, a repeated page still consumes its raw progress
+budget. Only newly staged keys increase the shared reservation. An identical
+remote digest can lower the recorded first arrival, while an equal or later
+arrival leaves the row untouched. Conflicting digests reject the entire page.
+Local selection also counts repeated entries without charging them twice.
+
 Missing fingerprints request scoped bounded preparation. Queue saturation leaves
 an optional cache miss for a later probe; it does not initiate global inventory
 preparation. Explicit federation preparation advances in bounded background

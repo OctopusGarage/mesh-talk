@@ -1662,6 +1662,13 @@ and recheck the participant and lease at publication. The [origin disclosure
 contract](network-design-reference.md#optional-registration-origin-disclosure) owns these checks.
 See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
 
+## Reuse verified registration evidence during relay forwarding
+
+Verify the immutable registration origin once per received proof. Keep it
+inside the existing directory entry and check the current participant and
+lease on each use. Forward only the original signed data. Each receiver
+performs its own verification. See [registration-origin disclosure](network-design-reference.md#optional-registration-origin-disclosure).
+
 ## Scope federation comparison to proven mailbox changes
 
 After two post offices confirm equal inventories, consecutive committed appends
