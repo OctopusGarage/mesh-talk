@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep desktop build inputs in source archives
+
+The default Git archive must include the desktop help catalog and topics,
+build retention wrapper, Tauri icon hook and macOS bundle verifier. Keep
+unrelated development guides and automation excluded. Exercise archive
+membership in the [repository hygiene tests](../scripts/diagnostics/repository-hygiene.test.mjs)
+when a build introduces another input outside the application directories.
+
 ## Share decrypted pages across participant recovery work
 
 Use the participant MAIN pager for interleaved retained hints, ordered
