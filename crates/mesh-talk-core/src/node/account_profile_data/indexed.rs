@@ -227,11 +227,10 @@ impl IndexedAccountProfileStore {
     pub(crate) fn change_revision(&self, account: &str) -> Result<Option<u64>, LogError> {
         self.source.profile().database().read(|c| {
             let revision: Option<i64> = c
-                .query_row(
+                .prepare_cached(
                     "SELECT change_revision FROM current_account_profile_headers WHERE account=?1",
-                    [account],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row([account], |row| row.get(0))
                 .optional()?;
             revision
                 .map(|value| {

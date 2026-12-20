@@ -50,8 +50,9 @@ impl Node {
         source: &str,
     ) -> Result<Option<PublicProfileReceipt>, LogError> {
         self.storage.database().read(|c| {
-            c.query_row(
+            c.prepare_cached(
                 "SELECT version,content_hash FROM public_profile_reconciliation WHERE owner=?1 AND device=?2 AND direction=?3 AND account=?4 AND source_device=?5",
+            )?.query_row(
                 params![self.account.public().ed25519_pub.as_slice(), self.identity.public().ed25519_pub.as_slice(), direction, account, source],
                 |row| Ok(PublicProfileReceipt { version: row.get(0)?, content_hash: row.get(1)? }),
             ).optional().map_err(Into::into)
