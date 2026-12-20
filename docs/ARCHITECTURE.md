@@ -2633,7 +2633,11 @@ requires separate crash/reopen evidence. See the
 and [data-directory ownership](../specifications/deployment_guide.md#data-directory-ownership).
 
 Profile maintenance records pending conversations on disk and examines candidates
-in bounded steps. Its snapshot keeps the newest two unreferenced Profile leaves
+in bounded steps. A background indexed scan charges at most 32 work units
+per transaction before releasing the shared database connection. The next
+turn resumes the committed cursor under the existing revision checks.
+Explicit synchronous compaction retains its ordinary page budget.
+The snapshot keeps the newest two unreferenced Profile leaves
 per author and every referenced ancestor. Deleting a child does not make its
 parent eligible in the same snapshot. The existing minimum of eight candidates
 and reclaimed-cost threshold of one eighth of the domain estimate remain in

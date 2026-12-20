@@ -454,9 +454,14 @@ impl PersistentEventLog {
             Backend::Legacy(log) => log.drain_one_profile_compaction(),
             Backend::Indexed(repository) => {
                 let token = repository.begin_profile_maintenance()?;
-                if repository
-                    .step_profile_maintenance(token, PageBudget::default())?
-                    .state
+                // The participant's mailbox shares this connection. Commit a
+                // small cursor step and let the maintenance owner re-admit
+                // unfinished work after releasing the log and database locks.
+                let scan = PageBudget {
+                    rows: 32,
+                    ..PageBudget::default()
+                };
+                if repository.step_profile_maintenance(token, scan)?.state
                     != MaintenanceState::Ready
                 {
                     return Ok(None);
@@ -587,6 +592,44 @@ mod tests {
     use crate::eventlog::{EventKind, repository::EventDomainId};
     use crate::identity::device::DeviceIdentity;
     use crate::storage::database::EncryptedDatabase;
+
+    #[test]
+    fn background_profile_compaction_releases_the_database_and_resumes_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        let open = || {
+            let db = Arc::new(EncryptedDatabase::open(&path, "password", b"profile").unwrap());
+            EventRepository::new(db, EventDomainId([1; 16])).unwrap()
+        };
+        let repository = open();
+        let author = DeviceIdentity::generate();
+        let conversation = ConversationId::new([1; 32]);
+        for sequence in 1..=40 {
+            repository
+                .append(&Event::new(
+                    &author,
+                    conversation,
+                    sequence,
+                    vec![],
+                    sequence,
+                    sequence,
+                    EventKind::Profile,
+                    vec![42; 128],
+                ))
+                .unwrap();
+        }
+        repository
+            .request_profile_maintenance(&conversation)
+            .unwrap();
+        let mut log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(repository)));
+        assert_eq!(log.drain_one_profile_compaction().unwrap(), None);
+        assert_eq!(log.conversation_len(&conversation).unwrap(), 40);
+        drop(log);
+
+        let mut reopened = PersistentEventLog::from_backend(Backend::Indexed(Box::new(open())));
+        assert_eq!(reopened.drain_one_profile_compaction().unwrap(), Some(38));
+        assert_eq!(reopened.conversation_len(&conversation).unwrap(), 2);
+    }
 
     #[test]
     fn public_profile_compaction_finishes_multiple_legacy_request_migrations() {

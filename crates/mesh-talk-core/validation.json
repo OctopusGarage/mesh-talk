@@ -2249,7 +2249,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "Legacy profile maintenance preserves required ancestors, latest leaves and paced rewrites; indexed participant maintenance uses bounded metadata selection and atomic SQL application with the same reclamation thresholds. Indexed reads retain fresh body/header/canonical/integrity checks while a repository-local 256-entry positive memo reuses only exact event-ID/author/signature proofs; failed, tampered, retired and reopened inputs retain their original authentication and visibility boundaries.",
+            "name": "Legacy profile maintenance preserves required ancestors, latest leaves and paced rewrites; indexed participant maintenance uses at most 32 charged selection units per background transaction, resumable across reopen, and atomic SQL application with the same reclamation thresholds. Indexed reads retain fresh body/header/canonical/integrity checks while a repository-local 256-entry positive memo reuses only exact event-ID/author/signature proofs; failed, tampered, retired and reopened inputs retain their original authentication and visibility boundaries.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

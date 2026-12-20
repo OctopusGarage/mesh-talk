@@ -143,6 +143,13 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
+Limit background indexed Profile selection to 32 charged units (16 KiB of
+logical work) per transaction. Let other users of the shared connection run
+between steps. Preserve the existing continuation and idle scheduling.
+This limits scan work, with no wall-time guarantee for a single statement,
+commit or atomic apply. Exercise
+`background_profile_compaction_releases_the_database_and_resumes_after_reopen`.
+
 Use the relay ordering owner's recent route cost for mailbox observation,
 rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
 seconds on LAN or 15 elsewhere without a sample. Admitted progress renews

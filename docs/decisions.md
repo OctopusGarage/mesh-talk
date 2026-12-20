@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share the participant database during background Profile selection
+
+A full query page can monopolize the shared connection while mailbox work
+is waiting. Use a smaller [background scan budget](performance-requirements.md)
+and resume the persisted selection on the existing maintenance turn.
+Keep the final verified deletion atomic.
+
 ## Keep repeated consent scans within the existing budget
 
 Use dispersed eviction ranks when confirmed offers fill the quiet consent
