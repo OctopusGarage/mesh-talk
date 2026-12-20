@@ -375,7 +375,11 @@ impl Node {
         // entries are route hints, not independent probe destinations: spawning
         // once per address lets one moved device consume every outbound slot.
         let mut devices = HashSet::new();
-        peers.retain(|peer| devices.insert(peer.public.user_id()));
+        let observed = Instant::now();
+        peers.retain(|peer| {
+            devices.insert(peer.public.user_id())
+                && !self.known_offline_contact(&peer.public, observed)
+        });
         if peers.is_empty() {
             return None;
         }
@@ -656,6 +660,49 @@ mod tests {
             .unwrap();
         worker.abort();
         assert!(worker.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn offline_contact_blocks_cached_dials_until_new_presence() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = routing_point_node(dir.path());
+        let peer = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof =
+            crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
+        let public = proof.public();
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &node.user_id());
+        node.cache_discovered_peers().unwrap();
+        node.roster.lock().unwrap().forget(&public);
+        assert!(node.known_offline_contact(&public, Instant::now()));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            node.probe_private_routes_round(Duration::from_secs(1), false)
+                .await;
+            assert!(node.private_probe_dial(addr, &public, true).await.is_err());
+            assert!(node.privacy_dial(addr, &public).await.is_err());
+        })
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &node.user_id());
+        assert!(!node.known_offline_contact(&public, Instant::now()));
+        tokio::select! {
+            _ = node.privacy_dial(addr,&public) => panic!("expected a new connection"),
+            accepted = listener.accept() => { accepted.unwrap(); },
+            _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("no recovery"),
+        }
     }
 
     #[tokio::test]

@@ -1409,6 +1409,27 @@ impl Node {
             Arc::new(move || control.generation.load(Ordering::SeqCst) == generation),
         );
     }
+    /// A retired public observation suppresses cached dials. A private-only
+    /// device with no public history has unknown presence, not a withdrawal.
+    pub(super) fn known_offline_contact(
+        &self,
+        expected: &PublicIdentity,
+        now: std::time::Instant,
+    ) -> bool {
+        let roster = self.roster.lock().expect("roster lock");
+        if let Some(peer) = roster
+            .get(&expected.user_id())
+            .filter(|peer| peer.public == *expected)
+        {
+            return !peer.post_office
+                && peer.presence_deadline(now).is_none()
+                && peer.reconnect_remaining(now).is_zero();
+        }
+        roster
+            .historical_announcement(expected)
+            .is_some_and(|proof| !proof.post_office)
+    }
+
     pub(in crate::node) fn privacy_route_candidates(
         &self,
         addr: std::net::SocketAddr,
@@ -1792,11 +1813,28 @@ impl Node {
         };
         // The general dialer also knows historical addresses. A live file
         // needs fresh discovery for each candidate, including staggered dials.
-        let route_allowed = |candidate| match purpose {
-            DialPurpose::DirectFile { account, network } => {
-                self.direct_file_endpoint(expected, account, candidate, network)
+        let route_allowed = |candidate: std::net::SocketAddr| {
+            // Recheck after admission and stagger waits, including preferred
+            // routes and forced probes. Preserve explicitly supplied new targets.
+            if self.known_offline_contact(expected, std::time::Instant::now())
+                && (!interactive
+                    || candidate != addr
+                    || self
+                        .privacy
+                        .state
+                        .read()
+                        .expect("privacy lock")
+                        .as_ref()
+                        .is_some_and(|state| state.routes.contains(expected, candidate.ip())))
+            {
+                return false;
             }
-            _ => true,
+            match purpose {
+                DialPurpose::DirectFile { account, network } => {
+                    self.direct_file_endpoint(expected, account, candidate, network)
+                }
+                _ => true,
+            }
         };
         candidates.retain(|candidate| route_allowed(*candidate));
         let recipient_delivery = matches!(
