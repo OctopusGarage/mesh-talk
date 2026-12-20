@@ -2623,6 +2623,8 @@ async fn settled_history_publication_does_not_refill_replaced_relay_without_a_ta
             DeviceIdentity::generate(),
         )
         .unwrap();
+        incremental::COMPLETION_STAMP_READS.with(|reads| reads.set(0));
+        incremental::CONTROL_SCOPE_READS.with(|reads| reads.set(0));
         let first = counted_scope_exchange_with_intent(
             &node,
             original.clone(),
@@ -2643,6 +2645,31 @@ async fn settled_history_publication_does_not_refill_replaced_relay_without_a_ta
             let outer = first.2.iter().find(|(inner, _)| inner == id).unwrap().1;
             assert!(original.durable_have(&mailbox.id(), &outer).unwrap());
         }
+        assert_eq!(
+            incremental::COMPLETION_STAMP_READS.with(|reads| reads.replace(0)),
+            1
+        );
+        let (_, probes, uploaded) = counted_scope_exchange_with_intent(
+            &node,
+            original.clone(),
+            &relay,
+            &recipient.public(),
+            conversation,
+            federated,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+        .await;
+        assert_eq!(probes, 0);
+        assert!(uploaded.is_empty());
+        assert_eq!(
+            incremental::COMPLETION_STAMP_READS.with(|reads| reads.get()),
+            0
+        );
+        assert_eq!(
+            incremental::CONTROL_SCOPE_READS.with(|reads| reads.get()),
+            0
+        );
         let retired = std::mem::take(&mut *node.opaque_upload_cache.lock().unwrap());
         drop(retired);
         let replacement_root = tempfile::tempdir().unwrap();

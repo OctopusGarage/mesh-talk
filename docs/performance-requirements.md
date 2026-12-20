@@ -117,6 +117,14 @@ under large history loads remains a native measurement.
 
 ### Participant mailbox and DM recovery
 
+A completed mailbox receipt that still covers the captured source and remote
+floor needs no second history stamp just to keep that receipt. Check current
+authority before publishing any replacement. Prepare consent scope evidence
+for duplex processing and observed profile publication only. Keep identity
+selection and explicit custody checks live. The ordinary and federated cases in
+`settled_history_publication_does_not_refill_replaced_relay_without_a_target`
+require no replacement stamp reads or consent scope reads on warm publication.
+
 Use the relay ordering owner's recent route cost for mailbox observation,
 rearming and the drain idle deadline. Clamp to 5–30 seconds. Start with five
 seconds on LAN or 15 elsewhere without a sample. Admitted progress renews
@@ -447,6 +455,13 @@ The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports
 owns the process-exit, recovery-order and capacity regressions.
 
 ### Local storage under mixed load
+
+Group display and account maintenance read the source and raw destructive
+revisions in one snapshot. Each repository can retain one pair under the
+existing committed MAIN version and source epoch. Unknown evidence or a busy
+slot falls back to SQL. This scheduling hint does not replace policy, roster,
+profile or document checks. `idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement`
+requires zero extra statement steps for 32 unchanged reads per state.
 
 Use the reference fixture above and a tenfold history variant to evaluate a
 storage or connection-model change. Use a production build with production key

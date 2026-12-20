@@ -3,6 +3,11 @@
 use super::*;
 use crate::eventlog::sync::network::{PreparationBudget, PreparationStep};
 
+const PROJECTION_REVISIONS: &str = "SELECT e.source_revision,
+    CASE WHEN d.domain IS NULL THEN 0 ELSE d.revision END
+    FROM event_domains e LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+    WHERE e.domain=CAST(?1 AS BLOB)";
+
 const CUSTODY_KINDS: &str = "SELECT kind = ?3, ordinal FROM participant_kind_revisions
     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)";
 
@@ -39,6 +44,33 @@ CREATE TRIGGER IF NOT EXISTS participant_kind_revision_insert AFTER INSERT ON re
  UPDATE participant_kind_scan SET ordinal=NEW.commit_ordinal WHERE domain=NEW.domain AND ordinal=NEW.commit_ordinal-1;
 END;";
 impl EventRepository {
+    /// Scheduling only. Display and account maintenance require the raw
+    /// destructive revision, including classified profile compactions.
+    pub(crate) fn projection_revisions(&self) -> Result<(i64, i64), LogError> {
+        self.database.read(|c| {
+            let committed = self.committed_source_on(c)?;
+            if let Some(current) = committed
+                && let Ok(last) = self.projection_revisions.try_lock()
+                && let Some((source, pair)) = *last
+                && current == source
+            {
+                return Ok(pair);
+            }
+            let (source, destructive) = c
+                .prepare_cached(PROJECTION_REVISIONS)?
+                .query_row([self.domain.0.as_slice()], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            let pair = (nonnegative(source)?, nonnegative(destructive)?);
+            if let Some(current) = committed
+                && let Ok(mut last) = self.projection_revisions.try_lock()
+            {
+                *last = Some((current, pair));
+            }
+            Ok(pair)
+        })
+    }
+
     /// A file's authorization can depend on another conversation. The source
     /// owner advances this stamp at logical retirement or destructive rewrite,
     /// before physical deletion; ordinary appends leave finite views usable.
@@ -378,6 +410,51 @@ mod tests {
         maintenance::{MaintenanceState, ProfileMaintenanceToken},
         tests::{database, event},
     };
+
+    #[test]
+    fn idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repository.initialize_selections().unwrap();
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(PROJECTION_REVISIONS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let check = || {
+            let expected = (
+                repository.source_revision().unwrap(),
+                repository.destructive_policy_revision().unwrap(),
+            );
+            assert_eq!(repository.projection_revisions().unwrap(), expected);
+            let before = steps();
+            assert!(before > 0);
+            for _ in 0..32 {
+                assert_eq!(repository.projection_revisions().unwrap(), expected);
+            }
+            assert_eq!(steps(), before);
+            expected
+        };
+        let empty = check();
+        let first = event(
+            &DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repository.append(&first).unwrap();
+        let appended = check();
+        assert!(appended.0 > empty.0);
+        assert_eq!(appended.1, empty.1);
+        repository
+            .drop_conversation(&first.conversation_id)
+            .unwrap();
+        assert!(check().1 > appended.1);
+    }
 
     #[test]
     fn idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance() {

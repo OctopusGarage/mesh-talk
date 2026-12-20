@@ -168,6 +168,8 @@ impl Node {
         &self,
         p: &OpaqueMailboxProgress,
     ) -> Result<Option<ControlScope>, LogError> {
+        #[cfg(test)]
+        CONTROL_SCOPE_READS.with(|reads| reads.set(reads.get() + 1));
         let Some((work_stamp, source)) = self.consent_control_source(&p.recipient)? else {
             return Ok(None);
         };
@@ -309,6 +311,7 @@ impl Node {
         &self,
         p: &mut OpaqueMailboxProgress,
         current: &F,
+        observe: RoundObservation<'_>,
     ) -> Result<Option<(SelectedOpaqueControl, Event)>, LogError> {
         if state(p).controls.is_none() {
             if p.intent == MailboxIntent::FileDispatch {
@@ -335,7 +338,13 @@ impl Node {
                 state_mut(p).controls = Some(VecDeque::new());
                 return Ok(control);
             }
-            state_mut(p).control_scope = self.consent_control_scope(p)?;
+            // Only duplex rounds process consent offers. Ordinary history
+            // publication still selects identities, but has no quiet-proof
+            // consumer unless the profile publisher requested observation.
+            if p.intent == MailboxIntent::Duplex || matches!(observe, RoundObservation::Publication)
+            {
+                state_mut(p).control_scope = self.consent_control_scope(p)?;
+            }
             let selected = self
                 .opaque_controls(p, current)?
                 .values()

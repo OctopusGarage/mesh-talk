@@ -291,6 +291,8 @@ use mesh_talk_protocol::mailbox::MAX_INNER_BYTES;
 
 #[cfg(test)]
 thread_local! {
+    pub(super) static COMPLETION_STAMP_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static CONTROL_SCOPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static SHAPE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -2742,7 +2744,7 @@ impl Node {
             state_mut(p).retry = Some(VecDeque::new());
         }
         observe.phase(DrainPhase::Control);
-        if let Some((selected, event)) = self.next_incremental_control(p, current)?
+        if let Some((selected, event)) = self.next_incremental_control(p, current, observe)?
             && self.upload_permitted(p, current)
         {
             let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
@@ -2791,12 +2793,6 @@ impl Node {
                     let entry = state(p).lease.0.lock().expect("upload entry");
                     entry.stamp.as_ref().filter(|_| entry.complete).cloned()
                 }
-                && self
-                    .sync_store(&p.recipient)
-                    .lock()
-                    .expect("projection")
-                    .history_sync_stamp(&conv)?
-                    == Some(local.clone())
                 && !state(p)
                     .receipt
                     .completed
@@ -2804,6 +2800,17 @@ impl Node {
                     .is_some_and(|completed| {
                         completed.local == local && completed.accepts(remote, (upper, revision))
                     })
+                // Only a replacement needs a fresh authority check. Keeping
+                // the existing receipt never certifies a new source or target.
+                && {
+                    #[cfg(test)]
+                    COMPLETION_STAMP_READS.with(|reads| reads.set(reads.get() + 1));
+                    self.sync_store(&p.recipient)
+                        .lock()
+                        .expect("projection")
+                        .history_sync_stamp(&conv)?
+                        .as_ref() == Some(&local)
+                }
             {
                 // Keep sufficient proof unchanged when unrelated remote data grows.
                 // These bounded results came only from IDs selected by the
