@@ -998,11 +998,11 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
     use crate::node::delivery_store::DeliveryStatus;
     use futures_util::FutureExt;
 
-    async fn start_bounded(base: &Path, owner: &str, public: bool) -> NodeRuntime {
+    async fn start_bounded(base: &Path, owner: &str) -> NodeRuntime {
         // A cold public fixture launches privately until its named ambient
         // producers retire. This changes startup generation before traffic,
         // never the CLI's cached receipt channels after cold recovery.
-        let lease = public.then(|| {
+        let lease = {
             let directory = base.join("accounts").join(owner);
             let lease = crate::storage::profile::ProfileStorageLease::acquire(&directory).unwrap();
             crate::node::privacy::PrivacyPolicy::open(&directory.join("privacy.policy"), "pw")
@@ -1010,7 +1010,7 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                 .set_invisible(true)
                 .unwrap();
             lease
-        });
+        };
         let reserve = crate::transport::net::discovery_socket(0).unwrap();
         let port = reserve.local_addr().unwrap().port();
         drop(reserve);
@@ -1022,30 +1022,24 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
             discovery_port: port,
             post_office_enabled: false,
             candidate_source: None,
-        });
-        let startup = if let Some(lease) = lease {
-            startup.with_lease(lease)
-        } else {
-            startup
-        };
+        })
+        .with_lease(lease);
         let mut runtime = NodeRuntime::start_owned(startup, |_| Ok(()), |launch| launch(owner))
             .await
             .unwrap();
-        if public {
-            assert!(runtime.privacy_snapshot().invisible);
-            let retired = runtime
-                .participant
-                .retire_ambient_discovery_for_test()
-                .await;
-            assert_eq!(retired.removed, 3);
-            assert_eq!(retired.joined, 3);
-            assert!(
-                retired.failures.is_empty(),
-                "named ambient discovery must retire before public loopback traffic"
-            );
-            runtime.set_invisible(false).await.unwrap();
-            assert!(!runtime.privacy_snapshot().invisible);
-        }
+        assert!(runtime.privacy_snapshot().invisible);
+        let retired = runtime
+            .participant
+            .retire_ambient_discovery_for_test()
+            .await;
+        assert_eq!(retired.removed, 3);
+        assert_eq!(retired.joined, 3);
+        assert!(
+            retired.failures.is_empty(),
+            "named ambient discovery must retire before public loopback traffic"
+        );
+        runtime.set_invisible(false).await.unwrap();
+        assert!(!runtime.privacy_snapshot().invisible);
         runtime
     }
     async fn received_and_confirmed(
@@ -1098,23 +1092,17 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
         }));
     };
     let root = tempfile::tempdir().unwrap();
-    // Suppress LAN disclosure BEFORE startup launches discovery. This fixture
-    // keeps all auxiliary tasks with explicit private grants in the original
-    // case. The public case retires only ambient discovery before traffic; it
-    // does not claim to reproduce native public multicast discovery timing.
+    // Hidden handshakes withdraw presence even for explicitly allowed
+    // contacts. Both cases need genuine rediscovery for new connections.
+    // Keep the peers visible on loopback only after retiring LAN discovery.
     for owner in ["sender", "recipient"] {
-        let directory = root.path().join("accounts").join(owner);
-        std::fs::create_dir_all(&directory).unwrap();
-        crate::node::privacy::PrivacyPolicy::open(&directory.join("privacy.policy"), "pw")
-            .unwrap()
-            .set_invisible(true)
-            .unwrap();
+        std::fs::create_dir_all(root.path().join("accounts").join(owner)).unwrap();
     }
     let mut sender = None;
     let mut recipient = None;
     let result = std::panic::AssertUnwindSafe(async {
-        sender = Some(start_bounded(root.path(), "sender", public_regrant).await);
-        recipient = Some(start_bounded(root.path(), "recipient", public_regrant).await);
+        sender = Some(start_bounded(root.path(), "sender").await);
+        recipient = Some(start_bounded(root.path(), "recipient").await);
         let a = sender.as_ref().unwrap();
         let b = recipient.as_ref().unwrap();
         install_trace(a, 0);
@@ -1214,7 +1202,7 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                 message.destinations[0].event.id
             })
         };
-        recipient = Some(start_bounded(root.path(), "recipient", public_regrant).await);
+        recipient = Some(start_bounded(root.path(), "recipient").await);
         let b = recipient.as_ref().unwrap();
         install_trace(b, 2);
         let public_generation = b.node.privacy.generation.load(std::sync::atomic::Ordering::SeqCst);

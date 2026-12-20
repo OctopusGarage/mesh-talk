@@ -534,6 +534,9 @@ async fn retirement_waits_for_authenticated_private_route_probe_persistence() {
     )
     .unwrap();
     *node.roster.lock().unwrap() = Roster::default();
+    // A directory observation authorizes probing the cached IP without
+    // supplying a fresh direct endpoint or the name only Bob can return.
+    node.observe_directory_for_test(&old_presence);
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Mutex::new(release_rx);

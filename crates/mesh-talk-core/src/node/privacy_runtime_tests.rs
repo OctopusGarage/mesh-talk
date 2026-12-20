@@ -834,6 +834,7 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         .unwrap();
     let arrivals = Arc::new(Mutex::new(Vec::new()));
     let mut servers = tokio::task::JoinSet::new();
+    let mut proofs = Vec::new();
     for _ in 0..8 {
         let identity = DeviceIdentity::generate();
         let account = crate::identity::account::Account::generate();
@@ -852,6 +853,7 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
             state.proofs.record(&proof).unwrap();
             state.routes.record(&proof.public(), address.ip()).unwrap();
         }
+        proofs.push(proof);
         let arrivals = arrivals.clone();
         servers.spawn(async move {
             let mut held = Vec::new();
@@ -877,7 +879,12 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         visited, 8,
         "a canceled round must resume at peers it never launched rather than skipping the same cached suffix forever"
     );
+    // Going invisible revokes directory introductions, even if their leases
+    // had time left. Only the historical endpoints survive the transition.
     alice.set_invisible(true).await.unwrap();
+    for proof in &proofs {
+        assert!(!alice.has_live_presence(&proof.public(), std::time::Instant::now()));
+    }
     let before = arrivals.lock().unwrap().len();
     alice
         .probe_private_routes_with_budget(Duration::from_millis(100))
@@ -888,6 +895,9 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         "retained routing metadata cannot bypass the current private policy"
     );
     alice.set_invisible(false).await.unwrap();
+    for proof in &proofs {
+        alice.observe_directory_for_test(proof);
+    }
     alice
         .probe_private_routes_with_budget(Duration::from_millis(100))
         .await;
@@ -4046,7 +4056,7 @@ async fn invisible_node_denies_stranger_before_responder_identity_auth() {
 }
 
 #[tokio::test]
-async fn explicit_send_grants_and_authenticates_return_contact_without_discovery() {
+async fn explicit_send_grants_and_authenticates_return_contact_after_rediscovery() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, mut arx) = node(&dir.path().join("alice"));
     let (bob, mut brx) = node(&dir.path().join("bob"));
@@ -4093,6 +4103,14 @@ async fn explicit_send_grants_and_authenticates_return_contact_without_discovery
             .iter()
             .any(|a| a.id == bob.account_id())
     );
+    // Reobserve Alice's signed direct endpoint during a public window.
+    // Close the window before the reply so the grant still controls admission.
+    alice.set_invisible(false).await.unwrap();
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&aa, IpAddr::V4(Ipv4Addr::LOCALHOST), &bob.user_id());
+    alice.set_invisible(true).await.unwrap();
     bob.send_dm(&alice.user_id(), b"reply").await.unwrap();
     assert_eq!(
         tokio::time::timeout(DEADLINE, arx.recv())

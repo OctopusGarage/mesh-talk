@@ -2816,7 +2816,9 @@ mod tests {
         let node = &group.nodes[1];
         let source = &group.nodes[2];
         let address = node.routing_peer(&source.user_id()).unwrap().addr;
-        for (index, owner, port) in [(1, node, 1), (2, source, address.port())] {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        for (index, owner, port) in [(1, node, endpoint.port()), (2, source, address.port())] {
             owner
                 .configure_privacy(
                     &group._dir.path().join(index.to_string()),
@@ -2838,14 +2840,27 @@ mod tests {
                 .unwrap();
         }
         *node.roster.lock().unwrap() = Roster::default();
+        // The hidden sibling initiates both handshakes. Its cached address
+        // cannot authorize an outbound connection from the visible device.
+        source.roster.lock().unwrap().update(
+            &node.signed_announce("private sibling", endpoint.port()),
+            endpoint.ip(),
+            &source.user_id(),
+        );
+        let authenticate = || async {
+            let public = node.identity.public();
+            let (dialed, accepted) = tokio::join!(source.privacy_dial(endpoint, &public), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                node.privacy_accept(stream).await
+            });
+            drop((dialed.unwrap(), accepted.unwrap()));
+        };
         let work = ChannelAccountMaintenance::default();
         let before = work.input(node).await.unwrap();
         let mut changes = node.subscribe_sibling_availability();
-        drop(
-            node.privacy_dial(address, &source.identity.public())
-                .await
-                .unwrap(),
-        );
+        tokio::time::timeout(Duration::from_secs(5), authenticate())
+            .await
+            .unwrap();
         assert!(
             changes.has_changed().unwrap(),
             "real private authentication must wake the owner"
@@ -2857,11 +2872,9 @@ mod tests {
             "the new watch must invalidate the producer gate"
         );
         assert!(node.roster.lock().unwrap().peers().is_empty());
-        drop(
-            node.privacy_dial(address, &source.identity.public())
-                .await
-                .unwrap(),
-        );
+        tokio::time::timeout(Duration::from_secs(5), authenticate())
+            .await
+            .unwrap();
         assert!(
             !changes.has_changed().unwrap(),
             "unchanged authentication renewal must coalesce"

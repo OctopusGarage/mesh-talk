@@ -933,6 +933,20 @@ async fn sync_pool_rejects_retired_account_before_new_presence_arrives() {
     );
     assert_eq!(
         count.load(Ordering::SeqCst),
+        1,
+        "a retired session cannot authorize a cached dial without new presence"
+    );
+    // A signed observation for the adopted account permits a new dial. The
+    // listener still presents Bob's retired account and must fail admission.
+    alice.observe_directory_for_test(&crate::discovery::Announce::new_with_account(
+        &bob.identity,
+        &alice.account,
+        "Adopted Bob",
+        addr.port(),
+    ));
+    assert!(alice.privacy_sync_dial(addr, &expected).await.is_err());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
         2,
         "fresh authentication must be attempted"
     );
@@ -992,13 +1006,27 @@ async fn sync_pool_reuses_authenticated_fallback_route_and_mapped_endpoint() {
     let (alice, _) = node(&dir.path().join("alice"));
     let (bob, _) = node(&dir.path().join("bob"));
     let expected = bob.identity.public();
-    let (addr, accepted, server) = counted_sync_peer(bob).await;
+    let (addr, accepted, server) = counted_sync_peer(bob.clone()).await;
+    // The reusable handshake must carry the same certified account and
+    // role as the directory proof. An identity-only socket is ineligible.
+    let proof = bob.signed_announce("Bob", addr.port());
+    bob.configure_privacy(
+        &dir.path().join("bob"),
+        "pw",
+        &proof,
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
     let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let absent = unused.local_addr().unwrap();
     drop(unused);
     // Learn an authenticated route, then actually fall back to it from the
     // unavailable input. Other explicit listener addresses remain independent.
     drop(alice.privacy_dial(addr, &expected).await.unwrap());
+    alice.roster.lock().unwrap().forget(&expected);
+    // Directory presence permits reuse of a learned address without
+    // supplying a fresh direct route that could mask a broken fallback.
+    alice.observe_directory_for_test(&proof);
     let mut warm = alice.privacy_sync_dial(absent, &expected).await.unwrap();
     super::session::request_round(
         &mut warm,

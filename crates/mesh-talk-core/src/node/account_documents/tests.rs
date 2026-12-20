@@ -1027,6 +1027,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     source_server.launch();
     sibling_server.launch();
     let mut history = false;
+    let mut shared_count = None;
     let recovered = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             history = ready_history(sibling.channel_history(group, 10))
@@ -1035,13 +1036,13 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
             let shared = sibling.channel_custody_observations(group, event);
             // History, signed observations and the verified role are separate
             // arrivals. An unresolved role must not be interpreted as zero.
-            if history
-                && reports.len() == 1
-                && reports[0].tombstone
-                && reports == shared
-                && sibling.account_group_access(group).is_ok()
-            {
-                break;
+            if history && reports.len() == 1 && reports[0].tombstone && reports == shared {
+                // The count checks the current role inside its own read. A
+                // separate access check can race the next document projection.
+                shared_count = sibling.channel_custody_count(group, event).unwrap();
+                if shared_count.is_some() {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -1058,7 +1059,6 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         .contains(&sibling.identity.public());
     let reports = source.channel_custody_observations(group, event);
     let shared_reports = sibling.channel_custody_observations(group, event);
-    let shared_count = sibling.channel_custody_count(group, event).unwrap();
     let positive = if recovered.is_ok() {
         // The existing original-event durability boundary, separate from
         // History's plaintext-only import, is required for a positive reply.

@@ -3050,8 +3050,9 @@ async fn file_terminal_negative_custody_retries_on_cadence_without_empty_cache_s
             Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
         )
         .unwrap();
-        node.set_invisible(true).await.unwrap();
     }
+    // Only the sender is hidden. Each cadence retry needs fresh recipient presence.
+    a.set_invisible(true).await.unwrap();
     b.initiate_contact_locally(&a.account_id()).await.unwrap();
     let path = ad.path().join("matching-chunks.bin");
     let bytes = [7; 32];
@@ -3387,6 +3388,34 @@ async fn grant_file_restart_permissions(a: &Node, b: &Node, al: &TcpListener, bl
     // channels before file creation or the separately driven card ACK rounds.
 }
 
+fn observe_delivery_peer(observer: &Node, peer: &Node, proof: &Announce) {
+    assert!(!peer.privacy_snapshot().invisible);
+    let fresh = peer.signed_announce(&proof.name, proof.tcp_port);
+    assert!(
+        observer
+            .roster
+            .lock()
+            .unwrap()
+            .update(&fresh, IpAddr::V4(Ipv4Addr::LOCALHOST), &observer.user_id())
+            .accepted()
+    );
+}
+
+async fn sync_private_card_ack(
+    receiver: &Arc<Node>,
+    sender: &Arc<Node>,
+    listener: &TcpListener,
+    proof: &Announce,
+    control: ConversationId,
+) {
+    // The manifest handshake removed the invisible sender from the roster.
+    // Give the receiver a signed discovery event before the reverse dial.
+    sender.set_invisible(false).await.unwrap();
+    observe_delivery_peer(receiver, sender, proof);
+    sender.set_invisible(true).await.unwrap();
+    sync_delivery_test_stage(receiver, sender, listener, control).await;
+}
+
 async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
     let mut case = super::delivery_runtime::TestTiming::new("file-restart-case-setup");
     use crate::eventlog::sync::SyncStore;
@@ -3421,6 +3450,10 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
     ))
     .await
     .expect("permission publication completes against live fixture listeners");
+    // Private handshakes withdraw public presence. Rediscover the receiver
+    // for repeated chunk requests while keeping the sender private on restart.
+    b.set_invisible(false).await.unwrap();
+    observe_delivery_peer(&a, &b, &bp);
     case.phase("file-restart-permissions-published");
     let bytes = vec![9; crate::file::CHUNK_SIZE * 2 + 1];
     let path = ad.path().join("断点续传.bin");
@@ -3457,7 +3490,7 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
             &a.identity.public(),
             &b.identity.public(),
         );
-        sync_delivery_test_stage(&b, &a, &al, control).await;
+        sync_private_card_ack(&b, &a, &al, &ap, control).await;
     })
     .await;
     if count > 1 {
@@ -3494,7 +3527,7 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
                     &a.identity.public(),
                     &b.identity.public(),
                 );
-                sync_delivery_test_stage(&b, &a, &al, control).await;
+                sync_private_card_ack(&b, &a, &al, &ap, control).await;
             })
             .await
             .expect("each independent card ACK precedes chunk-scope restoration");
@@ -3542,6 +3575,8 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
         Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
     )
     .unwrap();
+    assert!(a.privacy_snapshot().invisible);
+    observe_delivery_peer(&a, &b, &bp);
     if count == 1 {
         assert_eq!(a.account_history(&b.account_id(), 10).unwrap()[0].id, id);
     } else {
@@ -3634,7 +3669,17 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
             if !first_progress {
                 return;
             }
+            // The interrupted exchange spans an entire discovery lease. This
+            // fixture runs no multicast worker, so model Bob's signed beacons
+            // without waking delivery or changing the retry deadline.
+            let mut last_beacon = std::time::Instant::now();
             loop {
+                if delay == FilePeerDelay::PartialChunk
+                    && last_beacon.elapsed() >= crate::discovery::roster::PUBLIC_PRESENCE_TTL / 2
+                {
+                    observe_delivery_peer(&a, &b, &bp);
+                    last_beacon = std::time::Instant::now();
+                }
                 let started = std::time::Instant::now();
                 let exact = originals.iter().all(|(_, file, _)| {
                     if count == 1 {
@@ -9737,7 +9782,8 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
     a.set_allowed(&b.account_id(), true).await.unwrap();
     b.set_allowed(&a.account_id(), true).await.unwrap();
-    a.set_invisible(true).await.unwrap();
+    // Keep Bob private, but let him rediscover Alice for return receipts.
+    observe_delivery_peer(&b, &a, &ap);
     b.set_invisible(true).await.unwrap();
     let first = a
         .enqueue_to_account(&b.account_id(), b"before clear", None)
@@ -9784,6 +9830,7 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .unwrap();
     // A restarted private node has no authenticated return route in memory.
     // Drive the production reconnection probe in this fixture without background workers.
+    observe_delivery_peer(&b, &a, &ap);
     b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, second).await;
@@ -9869,6 +9916,7 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .await
         .unwrap()
         .unwrap();
+    observe_delivery_peer(&b, &a, &ap);
     b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, third).await;

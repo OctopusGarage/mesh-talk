@@ -4054,6 +4054,13 @@ history query and masking the primary failure.
 
 ### Connection state and fixture preconditions
 
+For a cached contact, establish fresh presence for the exact device before
+testing an outbound handshake. Keep offline and cold-start phases free of
+synthetic online state. When the peer must stay hidden, let it initiate the
+connection to a visible listener and verify the receiver's roster stays empty.
+Pair the [private sibling authentication test](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs)
+with the [offline dial rejection test](../crates/mesh-talk-core/src/node/privacy_routing.rs).
+
 An offline fixture that needs prompt connection failure must own and observe
 actual transport closure; reserving a TCP port does not guarantee refusal or
 retire a pending dial. The [own-copy fixture](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
