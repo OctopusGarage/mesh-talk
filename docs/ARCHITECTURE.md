@@ -1826,7 +1826,7 @@ Authenticated legacy publication creates its new database with this policy.
 
 Connection policy disables mmap and uses FULL synchronization with a 256-page
 automatic WAL checkpoint trigger and a 4 MiB retained-journal target. The
-default MAIN pager budget is 4 MiB. Participant profiles request 12 MiB on
+default MAIN pager budget is 4 MiB. Participant profiles request 20 MiB on
 their live connection so interleaved history, custody and consent lookups can
 share recently decrypted pages. The budget grows on demand. Both fresh and
 reopened profiles apply it. Relay-only and publication-staging connections

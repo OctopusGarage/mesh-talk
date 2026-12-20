@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share decrypted pages across participant recovery work
+
+Use the participant MAIN pager for interleaved retained hints, ordered
+history and consent lookups. Grow it on demand under the
+[participant budget](performance-requirements.md), leaving relay, staging
+and scratch budgets independent. Recheck physical reads and retained memory
+when the working set changes. This keeps row freshness with SQLite.
+
 ## Use federation for cross-site post offices
 
 A managed office serves its directory and federated exchanges through its

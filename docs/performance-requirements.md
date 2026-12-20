@@ -783,6 +783,13 @@ separately on a populated profile.
    `media_file_ids`. With 2,048 unrelated names, keep a miss below 100 SQLite
    VM steps and a 32-row continuation below 1,000, with no sort under either
    cold or skewed statistics. Filesystem validation still owns availability.
+   The live participant MAIN pager requests 20 MiB on demand. Keep the
+   [connection policy](ARCHITECTURE.md) separate from the scratch pager.
+   After reopening and warming 4,609 interleaved data pages, allow at most
+   four additional SQLite cache misses on the second pass. Check
+   `participant_interleaved_index_pages_stay_resident_on_reopen` and compare
+   whole-family footprint and physical reads independently on a populated
+   desktop. SQLite misses can be served from the OS cache.
    A wrapper page of up to 16 keys needs at most one statement for uncached
    positions and none for a fully cached page. Preserve duplicate positions
    and publish no partial results after a malformed row. Within one

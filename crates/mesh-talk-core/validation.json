@@ -1180,6 +1180,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::unrestricted_messages_tests::",
+            "participant_interleaved_index_pages_stay_resident_on_reopen",
             "node::participant_runtime_tests::routed_inventory_",
             "shared_local_repair_actual_owners",
             "startup_identity_precedes_blocked_durable_store_and_matches_runtime",
