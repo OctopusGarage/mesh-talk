@@ -1,6 +1,7 @@
 //! Internal indexed relay policy and bounded reclamation. Network serving and
 //! scheduler/runtime adoption remain separate owner work.
 use super::*;
+use crate::postoffice::diagnostics::RelayCounters;
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId,
@@ -57,7 +58,7 @@ pub(crate) struct IndexedRelayState {
     federation_cursors:
         std::sync::Mutex<std::collections::HashMap<FederationPeerKey, ConversationId>>,
     ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
-    ingest_observation: Option<[std::sync::atomic::AtomicU64; 5]>,
+    pub(in crate::postoffice) counters: Option<Box<RelayCounters>>,
 }
 impl IndexedRelayState {
     /// Takes the existing shared profile; never opens another connection/KDF/cache.
@@ -82,9 +83,9 @@ impl IndexedRelayState {
             work_changes: tokio::sync::watch::channel(0).0,
             federation_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
             ingest_health: Default::default(),
-            ingest_observation: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
+            counters: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
-            .then(|| std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0))),
+            .then(Box::default),
         })
     }
     pub(crate) fn storage_observation(
@@ -117,8 +118,10 @@ impl IndexedRelayState {
     pub(crate) fn ingest_observation(&self) -> Option<[u64; 5]> {
         // Independent relaxed loads are an approximate concurrent snapshot;
         // cumulative committed appends are not current retained-store growth.
-        self.ingest_observation.as_ref().map(|counts| {
-            std::array::from_fn(|index| counts[index].load(std::sync::atomic::Ordering::Relaxed))
+        self.counters.as_ref().map(|counts| {
+            std::array::from_fn(|index| {
+                counts.ingest[index].load(std::sync::atomic::Ordering::Relaxed)
+            })
         })
     }
     fn observe_ingest(&self, result: &Result<AppendOutcome, LogError>) {
@@ -152,23 +155,13 @@ impl IndexedRelayState {
                 change.emit("ingest_write");
             }
         }
-        let Some(counts) = &self.ingest_observation else {
-            return;
-        };
-        let mut current = counts[index].load(std::sync::atomic::Ordering::Relaxed);
-        while let Err(observed) = counts[index].compare_exchange_weak(
-            current,
-            current.saturating_add(1),
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-        ) {
-            current = observed;
+        if let Some(counts) = &self.counters {
+            RelayCounters::increment(&counts.ingest[index]);
         }
     }
     #[cfg(test)]
     pub(crate) fn set_ingest_observation_for_test(&mut self, enabled: bool) {
-        self.ingest_observation =
-            enabled.then(|| std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)));
+        self.counters = enabled.then(Box::default);
     }
     pub(crate) fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changes.subscribe()

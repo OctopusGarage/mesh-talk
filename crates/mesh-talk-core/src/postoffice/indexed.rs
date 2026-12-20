@@ -45,6 +45,21 @@ impl IndexedPostOffice {
     pub fn ingest_observation(&self) -> Option<[u64; 5]> {
         self.state.ingest_observation()
     }
+    /// Enables scalar counters only during exclusive startup, before sharing the office.
+    /// Never resets counters that an existing observer may have sampled.
+    pub fn enable_activity_observation(&mut self) -> bool {
+        let Some(state) = Arc::get_mut(&mut self.state) else {
+            return false;
+        };
+        state.counters.get_or_insert_with(Box::default);
+        true
+    }
+
+    /// Approximate process-local totals. No storage access or protocol authority.
+    pub fn activity_observation(&self) -> Option<super::diagnostics::RelayActivity> {
+        self.state.counters.as_ref().map(|c| c.snapshot())
+    }
+
     /// Samples durable metadata without advancing expiry or committing changes.
     pub fn storage_observation(&self) -> Result<RelayStorageObservation, LogError> {
         self.state.storage_observation()

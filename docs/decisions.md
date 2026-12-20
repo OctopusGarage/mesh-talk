@@ -1750,6 +1750,12 @@ would shorten the next round. Keep the server lifetime cap for older clients.
 The `idle_checkout_preserves_the_whole_next_round` regression and the
 [loopback reuse tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs)
 cover the last eligible checkout and retirement.
+
+Measure [relay activity](post-office-federation.md#opt-in-ingestion-observation)
+at completed rounds and committed maintenance steps. A managed observation
+uses two snapshots in the existing loop so operators can separate warmup
+from an hour of service without enabling recurring SQL tracing.
+
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](post-office-federation.md).

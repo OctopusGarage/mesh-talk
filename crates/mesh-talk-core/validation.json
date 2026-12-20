@@ -2503,7 +2503,7 @@
             "reference": "docs/post-office-federation.md#unchanged-federation-refreshes"
           },
           {
-            "name": "Default-off per-office ingestion observation counts final transaction outcomes after rollback/authority validation, uses five saturating atomics without SQL, and samples only enabled counters on an owned 30-second skipped-tick CLI timer outside core guards. Approximate cumulative appends are not retained growth or custody evidence.",
+            "name": "Default-off per-office ingestion observation counts final transaction outcomes after rollback/authority validation, counts completed outbound rounds and committed maintenance using saturating atomics without SQL, and samples outside guards on the existing skipped-tick timer. Full trace uses 30 seconds. A managed one-shot request emits two scalar snapshots after warmup and another hour, then drops its timer. Approximate cumulative appends are not retained growth or custody evidence.",
             "reference": "docs/post-office-federation.md#opt-in-ingestion-observation"
           }
         ]

@@ -74,6 +74,8 @@ fn inherited_service_directory_does_not_capture_participant_output() {
 #[test]
 fn managed_post_office_readiness_omits_identity_and_endpoints() {
     let dir = tempfile::tempdir().unwrap();
+    let request = dir.path().join("relay-activity.once");
+    std::fs::write(&request, []).unwrap();
     let child = command(dir.path(), &[])
         .env("MESH_TALK_SERVICE_LOG_DIR", dir.path())
         .env_remove("MESH_TALK_TRACE_WORK")
@@ -101,6 +103,8 @@ fn managed_post_office_readiness_omits_identity_and_endpoints() {
                     .is_ok()
             );
             assert_eq!(fields, "level=INFO operation=service_start state=listening");
+            assert!(!request.exists());
+            assert!(!text.contains("relay_activity") && !text.contains("relay_storage"));
             assert!(!text.contains("listening on tcp/"));
             break;
         }

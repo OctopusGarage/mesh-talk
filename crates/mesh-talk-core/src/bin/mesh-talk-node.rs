@@ -311,9 +311,12 @@ impl NodeLogger {
     }
 }
 
+fn trace_work_enabled() -> bool {
+    std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn initialize_node_logger() {
-    let trace_work =
-        std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let trace_work = trace_work_enabled();
     let managed = service_output::managed();
     if !managed && !trace_work {
         return;
@@ -811,6 +814,9 @@ async fn run_post_office(
         .unwrap_or_else(|| std::path::Path::new("."))
         .join("relay.log");
     let mut store = IndexedPostOffice::open_with_lease(lease, &relay_path, password, identity)?;
+    if service_output::take_activity_request() {
+        store.enable_activity_observation();
+    }
     let public_custody = args
         .office_http_public
         .then(|| store.enable_public_custody())

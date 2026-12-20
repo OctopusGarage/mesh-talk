@@ -3235,7 +3235,11 @@ The Windows installer passes an ACL-restricted log directory to the managed node
 The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
 managed node. Only the post-office role reads that setting. Participant output
 remains on stdout even if its environment inherits the directory. Managed readiness
-records a fixed listening state without the node identifier or endpoint. Service output goes to private `service.log` and
+records a fixed listening state without the node identifier or endpoint. The opt-in
+[relay activity sample](post-office-federation.md#opt-in-ingestion-observation)
+adds only cumulative scalar counts of ingestion, successful outbound rounds
+and committed maintenance. It carries no peer, mailbox, payload, address,
+path or health sequence. Service output goes to private `service.log` and
 `service.previous.log` files under the service state directory. Each volume
 holds up to 256 KiB and each record up to 4 KiB. Rotation happens on writes;
 idle logging schedules no work. Re-prepare and activate the job to adopt this

@@ -99,12 +99,14 @@ impl IndexedRelayEndpoint {
         let deadline = existing.as_ref().map_or(started + ROUND_TIMEOUT, |s| {
             (started + ROUND_TIMEOUT).min(s.created + MAX_AGE)
         });
+        let resumed = existing.is_some();
+        let mut legacy = false;
         let result = tokio::time::timeout_at(deadline.into(), async {
             if existing.is_none() && !self.reuse.probe(expected, started) {
+                legacy = true;
                 return self.sync_versions(addr, identity, expected, started).await;
             }
             let owner = self.conditional_owner(expected, started)?;
-            let resumed = existing.is_some();
             let mut socket = match existing {
                 Some(mut socket) => {
                     if let Some(network) = network {
@@ -131,6 +133,7 @@ impl IndexedRelayEndpoint {
                     drop(owner);
                     drop(socket);
                     self.reuse.unsupported(expected, started);
+                    legacy = true;
                     return self.sync_versions(addr, identity, expected, started).await;
                 }
                 Err(IndexedRelayError::UnsupportedVersion) => {
@@ -151,6 +154,16 @@ impl IndexedRelayEndpoint {
         .await
         .map_err(|_| "federation exchange deadline exceeded".to_string())?;
         if result.is_ok() {
+            // A checkout alone is not a hit. Require authorization and a complete round.
+            if let Some(counts) = &self.office.state.counters {
+                crate::postoffice::diagnostics::RelayCounters::increment(if legacy {
+                    &counts.legacy
+                } else if resumed {
+                    &counts.reused
+                } else {
+                    &counts.fresh
+                });
+            }
             self.note_call_route(expected, addr);
         }
         result
@@ -240,7 +253,8 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_rounds_share_one_handshake_and_deliver_new_mail() {
-        let pair = pair_fixture();
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let remote = pair.remote.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -285,6 +299,11 @@ mod tests {
                 .office
                 .durable_have(&event.conversation_id, &event.id)
                 .unwrap()
+        );
+        let observed = pair.local.office.activity_observation().unwrap();
+        assert_eq!(
+            (observed.fresh, observed.reused, observed.legacy),
+            (1, 2, 0)
         );
         // Model a later completed round without sleeping or backdating the clock.
         let socket = connection.0.as_mut().unwrap();
@@ -388,7 +407,8 @@ mod tests {
 
     #[tokio::test]
     async fn accepted_but_interrupted_round_drops_socket_without_downgrade() {
-        let pair = pair_fixture();
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -417,13 +437,18 @@ mod tests {
             );
             assert!(!connection.is_connected());
             assert!(pair.local.reuse.probe(&expected, Instant::now()));
+            assert_eq!(
+                pair.local.office.activity_observation().unwrap(),
+                Default::default()
+            );
         }
         task.await.unwrap();
     }
 
     #[tokio::test]
     async fn pre_acceptance_legacy_close_falls_back_and_remembers_capability() {
-        let pair = pair_fixture();
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -458,5 +483,10 @@ mod tests {
             assert!(!connection.is_connected());
         }
         task.await.unwrap();
+        let observed = pair.local.office.activity_observation().unwrap();
+        assert_eq!(
+            (observed.fresh, observed.reused, observed.legacy),
+            (0, 0, 2)
+        );
     }
 }

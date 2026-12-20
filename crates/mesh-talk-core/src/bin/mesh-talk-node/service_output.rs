@@ -25,6 +25,23 @@ pub(super) fn managed() -> bool {
     OUTPUT.get().is_some()
 }
 
+/// Only the managed host checks its private log directory, once at startup.
+/// No file contents are opened, and inability to claim a request is non-fatal.
+pub(super) fn take_activity_request() -> bool {
+    OUTPUT
+        .get()
+        .and_then(|sink| sink.lock().ok())
+        .is_some_and(|sink| claim_activity(&sink.dir))
+}
+
+fn claim_activity(dir: &std::path::Path) -> bool {
+    let request = dir.join("relay-activity.once");
+    request
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == 0)
+        && fs::remove_file(request).is_ok()
+}
+
 pub(super) fn health_line(level: log::Level, args: std::fmt::Arguments<'_>) -> String {
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -163,6 +180,27 @@ impl ServiceOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_request_requires_an_empty_file_and_is_claimed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay-activity.once");
+        assert!(!claim_activity(dir.path()));
+        fs::write(&path, b"unrelated").unwrap();
+        assert!(!claim_activity(dir.path()));
+        assert_eq!(fs::read(&path).unwrap(), b"unrelated");
+        fs::write(&path, []).unwrap();
+        assert!(claim_activity(dir.path()));
+        assert!(!claim_activity(dir.path()));
+        #[cfg(unix)]
+        {
+            let other = dir.path().join("other");
+            fs::write(&other, []).unwrap();
+            std::os::unix::fs::symlink(&other, &path).unwrap();
+            assert!(!claim_activity(dir.path()));
+            assert!(path.is_symlink() && other.exists());
+        }
+    }
+
     #[test]
     fn managed_logger_only_writes_allowed_targets_and_levels() {
         use crate::{

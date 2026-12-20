@@ -7,6 +7,54 @@ pub const HEALTH_TARGET: &str = "mesh_talk::relay_health";
 pub const CHANNEL_FANOUT_TARGET: &str = "mesh_talk::channel_fanout_work";
 pub const PHYSICAL_WORK_TARGET: &str = "mesh_talk::relay_physical_work";
 
+/// Successful outbound scheduler rounds and committed mailbox maintenance.
+/// Each field is sampled independently and never participates in scheduling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelayActivity {
+    pub fresh: u64,
+    pub reused: u64,
+    pub legacy: u64,
+    pub expired: u64,
+    pub pressure: u64,
+    pub retired: u64,
+}
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub(crate) struct RelayCounters {
+    pub ingest: [AtomicU64; 5],
+    pub fresh: AtomicU64,
+    pub reused: AtomicU64,
+    pub legacy: AtomicU64,
+    pub expired: AtomicU64,
+    pub pressure: AtomicU64,
+    pub retired: AtomicU64,
+}
+impl RelayCounters {
+    pub fn increment(counter: &AtomicU64) {
+        let mut current = counter.load(Ordering::Relaxed);
+        while let Err(observed) = counter.compare_exchange_weak(
+            current,
+            current.saturating_add(1),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            current = observed;
+        }
+    }
+    pub fn snapshot(&self) -> RelayActivity {
+        RelayActivity {
+            fresh: self.fresh.load(Ordering::Relaxed),
+            reused: self.reused.load(Ordering::Relaxed),
+            legacy: self.legacy.load(Ordering::Relaxed),
+            expired: self.expired.load(Ordering::Relaxed),
+            pressure: self.pressure.load(Ordering::Relaxed),
+            retired: self.retired.load(Ordering::Relaxed),
+        }
+    }
+}
+
 pub(crate) fn failure_class(error: &LogError) -> &'static str {
     match error {
         LogError::Database(_) => "database",

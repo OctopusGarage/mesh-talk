@@ -318,12 +318,28 @@ admission revocation; it does not assign blame. Appended totals do not measure
 current retained growth. Relaxed atomic snapshots are approximate under
 concurrency, have no storage reads or writes, and grant no protocol authority.
 
-The dedicated CLI samples enabled counters every 30 seconds in its existing
-owned loop, skips missed ticks, and emits scalar-only lines through its existing
-stdout sink outside storage guards. Enabled tracing inherits that synchronous
-sink's lifetime; it does not add a background logging task. Default-off operation
-creates no observation timer. Diagnostic traffic and log output must be separated
-from normal production resource acceptance.
+The CLI samples trace counters every 30 seconds, skipping missed ticks.
+For a bounded managed sample without SQL tracing, place an empty regular file
+named `relay-activity.once` in the private service log directory before startup.
+The managed office checks once after opening the store. A missing, nonempty,
+symlinked or unremovable request does not activate sampling. A successful claim
+removes the file. Full tracing takes precedence if also enabled.
+
+The existing relay loop emits `operation=relay_activity` after five minutes
+and one hour after the first sample, then removes the timer. Subtract the
+first report from the second within the same process. The five ingestion
+fields are `appended`, `duplicate`, `rejected`, `unavailable` and `failed`.
+Completed outbound federation rounds distinguish fresh V6, reused V6 and
+legacy sessions (`fresh`, `reused`, `legacy`). Checkout or a failed round
+does not count. Committed TTL and pressure selections (`expired`, `pressure`)
+count scopes entering cleanup. Completed retirements (`retired`) can include
+work resumed after restart. These counts do not measure physical disk I/O.
+
+Enabled counters remain process-local until exit. The existing synchronous
+sink receives only scalar totals outside storage guards. The bounded mode
+performs no observation queries and starts no worker. Default operation creates
+no counters or observation timer. Separate diagnostic windows and their log
+writes from normal production resource acceptance.
 
 ### Unchanged federation refreshes
 
