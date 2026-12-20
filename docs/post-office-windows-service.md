@@ -219,6 +219,12 @@ relay queue.
 
 ## Service diagnostics
 
+The installer checks for a fresh managed listening record as well as the TCP
+listener within the startup deadline. If the record is missing, inspect the
+running task's `--service-log-dir` argument and directory permissions. The task
+may still be running. Preserve its federation and optional service arguments
+when updating a previous installation.
+
 Under the installation root, inspect `logs/service.log` and
 `logs/service.previous.log`. The installer restricts the directory to SYSTEM
 and Administrators. Each volume holds up to 256 KiB. If records stop appearing

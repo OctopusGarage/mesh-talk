@@ -4,6 +4,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 
 | Review focus | When to run |
 | --- | --- |
+| [Post-office log review](#post-office-log-review) | Weekly, after deployment, or when delivery stalls |
 | [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
 | [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
 | [Idle load and spikes](#idle-load-and-spikes) | Weekly, after background work changes or when averages hide bursts |
@@ -18,6 +19,17 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
 The performance goals share the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste one goal block directly into a session with repository access.
+
+## Post-office log review
+
+```text
+Review the deployed Mac 2015, Mac mini and Windows post offices using the Runtime logs and reliability workflow below. Default to read-only analysis since the last checkpoint, or the last 24 hours on a first run. Follow docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and the platform service guides. Do not restart nodes, deploy changes or contact users without explicit scope.
+
+1. On each host record clock offset, process start, running revision or binary fingerprint and listener ownership. Compare the loaded launchd job or scheduled task with the installer. Confirm the configured private log directory and a listening record from this process where retained. Check both service volumes, earlier output and OS crash and log failure notices. Report gaps, rotation and dropped records separately. A prepared plist, an open socket or an empty log cannot establish health.
+2. Split by node and process start. Order health transitions by sequence within each process. Match failures and recoveries by operation and episode. Use the latest cumulative count once per episode. Keep unresolved episodes and truncated boundaries explicit. Report duration, recurrence and worst bursts for custody writes, cleanup, maintenance and federation. Keep identifiers, addresses, credentials and raw records out of the report.
+3. Correlate overlapping periods with authorized client evidence. Separate local acceptance, custody, exchange completion, recipient delivery and read state. Do not assign aggregate client timeouts to a specific relay. Compare CPU, memory, connections and physical I/O over matched intervals. Use the post-office performance goal for a verified quiet hour.
+4. Save a dated sanitized summary under ignored evaluation output. Give each host a coverage checkpoint, impact, confidence, unresolved risks and next check. For authorized changes, preserve existing arguments and identity, update one node at a time and verify fresh listening, federation readiness and recovery before continuing. Report missing end-to-end evidence.
+```
 
 ## Post-office performance
 

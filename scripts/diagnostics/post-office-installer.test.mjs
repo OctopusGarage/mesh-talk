@@ -477,71 +477,98 @@ elif args[0]=='bootstrap':
     if state['pending'] or not state['enabled']:
         print('Bootstrap failed: 37: Operation already in progress',file=sys.stderr)
         code=37
-    else: state['running']=True
+    else:
+        import time
+        state['running']=True
+        log=pathlib.Path(os.environ['MESH_TALK_INSTALLER_TEST_HOME'])/'.local/state/mesh-talk-post-office/service.log'
+        log.write_text(f'unix_seconds={int(time.time()) if not os.environ.get("STALE_LOG") else 1} level=INFO operation=service_start state=listening')
 path.write_text(json.dumps(state))
 sys.exit(code)
 `,
       { mode: 0o755 },
     );
-    const result = spawnSync("bash", [installer, "activate"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        MESH_TALK_INSTALLER_TEST_HOME: f.home,
-        MESH_TALK_LAUNCHD_STATE: path.join(f.dir, "launchd.json"),
-        PATH: `${tools}:${process.env.PATH}`,
-      },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /state = running/);
-    assert.ok(existsSync(installed));
-  },
-);
-
-test(
-  "macOS activation rejects a legacy staged discovery port before requesting sudo",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const f = fixture(t);
-    assert.equal(f.run().status, 0);
-    const plist = path.join(
-      f.home,
-      ".local/state/mesh-talk-post-office/LaunchDaemon.plist",
-    );
-    const edited = spawnSync("python3", [
-      "-c",
-      "import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); a=d['ProgramArguments']; a[a.index('--discovery-port')+1]='47479'; plistlib.dump(d,open(p,'wb'))",
-      plist,
-    ]);
-    assert.equal(edited.status, 0);
-    const tools = path.join(f.dir, "tools");
-    const sudoLog = path.join(f.dir, "sudo-called");
-    writeFileSync(
-      path.join(tools, "sudo"),
-      '#!/bin/sh\ntouch "$MESH_TALK_SUDO_LOG"\nexit 97\n',
-      { mode: 0o755 },
-    );
-    const result = spawnSync(
-      "bash",
-      [path.join(f.dir, "installer.sh"), "activate"],
-      {
+    const activate = (stale) =>
+      spawnSync("bash", [installer, "activate"], {
         encoding: "utf8",
         env: {
           ...process.env,
+          STALE_LOG: stale ? "yes" : "",
           MESH_TALK_INSTALLER_TEST_HOME: f.home,
-          MESH_TALK_SUDO_LOG: sudoLog,
+          MESH_TALK_LAUNCHD_STATE: path.join(f.dir, "launchd.json"),
           PATH: `${tools}:${process.env.PATH}`,
         },
-      },
-    );
-    assert.notEqual(result.status, 0);
-    assert.match(
-      result.stderr,
-      /Managed post offices require UDP 47478 and LAN UDP 47474/,
-    );
-    assert.ok(!existsSync(sudoLog));
+      });
+    const result = activate(false);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /state = running/);
+    assert.ok(existsSync(installed));
+    writeFileSync(path.join(tools, "sleep"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+    const stale = activate(true);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr, /No fresh listening record/);
   },
 );
+
+for (const [name, mutation, expected] of [
+  [
+    "legacy discovery port",
+    "a=d['ProgramArguments']; a[a.index('--discovery-port')+1]='47479'",
+    /Managed post offices require UDP 47478 and LAN UDP 47474/,
+  ],
+  [
+    "missing log configuration",
+    "del d['EnvironmentVariables']",
+    /managed service log directory/,
+  ],
+  [
+    "overridden log directory",
+    "d['ProgramArguments'].append('--service-log-dir=elsewhere')",
+    /managed service log directory/,
+  ],
+])
+  test(
+    `macOS activation rejects ${name} before requesting sudo`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const f = fixture(t);
+      assert.equal(f.run().status, 0);
+      const plist = path.join(
+        f.home,
+        ".local/state/mesh-talk-post-office/LaunchDaemon.plist",
+      );
+      const edited = spawnSync("python3", [
+        "-c",
+        `import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); ${mutation}; plistlib.dump(d,open(p,'wb'))`,
+        plist,
+      ]);
+      assert.equal(edited.status, 0);
+      const tools = path.join(f.dir, "tools");
+      const sudoLog = path.join(f.dir, "sudo-called");
+      writeFileSync(
+        path.join(tools, "sudo"),
+        '#!/bin/sh\ntouch "$MESH_TALK_SUDO_LOG"\nexit 97\n',
+        { mode: 0o755 },
+      );
+      const result = spawnSync(
+        "bash",
+        [path.join(f.dir, "installer.sh"), "activate"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            MESH_TALK_INSTALLER_TEST_HOME: f.home,
+            MESH_TALK_SUDO_LOG: sudoLog,
+            PATH: `${tools}:${process.env.PATH}`,
+          },
+        },
+      );
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, expected);
+      assert.ok(!existsSync(sudoLog));
+    },
+  );
 
 test(
   "macOS service defaults to TCP 47479 without a per-host port argument",

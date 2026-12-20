@@ -25,17 +25,22 @@ if [[ $phase == activate ]]; then
     [[ $# -eq 0 && -f $staged_plist ]] || usage
     plutil -lint "$staged_plist" >/dev/null
     # Reject old prepared files as well as invalid prepare arguments.
-    python3 - "$staged_plist" <<'PYPORTS'
+    python3 - "$staged_plist" "$state_dir" <<'PYPORTS'
 import plistlib
 import sys
 
 with open(sys.argv[1], "rb") as source:
-    args = plistlib.load(source)["ProgramArguments"]
+    job = plistlib.load(source)
+args = job["ProgramArguments"]
 if args.count("--port") != 1 or args[args.index("--port") + 1:args.index("--port") + 2] != ["47479"]:
     raise SystemExit("Managed post offices require TCP 47479")
 for flag, port in [("--discovery-port", "47478"), ("--lan-announce-port", "47474")]:
     if args.count(flag) != 1 or args[args.index(flag) + 1:args.index(flag) + 2] != [port]:
         raise SystemExit("Managed post offices require UDP 47478 and LAN UDP 47474")
+if job.get("EnvironmentVariables", {}).get("MESH_TALK_SERVICE_LOG_DIR") != sys.argv[2] or any(
+    arg == "--service-log-dir" or arg.startswith("--service-log-dir=") for arg in args
+):
+    raise SystemExit("Run prepare again to configure the managed service log directory")
 PYPORTS
     sudo -v
     sudo install -o root -g wheel -m 644 "$staged_plist" "$installed_plist"
@@ -55,9 +60,20 @@ PYPORTS
         exit 1
     fi
     sudo launchctl enable "system/$label"
+    started=$(date +%s)
     sudo launchctl bootstrap system "$installed_plist"
     sudo launchctl print "system/$label" | grep -E 'state =|pid =|last exit code ='
-    exit 0
+    for ((attempt=0; attempt<30; attempt++)); do
+        if awk -F '[ =]' -v start="$started" '
+            /^unix_seconds=[0-9]+ level=INFO operation=service_start state=listening$/ && $2 >= start { ready=1 }
+            END { exit !ready }
+        ' "$state_dir/service.log" 2>/dev/null; then
+            exit 0
+        fi
+        sleep 1
+    done
+    echo "No fresh listening record in the managed service log. Check the loaded job and log directory." >&2
+    exit 1
 fi
 
 source_binary=

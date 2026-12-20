@@ -180,6 +180,7 @@ foreach ($rule in $firewallRules) {
     }
 }
 
+$started = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
 Start-ScheduledTask -TaskName $taskName
 $deadline = (Get-Date).AddSeconds(30)
 do {
@@ -187,12 +188,18 @@ do {
         Where-Object { $_.OwningProcess -in @(Get-Process -Name 'mesh-talk-node' -ErrorAction SilentlyContinue | ForEach-Object Id) } |
         Select-Object -First 1
     if ($listener -and (Get-ScheduledTask -TaskName $taskName).State -eq 'Running') {
-        break
+        $ready = Get-Content -LiteralPath (Join-Path $serviceLogs 'service.log') -ErrorAction SilentlyContinue |
+            Where-Object { $_ -match '^unix_seconds=([0-9]+) level=INFO operation=service_start state=listening$' -and [long]$Matches[1] -ge $started } |
+            Select-Object -First 1
+        if ($ready) { break }
     }
     Start-Sleep -Milliseconds 500
 } while ((Get-Date) -lt $deadline)
 if (-not $listener -or (Get-ScheduledTask -TaskName $taskName).State -ne 'Running') {
     throw 'Post-office task did not start a TCP 47479 listener within 30 seconds'
+}
+if (-not $ready) {
+    throw 'No fresh listening record in the managed service log. Check the task action and log directory.'
 }
 Write-Output "Installed $binary"
 Write-Output "Data $data"

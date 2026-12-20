@@ -141,6 +141,13 @@ if [ -f "$HOME/Library/LaunchAgents/com.octopusgarage.mesh-talk.post-office.plis
 fi
 ```
 
+Activation rejects a staged job with a missing or overridden managed log
+directory before requesting administrator privileges. It waits up to 30 seconds
+for a listening record from the new launch. A timeout leaves the job installed.
+Check the loaded system job for `MESH_TALK_SERVICE_LOG_DIR` and compare its
+arguments with the staged plist before reactivation. Preserve existing federation
+peers and service options when preparing an update.
+
 After preparing and activating the matching node and installer, inspect
 `~/.local/state/mesh-talk-post-office/service.log` and `service.previous.log`
 for the latest node output. Together the two volumes hold at most 512 KiB.
