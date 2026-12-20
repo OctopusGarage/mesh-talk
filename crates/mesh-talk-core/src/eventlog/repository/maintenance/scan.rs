@@ -1,6 +1,20 @@
 //! Durable bounded snapshot collection and abandoned candidate cleanup.
 use super::*;
 
+// Keep the two cursor shapes stable across rows. Only the prepared programs
+// are reused. Each step reads the current job and request bound in its transaction.
+const FIRST_PROFILE: &str = "SELECT id,author,lamport,ciphertext_bytes,parent_count,commit_ordinal
+    FROM retained_events INDEXED BY retained_events_kind_author
+    WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND kind=8
+      AND ?3 IS NULL AND ?4 IS NULL AND ?5 IS NULL
+    ORDER BY author,lamport,id LIMIT 1";
+pub(super) const NEXT_PROFILE: &str =
+    "SELECT id,author,lamport,ciphertext_bytes,parent_count,commit_ordinal
+    FROM retained_events INDEXED BY retained_events_kind_author
+    WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND kind=8
+      AND (author,lamport,id)>(CAST(?3 AS BLOB),CAST(?4 AS BLOB),CAST(?5 AS BLOB))
+    ORDER BY author,lamport,id LIMIT 1";
+
 impl EventRepository {
     /// Queue only currently retained active Profile sources from one discovery
     /// page, including our own author. Presentation entitlement is independent.
@@ -92,7 +106,7 @@ impl EventRepository {
         {
             return Ok(None);
         }
-        let mut stmt=c.prepare("SELECT source_revision,conversation,after_author,after_clock,after_id,candidate_count,candidate_bytes,complete FROM event_profile_jobs WHERE job=?1 AND domain=?2")?;
+        let mut stmt=c.prepare_cached("SELECT source_revision,conversation,after_author,after_clock,after_id,candidate_count,candidate_bytes,complete FROM event_profile_jobs WHERE job=?1 AND domain=?2")?;
         let mut rows = stmt.query(params![token.job.as_slice(), self.domain.0.as_slice()])?;
         let Some(row) = rows.next()? else {
             return Ok(None);
@@ -201,12 +215,11 @@ impl EventRepository {
                     progress.state = MaintenanceState::Stale;
                     return Ok(progress);
                 };
-                let after = if job.author.is_some() {
-                    "AND (author,lamport,id)>(?3,?4,?5)"
+                let mut stmt = c.prepare_cached(if job.author.is_some() {
+                    NEXT_PROFILE
                 } else {
-                    "AND ?3 IS NULL AND ?4 IS NULL AND ?5 IS NULL"
-                };
-                let mut stmt=c.prepare(&format!("SELECT id,author,lamport,ciphertext_bytes,parent_count,commit_ordinal FROM retained_events WHERE domain=?1 AND conversation=?2 AND kind=8 {after} ORDER BY author,lamport,id LIMIT 1"))?;
+                    FIRST_PROFILE
+                })?;
                 let mut rows = stmt.query(params![
                     self.domain.0.as_slice(),
                     conv.as_slice(),
@@ -222,20 +235,18 @@ impl EventRepository {
                     if job.author != Some(author) {
                         clear_profile_leaves(c, job_id)?;
                     }
-                    let referenced:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM retained_event_parents WHERE domain=?1 AND parent=?2)",params![self.domain.0.as_slice(),id.as_slice()],|r|r.get(0))?;
+                    let referenced:bool=c.prepare_cached("SELECT EXISTS(SELECT 1 FROM retained_event_parents WHERE domain=?1 AND parent=?2)")?.query_row(params![self.domain.0.as_slice(),id.as_slice()],|r|r.get(0))?;
                     // Late raw replay is charged and advances the scan cursor,
                     // but cannot expand this request's destructive eligibility.
                     if nonnegative(row.get(5)?)? <= through && !referenced {
-                        c.execute(
-                            "INSERT INTO event_profile_leaves VALUES(?1,?2,?3,?4)",
-                            params![job_id, clock.as_slice(), id.as_slice(), estimate],
-                        )?;
-                        let leaves:i64=c.query_row("SELECT count(*) FROM (SELECT 1 FROM event_profile_leaves WHERE job=?1 LIMIT 4)",[job_id],|r|r.get(0))?;
+                        c.prepare_cached("INSERT INTO event_profile_leaves VALUES(?1,?2,?3,?4)")?
+                            .execute(params![job_id, clock.as_slice(), id.as_slice(), estimate])?;
+                        let leaves:i64=c.prepare_cached("SELECT count(*) FROM (SELECT 1 FROM event_profile_leaves WHERE job=?1 LIMIT 4)")?.query_row([job_id],|r|r.get(0))?;
                         if leaves > 3 {
                             return Err(corrupt("maintenance leaf buffer exceeds bound"));
                         }
                         if leaves == 3 {
-                            let mut leaf=c.prepare("SELECT lamport,id,estimated_bytes FROM event_profile_leaves WHERE job=?1 ORDER BY lamport,id LIMIT 1")?;
+                            let mut leaf=c.prepare_cached("SELECT lamport,id,estimated_bytes FROM event_profile_leaves WHERE job=?1 ORDER BY lamport,id LIMIT 1")?;
                             let mut leaves = leaf.query([job_id])?;
                             let leaf = leaves
                                 .next()?
@@ -245,21 +256,21 @@ impl EventRepository {
                             let cost = nonnegative(leaf.get(2)?)?;
                             let count = advance(job.count)?;
                             let bytes = checked_total(job.bytes, cost)?;
-                            c.execute(
+                            c.prepare_cached(
                                 "INSERT INTO event_profile_candidates VALUES(?1,?2,?3,?4,?5)",
-                                params![
-                                    job_id,
-                                    conv.as_slice(),
-                                    old_id.as_slice(),
-                                    author.as_slice(),
-                                    cost
-                                ],
-                            )?;
-                            c.execute("DELETE FROM event_profile_leaves WHERE job=?1 AND lamport=?2 AND id=?3",params![job_id,old_clock.as_slice(),old_id.as_slice()])?;
-                            c.execute("UPDATE event_profile_jobs SET candidate_count=?2,candidate_bytes=?3 WHERE job=?1",params![job_id,count,bytes])?;
+                            )?
+                            .execute(params![
+                                job_id,
+                                conv.as_slice(),
+                                old_id.as_slice(),
+                                author.as_slice(),
+                                cost
+                            ])?;
+                            c.prepare_cached("DELETE FROM event_profile_leaves WHERE job=?1 AND lamport=?2 AND id=?3")?.execute(params![job_id,old_clock.as_slice(),old_id.as_slice()])?;
+                            c.prepare_cached("UPDATE event_profile_jobs SET candidate_count=?2,candidate_bytes=?3 WHERE job=?1")?.execute(params![job_id,count,bytes])?;
                         }
                     }
-                    c.execute("UPDATE event_profile_jobs SET after_author=?2,after_clock=?3,after_id=?4 WHERE job=?1",params![job_id,author.as_slice(),clock.as_slice(),id.as_slice()])?;
+                    c.prepare_cached("UPDATE event_profile_jobs SET after_author=?2,after_clock=?3,after_id=?4 WHERE job=?1")?.execute(params![job_id,author.as_slice(),clock.as_slice(),id.as_slice()])?;
                 } else {
                     self.advance_profile_conversation(c, token, Some(conv))?;
                 }
