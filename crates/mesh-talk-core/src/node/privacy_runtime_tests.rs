@@ -414,6 +414,7 @@ async fn private_probe_refreshes_public_presence_before_its_lease_expires() {
             });
         }
     });
+    alice.observe_directory_for_test(&proof);
     let probes = tokio::spawn(alice.run_private_route_probes());
     let result = tokio::time::timeout(Duration::from_secs(13), async {
         arrivals.recv().await.unwrap();
