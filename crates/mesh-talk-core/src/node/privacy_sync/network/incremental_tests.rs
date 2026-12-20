@@ -81,6 +81,17 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let owner = node.sync_store(&peer.public());
     let store = owner.lock().unwrap();
     let upload = store.open_history_upload(&conversation).unwrap();
+    assert!(!upload.view.preparation.lock().unwrap().ready());
+    let before = super::VIEW_CHECKS.get();
+    let first = store
+        .prepare_history_upload_step(&upload, PreparationBudget::default())
+        .unwrap();
+    assert!(!first.ready);
+    assert_eq!(
+        super::VIEW_CHECKS.get() - before,
+        2,
+        "check the participant view once before and once after a history step"
+    );
     prepare_upload(&store, &upload);
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();

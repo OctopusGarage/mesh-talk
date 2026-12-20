@@ -982,6 +982,38 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
+    // Both entry points validate the view before reaching this synchronous
+    // step. Keep the post-step observation and policy check here for both.
+    fn prepare_validated_view_step(
+        &self,
+        view: &ParticipantView,
+        budget: PreparationBudget,
+    ) -> Result<PreparationStep, LogError> {
+        // Keep the observation that was actually validated. Recapturing here
+        // could absorb an authority change between validation and preparation.
+        let before = view.observed.lock().expect("view observation lock").clone();
+        let (step, _phase) = {
+            let mut preparation = view.preparation.lock().expect("view preparation lock");
+            let step = preparation.step(self, view, budget);
+            (step, preparation.progress_phase())
+        };
+        #[cfg(test)]
+        if let Err(error) = &step {
+            self.node.trace_account_client(&self.peer, || {
+                format!("history_preparation_failed phase={_phase} error={error}")
+            });
+        }
+        let step = step?;
+        let after = self.network_observation(&view.conversation)?;
+        if !before.permits_preparation_progress(&after)
+            || !self.policy_unchanged(&view.conversation, &view.policy)
+        {
+            return Err(LogError::StaleCursor);
+        }
+        *view.observed.lock().expect("view observation lock") = after;
+        Ok(step)
+    }
+
     pub(in crate::node) fn prepare_history_upload_step(
         &self,
         upload: &HistoryUpload,
@@ -1000,7 +1032,9 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("upload export lock");
         let mut step = if !ready {
-            let mut step = NetworkSyncStore::prepare_view_step(self, view, budget)?;
+            // validate_history_upload already checked the participant view
+            // and the captured logical order for this turn.
+            let mut step = self.prepare_validated_view_step(view, budget)?;
             // The outgoing parent closure is a separate bounded phase. Never
             // hand off partially computed sibling/share-off flags.
             step.ready = false;
@@ -1403,6 +1437,11 @@ impl GuardedSyncStore<'_> {
         ids
     }
 }
+#[cfg(test)]
+thread_local! {
+    static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl NetworkSyncStore for GuardedSyncStore<'_> {
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
@@ -1771,31 +1810,11 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
         self.validate_view(view)?;
-        // Keep the observation that was actually validated. Recapturing here
-        // could absorb an authority change between validation and preparation.
-        let before = view.observed.lock().expect("view observation lock").clone();
-        let (step, _phase) = {
-            let mut preparation = view.preparation.lock().expect("view preparation lock");
-            let step = preparation.step(self, view, budget);
-            (step, preparation.progress_phase())
-        };
-        #[cfg(test)]
-        if let Err(error) = &step {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_preparation_failed phase={_phase} error={error}")
-            });
-        }
-        let step = step?;
-        let after = self.network_observation(&view.conversation)?;
-        if !before.permits_preparation_progress(&after)
-            || !self.policy_unchanged(&view.conversation, &view.policy)
-        {
-            return Err(LogError::StaleCursor);
-        }
-        *view.observed.lock().expect("view observation lock") = after;
-        Ok(step)
+        self.prepare_validated_view_step(view, budget)
     }
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError> {
+        #[cfg(test)]
+        VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
         let binding = NetworkSyncStore::validate_view(
             self.node.log.lock().expect("log lock").repository()?,
             &view.repository,

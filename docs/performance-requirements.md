@@ -69,6 +69,10 @@ is prompt but delivery still stalls. Bound history scans by page and work
 turn, reuse unchanged verified results and defer unchanged failures through
 the existing retry owner. Never add a polling loop to reclaim capacity.
 
+Validate the participant view once before and once after each history upload
+preparation step. Keep the captured logical order check at both boundaries
+and compare policy and source observations across the work. Exercise
+`ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.
 Keep only the last successful check on the leased view. Revalidate on a
