@@ -415,7 +415,7 @@ Online at their 15-second deadline; cross-network observations at 120 seconds
 without a new valid public observation. Explicit withdrawal remains immediate. Route retention is independent: authenticated
 routes remain dial candidates for 300 seconds and routed candidates for 120 seconds.
 Transport-only authentication cannot renew the public observation deadline.
-Direct DM payload and receipt dials require current direct endpoint evidence or recent authentication for the exact device and endpoint. A directory observation refreshes the mailbox path. Historical addresses remain available to the bounded reconnection probe. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback.
+Direct DM payload and receipt dials require current direct endpoint evidence or recent authentication for the exact device and endpoint. A directory observation refreshes the mailbox path. Historical addresses remain available to the bounded reconnection probe. A cached contact address requires current presence for the exact device before a new TCP connection, including forced probes. Unknown status after restart, reconnect grace, a manual grant and prior authentication cannot substitute for presence. Two invisible contacts may need rediscovery or mailbox delivery. Post offices retain independent recovery.
 
 Participant scheduling uses the same per-device continuity window as desktop
 presentation. A short gap preserves retry backoff for profile publication,
@@ -429,9 +429,8 @@ Continuity never grants mailbox membership, dial authority or pull permission.
 Historical-route authentication probes run once per device, with its addresses
 sharing the existing bounded route race. Their five-second schedule starts at
 the beginning of each round, without overlapping rounds or appending another
-sleep after slow authentication. When the cache has no endpoints, roster
-changes, the first durably recorded endpoint and network changes own probe
-wakeup. Empty discovery snapshots do not dispatch blocking persistence work.
+sleep after slow authentication. When no cached device is eligible, roster changes, new durable
+addresses and network changes wake the parked probe worker. Empty discovery snapshots do not dispatch blocking persistence work.
 A cached address must not allocate a separate probe lane for the same device. Only permitted fresh public authentication can
 renew presence; the fifteen-second observation lease is unchanged.
 Periodic probes reuse sufficiently fresh direct signed discovery for the same
@@ -439,10 +438,10 @@ full device, account, role and exact endpoint. The existing worker schedules the
 earliest observation deadline minus its handshake budget alongside its five-second
 check, so losing discovery can still trigger timely authentication between ticks.
 Authenticated-only, directory and gateway hints do not qualify for this reuse.
-Manual probes and network changes retain forced authentication. Skipping a probe
+Manual probes and network changes force authentication only for eligible devices. Skipping a probe
 does not renew presence, establish a TCP connection or authorize application data.
 Failed historical probes use the existing bounded, jittered retry schedule
-(up to five minutes); peers without qualifying discovery keep their existing cadence.
+(up to five minutes); unknown and offline contacts wait for discovery.
 Other delivery schedules retain their existing fifteen-second ceiling. Local
 admission pressure releases only the exact probe reservation, preserving learned
 peer failures and the later of its provisional deadline or five seconds from

@@ -1409,25 +1409,21 @@ impl Node {
             Arc::new(move || control.generation.load(Ordering::SeqCst) == generation),
         );
     }
-    /// A retired public observation suppresses cached dials. A private-only
-    /// device with no public history has unknown presence, not a withdrawal.
-    pub(super) fn known_offline_contact(
+    /// Directory identity, authentication history and presentation grace
+    /// cannot revive a contact. Infrastructure has independent recovery.
+    pub(super) fn has_live_presence(
         &self,
         expected: &PublicIdentity,
         now: std::time::Instant,
     ) -> bool {
-        let roster = self.roster.lock().expect("roster lock");
-        if let Some(peer) = roster
+        self.roster
+            .lock()
+            .expect("roster lock")
             .get(&expected.user_id())
-            .filter(|peer| peer.public == *expected)
-        {
-            return !peer.post_office
-                && peer.presence_deadline(now).is_none()
-                && peer.reconnect_remaining(now).is_zero();
-        }
-        roster
-            .historical_announcement(expected)
-            .is_some_and(|proof| !proof.post_office)
+            .is_some_and(|peer| {
+                peer.public == *expected
+                    && (peer.post_office || peer.presence_deadline(now).is_some())
+            })
     }
 
     pub(in crate::node) fn privacy_route_candidates(
@@ -1531,44 +1527,6 @@ impl Node {
                         crate::transport::net::canonical_peer_ip(address.ip()),
                     )
                 })
-    }
-
-    // Hidden peers deliberately have no public roster entry. Reconnect only to
-    // their saved, account-bound endpoint under the historical dial budget.
-    fn pinned_return_endpoint(
-        &self,
-        address: std::net::SocketAddr,
-        expected: &PublicIdentity,
-    ) -> bool {
-        if self
-            .roster
-            .lock()
-            .expect("roster lock not poisoned")
-            .get(&expected.user_id())
-            .is_some()
-        {
-            return false;
-        }
-        self.privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned")
-            .as_ref()
-            .is_some_and(|state| {
-                state.routes.contains(
-                    expected,
-                    crate::transport::net::canonical_peer_ip(address.ip()),
-                ) && state
-                    .proofs
-                    .by_author(&expected.ed25519_pub)
-                    .is_some_and(|proof| {
-                        proof.public() == *expected
-                            && proof.tcp_port == address.port()
-                            && proof
-                                .account_id()
-                                .is_some_and(|account| state.policy.allows(&account))
-                    })
-            })
     }
 
     fn current_recipient_endpoint(
@@ -1816,18 +1774,25 @@ impl Node {
         let route_allowed = |candidate: std::net::SocketAddr| {
             // Recheck after admission and stagger waits, including preferred
             // routes and forced probes. Preserve explicitly supplied new targets.
-            if self.known_offline_contact(expected, std::time::Instant::now())
-                && (!interactive
-                    || candidate != addr
-                    || self
-                        .privacy
-                        .state
-                        .read()
-                        .expect("privacy lock")
-                        .as_ref()
-                        .is_some_and(|state| state.routes.contains(expected, candidate.ip())))
-            {
-                return false;
+            if !self.has_live_presence(expected, std::time::Instant::now()) {
+                let guard = self.privacy.state.read().expect("privacy lock");
+                let cached = guard
+                    .as_ref()
+                    .is_some_and(|state| state.routes.contains(expected, candidate.ip()));
+                let probe = matches!(
+                    purpose,
+                    DialPurpose::ScheduledProbe | DialPurpose::ForcedProbe
+                );
+                if (cached || candidate != addr || probe)
+                    && !guard.as_ref().is_some_and(|state| {
+                        state
+                            .proofs
+                            .by_author(&expected.ed25519_pub)
+                            .is_some_and(|proof| proof.post_office && proof.public() == *expected)
+                    })
+                {
+                    return false;
+                }
             }
             match purpose {
                 DialPurpose::DirectFile { account, network } => {
@@ -1843,10 +1808,8 @@ impl Node {
         );
         if recipient_delivery {
             let now = std::time::Instant::now();
-            candidates.retain(|candidate| {
-                self.current_recipient_endpoint(*candidate, expected, now)
-                    || self.pinned_return_endpoint(*candidate, expected)
-            });
+            candidates
+                .retain(|candidate| self.current_recipient_endpoint(*candidate, expected, now));
         }
         if candidates.is_empty() {
             return Err(TransportError::Noise("no peer route available".into()));
@@ -1915,8 +1878,6 @@ impl Node {
                     let historical = if recipient_delivery {
                         if self.current_recipient_endpoint(candidate, expected, now) {
                             false
-                        } else if self.pinned_return_endpoint(candidate, expected) {
-                            true
                         } else {
                             return Err(TransportError::AdmissionDenied);
                         }

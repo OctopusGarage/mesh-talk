@@ -90,6 +90,7 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let proof = bob.signed_announce("Bob", address.port());
+    alice.observe_directory_for_test(&proof);
     {
         let mut guard = alice.privacy.state.write().unwrap();
         let state = guard.as_mut().unwrap();
@@ -449,6 +450,7 @@ async fn private_probe_does_not_multiply_handshakes_for_one_devices_cached_addre
         "Bob",
         addr.port(),
     );
+    alice.observe_directory_for_test(&proof);
     {
         let mut state = alice.privacy.state.write().unwrap();
         let state = state.as_mut().unwrap();
@@ -514,6 +516,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let proof = bob.signed_announce("Bob", address.port());
+    alice.observe_directory_for_test(&proof);
     {
         let mut guard = alice.privacy.state.write().unwrap();
         let state = guard.as_mut().unwrap();
@@ -552,6 +555,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
     );
     let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proof = bob.signed_announce("Bob", replacement.local_addr().unwrap().port());
+    alice.observe_directory_for_test(&proof);
     alice
         .privacy
         .state
@@ -607,6 +611,7 @@ async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
             "Cached departed device",
             address.port(),
         );
+        alice.observe_directory_for_test(&proof);
         {
             let mut state = alice.privacy.state.write().unwrap();
             let state = state.as_mut().unwrap();
@@ -741,12 +746,7 @@ async fn dm_flush_skips_cached_recipient_after_relay_only_discovery() {
         .await
         .unwrap();
     alice.roster.lock().unwrap().forget(&expected);
-    assert!(alice.pinned_return_endpoint(address, &expected));
-    let other_port = if address.port() == 1 { 2 } else { 1 };
-    assert!(!alice.pinned_return_endpoint(
-        std::net::SocketAddr::new(address.ip(), other_port),
-        &expected
-    ));
+    alice.flush_delivery(id).await;
     let relay = "127.0.0.1:9".parse().unwrap();
     {
         let mut roster = alice.roster.lock().unwrap();
@@ -820,6 +820,7 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
             "Cached departed device",
             address.port(),
         );
+        alice.observe_directory_for_test(&proof);
         {
             let mut state = alice.privacy.state.write().unwrap();
             let state = state.as_mut().unwrap();

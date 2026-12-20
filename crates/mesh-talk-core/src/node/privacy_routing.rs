@@ -300,6 +300,25 @@ impl Node {
             .next()
     }
 
+    // A current directory observation makes the device online without
+    // making any of its historical IPs fresh direct endpoints.
+    #[cfg(test)]
+    pub(in crate::node) fn observe_directory_for_test(&self, proof: &crate::discovery::Announce) {
+        let relay = "127.0.0.1:9".parse().unwrap();
+        let mut roster = self.roster.lock().unwrap();
+        assert!(
+            roster
+                .update_relayed(proof, relay, &self.user_id())
+                .accepted()
+        );
+        roster.set_directory_expiry(
+            &proof.user_id,
+            relay,
+            Instant::now() + Duration::from_secs(15),
+            1,
+        );
+    }
+
     #[cfg(test)]
     pub(in crate::node) async fn probe_private_routes(self: &Arc<Self>) {
         self.probe_private_routes_with_budget(super::transport::HANDSHAKE_TIMEOUT)
@@ -313,21 +332,12 @@ impl Node {
         let mut roster = self.subscribe_roster_changes();
         let mut forced = false;
         loop {
-            // Preserve start-to-start pacing for a populated cache. With no
-            // endpoints, roster changes or the first durable private route own
-            // the next turn. Neither a steady empty roster nor a sleeping
-            // timer should queue discovery persistence work.
+            // Cache-only contacts cannot become eligible by waiting. Park
+            // until discovery, a route insertion or a network change.
             tick.reset();
-            let repair = self
+            let (active, repair) = self
                 .probe_private_routes_round(super::transport::HANDSHAKE_TIMEOUT, forced)
                 .await;
-            let active = self
-                .privacy
-                .state
-                .read()
-                .expect("privacy lock not poisoned")
-                .as_ref()
-                .is_some_and(|state| !state.routes.is_empty());
             forced = tokio::select! {
                 _ = tick.tick(), if active => false,
                 _ = self.privacy.route_probe_work.notified(), if !active => false,
@@ -361,13 +371,14 @@ impl Node {
         self: &Arc<Self>,
         budget: Duration,
         forced: bool,
-    ) -> Option<Instant> {
+    ) -> (bool, Option<Instant>) {
         #[cfg(test)]
         self.trace_account_client(&self.identity.public(), || {
             "private_route_probe_round".into()
         });
         let mut repair: Option<Instant> = None;
-        if self.cached_peer_snapshot_async().await.is_err() {
+        let retry_snapshot = self.cached_peer_snapshot_async().await.is_err();
+        if retry_snapshot {
             log::warn!("verified discovery cache update failed");
         }
         let mut peers = self.cached_routing_peers();
@@ -378,10 +389,10 @@ impl Node {
         let observed = Instant::now();
         peers.retain(|peer| {
             devices.insert(peer.public.user_id())
-                && !self.known_offline_contact(&peer.public, observed)
+                && (peer.post_office || self.has_live_presence(&peer.public, observed))
         });
         if peers.is_empty() {
-            return None;
+            return (retry_snapshot, None);
         }
         // Advance only launched or deliberately deferred devices. Cancellation
         // must not skip the suffix that this round never examined.
@@ -620,7 +631,7 @@ impl Node {
                 })
                 .await;
         }
-        repair
+        (true, repair)
     }
 }
 
@@ -658,6 +669,12 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        tokio::time::advance(Duration::from_secs(35)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            rounds.try_recv().is_err(),
+            "unknown cached peer must park the worker"
+        );
         worker.abort();
         assert!(worker.await.unwrap_err().is_cancelled());
     }
@@ -673,31 +690,61 @@ mod tests {
         let proof =
             crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
         let public = proof.public();
+        {
+            let mut guard = node.privacy.state.write().unwrap();
+            let state = guard.as_mut().unwrap();
+            state.proofs.record(&proof).unwrap();
+            state.routes.record(&public, addr.ip()).unwrap();
+            state
+                .policy
+                .grant(
+                    &proof.account_id().unwrap(),
+                    "peer",
+                    super::super::PermissionSource::Manual,
+                )
+                .unwrap();
+        }
+        for phase in 0..3 {
+            if phase == 1 {
+                node.observe_directory_for_test(&proof);
+                node.roster.lock().unwrap().set_directory_expiry(
+                    &proof.user_id,
+                    "127.0.0.1:9".parse().unwrap(),
+                    Instant::now(),
+                    1,
+                );
+            } else if phase == 2 {
+                node.roster.lock().unwrap().forget(&public);
+            }
+            assert!(!node.has_live_presence(&public, Instant::now()));
+            tokio::time::timeout(Duration::from_secs(1), async {
+                node.probe_private_routes_round(Duration::from_secs(1), false)
+                    .await;
+                assert!(node.private_probe_dial(addr, &public, true).await.is_err());
+                assert!(node.privacy_dial(addr, &public).await.is_err());
+                assert!(
+                    node.privacy_dial_with_admission(
+                        addr,
+                        &public,
+                        super::super::session_pool::AuthenticationAdmission::RecipientDelivery
+                    )
+                    .await
+                    .is_err()
+                );
+            })
+            .await
+            .unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                    .await
+                    .is_err()
+            );
+        }
         node.roster
             .lock()
             .unwrap()
             .update(&proof, addr.ip(), &node.user_id());
-        node.cache_discovered_peers().unwrap();
-        node.roster.lock().unwrap().forget(&public);
-        assert!(node.known_offline_contact(&public, Instant::now()));
-        tokio::time::timeout(Duration::from_secs(1), async {
-            node.probe_private_routes_round(Duration::from_secs(1), false)
-                .await;
-            assert!(node.private_probe_dial(addr, &public, true).await.is_err());
-            assert!(node.privacy_dial(addr, &public).await.is_err());
-        })
-        .await
-        .unwrap();
-        assert!(
-            tokio::time::timeout(Duration::from_millis(50), listener.accept())
-                .await
-                .is_err()
-        );
-        node.roster
-            .lock()
-            .unwrap()
-            .update(&proof, addr.ip(), &node.user_id());
-        assert!(!node.known_offline_contact(&public, Instant::now()));
+        assert!(node.has_live_presence(&public, Instant::now()));
         tokio::select! {
             _ = node.privacy_dial(addr,&public) => panic!("expected a new connection"),
             accepted = listener.accept() => { accepted.unwrap(); },
@@ -732,6 +779,7 @@ mod tests {
                 .routes
                 .failed_probe(&peer.public(), addr.ip(), addr.port(), epoch);
         }
+        node.observe_directory_for_test(&proof);
         node.probe_private_routes_round(Duration::from_secs(2), false)
             .await;
         let guard = node.privacy.state.read().unwrap();

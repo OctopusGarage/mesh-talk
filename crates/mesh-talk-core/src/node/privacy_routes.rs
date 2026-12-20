@@ -222,10 +222,9 @@ impl RouteCache {
         if let Some(ip) = evicted {
             self.clear_failure(public, ip);
         }
-        let was_empty = self.routes.is_empty();
         self.routes = next;
         self.scheduling_digest.take();
-        if was_empty && let Some(waker) = &self.first_route {
+        if let Some(waker) = &self.first_route {
             waker.notify_one();
         }
         Ok(())

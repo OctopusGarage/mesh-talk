@@ -50,6 +50,13 @@ async fn manual_allow_publishes_private_route_without_online_presence() {
         "an allowed account must not see invisible Alice online"
     );
     assert!(bob.peer_public(alice.user_id()).is_some());
+    // Authorization alone cannot initiate a new connection to an invisible peer.
+    alice.set_invisible(false).await.unwrap();
+    let proof = alice.node.signed_announce("Alice", alice.listen_tcp_port());
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&proof, "127.0.0.1".parse().unwrap(), bob.user_id());
     bob.send_dm(alice.user_id(), b"first message is the return message")
         .await
         .unwrap();
@@ -158,6 +165,26 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     alice.roster.lock().unwrap().evict_stale(Duration::ZERO);
     bob.roster.lock().unwrap().evict_stale(Duration::ZERO);
     assert!(alice.peers().is_empty() && bob.peers().is_empty());
+    assert!(
+        bob.node
+            .privacy_dial(
+                format!("127.0.0.1:{}", ports.0).parse().unwrap(),
+                &alice.node.identity.public(),
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), arx.recv())
+            .await
+            .is_err()
+    );
+    alice.set_invisible(false).await.unwrap();
+    let proof = alice.node.signed_announce("Alice", ports.0);
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&proof, "127.0.0.1".parse().unwrap(), bob.user_id());
     bob.send_dm(&ids.0, b"after both restart").await.unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), arx.recv())
@@ -476,7 +503,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
     {
         let mut state = alice.privacy.state.write().unwrap();
         let state = state.as_mut().unwrap();
-        for proof in proofs {
+        for proof in &proofs {
             state
                 .policy
                 .grant(
@@ -485,7 +512,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
                     super::super::PermissionSource::Manual,
                 )
                 .unwrap();
-            state.proofs.record(&proof).unwrap();
+            state.proofs.record(proof).unwrap();
             state
                 .routes
                 .record(
@@ -499,7 +526,9 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
     // old fixture's 300ms deadline. Fair selection must not require instant auth.
     let delayed_gate = bob.node.privacy.gate.clone();
     let mut delayed_responder = Some(delayed_gate.write().await);
-    alice.roster.lock().unwrap().evict_stale(Duration::ZERO);
+    for proof in &proofs {
+        alice.observe_directory_for_test(proof);
+    }
     assert_eq!(
         alice
             .privacy
@@ -521,7 +550,14 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
             launched,
         );
     }
-    assert!(alice.roster.lock().unwrap().get(&live_id).is_none());
+    assert!(
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(&live_id)
+            .is_some_and(|peer| !peer.has_direct_route())
+    );
     {
         let round =
             alice.probe_private_routes_with_budget(super::super::transport::HANDSHAKE_TIMEOUT);
@@ -534,7 +570,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
                     _ = &mut release, if delayed_responder.is_some() => drop(delayed_responder.take()),
                     _ = &mut round => break,
                     _ = tokio::time::sleep(Duration::from_millis(20)) => {
-                        if alice.roster.lock().unwrap().get(&live_id).is_some() { break; }
+                        if alice.roster.lock().unwrap().get(&live_id).is_some_and(|peer| peer.has_direct_route()) { break; }
                     }
                 }
             }
@@ -553,7 +589,12 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
         "live route must be admitted without exceeding the bounded round: {launched} starts"
     );
     assert!(
-        alice.roster.lock().unwrap().get(&live_id).is_some(),
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(&live_id)
+            .is_some_and(|peer| peer.has_direct_route()),
         "later live route was starved by the same first eight stalled devices"
     );
     accept.abort();
