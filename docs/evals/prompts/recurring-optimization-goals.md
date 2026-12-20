@@ -1,6 +1,6 @@
 # Recurring optimization goals
 
-Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. For a repeat run, include the previous evidence and the checks still outstanding.
+Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. The table suggests when to run each goal. It does not schedule runs. For a repeat run, include the previous evidence and the checks still outstanding.
 
 | Review focus | When to run |
 | --- | --- |
@@ -12,18 +12,19 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [Desktop UI and UX polish](#desktop-ui-and-ux-polish) | Monthly, before a release, or after a change to a frequently used workflow |
 | [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
+| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Test strategy and coverage](#test-strategy-and-coverage) | Monthly, after an escaped regression, or when a capability or validation gate changes |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
-| [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
-| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
+| [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
+| [CI feedback time and reliability](#ci-feedback-time-and-reliability) | Every one or two weeks, after runner or matrix changes, or when PR checks repeatedly stall or need reruns |
 
 The performance goals share the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste one goal block directly into a session with repository access.
 
 ## Post-office log review
 
 ```text
-Review the deployed Mac 2015, Mac mini and Windows post offices using the Runtime logs and reliability workflow below. Default to read-only analysis since the last checkpoint, or the last 24 hours on a first run. Follow docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and the platform service guides. Do not restart nodes, deploy changes or contact users without explicit scope.
+Review the deployed Mac 2015, Mac mini and Windows post offices using the "Runtime logs and reliability" section in docs/evals/prompts/recurring-optimization-goals.md. Default to read-only analysis since the last checkpoint, or the last 24 hours on a first run. Follow docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and the platform service guides. Do not restart nodes, deploy changes or contact users without explicit scope.
 
 Use node scripts/diagnostics/relay-review.mjs service on stdin with one host's previous then active log in order. Keep separate runs even for identical listening seconds. A null start, missing first transition (first differs from episode), invalid record, sequence gap or conflicting duplicate requires manual review. Compare each run with its own prior sequence, retaining unresolved episodes even after rotation. Recheck gaps on the next pass because emission can be out of order. Never advance a failed host's checkpoint.
 For desktop evidence pipe each volume separately into the same script with client, then all three oldest first with client YYYY-MM-DDTHH:MM:SS using the prior local window end (exclusive). Check missing volumes, clock changes, duplicate lines and partial windows before accepting totals. Keep the client watermark separate. Use a stable snapshot or retry if rotation overlaps collection.
@@ -207,7 +208,7 @@ Set a goal to reduce the bytes users download and install for Mesh Talk while pr
 ## Mesh Foundation SDK and application boundaries
 
 ```text
-Review how Mesh Talk on requirements-work uses Mesh Foundation. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
+Review how Mesh Talk uses Mesh Foundation on the requested branch. Use the current branch if none is specified. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
 
 Trace each selected path from its production entry point through the application adapter to the released SDK operation or local implementation. Include discovery, direct sessions, relay and federation paths in the initial inventory. Identify what each layer owns. Distinguish active writers, historical readers and test fixtures. Answer four questions:
 
@@ -256,14 +257,14 @@ Finish when the selected gap has been rechecked, the budget is reached, or the e
 ## Documentation accuracy and usability
 
 ```text
-Set a goal to bring Mesh Talk's documentation and implementation into agreement on requirements-work and make each maintained guide easier to use. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
+Set a goal to bring Mesh Talk's documentation and implementation into agreement on the requested branch and make each maintained guide easier to use. Use the current branch if none is specified. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
 
 1. Record the revision and working-tree state. Inventory the tracked documentation, including contributor instructions, user help, site sources, crate guides, specifications and operational runbooks. On repeat runs, start with changed behavior, its readers and previous gaps, then cover the remaining inventory. Track coverage by document and capability.
 2. Check both directions. Trace each current behavioral claim to its production entry point, configuration, script or test. Trace implemented user and operator workflows back to instructions a reader can find. Walk examples as written: check prerequisites, flags, defaults, data paths, expected results and recovery. Give particular attention to commands that create state and to the distinction between local, CI and release gates.
 3. Resolve discrepancies against the owning requirement or recorded decision. Correct stale guidance. When production behavior violates a settled contract, fix the owning implementation and verify the failure and recovery paths. If the intended behavior is undecided, record the precise decision needed. Keep proposed capabilities and historical measurements clearly identified.
 4. Edit for the reader's task. Consolidate repeated rules in their owning guide, replace copies with precise links and add descriptive headings where readers struggle to locate an answer. Remove superseded material after checking inbound references and preserving applicable compatibility rules, operational evidence and release provenance.
 5. Run the affected checks. Verify paths and heading anchors, exercise changed instructions where feasible, and run help, structural or behavior tests as applicable. Recheck each fix and search other entry points for the same discrepancy. Finish when a follow-up pass finds no further evidence-backed corrections in the reviewed scope. If coverage or runtime evidence is incomplete, identify what remains and where the next run should resume.
-6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
+6. Confirm the checked-out branch matches the branch reviewed before committing verified, task-owned changes there. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
 
 ## Architecture diagram maintenance
@@ -335,7 +336,7 @@ Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and f
 
 ## CI feedback time and reliability
 
-Use this goal weekly or bi-weekly, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+Use this goal every one or two weeks, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
 
 ```text
 Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
