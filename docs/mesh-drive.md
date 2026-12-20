@@ -93,7 +93,15 @@ reader's matching grants only. They grant no access themselves.
 
 Each source shows the account avatar and a device suffix. An office uses
 its device icon. A disconnected or reassigned device loses its displayed
-rows and pending reads. Refresh to include newly reachable devices.
+rows and pending reads. The source count includes eligible devices in the
+scan even when a device returns no files or its listing fails. Only a completed
+scan without failures can establish an empty result. A timeout or a busy local
+Drive has its own retry hint. Other failures do not disclose remote policy.
+
+While the view is active, a failed or interrupted first page gets one fresh
+read when the same device and account reconnect, up to 20 such recoveries per
+visit. Pending native reads must finish first. Refresh to include new devices
+or check again after that budget is spent.
 
 Matching digest and size group visible copies while preserving each name
 and source. Downloads and independent saves can try up to eight matching

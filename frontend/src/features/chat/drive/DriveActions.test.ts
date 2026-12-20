@@ -1589,3 +1589,108 @@ it.each([false, true])(
     }
   },
 );
+
+it("counts a failed source, retries once after reconnection and distinguishes an empty reply", async () => {
+  const peer = {
+    ...useChat.getState().peers[1],
+    name: "Duncan",
+    account_id: "duncan",
+  };
+  const roster = async (online: boolean, account_id = "duncan") => {
+    await act(async () =>
+      useChat.setState({ peers: [{ ...peer, online, account_id }] }),
+    );
+  };
+  await roster(true);
+  bridge.invoke
+    .mockClear()
+    .mockRejectedValueOnce(Error("private native details"))
+    .mockRejectedValueOnce({ kind: "invalid-input", message: "Drive is busy" })
+    .mockResolvedValue({ entries: [], more: false });
+  await click("network");
+  const text = () => document.body.textContent!;
+  expect(text()).toContain(i18n.t("meshDrive.scanSources", { sources: 1 }));
+  expect(text()).toContain(key("listingUnavailable"));
+  expect(text()).not.toContain("private native details");
+  expect(text()).not.toContain(key("empty"));
+  expect(text()).not.toContain(key("noAccessible"));
+  expect(
+    document.querySelector("details[open] [data-drive-avatar=account]"),
+  ).toBeTruthy();
+  await roster(true);
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+  await roster(false);
+  expect(text()).toContain(key("noDevices"));
+  await roster(true);
+  expect(text()).toContain(key("listingBusy"));
+  await roster(true);
+  expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("details button")!.click(),
+  );
+  expect(text()).toContain(key("noAccessible"));
+  expect(document.querySelector("details")).toBeNull();
+  await roster(false);
+  await roster(true);
+  expect(bridge.invoke).toHaveBeenCalledTimes(3);
+});
+
+it("never accepts a disconnected page or retries it against a different account", async () => {
+  const peer = useChat.getState().peers[1];
+  await act(async () => useChat.setState({ peers: [peer] }));
+  let finish!: (result: unknown) => void;
+  bridge.invoke.mockClear().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("network");
+  await act(async () => {
+    useChat.setState({ peers: [] });
+    useChat.setState({ peers: [{ ...peer, account_id: "replacement" }] });
+    finish({ entries: [file] });
+  });
+  expect(document.body.textContent).not.toContain(file.name);
+  expect(bridge.invoke).toHaveBeenCalledTimes(1);
+});
+
+it("shows a deadline failure and drains the old listing before recovery", async () => {
+  const peer = useChat.getState().peers[1];
+  await act(async () => useChat.setState({ peers: [peer] }));
+  let finish!: (result: unknown) => void;
+  bridge.invoke
+    .mockClear()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({
+      entries: [{ ...file, name: "fresh.txt" }],
+      more: false,
+    });
+  vi.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+  });
+  try {
+    await click("network");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(document.body.textContent).toContain(key("listingTimeout"));
+    await act(async () => {
+      useChat.setState({ peers: [] });
+      useChat.setState({ peers: [peer] });
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ entries: [file] }));
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain("fresh.txt");
+    expect(document.body.textContent).not.toContain(file.name);
+    expect(document.body.textContent).not.toContain(key("listingTimeout"));
+  } finally {
+    vi.useRealTimers();
+  }
+});

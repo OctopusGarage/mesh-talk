@@ -1399,6 +1399,12 @@ that already owns the slot. The [drive dialog test](../frontend/src/features/cha
 holds an upload across navigation and checks that a failing first batch
 cannot starve later eligible files.
 
+A failed listing cannot establish an empty collection. Count discovered
+sources separately from returned items. The [Drive network tests](../frontend/src/features/chat/drive/DriveActions.test.ts)
+cover an empty success, failure, watchdog expiry and account replacement.
+Revalidate the same identity on reconnect and drain the retired read before
+admitting a fresh request.
+
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate

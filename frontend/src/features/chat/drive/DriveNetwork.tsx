@@ -24,7 +24,11 @@ import {
 import type { ChannelInfo } from "@/lib/types";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { humanSize } from "@/lib/format";
-import { readWithDeadline, startTrackedRead } from "@/lib/readDeadline";
+import {
+  NativeReadUnavailable,
+  readWithDeadline,
+  startTrackedRead,
+} from "@/lib/readDeadline";
 import { useChat } from "@/store/chat";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { listRemote, type Entry } from "./driveRemote";
@@ -41,7 +45,30 @@ export type Origin = {
   }[];
 };
 const originKey = (o: Origin) => o.source + "/" + o.device;
-type Cursor = Origin & { offset: number; recheck?: boolean };
+type Cursor = Origin & {
+  offset: number;
+  recheck?: boolean;
+  peerName?: string;
+  issue?: ReturnType<typeof listingIssue>;
+};
+
+function listingIssue(error: unknown) {
+  if (error instanceof NativeReadUnavailable)
+    return error.message === "Native read timed out"
+      ? "listingTimeout"
+      : "listingBusy";
+  if (
+    error &&
+    typeof error === "object" &&
+    "kind" in error &&
+    error.kind === "invalid-input" &&
+    "message" in error &&
+    error.message === "Drive is busy"
+  )
+    return "listingBusy";
+  // The publisher deliberately does not distinguish unavailable and denied.
+  return "listingUnavailable";
+}
 type Row = { origin: Origin; file: Entry };
 type Props = {
   owner: string;
@@ -105,6 +132,7 @@ function sources(): Cursor[] {
       source,
       device: peer.user_id,
       label,
+      peerName: source !== myAccountId ? peer.name : undefined,
       offset: 0,
     });
   }
@@ -131,6 +159,7 @@ export function DriveNetwork({
   const [failed, setFailed] = useState<Cursor[]>([]);
   const failedPages = useEffectEvent(() => failed);
   const [restoring, setRestoring] = useState(false);
+  const [sourceCount, setSourceCount] = useState(0);
   const [pending, setPending] = useState(0);
   const [running, setRunning] = useState(false);
   const [sourceFilter, selectSource] = useState<Origin>();
@@ -204,10 +233,11 @@ export function DriveNetwork({
     const { files, order } = session.current!;
     let queue = session.current!.queue;
     const eligible = new Map(available.map((c) => [c.device, c]));
+    setSourceCount(eligible.size);
     const reconcile = (c: Cursor) => {
       const current = eligible.get(c.device);
       return current?.source === c.source
-        ? [{ ...c, label: current.label }]
+        ? [{ ...c, label: current.label, peerName: current.peerName }]
         : [];
     };
     if (resume) {
@@ -267,30 +297,63 @@ export function DriveNetwork({
     setRunning(false);
     setWaiting(false);
 
-    // Peer changes only retire cursors. A reconnect needs a fresh listing,
-    // never a late reply from the old account or an automatic background scan.
+    // Recover only an interrupted or failed first page. Never admit a new
+    // identity or revive a retired request while the old reader is draining.
+    const interrupted = new Set<string>();
+    const recovered = new Set<string>();
+    const ready = new Map<string, Cursor>();
+    let currentRead: Cursor | undefined;
+    const firstFailures = new Set(
+      (resume ? failedPages().flatMap(reconcile) : [])
+        .filter((c) => !c.offset)
+        .map(originKey),
+    );
     const valid = (c: Origin) => eligible.get(c.device)?.source === c.source;
     const unsubscribe = useChat.subscribe((next, prev) => {
       if (next.peers === prev.peers && next.myId === prev.myId) return;
-      const live = new Set(sources().map(originKey));
-      const before = eligible.size;
+      const live = new Map(sources().map((c) => [originKey(c), c]));
+      for (const key of interrupted) {
+        const cursor = live.get(key);
+        if (cursor) ready.set(key, cursor);
+        else ready.delete(key);
+      }
+      const retired = new Set<string>();
       for (const [id, cursor] of eligible)
-        if (!live.has(originKey(cursor))) eligible.delete(id);
-      if (eligible.size === before) return;
+        if (!live.has(originKey(cursor))) {
+          const key = originKey(cursor);
+          if (
+            !recovered.has(key) &&
+            interrupted.size + recovered.size < batchSize &&
+            (firstFailures.delete(key) ||
+              (currentRead?.device === id && !currentRead.offset))
+          )
+            interrupted.add(key);
+          retired.add(id);
+          eligible.delete(id);
+          furthest.delete(id);
+        }
+      if (!retired.size) {
+        recover();
+        return;
+      }
+      setSourceCount(eligible.size);
       for (const [key, row] of files) if (!valid(row.origin)) files.delete(key);
       queue = session.current!.queue = queue.filter(valid);
-      setRows((old) => old.filter((row) => valid(row.origin)));
-      setFailed((old) => old.filter(valid));
+      // React may apply these updates after a reconnect in the same batch.
+      // Capture the retirement, not the mutable membership of the next visit.
+      setRows((old) => old.filter((row) => !retired.has(row.origin.device)));
+      setFailed((old) => old.filter((c) => !retired.has(c.device)));
       setPending(queue.length);
       setRestoring(queue.some((c) => c.recheck));
       selectSource((old) =>
-        old && !valid(old)
+        old && retired.has(old.device)
           ? {
               ...old,
               label: t("presence.offline") + " · " + old.device.slice(-6),
             }
           : old,
       );
+      recover();
     });
     // Publish the first result immediately. Coalesce subsequent pages without
     // extending the first dirty deadline, and flush the tail before going idle.
@@ -314,7 +377,20 @@ export function DriveNetwork({
       );
     }
     const windowWait = new AbortController();
-    const run = async (retry?: Cursor, scan?: boolean) => {
+    function recover() {
+      if (!active || reading || !ready.size || files.size > windowSize - 20)
+        return;
+      const cursor = ready.values().next().value!;
+      const key = originKey(cursor);
+      ready.delete(key);
+      interrupted.delete(key);
+      recovered.add(key);
+      eligible.set(cursor.device, cursor);
+      setSourceCount(eligible.size);
+      queue.unshift(cursor);
+      void run(undefined, false, true);
+    }
+    const run = async (retry?: Cursor, scan?: boolean, recovery = false) => {
       if (reading || !active || (retry && !valid(retry))) return;
       reading = true;
       setRunning(true);
@@ -333,11 +409,12 @@ export function DriveNetwork({
         setLimit(60);
       }
 
-      const count = retry
-        ? 1
-        : scan
-          ? batchSize
-          : Math.min(batchSize, queue.length);
+      const count =
+        retry || recovery
+          ? 1
+          : scan
+            ? batchSize
+            : Math.min(batchSize, queue.length);
       setPending(queue.length);
       for (
         let i = 0;
@@ -362,6 +439,7 @@ export function DriveNetwork({
         const cursor = retry ?? queue[0];
         if (!cursor || !valid(cursor)) break;
         const { source, device, offset } = cursor;
+        currentRead = cursor;
         const read = startTrackedRead(() =>
           listRemote(owner, source, device, offset),
         );
@@ -371,9 +449,11 @@ export function DriveNetwork({
         });
         try {
           const page = await read.result;
+          currentRead = undefined;
           if (!active) return;
           if (!valid(cursor)) continue;
           if (retry) setFailed((old) => old.filter((c) => c !== retry));
+          if (!offset) firstFailures.delete(originKey(cursor));
           for (const file of page.entries)
             files.set(JSON.stringify([source, device, file.id]), {
               file,
@@ -389,10 +469,17 @@ export function DriveNetwork({
             });
           }
           dirty = true;
-        } catch {
+        } catch (cause) {
+          currentRead = undefined;
           if (!active) return;
           if (!valid(cursor)) continue;
-          if (!retry) setFailed((old) => [...old, cursor]);
+          if (!offset) firstFailures.add(originKey(cursor));
+          const failure: Cursor = { ...cursor, issue: listingIssue(cause) };
+          setFailed((old) =>
+            retry
+              ? old.map((c) => (c === retry ? failure : c))
+              : [...old, failure],
+          );
         }
         if (!retry) queue.shift();
         if (dirty) {
@@ -405,6 +492,7 @@ export function DriveNetwork({
       setRestoring(queue.some((c) => c.recheck));
       reading = false;
       setRunning(false);
+      recover();
     };
     launch.current = (cursor, scan) => void run(cursor, scan);
     if (queue.length) void run();
@@ -460,11 +548,10 @@ export function DriveNetwork({
     () => new Map(channels.map((c) => [c.channel_id, c])),
     [channels],
   );
-  const { origins, sourceCount } = useMemo(() => {
+  const origins = useMemo(() => {
     const origins = new Map(rows.map((r) => [originKey(r.origin), r.origin]));
-    const sourceCount = origins.size;
     if (sourceFilter && !origins.has(filter)) origins.set(filter, sourceFilter);
-    return { origins, sourceCount };
+    return origins;
   }, [rows, sourceFilter, filter]);
   const extensions = useMemo(
     () =>
@@ -504,7 +591,7 @@ export function DriveNetwork({
     );
   }, [rows, groups, access, filter, ext, term, sort, own, label]);
   const selectStyle =
-    "h-8 min-w-0 max-w-full rounded-md border bg-background px-2 text-sm";
+    "h-9 w-full min-w-0 truncate rounded-md border bg-background px-2 text-sm";
   return (
     <WorkspacePanel
       frame="workspace"
@@ -546,7 +633,7 @@ export function DriveNetwork({
           <DialogDescription>{t("meshDrive.networkHint")}</DialogDescription>
         </DialogHeader>
       </div>
-      <div className="grid grid-cols-2 items-center gap-2 @[620px]:flex @[620px]:flex-wrap">
+      <div className="grid grid-cols-2 items-center gap-2 @[520px]:grid-cols-[auto_minmax(0,1fr)_auto]">
         <Button
           size="sm"
           variant="ghost"
@@ -558,7 +645,7 @@ export function DriveNetwork({
         </Button>
         <Input
           autoFocus
-          className="col-span-2 row-start-2 min-w-0 flex-1 @[620px]:min-w-40"
+          className="col-span-2 row-start-2 min-w-0 @[520px]:col-auto @[520px]:row-auto"
           type="search"
           aria-label={t("meshDrive.findLoaded")}
           placeholder={t("meshDrive.findLoaded")}
@@ -589,6 +676,8 @@ export function DriveNetwork({
           <RefreshCw />
           {t("meshDrive.reload")}
         </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2 @[660px]:grid-cols-4">
         <select
           className={selectStyle}
           aria-label={t("meshDrive.allAccess")}
@@ -665,12 +754,14 @@ export function DriveNetwork({
         </Button>
       )}
       <div role="status" className="text-sm text-muted-foreground">
-        {t("meshDrive.results", {
-          shown: Math.min(limit, matches.length),
-          total: groups.length,
-          sources: sourceCount,
-          pending,
-        })}{" "}
+        {!groups.length && !pending && !running
+          ? t("meshDrive.scanSources", { sources: sourceCount })
+          : t("meshDrive.results", {
+              shown: Math.min(limit, matches.length),
+              total: groups.length,
+              sources: sourceCount,
+              pending,
+            })}{" "}
         {restoring && !running && (
           <Button
             variant="outline"
@@ -685,7 +776,7 @@ export function DriveNetwork({
       </div>
       {waiting && (
         <p role="alert">
-          {t("common.loadFailed")}{" "}
+          {t("meshDrive.listingBusy")}{" "}
           <Button
             disabled={busy || running}
             onClick={() => launch.current(stalled.current)}
@@ -700,34 +791,66 @@ export function DriveNetwork({
         </p>
       )}
       {failed.length > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm">
-            {t("common.loadFailed")} ({failed.length})
+        <details
+          key={failed.length === 1 ? "one" : "many"}
+          open={failed.length === 1}
+          className="rounded-lg border p-3 text-sm"
+        >
+          <summary className="cursor-pointer font-medium">
+            {t("meshDrive.failedListings", { count: failed.length })}
           </summary>
           {failed.map((c) => (
-            <Button
+            <div
               key={JSON.stringify([c.source, c.device, c.offset])}
-              variant="ghost"
-              size="sm"
-              disabled={running || busy}
-              onClick={() => launch.current(c)}
+              className="mt-3 flex flex-wrap items-center gap-2"
             >
               <SourceAvatar source={c.source} device={c.device} />
-              {t(
-                rows.length > windowSize - 20
-                  ? "meshDrive.retryNext"
-                  : "common.retry",
-              )}{" "}
-              · {label(c)} · #{1 + c.offset / 20}
-            </Button>
+              <div className="min-w-0 flex-1 basis-32">
+                <div className="truncate font-medium" title={label(c)}>
+                  {failed.length === 1 && c.peerName ? c.peerName : label(c)}
+                </div>
+                <p className="text-muted-foreground">
+                  {t("meshDrive." + c.issue)}
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={running || busy}
+                onClick={() => launch.current(c)}
+                aria-label={
+                  t("common.retry") +
+                  " · " +
+                  label(c) +
+                  (c.offset ? " · #" + (1 + c.offset / 20) : "")
+                }
+              >
+                {t(
+                  rows.length > windowSize - 20
+                    ? "meshDrive.retryNext"
+                    : "common.retry",
+                )}
+              </Button>
+            </div>
           ))}
         </details>
       )}
-      {!running && !matches.length && (
-        <p className="text-center text-muted-foreground">
-          {t("meshDrive.empty")}
-        </p>
-      )}
+      {!running &&
+        !matches.length &&
+        !waiting &&
+        !error &&
+        !failed.length &&
+        !pending && (
+          <p className="text-center text-muted-foreground">
+            {t(
+              !sourceCount
+                ? "meshDrive.noDevices"
+                : rows.length || filter
+                  ? "meshDrive.noMatches"
+                  : "meshDrive.noAccessible",
+            )}
+          </p>
+        )}
       <ul className="divide-y">
         {matches.slice(0, limit).map((copies) => {
           const { origin, file } = copies[0];

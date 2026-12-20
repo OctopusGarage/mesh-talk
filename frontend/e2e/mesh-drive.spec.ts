@@ -729,3 +729,70 @@ for (const [width, height, theme] of [
     await expect(network).toBeFocused();
   });
 }
+
+test("Network resources distinguish failed listings from an empty Drive", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 620 });
+  await seedThemeBeforeLoad(page, "light");
+  await enterChatShell(page);
+  await page.evaluate(() => {
+    const api = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = api.invoke;
+    let available = false;
+    window.addEventListener(
+      "drive-available",
+      () => {
+        available = true;
+      },
+      { once: true },
+    );
+    api.invoke = async (cmd, args) => {
+      if (cmd === "owner_drive_remote" && !available)
+        throw Error("untrusted error");
+      if (cmd === "owner_drive" || cmd === "owner_drive_remote")
+        return { entries: [], more: false, bytes: 0 };
+      return invoke(cmd, args);
+    };
+  });
+  await page.getByRole("button", { name: "My drive", exact: true }).click();
+  const pane = page.locator('[data-workspace="drive"]');
+  await pane
+    .getByRole("button", { name: "Network resources", exact: true })
+    .click();
+  const failures = pane
+    .locator("details")
+    .filter({ hasText: "Couldn’t load files" });
+  await expect(failures).toBeVisible();
+  await expect(pane.getByText("No files", { exact: true })).toHaveCount(0);
+  await expect(pane.getByText("No files are shared with you.")).toHaveCount(0);
+  if (!(await failures.evaluate((el) => el.hasAttribute("open"))))
+    await failures.locator("summary").click();
+  await expect(
+    failures.getByRole("button", { name: /Retry/ }).first(),
+  ).toBeEnabled();
+  await expect(pane).not.toContainText("untrusted error");
+  for (const width of [900, 420]) {
+    await page.setViewportSize({ width, height: 620 });
+    await expect(pane.getByRole("combobox")).toHaveCount(4);
+    await expect
+      .poll(() => pane.evaluate((el) => el.scrollWidth - el.clientWidth))
+      .toBeLessThanOrEqual(1);
+    await pane.screenshot({
+      path: test.info().outputPath("failure-" + width + ".png"),
+    });
+  }
+  await page.evaluate(() => window.dispatchEvent(new Event("drive-available")));
+  await pane.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(failures).toHaveCount(0);
+  await expect(pane.getByText("No files are shared with you.")).toBeVisible();
+});
