@@ -1084,6 +1084,9 @@
         "Require a destination before accepting and distinguish progress, refusal, failure and completion."
       ],
       "context_files": [
+        "frontend/src/components/ui/app-select.tsx",
+        "frontend/src/components/ui/disclosure-summary.tsx",
+        "frontend/src/components/ui/radio.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/DirectTransfer.test.ts"
       ]
