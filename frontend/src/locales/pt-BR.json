@@ -451,6 +451,7 @@
     "legacyFiles": "Acesso não especificado",
     "searchFurther": "Pesquisar nas próximas 20 páginas entre dispositivos",
     "hostHint": "Este dispositivo fornecerá uma cópia independente ao grupo mesmo quando o autor estiver offline.",
+    "sharingOff": "O compartilhamento da unidade está desativado.",
     "scanSources": "Fontes encontradas · {{sources}}",
     "failedListings": "Não foi possível carregar os arquivos ({{count}})",
     "listingTimeout": "O tempo de espera acabou. Tente novamente.",

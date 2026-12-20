@@ -451,6 +451,7 @@
     "legacyFiles": "未知授權類型",
     "searchFurther": "跨裝置搜尋之後 20 頁",
     "hostHint": "呢部裝置會為群組成員提供獨立副本，原發布者離線後都可以下載。",
+    "sharingOff": "對方未開網盤分享。",
     "scanSources": "今次搵到 {{sources}} 個來源",
     "failedListings": "載入唔到檔案清單（{{count}}）",
     "listingTimeout": "請求逾時，請再試。",

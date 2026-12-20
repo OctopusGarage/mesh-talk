@@ -226,7 +226,7 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
-            "name": "Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
+            "name": "Paused publishers answer authenticated listings with status only. Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
             "reference": "docs/mesh-drive.md#sharing"
           },
           {

@@ -451,6 +451,7 @@
     "legacyFiles": "Unspecified access",
     "searchFurther": "Search next 20 pages across devices",
     "hostHint": "This device will serve an independent copy to group members even when the publisher is offline.",
+    "sharingOff": "Drive sharing is turned off.",
     "scanSources": "Sources in this scan · {{sources}}",
     "failedListings": "Couldn’t load files ({{count}})",
     "listingTimeout": "The request timed out. Try again.",

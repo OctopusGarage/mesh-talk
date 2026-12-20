@@ -69,6 +69,7 @@ function sameFile(candidate: Entry, previous: Entry) {
 const noPeers: ReturnType<typeof useChat.getState>["peers"] = [];
 type Folder = Pick<Entry, "id" | "name">;
 interface Page {
+  sharing_disabled?: boolean;
   trail?: [string, string][];
   folders?: Record<string, string>;
   protection?: [string, number][];
@@ -2182,15 +2183,17 @@ export default function Contents({
                   : t(
                       !page
                         ? "meshDrive.loading"
-                        : !myShares &&
-                            !remote &&
-                            !archive &&
-                            !trash &&
-                            !query &&
-                            !moving &&
-                            !offset
-                          ? "meshDrive.emptyStart"
-                          : "meshDrive.empty",
+                        : page.sharing_disabled
+                          ? "meshDrive.sharingOff"
+                          : !myShares &&
+                              !remote &&
+                              !archive &&
+                              !trash &&
+                              !query &&
+                              !moving &&
+                              !offset
+                            ? "meshDrive.emptyStart"
+                            : "meshDrive.empty",
                     )}
               </div>
             )}

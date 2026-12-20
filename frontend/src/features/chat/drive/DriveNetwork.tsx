@@ -159,6 +159,7 @@ export function DriveNetwork({
   const [failed, setFailed] = useState<Cursor[]>([]);
   const failedPages = useEffectEvent(() => failed);
   const [restoring, setRestoring] = useState(false);
+  const [sharingOff, setSharingOff] = useState(false);
   const [sourceCount, setSourceCount] = useState(0);
   const [pending, setPending] = useState(0);
   const [running, setRunning] = useState(false);
@@ -177,6 +178,7 @@ export function DriveNetwork({
     owner: string;
     epoch: number;
     queue: Cursor[];
+    disabled: Map<string, string>;
     files: Map<string, Row>;
     order: Map<string, number>;
   } | null>(null);
@@ -221,6 +223,7 @@ export function DriveNetwork({
         owner,
         epoch,
         queue: available,
+        disabled: new Map(),
         files: new Map(),
         order: new Map(),
       };
@@ -230,9 +233,15 @@ export function DriveNetwork({
       scroll.current = 0;
       anchor.current = null;
     }
-    const { files, order } = session.current!;
+    const { files, order, disabled } = session.current!;
     let queue = session.current!.queue;
     const eligible = new Map(available.map((c) => [c.device, c]));
+    for (const [device, key] of disabled) {
+      const cursor = eligible.get(device);
+      if (cursor && originKey(cursor) === key) eligible.delete(device);
+      else disabled.delete(device);
+    }
+    setSharingOff(disabled.size > 0);
     setSourceCount(eligible.size);
     const reconcile = (c: Cursor) => {
       const current = eligible.get(c.device);
@@ -312,6 +321,11 @@ export function DriveNetwork({
     const unsubscribe = useChat.subscribe((next, prev) => {
       if (next.peers === prev.peers && next.myId === prev.myId) return;
       const live = new Map(sources().map((c) => [originKey(c), c]));
+      const before = disabled.size;
+      for (const [device, key] of disabled) {
+        if (!live.has(key)) disabled.delete(device);
+      }
+      if (before && !disabled.size) setSharingOff(false);
       for (const key of interrupted) {
         const cursor = live.get(key);
         if (cursor) ready.set(key, cursor);
@@ -336,6 +350,10 @@ export function DriveNetwork({
         recover();
         return;
       }
+      retire(retired);
+      recover();
+    });
+    function retire(retired: Set<string>, paused = false) {
       setSourceCount(eligible.size);
       for (const [key, row] of files) if (!valid(row.origin)) files.delete(key);
       queue = session.current!.queue = queue.filter(valid);
@@ -347,14 +365,15 @@ export function DriveNetwork({
       setRestoring(queue.some((c) => c.recheck));
       selectSource((old) =>
         old && retired.has(old.device)
-          ? {
-              ...old,
-              label: t("presence.offline") + " · " + old.device.slice(-6),
-            }
+          ? paused
+            ? undefined
+            : {
+                ...old,
+                label: t("presence.offline") + " · " + old.device.slice(-6),
+              }
           : old,
       );
-      recover();
-    });
+    }
     // Publish the first result immediately. Coalesce subsequent pages without
     // extending the first dirty deadline, and flush the tail before going idle.
     let cancelPublish: (() => void) | undefined;
@@ -452,6 +471,16 @@ export function DriveNetwork({
           currentRead = undefined;
           if (!active) return;
           if (!valid(cursor)) continue;
+          if (page.sharing_disabled) {
+            // A pause supersedes earlier pages and their pending cursors.
+            // Retiring the source also removes this request from the queue.
+            disabled.set(device, originKey(cursor));
+            eligible.delete(device);
+            firstFailures.delete(originKey(cursor));
+            setSharingOff(true);
+            retire(new Set([device]), true);
+            continue;
+          }
           if (retry) setFailed((old) => old.filter((c) => c !== retry));
           if (!offset) firstFailures.delete(originKey(cursor));
           for (const file of page.entries)
@@ -754,14 +783,16 @@ export function DriveNetwork({
         </Button>
       )}
       <div role="status" className="text-sm text-muted-foreground">
-        {!groups.length && !pending && !running
-          ? t("meshDrive.scanSources", { sources: sourceCount })
-          : t("meshDrive.results", {
-              shown: Math.min(limit, matches.length),
-              total: groups.length,
-              sources: sourceCount,
-              pending,
-            })}{" "}
+        {!sourceCount && sharingOff
+          ? null
+          : !groups.length && !pending && !running
+            ? t("meshDrive.scanSources", { sources: sourceCount })
+            : t("meshDrive.results", {
+                shown: Math.min(limit, matches.length),
+                total: groups.length,
+                sources: sourceCount,
+                pending,
+              })}{" "}
         {restoring && !running && (
           <Button
             variant="outline"
@@ -844,7 +875,9 @@ export function DriveNetwork({
           <p className="text-center text-muted-foreground">
             {t(
               !sourceCount
-                ? "meshDrive.noDevices"
+                ? sharingOff
+                  ? "meshDrive.sharingOff"
+                  : "meshDrive.noDevices"
                 : rows.length || filter
                   ? "meshDrive.noMatches"
                   : "meshDrive.noAccessible",

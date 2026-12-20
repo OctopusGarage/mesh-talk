@@ -451,6 +451,7 @@
     "legacyFiles": "授权类型未知",
     "searchFurther": "跨设备搜索后续 20 页",
     "hostHint": "本机会为群成员提供独立副本，原发布者离线后仍可下载。",
+    "sharingOff": "对方未开启网盘共享。",
     "scanSources": "本次发现 {{sources}} 个来源",
     "failedListings": "文件列表加载失败（{{count}}）",
     "listingTimeout": "请求超时，请重试。",

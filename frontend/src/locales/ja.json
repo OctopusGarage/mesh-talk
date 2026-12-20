@@ -451,6 +451,7 @@
     "legacyFiles": "種別不明",
     "searchFurther": "全端末で続きの20ページを検索",
     "hostHint": "この端末でグループ用のコピーを公開します。元の共有者がオフラインでもダウンロードできます。",
+    "sharingOff": "ドライブの共有はオフになっています。",
     "scanSources": "検出したソース · {{sources}}",
     "failedListings": "ファイル一覧を読み込めませんでした（{{count}}）",
     "listingTimeout": "時間切れです。もう一度お試しください。",

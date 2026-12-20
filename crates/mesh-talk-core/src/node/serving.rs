@@ -1125,11 +1125,7 @@ impl Node {
             return;
         }
         if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
-            self.serve_optional(
-                super::OptionalFeature::DriveSharing,
-                self.serve_drive(&mut channel, request),
-            )
-            .await;
+            self.serve_drive(&mut channel, request).await;
             return;
         }
         if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {

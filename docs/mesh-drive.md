@@ -94,8 +94,18 @@ reader's matching grants only. They grant no access themselves.
 Each source shows the account avatar and a device suffix. An office uses
 its device icon. A disconnected or reassigned device loses its displayed
 rows and pending reads. The source count includes eligible devices in the
-scan even when a device returns no files or its listing fails. Only a completed
-scan without failures can establish an empty result. A timeout or a busy local
+scan even when a device returns no files or its listing fails. An authenticated
+device with Drive or sharing disabled answers a list request with the exact
+MTDR1 payload `{"sharing":false}` instead of an entry array. The reply
+contains no file metadata and does not distinguish a pause from a disabled
+feature. Downloads and links remain unavailable. Discovery carries no new
+fields. Older readers reject the non-array reply. A disconnect from an older
+publisher remains an unknown failure.
+
+Exclude confirmed pauses from results, counts and retries. Discard any
+previous pages from that source. Show the disabled state when browsing it
+directly or when no active sources remain. Refresh checks the switch again.
+Only a completed scan without failures can establish an empty result. A timeout or a busy local
 Drive has its own retry hint. Other failures do not disclose remote policy.
 
 While the view is active, a failed or interrupted first page gets one fresh

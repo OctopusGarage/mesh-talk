@@ -190,6 +190,8 @@ pub struct DriveEntry {
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sharing_disabled: bool,
     /// Local catalog only. Never included in remote entry advertisements.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub trail: Vec<(String, String)>,

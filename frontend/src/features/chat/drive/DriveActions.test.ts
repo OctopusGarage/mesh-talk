@@ -1694,3 +1694,52 @@ it("shows a deadline failure and drains the old listing before recovery", async 
     vi.useRealTimers();
   }
 });
+
+it("filters a sharing pause without hiding other sources or treating it as a failed request", async () => {
+  bridge.invoke
+    .mockClear()
+    .mockResolvedValueOnce({ entries: [file], more: false })
+    .mockResolvedValueOnce({
+      entries: [],
+      more: false,
+      sharing_disabled: true,
+    });
+  await click("network");
+  expect(document.body.textContent).toContain(file.name);
+  expect(document.body.textContent).not.toContain(key("sharingOff"));
+  expect(document.querySelector("details")).toBeNull();
+  expect(document.body.textContent).toContain(
+    i18n.t("meshDrive.results", { shown: 1, total: 1, sources: 1, pending: 0 }),
+  );
+});
+
+it("clears a source paused between pages and finds it again on refresh", async () => {
+  const peer = useChat.getState().peers[1];
+  await act(async () => useChat.setState({ peers: [peer] }));
+  bridge.invoke
+    .mockClear()
+    .mockResolvedValueOnce({ entries: [file], more: true })
+    .mockResolvedValueOnce({ entries: [], more: false, sharing_disabled: true })
+    .mockResolvedValueOnce({ entries: [file], more: false });
+  await click("network");
+  await click("moreFiles");
+  expect(document.body.textContent).toContain(key("sharingOff"));
+  expect(document.body.textContent).not.toContain(file.name);
+  expect(document.querySelector("details")).toBeNull();
+  expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  await click("reload");
+  expect(document.body.textContent).toContain(file.name);
+  expect(document.body.textContent).not.toContain(key("sharingOff"));
+});
+
+it("explains a sharing pause when browsing an individual device", async () => {
+  bridge.invoke.mockResolvedValueOnce({
+    entries: [],
+    more: false,
+    sharing_disabled: true,
+  });
+  await change("incoming", "self/there");
+  expect(document.body.textContent).toContain(key("sharingOff"));
+  expect(document.body.textContent).not.toContain(key("empty"));
+  expect(document.querySelector("[role=alert]")).toBeNull();
+});

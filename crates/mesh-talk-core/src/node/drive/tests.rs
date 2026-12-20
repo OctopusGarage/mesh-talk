@@ -304,7 +304,27 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     assert_eq!(shared().len(), 1);
     use crate::node::OptionalFeature;
     alice.set_optional_feature(OptionalFeature::DriveSharing, false);
-    assert!(bob.drive_browse(&source, &device, 0).await.is_err());
+    let disabled = bob.drive_browse(&source, &device, 0).await.unwrap();
+    assert!(disabled.sharing_disabled);
+    assert!(disabled.entries.is_empty() && !disabled.more);
+    assert_eq!(
+        serde_json::to_value(&disabled).unwrap()["sharing_disabled"],
+        true
+    );
+    let paused_target = b.path().join("paused-download");
+    assert!(
+        bob.drive_download(
+            &source,
+            &device,
+            public_id.clone(),
+            1,
+            &paused_target,
+            |f| f()
+        )
+        .await
+        .is_err()
+    );
+    assert!(!paused_target.exists());
     assert_eq!(shared().len(), 1);
     alice.set_optional_feature(OptionalFeature::Forum, false);
     alice.set_optional_feature(OptionalFeature::DriveSharing, true);

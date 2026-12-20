@@ -24,6 +24,9 @@ pub(crate) enum Request {
     Range(Uuid, u64, u64),
     Release(Uuid),
 }
+// Only a listing may return this status. Legacy readers reject non-array
+// replies without accepting any entries.
+const SHARING_OFF: &[u8] = br#"{"sharing":false}"#;
 const UNAVAILABLE: &str = "Drive source unavailable or access expired";
 fn unavailable() -> NodeError {
     invalid(UNAVAILABLE)
@@ -181,6 +184,21 @@ impl Node {
         let Some(reader) = self.authenticated_peer_account(ch) else {
             return;
         };
+        let Some(mut lease) = self.feature_lease(super::super::OptionalFeature::DriveSharing)
+        else {
+            if matches!(req, Request::List(_) | Request::Group(_, _)) {
+                let _ = timeout(Duration::from_secs(1), ch.send(SHARING_OFF)).await;
+            }
+            return;
+        };
+        tokio::select! {
+            biased;
+            _ = lease.changed() => {},
+            _ = self.serve_enabled_drive(ch, req, reader) => {},
+        }
+    }
+
+    async fn serve_enabled_drive(self: &Arc<Self>, ch: &mut Channel, req: Request, reader: String) {
         let link = super::super::forum::ForumLink::new(self, ch, false).ok();
         let audience = || {
             use super::super::ForumSharingScope;
@@ -383,6 +401,12 @@ impl Node {
         timeout(Duration::from_secs(10), async {
             let mut ch = self.drive_request(source, device, request).await?;
             let bytes = ch.recv().await.map_err(|_| unavailable())?;
+            if bytes.as_slice() == SHARING_OFF && source != "office" {
+                return Ok(DrivePage {
+                    sharing_disabled: true,
+                    ..Default::default()
+                });
+            }
             if bytes.len() > 48 * 1024 {
                 return Err(unavailable());
             }

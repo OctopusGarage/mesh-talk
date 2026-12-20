@@ -20,13 +20,15 @@ export function listRemote(
   offset: number,
   group?: string,
 ) {
-  return invoke<{ entries: Entry[]; more: boolean; bytes: number }>(
-    "owner_drive_remote",
-    {
-      owner,
-      source,
-      device,
-      action: { op: "list", offset, ...(group ? { group } : {}) },
-    },
-  );
+  return invoke<{
+    entries: Entry[];
+    more: boolean;
+    bytes: number;
+    sharing_disabled?: boolean;
+  }>("owner_drive_remote", {
+    owner,
+    source,
+    device,
+    action: { op: "list", offset, ...(group ? { group } : {}) },
+  });
 }

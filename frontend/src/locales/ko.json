@@ -451,6 +451,7 @@
     "legacyFiles": "유형 미상",
     "searchFurther": "기기 전체에서 다음 20페이지 검색",
     "hostHint": "이 기기에서 그룹에 별도 사본을 제공합니다. 게시자가 오프라인이어도 다운로드할 수 있습니다.",
+    "sharingOff": "드라이브 공유가 꺼져 있습니다.",
     "scanSources": "발견된 소스 · {{sources}}",
     "failedListings": "파일 목록을 불러올 수 없음 ({{count}})",
     "listingTimeout": "요청 시간이 초과되었습니다. 다시 시도하세요.",

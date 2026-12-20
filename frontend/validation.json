@@ -324,7 +324,7 @@
             "reference": "docs/performance-requirements.md#desktop-feature-switches"
           },
           {
-            "name": "Network resources count sources independently of files, distinguish failed and empty listings, retry only the same identity on reconnect, reject retired reads and keep each device and revision on transfer.",
+            "name": "Network resources omit confirmed sharing pauses, count sources independently of files, distinguish failed and empty listings, retry only the same identity on reconnect, reject retired reads and keep each device and revision on transfer.",
             "reference": "docs/mesh-drive.md#network-resources"
           },
           {

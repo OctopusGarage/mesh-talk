@@ -748,6 +748,14 @@ test("Network resources distinguish failed listings from an empty Drive", async 
       }
     ).__TAURI_INTERNALS__;
     const invoke = api.invoke;
+    let paused = true;
+    window.addEventListener(
+      "drive-resumed",
+      () => {
+        paused = false;
+      },
+      { once: true },
+    );
     let available = false;
     window.addEventListener(
       "drive-available",
@@ -759,6 +767,8 @@ test("Network resources distinguish failed listings from an empty Drive", async 
     api.invoke = async (cmd, args) => {
       if (cmd === "owner_drive_remote" && !available)
         throw Error("untrusted error");
+      if (cmd === "owner_drive_remote" && paused)
+        return { sharing_disabled: true, entries: [], more: false, bytes: 0 };
       if (cmd === "owner_drive" || cmd === "owner_drive_remote")
         return { entries: [], more: false, bytes: 0 };
       return invoke(cmd, args);
@@ -794,5 +804,9 @@ test("Network resources distinguish failed listings from an empty Drive", async 
   await page.evaluate(() => window.dispatchEvent(new Event("drive-available")));
   await pane.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(failures).toHaveCount(0);
+  await expect(pane.getByText("Drive sharing is turned off.")).toBeVisible();
+  await expect(pane.getByRole("button", { name: /Retry/ })).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("drive-resumed")));
+  await pane.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(pane.getByText("No files are shared with you.")).toBeVisible();
 });
