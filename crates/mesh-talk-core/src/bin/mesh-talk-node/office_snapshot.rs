@@ -428,7 +428,7 @@ fn validate_and_restore(snapshot: AccountSnapshot, expected: &Verify) -> std::io
             subscription,
             token: token.to_owned(),
             due,
-            attempts: attempts.max(0) as u32,
+            attempts: attempts as i32,
             revision,
         });
     }

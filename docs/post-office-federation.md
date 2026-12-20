@@ -1305,7 +1305,13 @@ chat or office changes during subscription lookup, retry from the intended
 chat. An unavailable PushManager cannot confirm a provider switch.
 
 The queue coalesces new bridge deposits by device and mailbox. A duplicate
-custody response creates no work. The existing alarm drains four rows per
+custody response creates no work. An authenticated read with a cursor
+already at the mailbox tail cancels that device's pending alert. Returning
+the last nonempty page does not acknowledge it. A test request leaves an
+existing deadline and retry count intact. A newly queued test survives
+reads and snapshot transfer until its first send attempt. A retry after
+that attempt follows the ordinary cancellation rule.
+The existing alarm drains four rows per
 turn with eight-second request deadlines, bounded retries and removal on
 404 or 410. Revocation drops queued subscriptions. Already submitted alerts
 can still arrive. Allow outbound HTTPS to the supported Apple, Mozilla and

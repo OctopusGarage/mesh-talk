@@ -208,8 +208,9 @@ impl PublicCustody {
         mailbox: &[u8; 32],
         after: i64,
         access: Access,
+        reader: &[u8; 32],
     ) -> Result<BrowserMailPage, LogError> {
-        self.profile.database().read(|db| {
+        self.profile.database().transaction(|db| {
             let now = sql_timestamp(super::plain_custody::unix_ms())?;
             if access == Access::AccountBridge {
                 routes::authorize(db, account, mailbox, access, now)?;
@@ -234,6 +235,21 @@ impl PublicCustody {
                 if !page.append(id, cursor, wire) {
                     break;
                 }
+            }
+            // Only an already advanced, authenticated cursor acknowledges
+            // the tail. Returning the last nonempty page is not an ACK.
+            if page.items.is_empty() && !page.more {
+                db.prepare_cached(
+                    "UPDATE public_alerts SET due=NULL,revision=hex(randomblob(16))
+                     WHERE account=?1 AND mailbox=?2 AND device=?3 AND due IS NOT NULL
+                     AND attempts<>?4",
+                )?
+                .execute(params![
+                    account,
+                    mailbox,
+                    reader,
+                    alerts::UNSENT_TEST
+                ])?;
             }
             Ok(page)
         })
@@ -376,13 +392,15 @@ mod tests {
                 sequence as i64
             );
         }
-        let page = public.read_page(&first, box_id, 0, Access::Scoped).unwrap();
+        let page = public
+            .read_page(&first, box_id, 0, Access::Scoped, &[7; 32])
+            .unwrap();
         assert_eq!(page.items.len(), 8);
         assert_eq!(page.items[0].cursor, 1);
         assert_eq!(page.items[7].cursor, 8);
         assert!(page.more);
         let tail = public
-            .read_page(&first, box_id, 254, Access::Scoped)
+            .read_page(&first, box_id, 254, Access::Scoped, &[7; 32])
             .unwrap();
         assert_eq!(tail.items.len(), 2);
         assert_eq!(tail.items[0].cursor, 255);
@@ -395,7 +413,7 @@ mod tests {
         ));
         assert!(
             public
-                .read_page(&second, box_id, 0, Access::Scoped)
+                .read_page(&second, box_id, 0, Access::Scoped, &[7; 32])
                 .unwrap()
                 .items
                 .is_empty()
@@ -435,7 +453,7 @@ mod tests {
         let now = super::super::plain_custody::unix_ms();
         assert_eq!(
             public
-                .read_page(&second, box_id, 0, Access::Scoped)
+                .read_page(&second, box_id, 0, Access::Scoped, &[7; 32])
                 .unwrap()
                 .items[0]
                 .wire,
@@ -443,7 +461,7 @@ mod tests {
         );
         assert!(
             public
-                .read_page(&first, box_id, 0, Access::Scoped)
+                .read_page(&first, box_id, 0, Access::Scoped, &[7; 32])
                 .unwrap()
                 .items
                 .is_empty()

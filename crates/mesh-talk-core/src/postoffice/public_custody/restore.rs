@@ -37,7 +37,7 @@ pub struct RetainedAlert {
     pub subscription: String,
     pub token: String,
     pub due: Option<i64>,
-    pub attempts: u32,
+    pub attempts: i32,
     pub revision: String,
 }
 
@@ -91,6 +91,7 @@ impl IndexedPostOffice {
             || alerts.iter().any(|row| {
                 policy.revoked.contains(&row.device)
                     || !row.mailbox.starts_with(b"MTF3")
+                    || !(-1..=5).contains(&row.attempts)
                     || row.revision.is_empty()
                     || row.revision.len() > 64
                     || row
@@ -176,8 +177,13 @@ impl IndexedPostOffice {
                 return Err(rejected());
             }
             for row in alerts {
+                let attempts = if row.due.is_some() && row.attempts == -1 {
+                    super::alerts::UNSENT_TEST
+                } else {
+                    row.attempts.max(0) as u32
+                };
                 db.execute("INSERT INTO public_alerts VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                    params![account,row.device,row.mailbox,origin,row.provider,row.subscription,row.token,row.due,row.attempts,row.revision])?;
+                    params![account,row.device,row.mailbox,origin,row.provider,row.subscription,row.token,row.due,attempts,row.revision])?;
             }
             for (device,key) in passkeys {
                 let credential = serde_json::to_string(&key).map_err(|_| rejected())?;
@@ -249,6 +255,74 @@ mod tests {
         postoffice::opaque::RelayMailbox,
         storage::profile::ProfileStorageLease,
     };
+
+    #[test]
+    fn unsent_alert_test_survives_snapshot_and_read_until_first_attempt() {
+        let root = tempfile::tempdir().unwrap();
+        let identity = DeviceIdentity::generate();
+        let open = || {
+            IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "test-password",
+                &identity,
+            )
+            .unwrap()
+        };
+        let account = [1; 32];
+        let device = [2; 32];
+        let mut mailbox = [3; 32];
+        mailbox[..4].copy_from_slice(b"MTF3");
+        let origin = "https://example.org";
+        let rows = RetainedRows {
+            alerts: vec![RetainedAlert {
+                device,
+                mailbox,
+                provider: "provider".into(),
+                subscription: "{}".into(),
+                token: "ab".repeat(16),
+                due: Some(100),
+                attempts: -1,
+                revision: "pending".into(),
+            }],
+            ..Default::default()
+        };
+        open()
+            .restore_public_account(
+                account,
+                origin,
+                0,
+                Authority {
+                    grants: vec![(device, mailbox)],
+                    ..Default::default()
+                },
+                rows,
+            )
+            .unwrap();
+        let store = open();
+        let db = store.existing_public_custody().unwrap();
+        let read = || {
+            db.read_page(&account, &mailbox, 0, Access::Scoped, &device)
+                .unwrap()
+        };
+        assert!(read().items.is_empty());
+        let export = || {
+            store
+                .export_public_rows(&account, origin)
+                .unwrap()
+                .1
+                .alerts
+                .remove(0)
+        };
+        let test = export();
+        assert_eq!((test.due, test.attempts), (Some(100), -1));
+        let pending = db.pending_alerts(100).unwrap().0.remove(0);
+        db.finish_alert(&pending, 503, 100).unwrap();
+        let retry = export();
+        assert_eq!((retry.due, retry.attempts), (Some(5100), 1));
+        assert!(read().items.is_empty());
+        assert_eq!(export().due, None);
+    }
 
     #[test]
     fn failed_import_rolls_back_policy_and_mail_and_preserves_deleted_tail() {
@@ -369,7 +443,7 @@ mod tests {
         assert!(public.inventory(&[2; 32]).unwrap().is_empty());
         assert_eq!(
             public
-                .read_page(&account, &mailbox, 0, Access::Scoped)
+                .read_page(&account, &mailbox, 0, Access::Scoped, &[7; 32])
                 .unwrap()
                 .items
                 .len(),

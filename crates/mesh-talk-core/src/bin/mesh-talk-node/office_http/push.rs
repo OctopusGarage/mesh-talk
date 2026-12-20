@@ -329,13 +329,31 @@ mod tests {
         let mut store = open();
         let db = store.enable_public_custody().unwrap();
         assert!(db.alert_current(&items[0]).unwrap());
+        let read = |after, device| {
+            db.read_page(&id.account, &id.mailbox, after, Access::Scoped, &device)
+                .unwrap()
+        };
+        let page = read(0, id.device);
+        let last = page.items.last().unwrap().cursor;
+        assert!(db.alert_current(&items[0]).unwrap());
+        assert!(read(last, [8; 32]).items.is_empty());
+        assert!(db.alert_current(&items[0]).unwrap());
+        assert!(db.change_alert(id, origin, None, Change::Test).unwrap());
+        assert!(db.alert_current(&items[0]).unwrap());
+        assert!(read(last, id.device).items.is_empty());
+        assert!(db.pending_alerts(i64::MAX).unwrap().0.is_empty());
+        db.finish_alert(&items[0], 410, now()).unwrap();
+        assert!(db.alert_enabled(id).unwrap());
         db.change_alert(id, origin, None, subscribe).unwrap();
         db.finish_alert(&items[0], 410, now()).unwrap();
         assert!(db.alert_enabled(id).unwrap());
         db.change_alert(id, origin, None, Change::Test).unwrap();
+        assert!(read(last, id.device).items.is_empty());
         let mut at = now();
         for delay in [5000, 10000, 20000, 40000, 0] {
             let batch = db.pending_alerts(at).unwrap().0;
+            assert!(db.change_alert(id, origin, None, Change::Test).unwrap());
+            assert!(db.alert_current(&batch[0]).unwrap());
             db.finish_alert(&batch[0], 503, at).unwrap();
             assert_eq!(
                 db.pending_alerts(at).unwrap().1,

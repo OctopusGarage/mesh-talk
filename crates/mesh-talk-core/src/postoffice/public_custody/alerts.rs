@@ -5,6 +5,11 @@ use mesh_talk_protocol::mailbox::browser::mobile_record_limit;
 use rusqlite::Connection;
 
 type Key = [u8; 32];
+
+// A fifth send always retires the deadline. With a non-null due time the
+// otherwise unused value 5 encodes the snapshot's -1 (unsent test), keeping
+// the existing encrypted table and its 0..=5 constraint intact.
+pub(super) const UNSENT_TEST: u32 = 5;
 #[derive(Clone, Copy)]
 pub struct AlertId {
     pub account: Key,
@@ -117,8 +122,17 @@ impl PublicCustody {
                 }
                 Change::Unsubscribe=>{db.execute("DELETE FROM public_alerts WHERE account=?1 AND device=?2 AND mailbox=?3",
                     params![account,device,mailbox])?;}
-                Change::Test=>return Ok(db.execute("UPDATE public_alerts SET due=COALESCE(due,?4),attempts=0,revision=hex(randomblob(16))
-                    WHERE account=?1 AND device=?2 AND mailbox=?3",params![account,device,mailbox,now])?==1),
+                Change::Test => {
+                    if db.execute("UPDATE public_alerts SET due=?4,attempts=?5,revision=hex(randomblob(16))
+                        WHERE account=?1 AND device=?2 AND mailbox=?3 AND due IS NULL",
+                        params![account,device,mailbox,now,UNSENT_TEST])? == 0 {
+                        // A queued alert already covers this request. Preserve
+                        // its deadline, revision and remaining retry budget.
+                        return Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM public_alerts
+                            WHERE account=?1 AND device=?2 AND mailbox=?3)",
+                            params![account,device,mailbox], |r| r.get(0))?);
+                    }
+                }
             }
             Ok(true)
         })?;
@@ -153,7 +167,10 @@ impl PublicCustody {
                     },
                     subscription: row.get(3)?,
                     token: row.get(4)?,
-                    attempts: row.get(5)?,
+                    attempts: match row.get(5)? {
+                        UNSENT_TEST => 0,
+                        attempts => attempts,
+                    },
                     revision: row.get(6)?,
                 });
             }
@@ -177,8 +194,8 @@ impl PublicCustody {
                     params![id.account,id.device,id.mailbox,item.revision])?;
             } else {
                 let due = retry.filter(|&ms| ms > 0).map(|ms| now.saturating_add(i64::from(ms)));
-                db.execute("UPDATE public_alerts SET due=?5,attempts=attempts+1 WHERE account=?1 AND device=?2 AND mailbox=?3 AND revision=?4 AND due IS NOT NULL",
-                    params![id.account,id.device,id.mailbox,item.revision,due])?;
+                db.execute("UPDATE public_alerts SET due=?5,attempts=?6 WHERE account=?1 AND device=?2 AND mailbox=?3 AND revision=?4 AND due IS NOT NULL",
+                    params![id.account,id.device,id.mailbox,item.revision,due,item.attempts+1])?;
             }
             Ok(())
         })

@@ -36,10 +36,15 @@ impl IndexedPostOffice {
             let mut alerts = alerts.query([account])?;
             while let Some(row) = alerts.next()? {
                 if row.get_ref(8)?.as_str().ok() != Some(origin) { return Err(invalid()); }
+                let due = row.get::<_, Option<i64>>(5)?;
+                let attempts = match (due, row.get::<_, u32>(6)?) {
+                    (Some(_), super::alerts::UNSENT_TEST) => -1,
+                    (_, count) => count as i32,
+                };
                 rows.alerts.push(RetainedAlert {
                     device:row.get(0)?, mailbox:row.get(1)?, provider:row.get(2)?,
-                    subscription:row.get(3)?, token:row.get(4)?, due:row.get(5)?,
-                    attempts:row.get(6)?, revision:row.get(7)?,
+                    subscription:row.get(3)?, token:row.get(4)?, due,
+                    attempts, revision:row.get(7)?,
                 });
             }
             let mut size = 0;

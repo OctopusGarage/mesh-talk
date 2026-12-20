@@ -1436,7 +1436,7 @@ impl Office {
             return Ok(self.receipt(scope, &hex::encode(&wire[..32]), cursor, expires));
         }
         let page = custody
-            .read_page(&account, &mailbox, after, access)
+            .read_page(&account, &mailbox, after, access, &decode(&scope.device)?)
             .map_err(public_rejection)?;
         Ok(mail_page_response(page))
     }
