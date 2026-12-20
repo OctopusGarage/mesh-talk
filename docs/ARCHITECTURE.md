@@ -3143,10 +3143,25 @@ lock acquisition. Pager writes are SQLite cache writes, including scratch work.
 Reads that change rows report unknown page attribution. Failed transactions,
 other connections and time outside the database can explain unmatched CPU.
 Nonblocking admission retains up to 1,024 static source sites and reports
-contention losses, overflow, missing page counts and skipped windows. Only
-the top three by each of pages and elapsed time include a Rust basename
-and line number. Never include paths, SQL, arguments, identities or message
+contention losses, overflow, missing page counts and skipped windows. The
+top three by each of pages, elapsed time and call count include a Rust
+basename and line number. The three rankings overlap. Each `frequent`
+entry gives the observed count as `n`. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
+
+Each observed guard contributes once to a fixed `db_*` owner bucket.
+`inbound` covers accepted sessions, `mailbox` watched post-office drains,
+`delivery` the delivery loop, `maintenance` account channel maintenance,
+`recovery` the other channel recovery branches, `account` account history
+and wake loops, `profile` publication and compaction, and `expiry` expiry work.
+The innermost instrumented future owns the operation. Tracked runtime children
+capture the owner when wrapped, including blocking work. Unscoped operations
+and work spawned without propagation fall under `other`. Owner totals include
+site overflow. Empty buckets are omitted. These counts describe initiating
+work and cannot identify a peer, SQL statement, or delivery outcome.
+`wait_us` and `wait_max_us` report total and maximum wall time from immediately
+before requesting the connection mutex through the initial fault check.
+This interval can include scheduling delays and is excluded from `us`.
 
 The SQL timer ends after connection release and any synchronous source
 notification. A long total alone cannot establish lock duration. The sparse

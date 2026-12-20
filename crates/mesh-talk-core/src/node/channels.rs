@@ -1256,7 +1256,7 @@ impl Node {
         tokio::select! {
             _ = Box::pin(controls) => {}
             _ = Box::pin(self.run_local_channel_recovery_loop(changes, periodic)) => {}
-            _ = maintenance => {}
+            _ = crate::storage::work_summary::DbOwner::Maintenance.scope(maintenance) => {}
             _ = custody => {}
         }
     }

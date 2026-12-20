@@ -79,7 +79,59 @@ impl fmt::Display for Cost {
     }
 }
 
+// Label the initiating task, never infer it from a shared repository call site.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DbOwner {
+    #[default]
+    Other,
+    Inbound,
+    Mailbox,
+    Delivery,
+    Recovery,
+    Maintenance,
+    Account,
+    Profile,
+    Expiry,
+}
+const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
+    "other",
+    "inbound",
+    "mailbox",
+    "delivery",
+    "recovery",
+    "maintenance",
+    "account",
+    "profile",
+    "expiry",
+];
+
+tokio::task_local! { static OWNER: DbOwner; }
+impl DbOwner {
+    pub(crate) fn current() -> Self {
+        OWNER.try_with(|owner| *owner).unwrap_or_default()
+    }
+
+    pub(crate) fn scope<F: std::future::Future>(
+        self,
+        future: F,
+    ) -> impl std::future::Future<Output = F::Output> {
+        OWNER.scope(self, future)
+    }
+
+    pub(crate) fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        OWNER.sync_scope(self, work)
+    }
+}
+
+#[derive(Default)]
+struct OwnerCost {
+    cost: Cost,
+    wait_us: u64,
+    wait_max_us: u64,
+}
+
 struct Window {
+    owners: [OwnerCost; OWNER_NAMES.len()],
     started: Instant,
     sites: HashMap<Site, Cost>,
     total: Cost,
@@ -93,6 +145,7 @@ struct Window {
 impl Window {
     fn new(started: Instant) -> Self {
         Self {
+            owners: Default::default(),
             started,
             sites: Default::default(),
             total: Default::default(),
@@ -104,7 +157,11 @@ impl Window {
             phases: [[0; PHASE_COUNT]; 2],
         }
     }
-    fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64) {
+    fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64, wait_us: u64) {
+        let owner = &mut self.owners[DbOwner::current() as usize];
+        owner.cost.add(rows, pages.unwrap_or_default(), us);
+        owner.wait_us = owner.wait_us.saturating_add(wait_us);
+        owner.wait_max_us = owner.wait_max_us.max(wait_us);
         if pages.is_none() {
             self.unknown = self.unknown.saturating_add(1);
         }
@@ -312,6 +369,15 @@ impl fmt::Display for Summary {
                 write!(f, " {label}={count}")?;
             }
         }
+        for (name, owner) in OWNER_NAMES.iter().zip(&w.owners) {
+            if owner.cost.calls != 0 {
+                write!(
+                    f,
+                    " db_{name}=[{} wait_us={} wait_max_us={}]",
+                    owner.cost, owner.wait_us, owner.wait_max_us
+                )?;
+            }
+        }
         let mut sites: Vec<_> = w.sites.iter().collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
@@ -325,6 +391,12 @@ impl fmt::Display for Summary {
             for (site, cost) in sites.iter().take(3).filter(|(_, cost)| score(cost) > 0) {
                 write!(f, " {label}=[{site} {cost}]")?;
             }
+        }
+        sites.sort_unstable_by_key(|(site, cost)| {
+            (std::cmp::Reverse(cost.calls), site.file, site.line)
+        });
+        for (site, cost) in sites.iter().take(3) {
+            write!(f, " frequent=[{site} n={}]", cost.calls)?;
         }
         Ok(())
     }
@@ -467,6 +539,7 @@ pub fn ipc() {
 pub(super) struct Measurement {
     site: Site,
     start: Instant,
+    wait_us: u64,
 }
 impl Measurement {
     #[track_caller]
@@ -479,7 +552,17 @@ impl Measurement {
                 line: location.line(),
             },
             start: Instant::now(),
+            wait_us: 0,
         })
+    }
+    pub(super) fn acquired(mut self) -> Self {
+        let acquired = Instant::now();
+        self.wait_us = acquired
+            .duration_since(self.start)
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
+        self.start = acquired;
+        self
     }
     pub(super) fn finish(
         self,
@@ -502,7 +585,7 @@ impl Measurement {
             collector.update(|w| {
                 w.longest_commit_us = w.longest_commit_us.max(commit_us);
                 w.longest_release_us = w.longest_release_us.max(release_us);
-                w.record(self.site, rows, pages, us);
+                w.record(self.site, rows, pages, us, self.wait_us);
             });
         }
     }
@@ -511,6 +594,44 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shared_site_counts_each_owner_once_and_separates_wait_from_work() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let site = Site {
+            file: "/private/sync.rs",
+            line: 7,
+        };
+        DbOwner::Recovery.run(|| {
+            for _ in 0..6 {
+                w.record(site, 0, Some(0), 1, 4);
+            }
+            DbOwner::Maintenance.run(|| w.record(site, 2, Some(1), 20, 50));
+            w.record(site, 0, Some(0), 1, 0);
+        });
+        for line in 8..12 {
+            w.record(Site { line, ..site }, 3, Some(10), 100, 0);
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("sql=[calls=12 rows=14 pages=41 us=427 max_us=100]"));
+        assert!(text.contains(
+            "db_recovery=[calls=7 rows=0 pages=0 us=7 max_us=1 wait_us=24 wait_max_us=4]"
+        ));
+        assert!(text.contains(
+            "db_maintenance=[calls=1 rows=2 pages=1 us=20 max_us=20 wait_us=50 wait_max_us=50]"
+        ));
+        assert!(text.contains("db_other=[calls=4 "));
+        assert!(text.contains("frequent=[sync.rs:7 n=8]"));
+        assert!(!text.contains("private"));
+        assert!(!text.contains("db_profile="));
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .to_string()
+                .contains("db_")
+        );
+    }
+
     #[test]
     fn group_transport_total_excludes_local_pressure_and_outer_deadlines() {
         let now = Instant::now();
@@ -547,6 +668,7 @@ mod tests {
                 1,
                 Some(if line == 2 { 99 } else { 0 }),
                 if line == 9 { 50000 } else { 1 },
+                0,
             );
         }
         assert_eq!(w.sites.len(), LIMIT);

@@ -1756,6 +1756,12 @@ both message and receipt projections from that exchange. See the
 
 ## Bounded local diagnostics
 
+Attribute desktop database work to the initiating future at the runtime
+boundary. Shared storage helpers serve multiple workflows. Keep a fixed
+unattributed bucket, count frequent sites independently of write and time
+rankings, and measure connection acquisition separately. See the
+[host window contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
 Desktop diagnostics use two fixed archive positions to preserve write order, retain only a drop count after failed writes, and read a bounded tail on demand.
 Support summaries contain fixed fields and counts. The raw local preview remains
 available for deeper investigation. Managed macOS relay output rotates in the

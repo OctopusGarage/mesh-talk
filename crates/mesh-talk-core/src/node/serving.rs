@@ -775,17 +775,21 @@ impl Node {
         let Some(accept_work) = self.runtime_work.admit() else {
             return;
         };
+        use crate::storage::work_summary::DbOwner;
         let mut inbound = tokio::task::JoinSet::new();
-        inbound.spawn(accept_work.track(Arc::clone(&self).accept_connections(listener)));
+        inbound.spawn(
+            accept_work
+                .track(DbOwner::Inbound.scope(Arc::clone(&self).accept_connections(listener))),
+        );
         tokio::select! {
-            _ = Arc::clone(&self).run_profile_compaction_loop() => {}
-            _ = Arc::clone(&self).run_delivery_loop() => {}
-            _ = Arc::clone(&self).run_channel_recovery_loop(changes) => {}
-            _ = account_history => {}
+            _ = DbOwner::Profile.scope(Arc::clone(&self).run_profile_compaction_loop()) => {}
+            _ = DbOwner::Delivery.scope(Arc::clone(&self).run_delivery_loop()) => {}
+            _ = DbOwner::Recovery.scope(Arc::clone(&self).run_channel_recovery_loop(changes)) => {}
+            _ = DbOwner::Account.scope(account_history) => {}
             _ = self.run_forum_saved_sync() => {}
             _ = self.run_forum_catalog_notifications() => {}
-            _ = Arc::clone(&self).run_account_wake_loop() => {}
-            _ = Arc::clone(&self).run_expiry_loop() => {}
+            _ = DbOwner::Account.scope(Arc::clone(&self).run_account_wake_loop()) => {}
+            _ = DbOwner::Expiry.scope(Arc::clone(&self).run_expiry_loop()) => {}
             result = inbound.join_next() => {
                 if let Some(Err(error)) = result {
                     if error.is_panic() {
@@ -3913,7 +3917,9 @@ impl Node {
     /// Receive producer owned by the participant runtime task set. A healthy
     /// relay keeps its own cadence while one alternative makes bounded progress.
     pub(in crate::node) async fn run_post_office_drains(self: Arc<Self>) {
-        self.run_watched_post_office_drains().await;
+        crate::storage::work_summary::DbOwner::Mailbox
+            .scope(self.run_watched_post_office_drains())
+            .await;
     }
 
     pub(super) fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {

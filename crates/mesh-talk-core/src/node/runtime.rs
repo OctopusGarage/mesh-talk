@@ -1207,12 +1207,14 @@ impl NodeRuntime {
                 let node = Arc::clone(&node);
                 let roster = Arc::clone(&roster);
                 let names = Arc::clone(&names);
-                tasks.push(tokio::spawn(run_profile_publisher(
-                    node,
-                    roster,
-                    names,
-                    Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
-                )));
+                tasks.push(tokio::spawn(
+                    crate::storage::work_summary::DbOwner::Profile.scope(run_profile_publisher(
+                        node,
+                        roster,
+                        names,
+                        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+                    )),
+                ));
             }
 
             for task in tasks {

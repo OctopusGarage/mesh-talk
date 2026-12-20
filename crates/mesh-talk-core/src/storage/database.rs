@@ -582,6 +582,7 @@ impl EncryptedDatabase {
         &self,
         operation: impl FnOnce(&Connection) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
+        let waiting = super::work_summary::Measurement::begin();
         let connection = self
             .connection
             .lock()
@@ -589,7 +590,7 @@ impl EncryptedDatabase {
         if self.faulted.load(Ordering::Acquire) {
             return Err(invalid("database connection faulted; reopen required"));
         }
-        let measurement = super::work_summary::Measurement::begin();
+        let measurement = waiting.map(super::work_summary::Measurement::acquired);
         let before = connection.total_changes();
         let result = self.checked_operation(operation(&connection));
         let rows = connection.total_changes().saturating_sub(before);
@@ -748,6 +749,7 @@ impl EncryptedDatabase {
         purpose: Option<selection_work::Purpose>,
         operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
+        let waiting = super::work_summary::Measurement::begin();
         let mut connection = self
             .connection
             .lock()
@@ -755,7 +757,7 @@ impl EncryptedDatabase {
         if self.faulted.load(Ordering::Acquire) {
             return Err(invalid("database connection faulted; reopen required"));
         }
-        let measurement = super::work_summary::Measurement::begin();
+        let measurement = waiting.map(super::work_summary::Measurement::acquired);
         let pages_before = measurement
             .as_ref()
             .and_then(|_| Self::pager_writes(&connection).ok().flatten());

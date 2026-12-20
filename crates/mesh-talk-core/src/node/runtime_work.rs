@@ -35,6 +35,7 @@ pub(super) struct WorkPermit(Arc<RuntimeWork>);
 /// Releases admission only after the entire child future and its captures
 /// have been destroyed, including cancellation before its first poll.
 pub(super) struct TrackedFuture<F> {
+    owner: crate::storage::work_summary::DbOwner,
     inner: Option<Pin<Box<F>>>,
     permit: Option<WorkPermit>,
 }
@@ -42,6 +43,7 @@ pub(super) struct TrackedFuture<F> {
 impl WorkPermit {
     pub(super) fn track<F: Future>(self, future: F) -> TrackedFuture<F> {
         TrackedFuture {
+            owner: crate::storage::work_summary::DbOwner::current(),
             inner: Some(Box::pin(future)),
             permit: Some(self),
         }
@@ -52,12 +54,14 @@ impl<F: Future> Future for TrackedFuture<F> {
     type Output = F::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.get_mut()
-            .inner
-            .as_mut()
-            .expect("tracked future present")
-            .as_mut()
-            .poll(cx)
+        let this = self.get_mut();
+        this.owner.run(|| {
+            this.inner
+                .as_mut()
+                .expect("tracked future present")
+                .as_mut()
+                .poll(cx)
+        })
     }
 }
 
@@ -328,8 +332,9 @@ impl WorkPermit {
             local_repair: capacity,
             permit: Some(self),
         };
+        let db_owner = crate::storage::work_summary::DbOwner::current();
         tokio::task::spawn_blocking(move || {
-            let value = owner.work.take().expect("blocking work present")();
+            let value = db_owner.run(owner.work.take().expect("blocking work present"));
             TrackedValue {
                 value: Some(value),
                 local_repair: owner.local_repair.take(),
@@ -353,6 +358,34 @@ mod blocking_result_tests {
                 && self.work.state.lock().unwrap().active > 0;
             let _ = self.observed.take().unwrap().send(owned);
         }
+    }
+
+    #[tokio::test]
+    async fn tracked_children_inherit_only_their_initiating_database_owner() {
+        use crate::storage::work_summary::DbOwner;
+        let work = Arc::new(RuntimeWork::default());
+        let permit = work.admit().unwrap();
+        let child = DbOwner::Inbound.run(|| {
+            permit.track(async {
+                tokio::task::yield_now().await;
+                DbOwner::current()
+            })
+        });
+        DbOwner::Recovery
+            .scope(async {
+                assert_eq!(tokio::spawn(child).await.unwrap(), DbOwner::Inbound);
+                let task = work.admit().unwrap().spawn_blocking(DbOwner::current);
+                assert_eq!(task.await.unwrap().into_inner(), DbOwner::Recovery);
+                assert_eq!(
+                    tokio::spawn(async { DbOwner::current() }).await.unwrap(),
+                    DbOwner::Other
+                );
+                assert_eq!(DbOwner::current(), DbOwner::Recovery);
+            })
+            .await;
+        assert_eq!(DbOwner::current(), DbOwner::Other);
+        work.close();
+        work.drain().await;
     }
 
     #[tokio::test]

@@ -1297,6 +1297,12 @@ bounded hints, mapped endpoints, cancellation and late reservation retirement.
 Repeated expected background failures should use bounded diagnostic aggregation;
 reporting must neither change retry state nor require an idle reporting timer.
 
+When several tasks share a storage site, count completed work by the
+initiating task and preserve an explicit unknown bucket. Never infer ownership
+from the most expensive call sites. Exercise nested scopes and untracked
+spawns in `node::runtime_work::blocking_result_tests` and check independent
+wait and work totals in `storage::work_summary::tests`.
+
 Idempotent retirement requires an unchanged-value predicate at the SQL owner.
 Setting an indexed status to its current value can dirty pages, even if a later
 cache compares page-write counts correctly. Restrict retirement to active rows;
