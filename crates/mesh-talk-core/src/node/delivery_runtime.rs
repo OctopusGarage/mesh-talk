@@ -8556,13 +8556,17 @@ mod bounded_sync_retry_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let alice = DeviceIdentity::generate();
         let bob = DeviceIdentity::generate();
-        let aa = Account::generate();
-        let ba = Account::generate();
-        let ap = Announce::new_with_account(&alice, &aa, "Alice", 9);
-        let bp =
-            Announce::new_with_account(&bob, &ba, "Bob", listener.local_addr().unwrap().port());
-        let (sender, _, _) = node_with_files(source.path(), alice, aa, &bp);
-        let (recipient, _, _) = node_with_files(target.path(), bob, ba, &ap);
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+        let bp = Announce::new_with_account(
+            &bob,
+            &bob_account,
+            "Bob",
+            listener.local_addr().unwrap().port(),
+        );
+        let (sender, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (recipient, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
         let logical = sender
             .enqueue_to_account(&recipient.account_id(), b"return", None)
             .await
