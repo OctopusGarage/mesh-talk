@@ -999,12 +999,17 @@ impl Node {
         self.enqueue_channel_recovery(channel, None);
     }
 
+    // A member-only continuation can only come from a child joined by
+    // complete_channel_recovery_turn. The owner consumes its queue below.
     fn enqueue_channel_recovery(&self, channel: ConversationId, member: Option<PublicIdentity>) {
+        let fresh_input = member.is_none();
         self.channel_recovery_pending
             .lock()
             .expect("recovery queue not poisoned")
             .enqueue(channel, member);
-        self.channel_recovery_notify.notify_one();
+        if fresh_input {
+            self.channel_recovery_notify.notify_one();
+        }
     }
 
     pub fn channel_recovery(&self, channel: ConversationId) -> Option<ChannelRecovery> {
@@ -1416,6 +1421,10 @@ impl Node {
         if consumed_notification {
             self.channel_recovery_notify.notify_one();
         }
+        // All peer children have retired. Drain the next bounded batch through
+        // the existing continuation deadline, without invalidating plaintext,
+        // metadata, join history and membership on each comparison page.
+        work.more |= !self.channel_recovery_pending.lock().unwrap().is_empty();
         work
     }
 
@@ -2076,11 +2085,7 @@ impl Node {
                         .channel_recovery_pending
                         .lock()
                         .expect("recovery queue not poisoned");
-                    let targets = pending.take(&mut last_target);
-                    if !pending.is_empty() {
-                        self.channel_recovery_notify.notify_one();
-                    }
-                    targets
+                    pending.take(&mut last_target)
                 };
                 // Targeted queue activity does not make a failed broad repair
                 // healthy. Only a changed route or a clean sweep resets it.
@@ -9971,6 +9976,86 @@ mod fanout_tests {
         assert_eq!(queue.continuations.len(), 256);
         queue.enqueue(ConversationId::new([0; 32]), None);
         assert_eq!(queue.continuations.len(), 255);
+    }
+
+    #[tokio::test]
+    async fn group_recovery_continuation_drains_batches_without_local_invalidation() {
+        use futures_util::FutureExt;
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        // Consume Node::open's startup wake as the outer recovery loop would.
+        assert!(
+            node.channel_recovery_notify
+                .notified()
+                .now_or_never()
+                .is_some()
+        );
+        let peer = DeviceIdentity::generate().public();
+        let group = ConversationId::new([0; 32]);
+        let mut last = None;
+        let remote = async {
+            for i in 0..=CHANNEL_RECOVERY_WAKE_BATCH {
+                node.enqueue_channel_recovery(
+                    ConversationId::new([i as u8; 32]),
+                    Some(peer.clone()),
+                );
+            }
+            tokio::task::yield_now().await;
+            LocalRecoveryWork::default()
+        };
+        tokio::pin!(remote);
+        let work = node.complete_channel_recovery_turn(remote.as_mut()).await;
+        assert!(work.more);
+        assert!(
+            node.channel_recovery_notify
+                .notified()
+                .now_or_never()
+                .is_none()
+        );
+        for (expected, more) in [(CHANNEL_RECOVERY_WAKE_BATCH, true), (1, false)] {
+            let batch = node
+                .channel_recovery_pending
+                .lock()
+                .unwrap()
+                .take(&mut last);
+            assert_eq!(batch.len(), expected);
+            assert!(
+                batch
+                    .iter()
+                    .all(|(_, _, scope)| scope.members() == Some(std::slice::from_ref(&peer)))
+            );
+            let remote = std::future::ready(LocalRecoveryWork::default());
+            tokio::pin!(remote);
+            assert_eq!(
+                node.complete_channel_recovery_turn(remote.as_mut())
+                    .await
+                    .more,
+                more
+            );
+            assert!(
+                node.channel_recovery_notify
+                    .notified()
+                    .now_or_never()
+                    .is_none()
+            );
+        }
+        node.enqueue_channel_recovery(group, Some(peer.clone()));
+        node.schedule_channel_recovery(group);
+        assert!(
+            node.channel_recovery_notify
+                .notified()
+                .now_or_never()
+                .is_some()
+        );
+        assert!(
+            node.channel_recovery_pending
+                .lock()
+                .unwrap()
+                .take(&mut last)[0]
+                .2
+                .members()
+                .is_none()
+        );
     }
 
     #[tokio::test]
