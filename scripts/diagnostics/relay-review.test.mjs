@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { client, service } from "./relay-review.mjs";
+
+const start =
+  "unix_seconds=100 level=INFO operation=service_start state=listening";
+const event = (sequence, state = "deferred", failures = 1, episode = 1) =>
+  `unix_seconds=102 level=INFO operation=federation_sync state=${state} failures=${failures} elapsed_ms=10 class=transport episode=${episode} sequence=${sequence}`;
+
+test("same-second restarts never close earlier failures; replay and delayed emission count once", () => {
+  const [old, current] = service([
+    start,
+    event(1),
+    start,
+    event(3, "recovered", 7),
+    event(1),
+    event(2, "deferred", 5),
+    event(2, "deferred", 5),
+  ]);
+  assert.equal(old.episodes[0].state, "deferred");
+  assert.equal(current.episodes.length, 1);
+  assert.equal(current.episodes[0].failures, 7);
+  assert.equal(current.episodes[0].first, 1);
+  assert.equal(current.invalid, 0);
+  assert.deepEqual(current.gaps, []);
+});
+
+test("rotation, conflicts, loss and malformed transitions remain visible without leaking input", () => {
+  const [run] = service([
+    event(3, "recovered", 4).replace("transport", "private"),
+    event(3),
+    event(4).replace("episode=1", "episode=private"),
+    "service log recovered: 8 records dropped",
+    "operation=service_exit private",
+  ]);
+  assert.equal(run.start, null);
+  assert.deepEqual(run.gaps, [[1, 2]]);
+  assert.equal(run.invalid, 2);
+  assert.equal(run.dropped, 8);
+  assert.equal(run.exits, 1);
+  assert.equal(run.episodes[0].first, 3);
+  assert.ok(!JSON.stringify(run).includes("private"));
+});
+
+test("interleaved peers and operations have independent lifetimes", () => {
+  const [run] = service([
+    start,
+    "post-office federation ready; software integrity not attested",
+    event(1),
+    event(2, "deferred", 1, 2).replace("federation_sync", "ingest_write"),
+    event(3, "recovered"),
+  ]);
+  assert.equal(run.ready, true);
+  assert.deepEqual(
+    run.episodes.map((e) => e.state),
+    ["recovered", "deferred"],
+  );
+});
+
+test("desktop windows use exclusive local cutoff, sparse phases, duplicates and independent queue evidence", () => {
+  const row = (t) =>
+    `[2026-12-20][${t}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=7 drain_failed=1 drain_success=3 drain_timeout=1`;
+  const report = client(
+    [
+      row("12:00:00"),
+      row("12:00:30") + " drain_timeout_exchange=1",
+      row("12:00:30") + " drain_timeout_exchange=1",
+      row("12:02:00") + " drain_timeout_dial=1",
+      "[2026-12-20][12:02:01] outbound TCP capacity wait exhausted queue=Ordinary wait_ms=123 private",
+      row("12:02:30").split(" dropped")[0],
+    ],
+    "2026-12-20T12:00:00",
+  );
+  assert.equal(report.windows, 2);
+  assert.equal(report.invalid, 1);
+  assert.equal(report.duplicates, 1);
+  assert.equal(report.gaps.length, 1);
+  assert.equal(report.totals.drain_timeout_exchange, 1);
+  assert.equal(report.totals.drain_timeout_dial, 1);
+  assert.equal(report.totals.drain_success, 6);
+  assert.equal(report.totals.dropped, 14);
+  assert.equal(report.missingCpu, 2);
+  assert.equal(report.ordinary, 1);
+  assert.equal(report.exhausted, 1);
+  assert.equal(report.maxWait, 123);
+  assert.ok(!JSON.stringify(report).includes("private"));
+});
