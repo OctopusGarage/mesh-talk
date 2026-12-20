@@ -1445,7 +1445,10 @@ application repository; a canonical summary does not establish custody.
 A targeted exchange uses the known correspondent's fresh directory distance
 alongside authenticated timing and retry state. A first timeout supplies routing
 evidence even before a successful sample. Origin distance estimates forwarding
-work, while timing observes the local leg and control exchange. Retain the
+work, while timing observes the local leg and control exchange. A newer
+authentication can raise the estimated exchange cost until another control
+exchange succeeds. Route ordering and mailbox deadlines share this rule.
+Retain the
 configured healthy preference and rotate fallback relays because either direction
 can have durable copies on other paths. See the [relay ordering contract](network-design-reference.md#c-relay-preference-failover-and-partitions).
 

@@ -125,6 +125,10 @@ only the idle deadline. Each drain turn ends within three allowances or
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
 The paused-clock `drain_budget_tests` exercise stall and yield.
+A newer authentication may raise the route cost above a previous control
+sample. A faster dial alone cannot erase a slow exchange. Exercise the
+5 to 30 to 5 second transition in
+`failed_relay_retains_its_deadline_while_modern_watches_park`.
 
 Reuse the roster's eight-route bound for participant continuity. Check
 `online_retry_edges_` with 31 directory registrations separated by simulated

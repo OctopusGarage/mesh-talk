@@ -59,6 +59,21 @@ struct Estimate {
     control_updated: u64,
 }
 
+impl Estimate {
+    // A new authentication can reveal a slower path before the next complete
+    // control exchange. Once that exchange succeeds, prefer its direct sample.
+    fn newer_authentication_cost(&self) -> Duration {
+        if self.authentication_updated > self.control_updated {
+            self.authentication
+                .as_ref()
+                .map_or(Duration::ZERO, Sample::margin)
+                * 3
+        } else {
+            Duration::ZERO
+        }
+    }
+}
+
 struct Sample {
     mean_ms: f64,
     variation_ms: f64,
@@ -106,14 +121,11 @@ impl RouteTimings {
         let measured = e
             .control
             .as_ref()
-            .map(Sample::margin)
-            .or_else(|| e.authentication.as_ref().map(|sample| sample.margin() * 3));
+            .map_or(Duration::ZERO, Sample::margin)
+            .max(e.newer_authentication_cost());
         let penalty = (e.backoff * 3).max(e.control_backoff);
-        match measured {
-            Some(cost) => Some(cost.max(penalty)),
-            None if !penalty.is_zero() => Some(penalty),
-            None => None,
-        }
+        let cost = measured.max(penalty);
+        (!cost.is_zero()).then_some(cost)
     }
 
     pub(super) fn control_timed_out(&mut self, device: &str, address: SocketAddr) {
@@ -144,14 +156,7 @@ impl RouteTimings {
             .get(&(device.to_owned(), address))
             .map_or(MIN_CONTROL_DEADLINE, |e| {
                 // An exchange includes authentication and multiple sync/control round trips.
-                let authentication = if e.authentication_updated > e.control_updated {
-                    e.authentication
-                        .as_ref()
-                        .map_or(Duration::ZERO, Sample::margin)
-                        * 3
-                } else {
-                    Duration::ZERO
-                };
+                let authentication = e.newer_authentication_cost();
                 let control = e.control.as_ref().map_or(Duration::ZERO, Sample::margin);
                 authentication
                     .max(e.backoff * 3)
@@ -244,6 +249,20 @@ mod tests {
         );
         timings.clear();
         assert!(timings.routing_cost("slow", route(), now).is_none());
+    }
+
+    #[test]
+    fn routing_cost_keeps_slow_control_evidence_after_a_fast_dial() {
+        let mut timings = RouteTimings::default();
+        timings.control_succeeded("relay", route(), Duration::from_secs(4));
+        let before = timings
+            .routing_cost("relay", route(), Instant::now())
+            .unwrap();
+        timings.succeeded("relay", route(), Duration::from_millis(25));
+        assert_eq!(
+            timings.routing_cost("relay", route(), Instant::now()),
+            Some(before)
+        );
     }
 
     #[test]

@@ -680,6 +680,18 @@ mod tests {
             .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
         let candidates = node.post_office_drain_candidates();
         assert_eq!(candidates.len(), 1);
+        // A fast exchange must not hide a more recent slow handshake from
+        // watch negotiation, drain and rearm. Neither sample changes retry due.
+        let po = &candidates[0];
+        let fast = Duration::from_millis(25);
+        node.sessions.control_succeeded(&po.public, po.addr, fast);
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(5));
+        node.sessions
+            .authentication_succeeded(&po.public, po.addr, Duration::from_secs(8));
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(30));
+        node.sessions.control_succeeded(&po.public, po.addr, fast);
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(5));
+        assert!(node.relay_retry_due(&po.public));
         let now = tokio::time::Instant::now();
         let key = node.drain_key(&candidates[0]);
         assert_eq!(
