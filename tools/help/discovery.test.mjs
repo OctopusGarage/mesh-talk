@@ -378,7 +378,7 @@ test("public site builds share the manual and honor a custom project subpath", a
   await assert.rejects(access(join(out, "market")));
 });
 
-test("the PWA development label follows the build and changes its offline revision", async (t) => {
+test("prerelease and public origins serve byte-identical PWA assets and trust the same office", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
   t.after(() => rm(out, { recursive: true, force: true }));
@@ -418,24 +418,28 @@ test("the PWA development label follows the build and changes its offline revisi
     assert.ok((await asset(recovery)).length);
     assert.ok(!Object.hasOwn(precache, recovery));
   }
-  const original = JSON.parse(await asset("manifest.webmanifest"));
-  assert.doesNotMatch(await asset("index.html"), /id="dev-badge"/);
-  assert.equal(original.name, "Mesh Talk");
-  await buildPublicSite({ out, pwaDev: true, bindings });
-  const dev = JSON.parse(await asset("manifest.webmanifest"));
+  const manifest = JSON.parse(await asset("manifest.webmanifest"));
+  assert.equal(manifest.name, "Mesh Talk");
+  assert.equal(manifest.short_name, manifest.name);
+  assert.match(await asset("index.html"), /<title>Mesh Talk<\/title>/);
+  const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/";
+  const staged = join(out, "preview");
+  await buildPublicSite({ out: staged, url: preview, bindings });
+  const entries = await readdir(join(out, "pwa"));
+  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), entries.sort());
+  for (const file of entries) {
+    assert.deepEqual(
+      await readFile(join(staged, "pwa", file)),
+      await readFile(join(out, "pwa", file)),
+      file,
+    );
+  }
   const { hostedOffice } = await import(join(out, "pwa", "install.js"));
-  const office = hostedOffice("https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/");
+  const office = hostedOffice(preview + "pwa/");
   assert.equal(office.url, "https://mesh-talk-public-post-office.kingson4wu.workers.dev");
   assert.match(office.key, /^[a-f0-9]{64}$/);
   assert.deepEqual(hostedOffice("https://octopusgarage.github.io/mesh-talk/pwa/"), office);
   assert.equal(hostedOffice("https://self.example/mesh-talk/pwa/"), undefined);
-  assert.equal(dev.id, original.id);
-  assert.equal(dev.short_name, "Mesh Talk Dev");
-  assert.match(
-    await asset("index.html"),
-    /id="dev-badge" data-zh="开发版">DEV/,
-  );
-  assert.notEqual(await asset("sw.js"), worker);
 });
 
 test("one Markdown file adds an independent proposal without changing earlier exports", async (t) => {

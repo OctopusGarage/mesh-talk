@@ -139,7 +139,6 @@ async function listen(server) {
 try {
   await buildPublicSite({
     out: join(dir, "site"),
-    pwaDev: !!process.env.PWA_EVAL_DIR,
   });
   const key = join(dir, "key.pem");
   const cert = join(dir, "cert.pem");

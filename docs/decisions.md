@@ -1195,9 +1195,11 @@ test accounts and configure each test gateway for the development origin.
 Complete browser, device and messaging acceptance before opening the
 integration PR. After review and merge, the existing main-branch Pages
 workflow publishes the production PWA. The development site remains available
-across releases. Its extra features belong to the frontend. Both hosted shells
-use the same production office and signing identity. The deploy command checks
-the production signature, exact development origin and lookalike rejection. Device
+across releases as a prerelease environment. Build identical assets from the
+same revision for both sites, including the manifest and service worker.
+The installation URL determines the QR code. Neither site gets a separate
+feature set, office or signing identity. The deploy command checks
+the production signature, both exact origins and lookalike rejection. Device
 enrollment is origin-specific. Publishing Pages must preserve the development
 site, its access and existing enrollments.
 

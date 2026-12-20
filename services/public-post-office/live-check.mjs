@@ -325,12 +325,15 @@ if (
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   if (process.argv[2] === "--check-origin") {
-    const { hostedOffice } = await import(pathToFileURL(process.argv[4]).href);
+    const { hostedOffice, hostedHomes } = await import(pathToFileURL(process.argv[4]).href);
     const office = hostedOffice(process.argv[3]);
     assert.ok(office, "Missing hosted office");
-    await checkBrowserOrigin(process.argv[3], office.url);
+    for (const home of hostedHomes) {
+      assert.deepEqual(hostedOffice(home), office);
+      await checkBrowserOrigin(home, office.url);
+    }
     await observe(() => checkOffice(office));
-    console.log("Verified production office identity and exact PWA origin.");
+    console.log("Verified production office identity and both exact PWA origins.");
   } else {
     const live = await prepareLive(...process.argv.slice(2));
     await live.check();

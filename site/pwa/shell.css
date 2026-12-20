@@ -471,11 +471,6 @@ main[data-view="choose"] #title {
   font-weight: 780;
   line-height: 1.18;
 }
-#dev-badge {
-  font-size: 0.68rem;
-  padding: 2px 5px;
-  border-radius: 7px;
-}
 #choose .search-box {
   display: flex;
   gap: 5px;

@@ -19,10 +19,12 @@ const developmentHome =
   "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/";
 const publicHome = "https://octopusgarage.github.io/mesh-talk/pwa/";
 
-// A build label never selects another office. Self-hosted installations
+export const hostedHomes = Object.freeze([developmentHome, publicHome]);
+
+// Both hosted origins share one office. Self-hosted installations
 // retain their own trust choices. Only the public verification key ships.
 export function hostedOffice(home: string) {
-  if (home !== developmentHome && home !== publicHome) return;
+  if (!hostedHomes.includes(home)) return;
   return {
     url: "https://mesh-talk-public-post-office.kingson4wu.workers.dev",
     key: "0293d9ff1c4e136a03663ca823e69f4537eca368763bf1629a38c60368de29ae",

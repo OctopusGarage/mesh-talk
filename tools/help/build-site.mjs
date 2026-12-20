@@ -21,7 +21,6 @@ import {
 
 export async function buildPublicSite({
   root = repositoryRoot,
-  pwaDev = false,
   bindings = join(root, "packages/web-protocol/generated"),
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
@@ -116,19 +115,6 @@ export async function buildPublicSite({
   );
   if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
   await writeFile(entry, localized);
-  // Label only development builds, before computing the offline shell revision.
-  if (pwaDev) {
-    const index = join(pwa, "index.html");
-    const html = await readFile(index, "utf8");
-    if (!html.includes("<!--pwa-channel-->")) throw Error("Missing PWA channel marker");
-    await writeFile(index, html
-      .replace("<!--pwa-channel-->", '<span id="dev-badge" data-zh="开发版">DEV</span>')
-      .replace("<title>Mesh Talk</title>", "<title>Mesh Talk Dev</title>"));
-    const manifest = join(pwa, "manifest.webmanifest");
-    const data = JSON.parse(await readFile(manifest, "utf8"));
-    data.name = data.short_name = "Mesh Talk Dev";
-    await writeFile(manifest, JSON.stringify(data, null, 2) + "\n");
-  }
   // Self-host the decoder and its license. No runtime CDN or frame uploads.
   // Pages installs tools/help. The native E2E cohort installs frontend.
   // Both lockfiles pin the same decoder already used by desktop QR reading.
@@ -259,11 +245,10 @@ if (
       (!args[urlIndex + 1] || args[urlIndex + 1].startsWith("--")))
   )
     throw Error(
-      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>] [--pwa-dev]",
+      "Usage: node tools/help/build-site.mjs --out <directory> [--url <https-directory-url>]",
     );
   await buildPublicSite({
     out: args[outIndex + 1],
-    pwaDev: args.includes("--pwa-dev"),
     url: urlIndex >= 0 ? args[urlIndex + 1] : undefined,
   });
 }

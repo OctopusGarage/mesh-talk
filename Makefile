@@ -19,7 +19,7 @@ pwa-dev-deploy:
 	stage=$$(mktemp -d tmp/pwa-dev.XXXXXX); \
 	trap 'rm -rf "$$stage"' EXIT; \
 	npm run build:wasm --prefix packages/web-protocol; \
-	node tools/help/build-site.mjs --out "$$stage/site" --pwa-dev; \
+	node tools/help/build-site.mjs --out "$$stage/site"; \
 	mkdir -p "$$stage/assets/mesh-talk"; \
 	mv "$$stage/site/pwa" "$$stage/assets/mesh-talk/pwa"; \
 	printf '%s\n' '{"name":"mesh-talk-pwa-uat-ebf2db82","compatibility_date":"2026-07-01","workers_dev":true,"preview_urls":false,"assets":{"directory":"./assets"}}' > "$$stage/wrangler.json"; \
