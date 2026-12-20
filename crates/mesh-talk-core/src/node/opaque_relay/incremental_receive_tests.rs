@@ -2936,7 +2936,9 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
         EventKind::Message,
         vec![1; 128],
     );
-    office.ingest(mailbox.wrap(&rejected).unwrap()).unwrap();
+    let wrapper = mailbox.wrap(&rejected).unwrap();
+    let outer = wrapper.id;
+    office.ingest(wrapper).unwrap();
     let proof_public = remote.public();
     let drain = || exchange_receive_only(&node, office.clone(), &relay, &proof_public);
     drain().await;
@@ -2965,8 +2967,19 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
             .age_rejections(std::time::Duration::from_secs(seconds));
     };
     age(31);
+    let owner = node.opaque_body_requests.hold_body(mailbox.id(), outer);
     drain().await;
-    assert!(office.state.body_read_counts().0 > next);
+    assert_eq!(
+        office.state.body_read_counts().0,
+        next,
+        "a competing retry must not refetch the rejected body"
+    );
+    drop(owner);
+    drain().await;
+    assert!(
+        office.state.body_read_counts().0 > next,
+        "the deferred retry must remain due after cancellation"
+    );
     for delay in [60, 120, 240, 300, 300] {
         let before = office.state.body_read_counts().0;
         age(delay - 15);

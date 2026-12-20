@@ -250,6 +250,7 @@ impl fmt::Display for Summary {
                 "rejection_paused",
                 w.work[Activity::RejectionPaused as usize],
             ),
+            ("rejection_busy", w.work[Activity::RejectionBusy as usize]),
             (
                 "rejection_repeated",
                 w.work[Activity::RejectionRepeated as usize],
@@ -414,6 +415,7 @@ pub(crate) enum Activity {
     GroupDialBusy,
     RejectionPaused,
     RejectionRepeated,
+    RejectionBusy,
     GroupCompleteZero,
     GroupDialDeferred,
     HistoryMissing,

@@ -279,6 +279,10 @@ without a timer, persistent failure marker or new receive worker. Recheck
 changes to policy, cursor or local source on the next drain. A late drain may
 retry immediately. Preserve the bounded delay if the same body is rejected
 again with unchanged evidence, even after a long gap between drains.
+When another relay owns the same body at an unchanged rejection retry,
+leave the pending ID and expired hint due for the next drain. The duplicate
+does not renew the pause, acknowledge delivery or fail the rest of the batch.
+First attempts, changed evidence and capacity limits retain normal admission.
 
 ## Separate private delivery progress from group custody reads
 

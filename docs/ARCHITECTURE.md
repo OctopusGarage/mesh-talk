@@ -3157,7 +3157,9 @@ respectively. They may describe different operations. Never subtract maxima.
 lookups and new appends per device and payload. `group_dial_busy` counts
 local admission deferrals included in group transport failures.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
-counts unchanged rejections that renew an extended pause. `group_complete_zero`
+counts unchanged rejections that renew an extended pause.
+`rejection_busy` counts due retries of unchanged rejections deferred because
+another request already owns the exact mailbox body. `group_complete_zero`
 counts complete zero-apply rounds without rejection within `group_empty`.
 `group_probe_retry` counts closed probes selected for fresh retry within
 transport failures. None of these counts identifies individual messages.

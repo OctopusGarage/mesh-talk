@@ -176,7 +176,13 @@ impl Drop for DirectProjectionClaim<'_> {
     }
 }
 
-struct BodyRequest<'a> {
+#[derive(Debug, PartialEq, Eq)]
+enum BodyBusy {
+    Duplicate,
+    Capacity,
+}
+
+pub(super) struct BodyRequest<'a> {
     owner: &'a BodyRequests,
     key: (ConversationId, EventId),
 }
@@ -207,12 +213,19 @@ impl BodyRequests {
         ))
     }
 
-    fn try_claim(&self, key: (ConversationId, EventId)) -> Option<BodyRequest<'_>> {
+    #[cfg(test)]
+    pub(super) fn hold_body(&self, mailbox: ConversationId, id: EventId) -> BodyRequest<'_> {
+        self.try_claim((mailbox, id)).unwrap()
+    }
+    fn try_claim(&self, key: (ConversationId, EventId)) -> Result<BodyRequest<'_>, BodyBusy> {
         let mut active = self.active.lock().expect("mailbox body requests");
-        if active.len() >= MAX_PENDING || !active.insert(key) {
-            return None;
+        if active.len() >= MAX_PENDING {
+            return Err(BodyBusy::Capacity);
         }
-        Some(BodyRequest { owner: self, key })
+        if !active.insert(key) {
+            return Err(BodyBusy::Duplicate);
+        }
+        Ok(BodyRequest { owner: self, key })
     }
 }
 
@@ -233,19 +246,18 @@ fn federated_body_claims_are_exact_and_released_on_cancellation() {
     let mailbox = ConversationId::new([1; 32]);
     let id = EventId::new([2; 32]);
     let claim = requests.try_claim((mailbox, id)).unwrap();
-    assert!(requests.try_claim((mailbox, id)).is_none());
-    assert!(
-        requests
-            .try_claim((mailbox, EventId::new([3; 32])))
-            .is_some()
-    );
+    assert!(matches!(
+        requests.try_claim((mailbox, id)),
+        Err(BodyBusy::Duplicate)
+    ));
+    assert!(requests.try_claim((mailbox, EventId::new([3; 32]))).is_ok());
     assert!(
         requests
             .try_claim((ConversationId::new([4; 32]), id))
-            .is_some()
+            .is_ok()
     );
     drop(claim);
-    assert!(requests.try_claim((mailbox, id)).is_some());
+    assert!(requests.try_claim((mailbox, id)).is_ok());
 }
 
 #[cfg(test)]
@@ -343,7 +355,11 @@ impl UploadCache {
     // Extract an expired hint only for its next attempt. A lookup during
     // cooldown cannot slide it. Cancellation or any other outcome drops the
     // old streak, and only a second authenticated rejection can lengthen it.
-    fn next_rejection_delay(&mut self, scope: &RejectedRetry) -> Option<std::time::Duration> {
+    fn next_rejection_delay(
+        &mut self,
+        scope: &RejectedRetry,
+        duplicate: bool,
+    ) -> Result<std::time::Duration, crate::storage::work_summary::Activity> {
         use std::time::Duration;
         const INITIAL: Duration = INITIAL_REJECTION_DELAY;
         const LIMIT: Duration = Duration::from_secs(300);
@@ -353,11 +369,16 @@ impl UploadCache {
             .iter()
             .position(|hint| hint.scope.id == scope.id && hint.scope.key == scope.key)
         else {
-            return Some(INITIAL);
+            return Ok(INITIAL);
         };
         let hint = &self.rejected[index];
         if hint.scope == *scope && hint.until > now {
-            return None;
+            return Err(crate::storage::work_summary::Activity::RejectionPaused);
+        }
+        // Another relay owns this exact body. Leave the expired hint due:
+        // no GET ran here, so neither consume the streak nor advance its clock.
+        if duplicate && hint.scope == *scope {
+            return Err(crate::storage::work_summary::Activity::RejectionBusy);
         }
         // A sparse drain can arrive well after the deadline. It still runs
         // immediately, but a fresh matching rejection keeps the earned delay.
@@ -367,7 +388,7 @@ impl UploadCache {
             INITIAL
         };
         self.rejected.remove(index);
-        Some(delay)
+        Ok(delay)
     }
 
     fn remember_rejection(&mut self, scope: RejectedRetry, delay: std::time::Duration) {
@@ -1623,30 +1644,37 @@ impl Node {
         if retry && self.quiet_pending_retry(p, id)? {
             return Ok(());
         }
-        let rejection = if retry
+        let rejection_scope = if retry
             && p.intent == MailboxIntent::Duplex
             && p.required_parent.is_none()
             && state(p).receipt.repair.is_none()
             && state(p).key.len() <= 256
             && let Some(cursor) = state(p).receipt.cursor.clone()
         {
-            let scope = RejectedRetry {
+            Some(RejectedRetry {
                 key: state(p).key.clone(),
                 id,
                 cursor,
                 local: self.mailbox_local_binding()?,
                 privacy: self.privacy.generation.load(Ordering::Acquire),
                 bridge: self.bridge_generation.load(Ordering::Acquire),
-            };
+            })
+        } else {
+            None
+        };
+        let claim = self.opaque_body_requests.try_claim((p.mailbox.id(), id));
+        let rejection = if let Some(scope) = rejection_scope {
             let next = self
                 .opaque_upload_cache
                 .lock()
                 .expect("upload cache")
-                .next_rejection_delay(&scope);
-            let Some(delay) = next else {
-                use crate::storage::work_summary::{Activity, activity};
-                activity(Activity::RejectionPaused);
-                return Ok(());
+                .next_rejection_delay(&scope, matches!(claim, Err(BodyBusy::Duplicate)));
+            let delay = match next {
+                Ok(delay) => delay,
+                Err(reason) => {
+                    crate::storage::work_summary::activity(reason);
+                    return Ok(());
+                }
             };
             Some((scope, delay))
         } else {
@@ -1654,10 +1682,7 @@ impl Node {
         };
         // A competing relay keeps its existing checkpoint when this request
         // is deferred. Only validated receipt state may advance the cursor.
-        let _body_request = self
-            .opaque_body_requests
-            .try_claim((p.mailbox.id(), id))
-            .ok_or(session::SessionError::ResourceUnavailable)?;
+        let _body_request = claim.map_err(|_| session::SessionError::ResourceUnavailable)?;
         let retained = {
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
             let log = self.log.lock().expect("log lock");
