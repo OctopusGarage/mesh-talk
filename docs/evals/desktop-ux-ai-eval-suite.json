@@ -1017,6 +1017,7 @@
       "context_files": [
         "frontend/src/features/chat/LegalNotices.tsx",
         "frontend/src/features/chat/UpdateNotes.tsx",
+        "frontend/src/features/chat/UpdateIndicator.tsx",
         "frontend/src/features/chat/UpdatePanel.tsx"
       ]
     },
