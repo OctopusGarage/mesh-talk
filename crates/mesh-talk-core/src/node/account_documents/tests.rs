@@ -4538,6 +4538,36 @@ fn private_control_request_versions_keep_legacy_domains_unchanged() {
     }
 }
 
+async fn assert_optional_close_retry(
+    target: &std::sync::Arc<Node>,
+    peer: &crate::discovery::roster::PeerRecord,
+    domain: AccountDocumentDomain,
+) {
+    use std::time::Instant;
+    let mut optional = sync::DocumentSyncCursor::optional();
+    optional.domain = domain as usize;
+    let started = Instant::now();
+    assert!(
+        target
+            .pull_account_documents_page(peer, &mut optional)
+            .await
+            .is_err()
+    );
+    assert!(optional.pending && !optional.requires_upgrade);
+    assert_eq!(optional.domain, domain as usize);
+    let delay = std::time::Duration::from_millis(250);
+    assert!((started + delay..=Instant::now() + delay).contains(&optional.retry_at.unwrap()));
+    assert!(!optional.begin_refresh());
+    optional.retry_at = Some(Instant::now());
+    assert!(
+        target
+            .pull_account_documents_page(peer, &mut optional)
+            .await
+            .is_err()
+    );
+    assert!(optional.status(target.device_sync_policy()).2);
+}
+
 #[tokio::test]
 async fn unsupported_control_domains_do_not_pause_legacy_draft_updates() {
     use crate::{
@@ -4617,6 +4647,7 @@ async fn unsupported_control_domains_do_not_pause_legacy_draft_updates() {
         post_office: false,
         routes: vec![],
     };
+    assert_optional_close_retry(&target, &peer, AccountDocumentDomain::DmReaction).await;
     let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DmReaction);
     assert!(
         target
@@ -4804,6 +4835,7 @@ async fn unsupported_channel_custody_does_not_pause_v2_controls_or_legacy_drafts
         post_office: false,
         routes: vec![],
     };
+    assert_optional_close_retry(&target, &peer, AccountDocumentDomain::ChannelCustody).await;
     let mut cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::ChannelCustody);
     assert!(
         target

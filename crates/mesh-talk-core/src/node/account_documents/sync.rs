@@ -169,6 +169,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     personal_required: bool,
     pub(in crate::node) retry_at: Option<Instant>,
     admission_deferred: bool,
+    optional_close_retried: bool,
     page_completed: bool,
     last_failure_at: Option<Instant>,
     // A failed initial Control negotiation owns no continuation or page bytes.
@@ -209,6 +210,7 @@ impl Default for DocumentSyncCursor {
             personal_required: false,
             retry_at: None,
             admission_deferred: false,
+            optional_close_retried: false,
             page_completed: false,
             last_failure_at: None,
             failed_control_negotiation_started_at: None,
@@ -477,6 +479,21 @@ impl DocumentSyncCursor {
         self.domain = 6;
         self.pending = true;
         self.up_to_date = false;
+    }
+    // One lost session during the optional sweep does not establish that
+    // reactions, recalls or custody are unsupported. Keep the exact page.
+    fn retry_optional_close(&mut self, version: u8) -> bool {
+        if self.scope != DocumentSyncScope::Optional
+            || !matches!(version, 2 | 3)
+            || self.optional_close_retried
+        {
+            return false;
+        }
+        self.optional_close_retried = true;
+        self.pending = true;
+        self.up_to_date = false;
+        self.retry_at = Some(Instant::now() + Duration::from_millis(250));
+        true
     }
     fn custody_unavailable(&mut self) {
         self.last_failure_at = Some(Instant::now());
@@ -1011,7 +1028,13 @@ impl Node {
         let operation_digest = cursor.operation_digest;
         let had_continuation = cursor.after.is_some();
         let attempted_at = Instant::now();
+        let retried_close = cursor.optional_close_retried;
         let result = self.pull_document_exchange(peer, cursor).await;
+        if result.is_ok() {
+            cursor.optional_close_retried = false;
+        } else if !retried_close && cursor.optional_close_retried {
+            return result;
+        }
         if result
             .as_ref()
             .is_err_and(super::super::account_sync::local_sync_capacity_busy)
@@ -1243,6 +1266,9 @@ impl Node {
                 if request.version >= 2
                     && matches!(&error,NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(e))) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
                 {
+                    if cursor.retry_optional_close(request.version) {
+                        return Err(error);
+                    }
                     if request.version == 6 {
                         cursor.presentation_unavailable();
                     } else if domain == AccountDocumentDomain::GroupControl {
@@ -1297,6 +1323,9 @@ impl Node {
                     }
                     let pre_reply_close = matches!(&error,TransportError::Io(e) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe));
                     if request.version >= 2 && pre_reply_close {
+                        if records == 0 && cursor.retry_optional_close(request.version) {
+                            return Err(failure());
+                        }
                         if request.version == 6 {
                             if records == 0 {
                                 cursor.presentation_unavailable();

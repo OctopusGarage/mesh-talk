@@ -1013,7 +1013,7 @@
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
           {
-            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns.",
+            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
           {

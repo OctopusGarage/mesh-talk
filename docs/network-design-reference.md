@@ -457,6 +457,10 @@ the cursor and digest. Further consecutive admission failures use the ordinary
 five-second delay. Repeated wakes
 cannot bypass that deadline; releasing capacity resumes the saved page without
 requiring another discovery or user action.
+During an Optional sweep, a transport close before a v2 control or v3 custody
+reply retains the page for one retry after 250 ms. A second close uses the
+existing domain cooldown. A successful exchange restores the retry allowance.
+The existing lane owns the deadline and no additional worker or timer runs.
 The full identity, effective route set and network/privacy generation qualify
 each hint. Changed routes or a new network bypass old pacing; local capacity
 pressure is not negative peer evidence. Deferred prefixes cannot hide later peers,
