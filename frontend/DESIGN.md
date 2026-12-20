@@ -120,6 +120,10 @@ Keep the underlying form control and details element responsible for activation.
 The arrow toward the reading direction expands a disclosure and the opposite
 arrow collapses it. Keep focus on the summary. Use the platform shortcut label
 alongside the action, with the binding exposed separately to assistive technology.
+Use the accent surface and its paired foreground for focus on menu rows,
+disclosures and single-choice triggers. Keep the row free of focus outlines
+and ring shadows. When the current category already uses that fill, distinguish
+keyboard focus from selection. Preserve system outlines in forced colors.
 Checkboxes and radios keep their own focus indicator and use the system renderer
 in forced colors. A pressed row changes color without shifting adjacent content.
 

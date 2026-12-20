@@ -173,7 +173,7 @@ export function AvatarEditMenu({
           <button
             type="button"
             onClick={() => void choose()}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
+            className="menu-action flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
           >
             <ImagePlus className="h-4 w-4 text-muted-foreground" />
             {category === "group"
@@ -196,7 +196,7 @@ export function AvatarEditMenu({
                 setOpen(false);
                 setGallery(true);
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
             >
               <LayoutGrid className="h-4 w-4 text-muted-foreground" />
               {t("avatar.gallery")}
@@ -206,7 +206,7 @@ export function AvatarEditMenu({
             <button
               type="button"
               onClick={remove}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-accent"
             >
               {sharedPhoto?.startsWith("data:image/") ? (
                 <img src={sharedPhoto} className="h-7 w-7 rounded-lg" alt="" />

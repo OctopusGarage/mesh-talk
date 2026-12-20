@@ -470,7 +470,12 @@ test("settings and contact verification use the same keyboard hint behavior", as
 
 test("workspace navigation collapses independently, can be hidden and restored from the keyboard", async ({
   page,
+  browserName,
 }) => {
+  const tab =
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab";
   await enterChat(page);
   const rail = page.getByTestId("sidebar-shortcuts");
   const sidebar = page.getByTestId("sidebar");
@@ -504,6 +509,13 @@ test("workspace navigation collapses independently, can be hidden and restored f
     .getByRole("button", { name: "Navigation bar", exact: true })
     .click();
   const picker = page.locator("[data-navigation-menu] select");
+  const expectFlatPicker = async () => {
+    await expect(picker).toBeFocused();
+    await expect(picker).toHaveCSS("outline-style", "none");
+    await expect(picker).toHaveCSS("box-shadow", "none");
+    await expect(picker).toHaveCSS("border-width", "0px");
+  };
+  await expectFlatPicker();
   await picker.click();
   const choices = page.getByRole("menuitemradio");
   await expect(choices).toHaveCount(4);
@@ -515,7 +527,17 @@ test("workspace navigation collapses independently, can be hidden and restored f
   await expect(choices.nth(2)).toHaveCSS("box-shadow", "none");
   await expect(choices.nth(2)).toHaveCSS("border-width", "0px");
   await page.keyboard.press("Escape");
-  await expect(picker).toBeFocused();
+  await expectFlatPicker();
+  await page.keyboard.press(tab);
+  const hide = page.getByRole("button", {
+    name: "Hide navigation",
+    exact: true,
+  });
+  await expect(hide).toBeFocused();
+  await expect(hide).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Shift+" + tab);
+  await expectFlatPicker();
+  await expect(picker).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await picker.press("ArrowDown");
   await choices.nth(2).click();
   await expect(rail).toHaveAttribute("data-navigation", "icons");
@@ -610,6 +632,8 @@ test("Appearance keeps long choices, pending layout and preview distinct", async
   await expect(page.getByRole("menuitemradio").last()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(language).toBeFocused();
+  await expect(language).toHaveCSS("outline-style", "none");
+  await expect(language).toHaveCSS("box-shadow", "none");
   await expect(language).toHaveValue("en");
   await expect(dialog.getByTestId("theme-dark")).toHaveAttribute(
     "aria-pressed",

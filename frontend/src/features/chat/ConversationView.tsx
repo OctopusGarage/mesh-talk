@@ -1127,7 +1127,7 @@ export function ConversationView() {
                   >
                     {showDay && <DaySeparator label={formatDay(m.wallClock)} />}
                     {collection.selecting && (
-                      <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+                      <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground">
                         <input
                           type="checkbox"
                           data-testid={`favorite-select-${m.id}`}

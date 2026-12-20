@@ -864,7 +864,7 @@ export function Composer({
             type="button"
             key={key}
             aria-pressed={expiryDurationMs === duration}
-            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="menu-action flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
             onClick={() => {
               if (sendPendingRef.current || admissionPending) return;
               onExpiryDurationChange?.(duration);
@@ -899,7 +899,7 @@ export function Composer({
               close();
               ref.current?.focus();
             }}
-            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="menu-action flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
           >
             {t(
               mode === "normal"
@@ -1072,7 +1072,7 @@ export function Composer({
                 key={n}
                 data-testid={`mention-option-${n}`}
                 onClick={() => applyMention(n)}
-                className="block w-full px-3 py-2 text-left text-sm hover:bg-accent"
+                className="menu-action block w-full px-3 py-2 text-left text-sm hover:bg-accent"
               >
                 <span className="font-medium text-mention">@</span>
                 {n}
@@ -1554,7 +1554,7 @@ export function Composer({
         )}
         <div
           className={cn(
-            "relative flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20",
+            "relative flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-signal",
             voice.review && "flex-wrap",
           )}
         >

@@ -1,3 +1,4 @@
+import { contrastRatio } from "./helpers/ui-audit";
 import { test, expect } from "./tauri-mock";
 import { enterChat, openBobDm, seedTheme } from "./helpers/session";
 
@@ -35,9 +36,9 @@ for (const theme of ["light", "dark"] as const) {
     const style = await react.evaluate((el) => {
       const css = getComputedStyle(el);
       const probe = document.createElement("span");
-      probe.style.color = `hsl(${css.getPropertyValue("--ring")})`;
+      probe.style.color = `hsl(${css.getPropertyValue("--accent")})`;
       document.body.append(probe);
-      const ringColor = getComputedStyle(probe).color;
+      const accentColor = getComputedStyle(probe).color;
       probe.remove();
       return {
         role: el.getAttribute("role"),
@@ -47,19 +48,15 @@ for (const theme of ["light", "dark"] as const) {
         outlineWidth: css.outlineWidth,
         outlineColor: css.outlineColor,
         outlineOffset: css.outlineOffset,
-        ringColor,
+        accentColor,
         boxShadow: css.boxShadow,
         background: css.backgroundColor,
         color: css.color,
       };
     });
-    // Outline color follows the shared color transition; observe its settled
-    // token without treating an intermediate animation sample as the result.
-    await expect
-      .poll(() => react.evaluate((el) => getComputedStyle(el).outlineColor))
-      .toBe(style.ringColor);
-    style.outlineColor = await react.evaluate(
-      (el) => getComputedStyle(el).outlineColor,
+    await expect(react).toHaveCSS("background-color", style.accentColor);
+    style.background = await react.evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
     );
     await info.attach("focus-style", {
       body: JSON.stringify(style),
@@ -70,10 +67,11 @@ for (const theme of ["light", "dark"] as const) {
         path: info.outputPath(`${theme}-menu-focus.png`),
       });
     expect(style.focusVisible).toBe(true);
-    expect(style.outlineStyle).not.toBe("none");
-    expect(parseFloat(style.outlineWidth)).toBeGreaterThanOrEqual(2);
-    expect(style.outlineColor).toBe(style.ringColor);
-    expect(style.outlineOffset).toBe("-2px");
+    expect(style.outlineStyle).toBe("none");
+    expect(style.boxShadow).toBe("none");
+    expect(contrastRatio(style.color, style.background)).toBeGreaterThanOrEqual(
+      4.5,
+    );
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("reaction-picker")).toBeVisible();
     await expect(page.getByTestId("reaction-picker")).toHaveAttribute(

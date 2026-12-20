@@ -152,7 +152,7 @@ export function ConversationRow({
         }}
         data-testid={`conversation-rename-${conv.id}`}
         aria-label={`${t("sidebar.rename")} ${conv.name}`}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
       >
         <Pencil className="h-3.5 w-3.5" />
         {t("sidebar.rename")}
@@ -164,7 +164,7 @@ export function ConversationRow({
         }}
         data-testid={`conversation-pin-${conv.id}`}
         aria-label={`${t(pinned ? "sidebar.unpin" : "sidebar.pin")} ${conv.name}`}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
       >
         {pinned ? (
           <PinOff className="h-3.5 w-3.5" />
@@ -194,7 +194,7 @@ export function ConversationRow({
             setActionsOpen(false);
             onHide();
           }}
-          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
         >
           {t("sidebar.hideChannel")}
         </ContextMenuItem>
@@ -206,7 +206,7 @@ export function ConversationRow({
             onDelete();
           }}
           data-testid={`conversation-delete-${conv.id}`}
-          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm text-destructive hover:bg-accent"
         >
           {t("conversationDeletion.delete")}
         </ContextMenuItem>

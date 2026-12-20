@@ -156,7 +156,7 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
               </label>
               <AppSelect
                 id="update-channel"
-                className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                className="h-8 rounded-md border border-input bg-background px-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
                 value={channel}
                 disabled={busy}
                 onChange={(event) =>

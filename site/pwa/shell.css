@@ -1061,8 +1061,25 @@ main header #avatar {
 #choose #clear-search:active {
   color: var(--accent);
 }
-#choose .search-box:focus-within {
-  box-shadow: 0 0 0 2px var(--accent);
+@media (forced-colors: none) {
+  #choose #chat-search:focus-visible,
+  #message-actions button:focus-visible,
+  .language-row:has(select:focus-visible),
+  #offices:focus-visible,
+  summary:focus-visible {
+    outline: none;
+    background-color: var(--soft);
+  }
+  .language-row select:focus-visible,
+  select option:focus-visible {
+    outline: none;
+  }
+  #chat #compose:focus-within {
+    border-color: transparent;
+  }
+  #chat #compose:has(#message-text:focus) {
+    border-color: var(--accent);
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   summary::after {

@@ -77,10 +77,6 @@
 .help-result[aria-current] {
   background: hsl(var(--accent));
 }
-.help-result:focus-visible {
-  outline: 2px solid hsl(var(--ring));
-  outline-offset: -2px;
-}
 .help-reading-pane {
   min-height: 0;
   min-width: 0;

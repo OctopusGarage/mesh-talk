@@ -179,7 +179,7 @@ export function SidebarUtilities() {
                 setOpen(false);
                 void lockApp();
               }}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
             >
               <LockKeyhole className="h-4 w-4" />
               <span>{t("settings.lockNow")}</span>
@@ -188,7 +188,7 @@ export function SidebarUtilities() {
               type="button"
               data-testid="sidebar-theme-toggle"
               onClick={() => toggleTheme()}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
             >
               {theme === "light" ? (
                 <Moon className="h-4 w-4 text-muted-foreground" />

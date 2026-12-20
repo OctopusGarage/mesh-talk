@@ -1902,7 +1902,7 @@ export default function Contents({
               )}
             {!myShares && !remote && !archive && (
               <form
-                className="flex w-full min-w-0 items-center rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring sm:ml-auto sm:w-48"
+                className="flex w-full min-w-0 items-center rounded-md border bg-background has-[input:focus-visible]:border-ring sm:ml-auto sm:w-48"
                 onSubmit={(e) => {
                   e.preventDefault();
                   runSearch(search.trim());

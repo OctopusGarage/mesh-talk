@@ -129,7 +129,7 @@ export function NotificationSettings({
                     </option>
                   )}
                 </AppSelect>
-                <label className="cursor-pointer underline focus-within:ring-2">
+                <label className="cursor-pointer underline has-[:focus-visible]:ring-2">
                   {t("settings.chooseTone")}
                   <input
                     className="sr-only"

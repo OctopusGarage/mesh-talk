@@ -15,7 +15,7 @@ import type { SettingsController } from "./useSettingsController";
 import type { InactiveReason } from "./model";
 
 export const SELECT_CLASS =
-  "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-[13px] transition-[border-color,box-shadow] duration-150 hover:border-ring/40 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/25 [@media(hover:none)]:min-h-11";
+  "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-[13px] transition-colors duration-100 hover:border-ring/40 [@media(hover:none)]:min-h-11";
 
 export function SettingsSection({
   title,

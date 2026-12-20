@@ -92,7 +92,7 @@ function Choice({
   ...props
 }: ComponentProps<"select"> & { display: string }) {
   return (
-    <span className="relative inline-flex max-w-[62%] min-w-0 items-center gap-1 rounded-md border bg-background px-2 py-1 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-signal has-[:disabled]:opacity-60">
+    <span className="choice-display relative inline-flex max-w-[62%] min-w-0 items-center gap-1 rounded-md border bg-background px-2 py-1 forced-colors:has-[:focus-visible]:outline-2 has-[:disabled]:opacity-60">
       <span
         aria-hidden="true"
         className="min-w-0 whitespace-normal [overflow-wrap:anywhere]"

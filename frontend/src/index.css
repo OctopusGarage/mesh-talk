@@ -850,7 +850,7 @@ html[data-os="macos"] [data-workspace] {
 :is(.workspace-navigation, .workspace-flyout) [aria-current="page"] {
   background: hsl(var(--accent));
   color: hsl(var(--accent-foreground));
-  box-shadow: inset 3px 0 hsl(var(--primary));
+  font-weight: 600;
 }
 .workspace-navigation[data-navigation="hidden"] {
   position: absolute;
@@ -1543,6 +1543,29 @@ html[data-os="macos"] {
       transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
       width 170ms cubic-bezier(0.22, 1, 0.36, 1),
       height 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* A menu can focus its first control on open. Show the active row with
+   its surface colors, including after the nested picker restores focus. */
+@media (forced-colors: none) {
+  select.app-select:focus-visible,
+  .choice-display:has(select:focus-visible),
+  .popover-surface .ghost-action:focus-visible,
+  .menu-action:focus-visible,
+  .disclosure-summary:focus-visible,
+  .settings-category:focus-visible,
+  .help-result:focus-visible {
+    outline: none;
+    box-shadow: none;
+    background-color: hsl(var(--accent));
+    color: hsl(var(--accent-foreground));
+  }
+  .settings-category[aria-current="page"]:focus-visible,
+  .help-result[aria-current]:focus-visible,
+  .popover-surface .ghost-action[aria-current="page"]:focus-visible {
+    background-color: hsl(var(--accent-foreground));
+    color: hsl(var(--accent));
   }
 }
 

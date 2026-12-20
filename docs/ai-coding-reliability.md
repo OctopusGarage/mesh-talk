@@ -2025,6 +2025,11 @@ retains pointer modality. Check focus immediately after the label click.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
+Check the trigger as well as the options. Native select focus can draw an
+outline on automatic focus or after Escape, even when option rows are flat.
+The shared AppSelect and popover styles use a visible fill in normal colors.
+Verify computed outline and shadow on open, Tab and focus restoration in
+the workspace navigation check below.
 When an opening menu focuses a control with a tooltip, suppress automatic
 tooltip activation during focus restoration. Check that one Escape dismisses
 the menu and returns focus without closing the underlying workspace. See the

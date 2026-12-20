@@ -96,6 +96,28 @@ export async function expectVisibleFocus(
   if (!reachedByKeyboard) {
     await locator.focus();
   }
+  // Flat menu rows use a full theme fill. Require a real change from idle
+  // and a readable foreground, even when the surface animates on focus.
+  const flat = await locator.evaluate((el) =>
+    el.matches(
+      '[role="menuitem"], .popover-surface .ghost-action, .menu-action, .settings-category, .disclosure-summary, .help-result, select.app-select',
+    ),
+  );
+  if (flat) {
+    await expect
+      .poll(async () => {
+        const current = await readFocusStyle(locator);
+        return (
+          current.active &&
+          current.background !== before.background &&
+          current.background !== "rgba(0, 0, 0, 0)" &&
+          contrastRatio(current.color, current.background) >= 4.5
+        );
+      })
+      .toBe(true);
+    if (dismissAfter) await page.keyboard.press("Escape");
+    return;
+  }
   const after = await readFocusStyle(locator);
   const gainedVisibleFocusTreatment =
     hasVisibleFocusTreatment(after) &&
@@ -111,6 +133,8 @@ export async function expectVisibleFocus(
 }
 
 type FocusStyle = {
+  background: string;
+  color: string;
   outlineStyle: string;
   outlineWidth: string;
   outlineColor: string;
@@ -124,6 +148,8 @@ async function readFocusStyle(locator: Locator): Promise<FocusStyle> {
   return locator.evaluate((el) => {
     const style = getComputedStyle(el);
     return {
+      background: style.backgroundColor,
+      color: style.color,
       outlineStyle: style.outlineStyle,
       outlineWidth: style.outlineWidth,
       outlineColor: style.outlineColor,

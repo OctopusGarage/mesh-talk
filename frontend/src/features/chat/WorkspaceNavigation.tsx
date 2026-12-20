@@ -162,7 +162,7 @@ export function NavigationPreferences({
   );
   if (menu)
     return (
-      <label className="relative mb-1 block border-b pb-1">
+      <label className="relative mb-1 block">
         <PanelLeft
           aria-hidden
           className="pointer-events-none absolute top-3 left-3 size-4"

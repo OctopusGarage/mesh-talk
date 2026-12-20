@@ -330,7 +330,7 @@ export function SettingsDialog({
                         focusTarget.current = null;
                         setCategory(id);
                       }}
-                      className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+                      className={`settings-category flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                     >
                       <Icon aria-hidden className="size-4 shrink-0" />
                       {t(`settings.categories.${id}`)}

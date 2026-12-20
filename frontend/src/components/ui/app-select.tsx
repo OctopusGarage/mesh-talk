@@ -134,7 +134,7 @@ export function AppSelect({
                   textValue={item.label}
                   className="group flex min-h-9 cursor-default items-center gap-2 rounded-md px-2 py-1.5 outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:opacity-50 [@media(hover:none)]:min-h-11"
                 >
-                  <span className="grid size-4 shrink-0 place-items-center rounded-sm group-focus-visible:outline-2 group-focus-visible:outline-ring">
+                  <span className="grid size-4 shrink-0 place-items-center rounded-sm forced-colors:group-focus-visible:outline-2">
                     <Menu.ItemIndicator>
                       <Check className="size-4" aria-hidden />
                     </Menu.ItemIndicator>
