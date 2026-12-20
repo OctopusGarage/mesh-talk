@@ -2080,7 +2080,8 @@
   "temporary": {
     "settings": "臨時聊天設定",
     "alone": "而家得你一個，可以邀請其他人或者結束對話。",
-    "unavailable": "已揀嘅聯絡人暫時唔可用，請重新開啟視窗再揀。",
+    "unavailable": "部分已揀嘅聯絡人暫時唔可用。",
+    "removeUnavailable": "移除唔可用嘅選擇",
     "optionalTitle": "對話標題（可選）",
     "description": "可以用預設標題，亦可以自己改。之後可以加減成員，新成員睇唔到加入前嘅訊息。",
     "title": "臨時對話",

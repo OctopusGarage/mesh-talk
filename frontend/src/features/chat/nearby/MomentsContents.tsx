@@ -7,6 +7,7 @@ import {
   momentPageReader,
   refreshMoments,
 } from "./momentRefresh";
+import { isMacOverlay } from "@/lib/platform";
 import { resumeWorkspaceRow } from "@/lib/chatLayout";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { PersonalStatus } from "../PersonalStatus";
@@ -568,6 +569,49 @@ export default function MomentsContents({
     else rememberPost();
     reload((v) => v + 1);
   };
+  // Match the Forum action order in the Mac feed. Back stays first in author views.
+  const composeFirst = isMacOverlay() && !filter;
+  // The feed already supplies 1.25rem per side inside the Forum 56rem column.
+  const scopeHint = (
+    <DialogDescription
+      className={composeFirst ? "mx-auto mt-3 max-w-[53.5rem]" : undefined}
+    >
+      {t("moments.scope")}
+    </DialogDescription>
+  );
+  const filterButton = (
+    <Button
+      variant="ghost"
+      disabled={busy}
+      onClick={() => {
+        const saved = origin.current;
+        if (!filter || !saved) return navigate(filter ? null : mine);
+        navigate(null, saved.offset);
+        setExpanded(saved.expanded);
+        lastScroll.current = saved.top;
+      }}
+    >
+      {filter ? t("common.back") : t("moments.mine")}
+    </Button>
+  );
+  const composeButton = (
+    <Button
+      ref={compose}
+      hidden={draft}
+      disabled={busy || (!feed && !dirty)}
+      aria-expanded={draft}
+      onClick={() => {
+        if (!dirty && feed) review(feed.audience);
+        enteringDraft.current = !draft;
+        setDraft(!draft);
+        setError("");
+        setNotice("");
+      }}
+    >
+      <PenLine />
+      {t(dirty ? "moments.resume" : "moments.compose")}
+    </Button>
+  );
   return (
     <WorkspacePanel
       frame="reader"
@@ -595,9 +639,13 @@ export default function MomentsContents({
       }}
       className="flex flex-col gap-0 overflow-hidden p-0"
     >
-      <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
+      <DialogHeader
+        data-page-heading=""
+        className="shrink-0 border-b px-5 py-4 pr-12"
+      >
         <DialogTitle
           ref={heading}
+          data-tauri-drag-region=""
           tabIndex={-1}
           className="flex items-center gap-2"
         >
@@ -618,7 +666,7 @@ export default function MomentsContents({
             mode="header"
           />
         )}
-        <DialogDescription>{t("moments.scope")}</DialogDescription>
+        {!composeFirst && scopeHint}
       </DialogHeader>
       <div
         ref={panel}
@@ -627,23 +675,18 @@ export default function MomentsContents({
         }}
         className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
       >
-        <div className="flex flex-wrap items-center gap-2 pt-3">
+        <div
+          className={
+            composeFirst
+              ? "mx-auto flex max-w-[53.5rem] flex-wrap items-center gap-2 pt-5"
+              : "flex flex-wrap items-center gap-2 pt-3"
+          }
+        >
+          {composeFirst ? composeButton : filterButton}
           <Button
             variant="ghost"
-            disabled={busy}
-            onClick={() => {
-              const saved = origin.current;
-              if (!filter || !saved) return navigate(filter ? null : mine);
-              navigate(null, saved.offset);
-              setExpanded(saved.expanded);
-              lastScroll.current = saved.top;
-            }}
-          >
-            {filter ? t("common.back") : t("moments.mine")}
-          </Button>
-          <Button
-            variant="ghost"
-            className="ml-auto"
+            size={composeFirst ? "icon" : "default"}
+            className={composeFirst ? undefined : "ml-auto"}
             disabled={sync || busy}
             aria-label={t(
               offset ? "workspace.latestMoments" : "nearby.refresh",
@@ -653,23 +696,9 @@ export default function MomentsContents({
           >
             <RefreshCw className={sync ? "motion-safe:animate-spin" : ""} />
           </Button>
-          <Button
-            ref={compose}
-            hidden={draft}
-            disabled={busy || (!feed && !dirty)}
-            aria-expanded={draft}
-            onClick={() => {
-              if (!dirty && feed) review(feed.audience);
-              enteringDraft.current = !draft;
-              setDraft(!draft);
-              setError("");
-              setNotice("");
-            }}
-          >
-            <PenLine />
-            {t(dirty ? "moments.resume" : "moments.compose")}
-          </Button>
+          {composeFirst ? filterButton : composeButton}
         </div>
+        {composeFirst && scopeHint}
         {draft && (
           <form
             aria-label={t("moments.compose")}

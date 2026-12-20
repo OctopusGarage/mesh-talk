@@ -327,7 +327,7 @@ export function WorkspaceNavigation({
       restore.current = false;
       trigger.current?.focus({ preventScroll: true });
     }
-  }, [hidden]);
+  }, [hidden, focused]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
@@ -487,7 +487,8 @@ export function WorkspaceNavigation({
             {(hidden || extra) && (
               <div
                 className="workspace-flyout grid gap-1 border-b pb-1"
-                onClickCapture={(e) => {
+                // Let the destination handle activation before unmounting the flyout.
+                onClick={(e) => {
                   const dest = (e.target as HTMLElement)
                     .closest("[data-tool]")
                     ?.getAttribute("data-tool");

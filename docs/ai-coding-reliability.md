@@ -1836,6 +1836,10 @@ on each demand and retain the normal committed-source discovery recovery.
 ## R06: Exact authority and stale completions
 
 A hidden React Activity retains refs and DOM while disconnecting effects.
+During a workspace switch, DesktopWorkspaces must resolve focus by the selected
+destination. A retained pane can still carry its previous active marker during
+layout. The [workspace switching regression](../frontend/e2e/macos-titlebar.spec.ts)
+checks focus and text selection after revisiting Drive and Favorites.
 Use a distinct visit token for work that must end on hide. A boolean that
 becomes true again on return can revive an earlier result. Check the token
 before creating object URLs or continuing native operations. Route native
@@ -1996,6 +2000,12 @@ For native phone dialogs, a tap can leave focus on the document body.
 Focus the actual trigger without scrolling before opening the dialog. Test
 touch and keyboard separately, including browser Back, in the
 [phone enrollment scenario](../scripts/e2e-pwa-enrollment.mjs).
+
+**macOS overlay controls.** Keep interactive targets clear of both the native
+window buttons and the top resize border. The [titlebar regression](../frontend/e2e/macos-titlebar.spec.ts)
+checks the four-point inset and target edges. A DOM hit can still land on
+AppKit's window frame. Check native hit testing separately from DOM geometry
+and report physical dragging separately from drag-region attributes.
 
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useEffectEvent } from "react";
 import { useSettings } from "@/store/settings";
-import { useChat } from "@/store/chat";
+import { convKey, useChat } from "@/store/chat";
 import { splitBounds } from "@/lib/chatLayout";
 
 export function useConversationPane(
@@ -26,9 +26,14 @@ export function useConversationPane(
     const measure = () => {
       if (!node.clientWidth) return;
       const compact = node.clientWidth < 620;
+      // Widening a temporary list can also hide it when the saved layout
+      // is collapsed. Transfer focus before the sidebar becomes display:none.
+      const willHide = compact
+        ? node.dataset.list === "inline"
+        : node.dataset.list === "overlay" &&
+          useSettings.getState().conversationListCollapsed;
       if (
-        compact &&
-        node.dataset.list === "inline" &&
+        willHide &&
         node
           .querySelector(".sidebar-container")
           ?.contains(document.activeElement)
@@ -82,7 +87,7 @@ export function useConversationPane(
         !(
           event.target === document.body ||
           event.target.closest(".sidebar-container") ||
-          trigger.current?.contains(event.target)
+          event.target.closest(".workspace-layout-controls")
         )
       )
         return;
@@ -103,7 +108,12 @@ export function useConversationPane(
       return;
     if (toggleDisabled) return;
     event.preventDefault();
-    if (narrow || document.activeElement?.closest(".sidebar-container"))
+    if (
+      narrow ||
+      document.activeElement?.closest(
+        ".sidebar-container, .workspace-layout-controls .sidebar-brand",
+      )
+    )
       trigger.current?.focus({ preventScroll: true });
     toggle();
   });
@@ -114,7 +124,12 @@ export function useConversationPane(
   }, [visible, focused]);
   useLayoutEffect(() => {
     if (!overlay) return;
-    if (keyboardOpen.current) {
+    // WebKit can leave focus on a composer or sibling page after a click.
+    // Keep Escape within the list or on the button that opened it.
+    if (
+      keyboardOpen.current ||
+      !trigger.current?.contains(document.activeElement)
+    ) {
       keyboardOpen.current = false;
       pane.current
         ?.querySelector<HTMLElement>(".sidebar-container")
@@ -125,14 +140,27 @@ export function useConversationPane(
         e.target instanceof Element &&
         e.target.closest('[data-testid="chat-shell"]') &&
         !e.target.closest(".sidebar-container") &&
-        !trigger.current?.contains(e.target)
+        !e.target.closest(".workspace-layout-controls")
       )
         setPeek(false);
     };
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
     const unsubscribe = useChat.subscribe((current, previous) => {
-      if (current.active !== previous.active) setPeek(false);
+      if (
+        current.active !== previous.active &&
+        (!current.active ||
+          !previous.active ||
+          convKey(current.active) !== convKey(previous.active))
+      ) {
+        if (
+          pane.current
+            ?.querySelector(".sidebar-container")
+            ?.contains(document.activeElement)
+        )
+          trigger.current?.focus({ preventScroll: true });
+        setPeek(false);
+      }
     });
     return () => {
       unsubscribe();

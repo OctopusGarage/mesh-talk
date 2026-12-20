@@ -2080,7 +2080,8 @@
   "temporary": {
     "settings": "临时聊天设置",
     "alone": "目前只有你一人，可以邀请其他人或结束会话。",
-    "unavailable": "已选联系人暂不可用，请重新打开窗口选择。",
+    "unavailable": "部分已选联系人暂不可用。",
+    "removeUnavailable": "移除不可用的选择",
     "optionalTitle": "会话标题（可选）",
     "description": "可直接使用或修改默认标题。创建后可增减成员，新成员看不到加入前的消息。",
     "title": "临时会话",

@@ -595,18 +595,53 @@ html[data-os="macos"] [data-titlebar-inset] {
   padding-top: 1.75rem;
 }
 
+/* Keyboard fallback after a split control disappears sits against a clipped edge. */
+[data-workspace]
+  :is([data-workspace-panel], [data-forum-surface]):focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+
 /* Paint the native drag inset with the page. On macOS the noninteractive
-   Forum title can share the drag band when the rail clears the traffic lights. */
+   workspace titles can share the drag band when the rail clears the traffic lights. */
 [data-titlebar-inset="workspace"] {
   background-color: hsl(var(--background));
 }
 html[data-os="macos"]
   .workspace-navigation:not([data-navigation="hidden"])
-  ~ [data-workspace="forum"]:has([data-forum-heading]) {
+  ~ [data-workspace]:has([data-forum-heading], [data-page-heading]) {
   padding-top: 0;
 }
-html[data-os="macos"] [data-workspace="forum"] [data-forum-heading] {
-  padding-inline: 32px;
+html[data-os="macos"] [data-workspace] {
+  [data-forum-heading] {
+    padding-inline: 72px;
+  }
+  &[data-workspace="favorites"] [data-workspace-panel] {
+    padding-top: 0;
+    [data-page-heading] {
+      margin-inline: -1.25rem;
+      border-bottom: 1px solid hsl(var(--border));
+    }
+  }
+  [data-page-heading] {
+    padding: 0 20px 12px;
+    gap: 0;
+  }
+  [data-page-heading]:has(> h2:only-child) {
+    padding-bottom: 0;
+  }
+  [data-page-heading] > h2 {
+    display: flex;
+    align-items: center;
+    min-height: 47px;
+    padding-inline: 52px;
+    justify-content: center;
+    font-size: 16px;
+  }
+  [data-page-heading] > h2 > svg,
+  :is([data-forum-heading], [data-page-heading]) [data-stage] {
+    pointer-events: none;
+  }
 }
 
 /* A quiet architectural frame: conversation remains the reading surface, while
@@ -710,6 +745,8 @@ html[data-os="macos"] [data-workspace="forum"] [data-forum-heading] {
   padding: 0;
 }
 html[data-os="macos"] .workspace-navigation[data-navigation="hidden"] {
+  /* AppKit reserves the first three points for window resizing. */
+  top: 4px;
   inset-inline-start: 80px;
 }
 html[data-os="macos"] .workspace-navigation[data-navigation="hidden"] > button {
@@ -759,19 +796,114 @@ html:not([data-os="macos"], [data-os="frameless"])
   color: hsl(var(--foreground));
 }
 html[data-os="macos"] .workspace-layout-controls {
+  top: 4px;
   left: 82px;
 }
-html[data-os="macos"] [data-navigation="hidden"] ~ .workspace-layout-controls {
+html[data-os="macos"]
+  [data-navigation="hidden"]
+  ~ .workspace-layout-controls:not([data-with-list]) {
   left: 128px;
 }
 html[data-os="macos"] .workspace-layout-controls > button {
+  width: 30px;
   height: 28px;
 }
 html[data-os="macos"]
   [data-navigation]:not([data-navigation="hidden"])
-  ~ .workspace-layout-controls[data-forum-toolbar] {
+  ~ .workspace-layout-controls[data-page-toolbar] {
   top: 10px;
 }
+/* Keep the title clear of 80px of native controls, plus the navigation
+   trigger when hidden. The two toolbar groups share the same 32px row. */
+html[data-os="macos"] {
+  .workspace-navigation:not([data-navigation="hidden"]) {
+    padding-top: 32px;
+    box-shadow: none;
+  }
+  .workspace-navigation[data-navigation="icons"] .sidebar-shortcut {
+    height: 40px;
+  }
+  .workspace-layout-controls[data-with-list] {
+    top: 36px;
+  }
+  [data-navigation="hidden"] ~ .workspace-layout-controls[data-with-list] {
+    left: 10px;
+  }
+  [data-navigation="icons"] ~ .workspace-layout-controls[data-with-list] {
+    left: 58px;
+  }
+  [data-navigation="labels"] ~ .workspace-layout-controls[data-with-list] {
+    left: 82px;
+  }
+  .workspace-layout-controls[data-with-list] > button {
+    height: 32px;
+  }
+  .sidebar-container {
+    background-image: none;
+  }
+  .sidebar-heading {
+    position: relative;
+    flex-shrink: 0;
+    border-bottom-color: transparent;
+  }
+  .sidebar-brand-row {
+    padding-block: 8px;
+    margin-bottom: 0;
+    font-size: 14px;
+  }
+  .sidebar-brand {
+    /* The title owns its drag target and full-name tooltip above the window strip. */
+    z-index: 41;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    position: absolute;
+    top: 0;
+    left: 34px;
+    right: 10px;
+    height: 28px;
+    user-select: none;
+  }
+  [data-navigation="labels"] ~ [data-chat-pane] .sidebar-brand {
+    left: 10px;
+  }
+  [data-navigation="hidden"] ~ [data-chat-pane] .sidebar-brand {
+    left: 130px;
+  }
+  .workspace-layout-controls > .sidebar-brand {
+    position: static;
+    margin-left: 10px;
+    max-width: 160px;
+    font-size: 14px;
+  }
+  .sidebar-brand > :is(img, svg) {
+    width: 18px;
+    height: 18px;
+  }
+  [data-list="overlay"] .sidebar-container {
+    z-index: 40;
+  }
+  .sidebar-brand-actions {
+    align-items: center;
+    color: hsl(var(--muted-foreground));
+  }
+  .sidebar-brand-actions > button {
+    width: 30px;
+    height: 32px;
+  }
+  .sidebar-brand-actions > button:is(:hover, :focus-visible) {
+    color: hsl(var(--foreground));
+  }
+  .sidebar-heading .sidebar-search {
+    height: 32px;
+    background-color: hsl(var(--foreground) / 0.045);
+    border-color: transparent;
+  }
+  .sidebar-heading .sidebar-search:is(:hover, :focus-visible) {
+    border-color: hsl(var(--ring) / 0.45);
+  }
+}
+
 [data-list="closed"] .sidebar-container {
   display: none;
 }

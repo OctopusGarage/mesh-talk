@@ -1,7 +1,6 @@
 import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
 import { DriveDialog } from "./drive/DriveDialog";
-import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
@@ -39,7 +38,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { IdentityGlyph, PresenceDot } from "@/components/identity";
-import { Logo } from "@/components/Logo";
+import { AppBrand } from "@/components/Logo";
 import { cn } from "@/lib/utils";
 import { usePacks } from "@/store/packs";
 import { CreateChannelDialog, TemporaryLauncher } from "./CreateChannelDialog";
@@ -512,10 +511,9 @@ export function Sidebar({
         data-tauri-drag-region
         data-titlebar-inset="left"
       >
-        <div className="mb-1 flex items-center gap-2 font-display text-[16px] font-semibold tracking-tight">
-          <Logo size={24} />
-          <SidebarBrandText />
-          <div className="ms-auto flex shrink-0">
+        <div className="sidebar-brand-row mb-1 flex items-center gap-2 font-display text-[16px] font-semibold tracking-tight">
+          <AppBrand />
+          <div className="sidebar-brand-actions ms-auto flex shrink-0">
             {owner && (
               <NotesDialog
                 key={JSON.stringify([sessionScope, myAccountId, myId])}
@@ -1043,14 +1041,5 @@ export function Sidebar({
         />
       )}
     </aside>
-  );
-}
-
-function SidebarBrandText() {
-  const text = useAppDisplayName();
-  return (
-    <span className="min-w-0 truncate" title={text} dir="auto">
-      {text}
-    </span>
   );
 }

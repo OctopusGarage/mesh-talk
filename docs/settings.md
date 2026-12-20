@@ -44,6 +44,13 @@ clicking elsewhere in the shell dismisses it. Widening restores the saved
 choice. Focus mode temporarily hides the rail, conversation list and split
 view. Use the same button to restore the layout.
 
+On macOS, the app name sits beside the native window controls. With the
+conversation list open, the list and focus buttons share the row above search
+with Notes, temporary chat and channel creation. Collapsing the list moves the
+layout buttons into the title bar. Exit focus mode to restore the previous
+layout, including the saved list choice. Forum, Moments, My drive and
+Favorites share the same title row and focus button position.
+
 Chat stays first. In Appearance, use the arrows to reorder enabled shortcuts
 and the switches to move items to the navigation menu. Disabling a feature
 removes it from both places without changing its position. Reset restores

@@ -312,7 +312,7 @@ export function SearchDialog() {
           title={t("search.title") + (mac ? "  ⌘F" : "  Ctrl+F")}
           aria-label={t("search.title")}
           disabled={!ready}
-          className="h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
+          className="sidebar-search h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("search.title")}</span>

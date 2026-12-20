@@ -223,7 +223,11 @@ export function FavoriteEditor({
                     />
                   )}
                   <details
-                    open={metadata.notes[message.id!] ? true : undefined}
+                    open={
+                      draft.existing?.metadata.notes[message.id!]
+                        ? true
+                        : undefined
+                    }
                   >
                     <summary className="cursor-pointer rounded py-1 text-xs font-medium text-signal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {t("messageFavorites.messageNote")}

@@ -1409,6 +1409,84 @@
       "context_json_sections": {
         "frontend/src/locales/en.json": ["notes", "protectedMessage", "common"]
       }
+    },
+    {
+      "id": "MT-UX-073",
+      "name": "Read the Mac window title and use both groups of sidebar actions",
+      "subject_file": "frontend/src/features/chat/Sidebar.tsx",
+      "min_score": 0.85,
+      "scenario": "At 230 px sidebar width, identify the application with a custom name, hide and restore the list, enter and leave focus mode, open notes, temporary chat and channel creation, then search. Check the icon, labeled and hidden navigation layouts and temporary conversation overlay.",
+      "rubric": [
+        "Keep the application name and mark in the macOS title strip clear of the native window buttons and hidden navigation trigger. Preserve drag space, truncation and access to the full name.",
+        "When the list is visible, distinguish layout actions from creation actions on a common row without crowding search. Keep both layout controls reachable with the list collapsed. In focus mode, verify Exit focus mode restores the saved layout as specified in Workspace navigation. Check that the placement fits the supported window size and does not move unrelated workspace controls between pages.",
+        "Check pointer hit testing, keyboard order, focus return and overlay dismissal, including transitions where a button changes position. Separate mock evidence from native window behavior."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/store/channelActions.ts",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/sidebar/useSidebarWidth.ts",
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/components/Logo.tsx",
+        "docs/settings.md",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/ui-audit-shell.spec.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-074",
+      "name": "Keep Mac layout controls predictable across Forum and Moments",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "Switch Chat to Forum to Moments to Chat at 760 px and in split view. Compare the layout controls in standalone, focused, and hidden navigation modes. Check Write a post and New moment remain reachable. This case covers workspace chrome and entry points, not post composition or publishing.",
+      "rubric": [
+        "Keep the shared focus button at a stable position between standalone pages. Show conversation-list actions only where a chat pane exists. Preserve the documented focus-mode exit and saved layout.",
+        "Verify native control clearance, readable headings, distinct page actions, no overlap with the hidden navigation trigger and a clear drag target. Check narrow widths, split view and visible keyboard focus.",
+        "Check switching pages by keyboard and pointer, opening and dismissing the primary action, returning to chat, and recovering focus when a trigger moves or disappears. Distinguish mocked evidence from native verification."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/MomentsContents.tsx",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/e2e/moments.spec.ts",
+        "docs/settings.md"
+      ]
+    },
+    {
+      "id": "MT-UX-075",
+      "name": "Use My drive and Favorites alongside Forum and Moments on Mac",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "At 760 px and in split view, switch between My drive, Favorites, Forum, Moments and Chat. Compare title and action placement. Use Drive search and New folder, filter Favorites and return to a saved item, then recover the previous workspace. Include the overflow menu and focus mode. Evaluate the shared navigation journey, with file operations and favorite content covered separately by MT-UX-044 and MT-UX-040.",
+      "rubric": [
+        "Keep shared controls at stable coordinates across all four destinations. Check the native inset, title, active destination, full accessible names, and separation from page-specific controls.",
+        "Keep Drive and Favorites search values, focus and reading context independent. Verify search clearing, cancel, pointer and keyboard return without stale navigation. Check narrow layouts, reduced motion and hidden navigation.",
+        "Distinguish browser observations from native window acceptance. Report missing host evidence separately from confirmed interaction defects."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "frontend/e2e/message-favorites.spec.ts",
+        "docs/settings.md"
+      ]
     }
   ]
 }

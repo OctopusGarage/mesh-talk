@@ -2080,7 +2080,8 @@
   "temporary": {
     "settings": "Temporary chat settings",
     "alone": "You’re the only member. Invite someone or end this chat.",
-    "unavailable": "A selected contact is unavailable. Reopen the dialog to update the selection.",
+    "unavailable": "Some selected contacts are unavailable.",
+    "removeUnavailable": "Remove unavailable selections",
     "optionalTitle": "Title (optional)",
     "description": "Edit the suggested title or keep it. You can add or remove people later. New members start with no earlier messages.",
     "title": "Temporary chat",

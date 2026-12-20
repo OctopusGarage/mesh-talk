@@ -88,6 +88,11 @@ test("collects related messages with searchable overall and individual notes", a
   await page
     .getByTestId("favorite-description")
     .fill("Updated deployment details");
+  const note = page.getByTestId("favorite-note-0");
+  await note.clear();
+  await expect(note).toBeFocused();
+  await expect(note).toBeVisible();
+  await note.fill("Check firewall first");
   await page.getByTestId("favorite-save").click();
   await page.getByTestId("favorites-search").fill("Updated deployment");
   await expect(page.getByTestId("favorite-item")).toHaveCount(1);

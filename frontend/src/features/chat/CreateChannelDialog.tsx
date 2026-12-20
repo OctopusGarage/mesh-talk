@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef, type RefObject } from "react";
 import { motion } from "framer-motion";
 import { Hourglass, Check, Plus, Loader2, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { IdentityCrest } from "@/components/identity";
@@ -39,10 +40,12 @@ import { TemporaryOptions } from "./TemporaryChat";
 export function TemporaryLauncher({ account }: { account?: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   return (
     <>
       <Button
         variant="ghost"
+        ref={trigger}
         size={account ? "sm" : "icon"}
         className={account ? undefined : "h-8 w-8"}
         title={t("temporary.title")}
@@ -54,6 +57,7 @@ export function TemporaryLauncher({ account }: { account?: string }) {
       </Button>
       {open && (
         <CreateChannelDialog
+          temporaryTrigger={trigger}
           initialAccount={account}
           closeTemporary={() => setOpen(false)}
         />
@@ -65,7 +69,9 @@ export function TemporaryLauncher({ account }: { account?: string }) {
 export function CreateChannelDialog({
   initialAccount,
   closeTemporary,
+  temporaryTrigger,
 }: {
+  temporaryTrigger?: RefObject<HTMLButtonElement | null>;
   initialAccount?: string;
   closeTemporary?: () => void;
 }) {
@@ -77,6 +83,9 @@ export function CreateChannelDialog({
   const favorites = useChat((s) => s.favorites);
   const contacts = useContactPolicy((s) => s.contacts);
   const loaded = useContactPolicy((s) => s.loaded);
+  const policyOwner = useContactPolicy((s) => s.owner);
+  const loadFailed = useContactPolicy((s) => s.error === "load");
+  const reloadPolicy = useContactPolicy((s) => s.load);
   const peers = useMemo(
     () =>
       loaded
@@ -116,9 +125,22 @@ export function CreateChannelDialog({
     initialAccount ? { [initialAccount]: true } : {},
   );
   const [busy, setBusy] = useState(false);
+  const inviteHeading = useRef<HTMLDivElement>(null);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const edited =
+    !!name?.trim() ||
+    lifetime.mode !== (closeTemporary ? "idle" : "normal") ||
+    lifetime.duration !== defaultLifetime.duration ||
+    lifetime.cap !== defaultLifetime.cap ||
+    lifetime.until !== defaultLifetime.until ||
+    Object.entries(selected).some(
+      ([id, checked]) => checked !== (id === initialAccount),
+    ) ||
+    (!!initialAccount && !selected[initialAccount]);
   const close = () => {
+    setConfirmDiscard(false);
     setOpen(false);
     setName(null);
     setSuggestion("");
@@ -126,6 +148,11 @@ export function CreateChannelDialog({
     setLifetime(defaultLifetime);
     setCreateError(null);
     closeTemporary?.();
+  };
+  const requestClose = () => {
+    if (busy) return;
+    if (edited) setConfirmDiscard(true);
+    else close();
   };
   const toggle = (id: string) => setSelected((s) => ({ ...s, [id]: !s[id] }));
   const ids = peers
@@ -172,7 +199,7 @@ export function CreateChannelDialog({
       onOpenChange={(next) => {
         if (busy) return;
         if (next) setOpen(true);
-        else close();
+        else requestClose();
       }}
     >
       {!closeTemporary && (
@@ -191,6 +218,15 @@ export function CreateChannelDialog({
       <DialogContent
         className="max-h-[90dvh] overflow-y-auto"
         data-testid="create-channel-dialog"
+        onCloseAutoFocus={(event) => {
+          const trigger = temporaryTrigger?.current;
+          if (!trigger?.getClientRects().length) return;
+          preserveNewerFocusOnClose(event);
+          if (!event.defaultPrevented) {
+            event.preventDefault();
+            trigger.focus({ preventScroll: true });
+          }
+        }}
       >
         <DialogHeader>
           <DialogTitle>
@@ -246,7 +282,11 @@ export function CreateChannelDialog({
           disabled={busy}
         />
         <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-muted-foreground">
+          <div
+            ref={inviteHeading}
+            tabIndex={-1}
+            className="flex items-center gap-2 text-[12px] font-semibold text-muted-foreground"
+          >
             <Users className="h-3.5 w-3.5" />
             {t("createChannel.invite")}
             {selectedCount > 0 && (
@@ -261,7 +301,29 @@ export function CreateChannelDialog({
             variants={listStagger}
             className={peers.length === 0 ? "rounded-lg border p-1" : undefined}
           >
-            {peers.length === 0 && (
+            {!loaded &&
+              (loadFailed ? (
+                <div role="alert" className="space-y-2 p-2 text-sm">
+                  <p>{t("contactVisibility.loadError")}</p>
+                  {policyOwner && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        inviteHeading.current?.focus();
+                        void reloadPolicy(policyOwner);
+                      }}
+                    >
+                      {t("common.retry")}
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <p role="status" className="p-2 text-sm">
+                  {t("common.loading")}
+                </p>
+              ))}
+            {loaded && peers.length === 0 && (
               <p className="px-2 py-3 text-center text-sm text-muted-foreground">
                 {t("createChannel.noPeers")}
               </p>
@@ -336,10 +398,23 @@ export function CreateChannelDialog({
           </motion.div>
         </div>
 
-        {missingSelection && (
-          <p role="alert" className="text-xs text-destructive">
-            {t("temporary.unavailable")}
-          </p>
+        {loaded && missingSelection && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" className="text-xs text-destructive">
+              {t("temporary.unavailable")}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setSelected(Object.fromEntries(ids.map((id) => [id, true])));
+                inviteHeading.current?.focus();
+              }}
+            >
+              {t("temporary.removeUnavailable")}
+            </Button>
+          </div>
         )}
         {createError && (
           <p
@@ -351,7 +426,7 @@ export function CreateChannelDialog({
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" disabled={busy} onClick={close}>
+          <Button variant="ghost" disabled={busy} onClick={requestClose}>
             {t("common.cancel")}
           </Button>
           <Button
@@ -368,6 +443,27 @@ export function CreateChannelDialog({
             {t("common.create")}
           </Button>
         </div>
+        {confirmDiscard && (
+          <Dialog open onOpenChange={setConfirmDiscard}>
+            <DialogContent aria-describedby={undefined}>
+              <DialogHeader>
+                <DialogTitle>{t("notes.discardPrompt")}</DialogTitle>
+              </DialogHeader>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  autoFocus
+                  variant="outline"
+                  onClick={() => setConfirmDiscard(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button variant="destructive" onClick={close}>
+                  {t("notes.discard")}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
       </DialogContent>
     </Dialog>
   );

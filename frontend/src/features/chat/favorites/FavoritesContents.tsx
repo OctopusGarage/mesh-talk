@@ -561,8 +561,10 @@ export default function FavoritesContents({
           }
         }}
       >
-        <DialogHeader>
-          <DialogTitle>{t("messageFavorites.title")}</DialogTitle>
+        <DialogHeader data-page-heading="">
+          <DialogTitle data-tauri-drag-region="">
+            {t("messageFavorites.title")}
+          </DialogTitle>
           <DialogDescription>{t("messageFavorites.hint")}</DialogDescription>
         </DialogHeader>
         {removing && <p role="status">{t("common.loading")}</p>}
@@ -688,6 +690,7 @@ export default function FavoritesContents({
                         );
                         return;
                       }
+                      setActionError(null);
                       setEditing(result.existing);
                     } catch (e) {
                       if (lease.current() && request === actions.current)

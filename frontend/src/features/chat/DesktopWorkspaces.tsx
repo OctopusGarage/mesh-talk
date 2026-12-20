@@ -1,3 +1,5 @@
+import { isMacOverlay } from "@/lib/platform";
+import { AppBrand } from "@/components/Logo";
 import { useMomentDraft } from "./nearby/useMomentDraft";
 import {
   visibleInPane,
@@ -169,7 +171,7 @@ export function DesktopWorkspaces({
         document.activeElement?.closest("[data-chat-pane]"))
     ) {
       const region = rail.current?.parentElement?.querySelector<HTMLElement>(
-        '[data-active-workspace="true"]',
+        `[data-workspace="${active}"]`,
       );
       (
         region?.querySelector<HTMLElement>(
@@ -205,7 +207,7 @@ export function DesktopWorkspaces({
       return;
     }
     const region = rail.current?.parentElement?.querySelector<HTMLElement>(
-      '[data-active-workspace="true"]',
+      `[data-workspace="${active}"]`,
     );
     const previous = lastFocus.current.get(active);
     if (region) rememberWorkspaceRow(region, previous);
@@ -320,7 +322,16 @@ export function DesktopWorkspaces({
       {owner && ready && (
         <div
           className="workspace-layout-controls"
-          data-forum-toolbar={(active === "forum" && !split) || undefined}
+          onMouseDown={(event) => {
+            // WebKit otherwise focuses the shell, dismissing the overlay and
+            // moving the clicked control before mouseup reaches it.
+            const button = (event.target as Element).closest("button");
+            if (event.button !== 0 || !button) return;
+            event.preventDefault();
+            button.focus({ preventScroll: true });
+          }}
+          data-with-list={(chatVisible && !closed) || undefined}
+          data-page-toolbar={!chatVisible || undefined}
         >
           {chatVisible && !focused && (
             <Button
@@ -350,6 +361,7 @@ export function DesktopWorkspaces({
               {focused ? <Minimize2 /> : <Maximize2 />}
             </Button>
           )}
+          {chatVisible && closed && isMacOverlay() && <AppBrand />}
         </div>
       )}
       <Activity mode={chatVisible ? "visible" : "hidden"}>

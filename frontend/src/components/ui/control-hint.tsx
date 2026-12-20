@@ -10,7 +10,7 @@ export function ControlHint({
 }: {
   children: ReactElement;
   content: ReactNode;
-  side?: "top" | "right";
+  side?: "top" | "right" | "bottom";
 }) {
   return (
     <Tooltip.Provider

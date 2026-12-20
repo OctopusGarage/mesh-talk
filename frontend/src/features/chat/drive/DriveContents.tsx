@@ -147,6 +147,7 @@ export default function Contents({
   const versionTarget = useRef<string | null>(null);
   const neighbor = useRef<number | null>(null);
   const restoreNetwork = useRef(false);
+  const restoreSearch = useRef(false);
   const [remote, setRemote] = useState("");
   const [source, device] = remote.split("/");
   const missingPeer =
@@ -686,6 +687,19 @@ export default function Contents({
         )?.focus();
       return;
     }
+    if (!checking && !busy && restoreSearch.current) {
+      restoreSearch.current = false;
+      const active = document.activeElement;
+      const surface = listing.current?.closest(
+        '[data-workspace-panel],[role="dialog"]',
+      );
+      if (active === document.body || active === surface)
+        listing.current
+          ?.querySelector<HTMLInputElement>(
+            '[data-workspace-row="drive-search"]',
+          )
+          ?.focus();
+    }
     if (
       !checking &&
       !busy &&
@@ -778,6 +792,11 @@ export default function Contents({
     setQuery(term);
     setSearch(term);
   };
+  function runSearch(term = "") {
+    setChecking(true);
+    visit(trail, trash, term);
+    restoreSearch.current = true;
+  }
   function enterFolder(entry: Entry) {
     const top = rows.current?.scrollTop ?? 0;
     visit(query ? [entry] : [...trail, entry]);
@@ -1436,8 +1455,14 @@ export default function Contents({
       }}
       className="flex flex-col gap-0 overflow-hidden p-0 [scrollbar-gutter:auto]"
     >
-      <DialogHeader className="shrink-0 border-b py-4 pl-5 pr-12">
-        <DialogTitle className="flex items-center gap-2">
+      <DialogHeader
+        data-page-heading=""
+        className="shrink-0 border-b py-4 pl-5 pr-12"
+      >
+        <DialogTitle
+          data-tauri-drag-region=""
+          className="flex items-center gap-2"
+        >
           {editor === "send" ? (
             <Send size={19} className="text-primary" />
           ) : editor === "grant" || editor === "access" ? (
@@ -1877,7 +1902,7 @@ export default function Contents({
                 className="flex w-full min-w-0 items-center rounded-md border bg-background focus-within:ring-1 focus-within:ring-ring sm:ml-auto sm:w-48"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  visit(trail, trash, search.trim());
+                  runSearch(search.trim());
                 }}
               >
                 <Input
@@ -1899,12 +1924,12 @@ export default function Contents({
                       e.preventDefault();
                       e.stopPropagation();
                       setSearch("");
-                      if (query) visit(trail, trash, "");
+                      if (query) runSearch();
                     }
                   }}
                   onChange={(e) => {
                     setSearch(e.target.value);
-                    if (!e.target.value && query) visit(trail, trash, "");
+                    if (!e.target.value && query) runSearch();
                   }}
                 />
                 <Button
@@ -1934,12 +1959,14 @@ export default function Contents({
               size="sm"
               variant="outline"
               className="max-w-full whitespace-normal h-auto"
-              onClick={() => visit(trail, trash)}
+              onClick={() => runSearch()}
             >
               {t("help.clearSearch")}
               {!trash &&
                 !moving &&
                 " → " +
+                  t("meshDrive.folder") +
+                  " / " +
                   t("meshDrive.import") +
                   " / " +
                   t("meshDrive.directory")}

@@ -345,6 +345,7 @@
     {
       "id": "frontend-chat-layout",
       "paths": [
+        "frontend/e2e/macos-titlebar.spec.ts",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/e2e/sidebar-row-layout.spec.ts",
         "frontend/src/lib/chatLayout.ts",
@@ -4152,6 +4153,25 @@
         "frontend/src/features/chat/ConversationHeaders.tsx"
       ],
       "browser": ["e2e/personal-messages.spec.ts"]
+    },
+    {
+      "id": "frontend-macos-titlebar",
+      "paths": [
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/MomentsContents.tsx",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/src/components/Logo.tsx",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/index.css",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/e2e/macos-titlebar.spec.ts"
+      ],
+      "browser": ["e2e/macos-titlebar.spec.ts"]
     },
     {
       "id": "frontend-visual",

@@ -2080,7 +2080,8 @@
   "temporary": {
     "settings": "Ajustes del chat temporal",
     "alone": "Solo estás tú. Invita a alguien o finaliza el chat.",
-    "unavailable": "Un contacto seleccionado no está disponible. Vuelve a abrir el diálogo para actualizar la selección.",
+    "unavailable": "Algunos contactos seleccionados no están disponibles.",
+    "removeUnavailable": "Desmarcar los no disponibles",
     "optionalTitle": "Título (opcional)",
     "description": "Puedes editar el título sugerido y añadir o quitar participantes después. Los nuevos miembros no verán los mensajes anteriores.",
     "title": "Chat temporal",

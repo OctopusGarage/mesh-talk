@@ -1046,6 +1046,7 @@ export default function NearbyContents({
     >
       <header
         data-forum-heading=""
+        data-tauri-drag-region={embedded ? "" : undefined}
         className={
           embedded
             ? "flex min-h-12 shrink-0 items-center justify-center border-b px-4 py-2"
@@ -1065,7 +1066,10 @@ export default function NearbyContents({
             {t("workspace.chat")}
           </Button>
         )}
-        <h2 className="flex items-center gap-2 text-base font-semibold">
+        <h2
+          data-tauri-drag-region={embedded ? "" : undefined}
+          className="flex items-center gap-2 text-base font-semibold"
+        >
           {t(
             savedOpen
               ? "nearby.saved"
