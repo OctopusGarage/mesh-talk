@@ -38,7 +38,7 @@ struct Edge {
     active_addr: Option<SocketAddr>,
     preferred_addr: SocketAddr,
     routes: HashMap<SocketAddr, EdgeRoute>,
-    failures: u32,
+    local_failures: u32,
     continuation_batches: u32,
     last_success: Option<Instant>,
     retry_at: Instant,
@@ -137,9 +137,23 @@ impl Edge {
         }
     }
 
+    fn failed(&mut self, addr: SocketAddr, error: &IndexedRelayError, now: Instant) {
+        self.continuation_batches = 0;
+        self.pending = true;
+        if error.is_local_retry() {
+            // Transport failures already back off per route. Only local deferrals
+            // consume the identity-wide budget, retained until a complete round.
+            let delay = Duration::from_millis(100u64 << self.local_failures.min(6));
+            self.local_failures = self.local_failures.saturating_add(1);
+            self.retry_at = now + delay.min(Duration::from_secs(5));
+        } else {
+            self.route_failed(addr, now);
+        }
+    }
+
     fn succeeded(&mut self, count: usize, now: Instant) {
         self.last_success = Some(now);
-        self.failures = 0;
+        self.local_failures = 0;
         if count == MAX_MAILBOXES_PER_EXCHANGE {
             // A full batch is not proof that inventories are converging: a peer
             // may reject data or retain less than its neighbor. Pace successive
@@ -212,7 +226,7 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
                     observed: Instant::now(),
                 },
             )]),
-            failures: 0,
+            local_failures: 0,
             continuation_batches: 0,
             last_success: None,
             retry_at: Instant::now(),
@@ -476,15 +490,7 @@ async fn run_federation_loop_inner(
                     Err(error) => {
                         if store.requires_reopen() { return Err(error); }
                         log::debug!("federation sync at {addr}: {error}");
-                        edge.continuation_batches = 0;
-                        edge.failures = edge.failures.saturating_add(1);
-                        let local = error.is_local_retry();
-                        if local {
-                            edge.retry_at = Instant::now() + Duration::from_millis(100u64 << edge.failures.saturating_sub(1).min(6)).min(Duration::from_secs(5));
-                        } else {
-                            edge.route_failed(addr, Instant::now());
-                        }
-                        edge.pending = true;
+                        edge.failed(addr, &error, Instant::now());
                     }
                 }
             }
@@ -616,6 +622,33 @@ mod tests {
         changed_key.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
         observe_edge(&mut edges, "127.0.0.1:47479".parse().unwrap(), changed_key);
         assert_eq!(edges.len(), 2, "coalescing must bind both full public keys");
+    }
+
+    #[test]
+    fn route_failures_do_not_inflate_local_federation_backoff() {
+        let peer = DeviceIdentity::generate().public();
+        let first = "127.0.0.1:47479".parse().unwrap();
+        let alternate = "127.0.0.2:47479".parse().unwrap();
+        let mut edges = HashMap::new();
+        observe_edge(&mut edges, first, peer.clone());
+        observe_edge(&mut edges, alternate, peer);
+        let edge = edges.values_mut().next().unwrap();
+        let mut now = Instant::now();
+        edge.failed(first, &IndexedRelayError::Protocol("closed".into()), now);
+        let route_deadline = edge.routes[&first].retry_at;
+        assert!(route_deadline > now);
+        assert_eq!(edge.next_route(now), alternate);
+        for millis in [100, 200, 400, 800, 1600, 3200, 5000, 5000] {
+            edge.pending = false;
+            edge.failed(alternate, &IndexedRelayError::PreparationPending, now);
+            assert!(edge.pending);
+            assert_eq!(edge.ready_at(), now + Duration::from_millis(millis));
+            assert_eq!(edge.routes[&first].retry_at, route_deadline);
+            now = edge.ready_at();
+        }
+        edge.succeeded(0, now);
+        edge.failed(alternate, &IndexedRelayError::PreparationPending, now);
+        assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
     }
 
     #[test]

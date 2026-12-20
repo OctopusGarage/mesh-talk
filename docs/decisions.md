@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Federation retries separate route and local pressure
+
+One failed address must not increase the delay of a later local retry on a
+healthy alternate. Keep address failures per route and local deferrals per
+peer until a successful exchange. See the
+[relay budgets](network-design-reference.md) and the
+[federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs).
+
 ## Single-choice menus follow the app theme
 
 Use AppSelect for desktop single-choice fields. Keep the labeled select as the

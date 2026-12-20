@@ -1572,6 +1572,11 @@ regression in [account document tests](../crates/mesh-talk-core/src/node/account
 checks two interrupted negotiations, independent history recovery and a signed
 Draft import while the history cooldown is active.
 
+Keep independent retry budgets with their failure owners. In the
+[federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs),
+`route_failures_do_not_inflate_local_federation_backoff` exercises a failed route,
+local deferrals through an alternate route, the cap and a successful reset.
+
 Retain demand throughout backoff. A future retry deadline makes queued work
 temporarily ineligible; it does not consume that work. Wake the existing scheduler
 at the earliest retained deadline when a worker is available, without relying on
