@@ -97,12 +97,19 @@ export function officeListener(
     function fail() {
       if (!current()) return;
       stop(link);
-      status(link.office, false);
       link.timer = setTimeout(
         () => connect(link),
         Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
           Math.random() * 500,
       );
+      status(link.office, false);
+    }
+    function supersede() {
+      if (!current()) return;
+      // Replacement is intentional. A reconnect would evict the new owner.
+      links.delete(key(link.office));
+      stop(link);
+      status(link.office, false);
     }
     async function listen() {
       const proof = await link.proof(controller.signal, (enabled) => {
@@ -161,7 +168,9 @@ export function officeListener(
             socket,
             controller.signal,
             fail,
+            supersede,
           );
+          if (!current()) return;
         }
         const elapsed = performance.now() - (ping ?? started);
         link.ready = true;

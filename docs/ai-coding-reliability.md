@@ -1890,6 +1890,11 @@ attaching a returned media stream, recheck the foreground owner and its
 transport generation. Stop all tracks on a stale result even if the UI
 already closed. The [PWA audio test](../scripts/validation/pwa-live-call.mjs)
 holds a permission result across socket loss and checks both endpoints.
+For a shared socket, distinguish a failed connection from deliberate replacement.
+Only the former schedules reconnect. Check the session and one-use receiver
+again after verification, including the rejection path. The [office socket
+tests](../services/public-post-office/custody.test.mjs) cancel before and after
+acknowledgment and replace a visit during signature verification.
 
 When sibling editors reset with the same session, distinguish their React
 keys by role as well as session identity. The [linked PC settings cases](../frontend/e2e/personal-messages.spec.ts)

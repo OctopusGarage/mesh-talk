@@ -13,7 +13,10 @@ import { hex, unhex, utf8, verify } from "./wire.js";
 // session may take a request. A lost reply never triggers an implicit resend.
 const sessions = new Map();
 const phoneMetadata = (action) => action === "directory" || action === "presence";
-export function attachOfficeSession(office, proof, socket, signal, fail) {
+export function attachOfficeSession(
+  office, proof, socket, signal, fail, supersede = fail,
+) {
+  signal.throwIfAborted();
   const boxes = [
     proof.mailbox,
     ...(proof.also ?? []).map((item) => item.mailbox),
@@ -21,12 +24,14 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
   let permit,
     expiry,
     pending,
+    visitId,
     sequence = 0;
   function clearPermit() {
     clearTimeout(expiry);
+    permit?.signal?.removeEventListener("abort", clearPermit);
     permit = undefined;
   }
-  const send = (route, action, body, listen) => {
+  const send = (route, action, body, listen, deadline = route.signal) => {
     const phone = phoneMetadata(action);
     if (
       pending ||
@@ -43,20 +48,23 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       !boxes.includes(body.mailbox)
     )
       return;
-    route.signal?.throwIfAborted();
+    deadline?.throwIfAborted();
     const id = ++sequence;
     const frame = JSON.stringify({ id, action, body });
     if (utf8(frame).length > 128 * 1024) return;
-    if (listen) clearPermit();
+    if (listen) {
+      clearPermit();
+      visitId = id;
+    }
     return new Promise((resolve, reject) => {
       // The caller's shorter deadline also covers the socket exchange.
       const timer = setTimeout(fail, 15000);
-      route.signal?.addEventListener("abort", fail, { once: true });
+      deadline?.addEventListener("abort", fail, { once: true });
       pending = {
         id, listen, resolve, reject,
         finish() {
           clearTimeout(timer);
-          route.signal?.removeEventListener("abort", fail);
+          deadline?.removeEventListener("abort", fail);
         },
       };
       try {
@@ -66,12 +74,14 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
       }
     });
   };
-  sessions.set(office.key, send);
+  const session = { send, supersede };
+  const previous = sessions.get(office.key);
+  sessions.set(office.key, session);
   signal.addEventListener(
     "abort",
     () => {
       clearPermit();
-      if (sessions.get(office.key) === send) sessions.delete(office.key);
+      if (sessions.get(office.key) === session) sessions.delete(office.key);
       if (pending) {
         pending.finish();
         pending.reject(new ConnectionProblem(new URL(office.url).origin));
@@ -80,31 +90,33 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
     },
     { once: true },
   );
+  // The old owner closes its socket, rejects its single pending request and
+  // releases its permit. Its abort handler cannot unregister the replacement.
+  previous?.supersede();
   return (data) => {
+    if (signal.aborted || sessions.get(office.key) !== session) return;
     try {
       if (typeof data !== "string" || data.length > 144 * 1024) return fail();
       const { id, status, value, live } = JSON.parse(data);
       if (live) {
         const current = permit;
-        if (
-          !current ||
-          signal.aborted ||
-          sessions.get(office.key) !== send ||
-          Date.now() >= current.expires
-        )
-          return;
+        if (!current || Date.now() >= current.expires) return;
+        const verifying = visitId;
         clearPermit();
+        const active = () =>
+          !signal.aborted &&
+          !current.signal?.aborted &&
+          socket.readyState === 1 &&
+          sessions.get(office.key) === session &&
+          verifying === visitId &&
+          Date.now() < current.expires;
         return verifyLive(live, current, proof.device)
           .then((sealed) => {
-            if (
-              !signal.aborted &&
-              socket.readyState === 1 &&
-              sessions.get(office.key) === send &&
-              Date.now() < current.expires
-            )
-              current.receive(sealed);
+            if (active()) current.receive(sealed);
           })
-          .catch(fail);
+          .catch(() => {
+            if (active()) fail();
+          });
       }
       if (
         !pending ||
@@ -121,10 +133,11 @@ export function attachOfficeSession(office, proof, socket, signal, fail) {
         pending.listen &&
         status === 200 &&
         value.listening === true &&
-        sessions.get(office.key) === send &&
+        !pending.listen.signal?.aborted &&
         pending.listen.expires > Date.now()
       ) {
         permit = pending.listen;
+        permit.signal?.addEventListener("abort", clearPermit, { once: true });
         expiry = setTimeout(clearPermit, permit.expires - Date.now());
       }
       pending.finish();
@@ -144,7 +157,7 @@ async function request(office, action, body, phoneSocket = false) {
   office.beforeRequest?.();
   const exchange =
     phoneSocket || action === "read" || action === "deposit" || action === "presence-bridge"
-      ? sessions.get(office.key)?.(office, action, body)
+      ? sessions.get(office.key)?.send(office, action, body)
       : undefined;
   const response = await (exchange ??
     contact(new URL("/v1/" + action, url), {
@@ -342,8 +355,8 @@ export async function liveRequest(
   role,
 ) {
   signal?.throwIfAborted();
-  const send = sessions.get(office.key);
-  if (!send) throw Error("No live office session");
+  const session = sessions.get(office.key);
+  if (!session) throw Error("No live office session");
   unhex(peer, 32);
   unhex(visit, 32);
   const expires = Date.now() + 20000;
@@ -377,21 +390,22 @@ export async function liveRequest(
     packet,
   );
   signal?.throwIfAborted();
-  if (!proof || sessions.get(office.key) !== send || Date.now() >= expires)
+  if (!proof || sessions.get(office.key) !== session || Date.now() >= expires)
     throw Error("Live office session changed");
-  const response = await send(
+  const response = await session.send(
     office,
     "live",
     proof,
     listen
-      ? { account, mailbox, peer, visit, expires, receive: operation }
+      ? { account, mailbox, peer, visit, expires, receive: operation, signal }
       : undefined,
+    signal,
   );
   signal?.throwIfAborted();
   if (!response?.ok) throw Error("Live office route unavailable");
   const value = await response.json();
   signal?.throwIfAborted();
-  if (sessions.get(office.key) !== send || Date.now() >= expires)
+  if (sessions.get(office.key) !== session || Date.now() >= expires)
     throw Error("Live office session changed");
   if ((listen ? value.listening : value.forwarded) !== true)
     throw Error("Invalid live reply");
@@ -403,7 +417,7 @@ export async function liveRequest(
       true,
     );
     signal?.throwIfAborted();
-    if (sessions.get(office.key) !== send || Date.now() >= expires)
+    if (sessions.get(office.key) !== session || Date.now() >= expires)
       throw Error("Live office session changed");
     return invitation;
   }

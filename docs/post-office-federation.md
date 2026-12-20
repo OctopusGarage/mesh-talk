@@ -957,6 +957,15 @@ verifies the sender signature, visit, destination and deadline. The call owner
 must supply the visit ID, seal and decrypt the frame and check user consent.
 The adapter alone does not initiate calls or enable remote input.
 
+Until the office acknowledges a live request, cancellation closes that socket
+and rejects its pending operation. After acknowledgment, cancellation removes
+only the local receive permit. Keep the shared mailbox socket available.
+A replacement socket retires its predecessor and pending request without
+scheduling a reconnect for the displaced owner. Recheck the
+socket, visit and cancellation signal after signature verification, including
+on failure. A late result cannot deliver to a retired receiver or close a
+new session.
+
 For PWA audio, each device generates its own 32-byte receive visit. The
 recipient selects **Allow a call for 20 seconds** and signs a `listen: "offer"`
 permit. When the exact peer registers `listen: "answer"` on the same account

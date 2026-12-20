@@ -227,6 +227,151 @@ test("phone socket capability preserves HTTPS fallback and the caller deadline",
   assert.equal(http, 3);
 });
 
+async function liveSocketFixture(t) {
+  const api = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key };
+  const account = "ab".repeat(32), mailbox = "cd".repeat(32);
+  const sender = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const peer = hex(new Uint8Array(await crypto.subtle.exportKey("raw", sender.publicKey)));
+  const visit = "12".repeat(32);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/identity") {
+      const { client } = JSON.parse(init.body);
+      const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + client));
+      return Response.json({ signature: hex(new Uint8Array(signature)) });
+    }
+    assert.equal(url.pathname, "/v1/challenge");
+    return Response.json({ live: 1, nonce: "cc".repeat(32) });
+  });
+  function connect() {
+    const socket = new AbortController();
+    t.after(() => socket.abort());
+    let sent = Promise.withResolvers();
+    const receive = t.mock.fn();
+    const frame = api.attachOfficeSession(route, { account, mailbox, device: key }, {
+      readyState: 1,
+      send(data) { sent.resolve(JSON.parse(data).id); },
+    }, socket.signal, () => socket.abort());
+    return {
+      socket, frame, receive,
+      get sent() { return sent.promise; },
+      acknowledge(id) {
+        sent = Promise.withResolvers();
+        frame(JSON.stringify({ id, status: 200, value: { listening: true } }));
+      },
+      listen(signal, token = visit) {
+        return api.liveRequest(route, { signing }, account, mailbox, peer, token,
+          receive, signal);
+      },
+      async signedFrame(token = visit) {
+        const packet = JSON.stringify({
+          peer: key, visit: token, expires: Date.now() + 20000, sealed: "42",
+        });
+        const live = await api.mailProof(route, { signing: sender }, account, mailbox,
+          "live", packet);
+        return JSON.stringify({ live });
+      },
+    };
+  }
+  return connect;
+}
+
+test("live visit cancellation retires an unacknowledged request immediately", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  const id = await link.sent;
+  call.abort();
+  const retired = link.socket.signal.aborted;
+  link.acknowledge(id);
+  await assert.rejects(waiting);
+  assert.ok(retired, "stop must not wait for a late acknowledgement");
+});
+
+test("live visit cancellation discards late frames without failing the shared socket", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  link.acknowledge(await link.sent);
+  await waiting;
+  call.abort();
+  await link.frame(JSON.stringify({ live: {} }));
+  assert.equal(link.socket.signal.aborted, false);
+});
+
+test("live visit cancellation during verification cannot retire the next call", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  link.acknowledge(await link.sent);
+  await waiting;
+  // The signed frame has consumed its permit, but verification is asynchronous.
+  const verifying = link.frame(await link.signedFrame());
+  call.abort();
+  await verifying;
+  assert.equal(link.receive.mock.callCount(), 0);
+  assert.equal(link.socket.signal.aborted, false);
+  const next = "23".repeat(32);
+  const listening = link.listen(undefined, next);
+  link.acknowledge(await link.sent);
+  await listening;
+  const frame = await link.signedFrame(next);
+  await link.frame(frame);
+  await link.frame(frame);
+  assert.equal(link.receive.mock.callCount(), 1);
+  assert.deepEqual(link.receive.mock.calls[0].arguments[0], Uint8Array.of(0x42));
+});
+
+test("a new live visit fences an earlier signature still being checked", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const waiting = link.listen();
+  link.acknowledge(await link.sent);
+  await waiting;
+  const old = await link.signedFrame();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, "verify", async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return verify(...args);
+  }, { times: 1 });
+  const checking = link.frame(old);
+  await entered.promise;
+  const next = "34".repeat(32);
+  const listening = link.listen(undefined, next);
+  link.acknowledge(await link.sent);
+  await listening;
+  release.resolve();
+  await checking;
+  assert.equal(link.receive.mock.callCount(), 0);
+  await link.frame(await link.signedFrame(next));
+  assert.equal(link.receive.mock.callCount(), 1);
+  assert.equal(link.socket.signal.aborted, false);
+});
+
+test("superseded office sessions release pending requests before a late reply", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const old = connect();
+  const waiting = old.listen();
+  const id = await old.sent;
+  const current = connect();
+  const retired = old.socket.signal.aborted;
+  old.acknowledge(id);
+  await assert.rejects(waiting);
+  assert.ok(retired);
+  const listening = current.listen();
+  current.acknowledge(await current.sent);
+  await listening;
+  assert.equal(current.socket.signal.aborted, false);
+});
+
 // Exercise the real Node entry on an ephemeral loopback port. Each run must
 // finish before the next process opens the same private SQLite directory.
 async function withNodeOffice(dir, run) {
@@ -3607,6 +3752,26 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   stale({ data: "changed" });
   assert.equal(changes.length, 16);
   assert.ok(sockets.every((s) => s.closed));
+  // Two session owners can overlap during replacement. The losing owner
+  // must not start a reconnect loop that displaces the winning one.
+  const replacement = officeListener(() => {}, () => {});
+  t.after(() => replacement.reset());
+  pool.sync([routes[0]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const retiring = sockets.at(-1);
+  retiring.receive("heartbeat-v1");
+  replacement.sync([routes[0]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const active = sockets.at(-1);
+  active.receive("heartbeat-v1");
+  assert.ok(retiring.closed);
+  const count = sockets.length;
+  t.mock.timers.tick(1600);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, count);
+  assert.equal(pool.ready(routes[0].office), false);
+  assert.equal(replacement.ready(routes[0].office), true);
+  replacement.reset();
   let finish;
   pool.sync([
     { ...routes[0], proof: () => new Promise((resolve) => (finish = resolve)) },
@@ -3614,5 +3779,5 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   pool.reset();
   finish({ mailbox: "a" });
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(sockets.length, 7);
+  assert.equal(sockets.length, count);
 });

@@ -32,6 +32,7 @@ export function attachOfficeSession(
   socket: WebSocket,
   signal: AbortSignal,
   fail: () => void,
+  supersede: () => void,
 ): (data: string) => void;
 
 /** One WSS-only visit. The caller supplies ciphertext or a one-use receiver. */
