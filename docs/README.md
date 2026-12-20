@@ -154,6 +154,8 @@ batch retry and merged chat-record behavior.
 [Independent background service and multiple clients](background-service-requirements.md)
 covers future requirements for headless operation, agent access, custom
 clients and embedding the communication engine in another application.
+The [shared runtime design](shared-runtime-design.md) maps those requirements
+to component ownership, distribution options and staged release gates.
 
 [Personal messaging bridges](messaging-bridge-requirements.md) covers proposed
 access to selected conversations through third-party chat applications.

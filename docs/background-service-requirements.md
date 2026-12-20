@@ -4,7 +4,9 @@
 [product roadmap](roadmap.md#replaceable-clients-and-community-marketplace).
 It describes desired outcomes and acceptance scenarios. Release dates,
 process layout, interface protocols, SDK languages and distribution formats
-remain open. See the [documentation hub](README.md) for shipped capabilities.
+remain open. The [shared runtime design](shared-runtime-design.md) proposes
+an architecture and implementation sequence for these requirements.
+See the [documentation hub](README.md) for shipped capabilities.
 
 ## Product goal
 

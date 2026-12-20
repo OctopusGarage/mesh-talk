@@ -49,6 +49,10 @@ Evaluate the reported WebView memory use and loading feel on macOS, Windows
 and Linux. Web is an optional comparison. Keep three options open: tune the
 existing Tauri UI, add another client backed by the shared core, or migrate.
 
+The [shared runtime design](shared-runtime-design.md#implementation-sequence-and-release-gates)
+starts by extracting UI-independent Rust application code in the current
+process. A GPUI prototype can test that boundary before a framework decision.
+
 - **Baseline:** Use equivalent release builds, data and workflows. Measure
   usable startup, process-tree memory, idle CPU and energy, and responsiveness
   during navigation, long conversation scrolling and media use. Attribute
@@ -101,6 +105,13 @@ for priorities and acceptance scenarios. Let users quit the desktop client
 while communication and approved tasks continue, or run a headless service
 for terminal clients and AI agents. Developers should be able to connect a
 custom client to that service or embed the engine in a standalone app.
+
+The [target architecture and staged implementation](shared-runtime-design.md)
+propose one runtime owner per local device profile. Authorized interfaces can
+run together and leave approved work running after they exit. Independent
+projects can ship the same UI alone or bundled with the official runtime.
+The design covers installation, upgrades, permissions and the checks required
+before enabling shared profiles across clients.
 
 For a future community marketplace, define how authors contribute custom
 clients and how those clients are reviewed and distributed.
