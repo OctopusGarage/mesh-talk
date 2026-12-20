@@ -153,7 +153,35 @@ export function service(lines) {
   return runs.map(summarize);
 }
 
+// Match the sparse work_summary.rs labels without forwarding arbitrary log keys.
+const drainPhases = [
+  "gate",
+  "history",
+  "foreground",
+  "turn",
+  "negotiate",
+  "lease",
+  "receipt",
+  "delta",
+  "entry",
+  "retry",
+  "control",
+  "legacy",
+];
 const counters = [
+  ...drainPhases.flatMap((phase) => [
+    `drain_stall_${phase}`,
+    `drain_resource_${phase}`,
+  ]),
+  "drain_gate",
+  "drain_membership",
+  "drain_no_progress",
+  "drain_transport",
+  "drain_store",
+  "drain_protocol",
+  "drain_capacity",
+  "drain_stale",
+  "drain_yielded",
   "drain_timeout_exchange",
   "drain_timeout_dial",
   "drain_timeout_history",

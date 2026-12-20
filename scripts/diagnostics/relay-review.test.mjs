@@ -118,3 +118,25 @@ test("sibling history stalls stay separate from mailbox exchange timeouts", () =
   assert.equal(totals.drain_timeout_exchange, 2);
   assert.equal(totals.drain_timeout_dial, 0);
 });
+
+test("successful windows retain concurrent failures and allowlisted phase evidence", () => {
+  const row = (time, details) =>
+    `[2026-12-20][${time}][INFO][mesh_talk::host_work] host_work_v1 host_window_ms=30000 skipped_windows=0 dropped=4 drain_failed=2 drain_success=1 drain_timeout=1 ${details}`;
+  const first = row(
+    "12:00:30",
+    "drain_timeout_exchange=1 drain_stall_turn=1 drain_transport=1 drain_stall_private=1",
+  );
+  const { totals } = client([
+    first,
+    first,
+    row("12:01:00", "drain_resource=1 drain_resource_lease=1 drain_transport=1"),
+  ]);
+  assert.equal(totals.drain_success, 2);
+  assert.equal(totals.drain_failed, 4);
+  assert.equal(totals.drain_stall_turn, 1);
+  assert.equal(totals.drain_transport, 2);
+  assert.equal(totals.drain_resource_lease, 1);
+  assert.equal(totals.drain_resource, 1);
+  assert.equal(totals.drain_stall_lease, 0);
+  assert.ok(!Object.hasOwn(totals, "drain_stall_private"));
+});

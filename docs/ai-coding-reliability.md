@@ -4204,6 +4204,11 @@ readiness separate from the measured held-work progress condition.
 
 ### Bounded diagnostics and reproducible evidence
 
+When extending sparse host work counters, check the [relay review reader](../scripts/diagnostics/relay-review.mjs)
+against the emitting labels. Exercise a mixed success and failure window in
+[its tests](../scripts/diagnostics/relay-review.test.mjs) so an omitted phase cannot
+silently look like zero observations. Keep arbitrary log fields out of exports.
+
 When projecting a document into a short UI summary, bound the source at
 ingress, select the intended section, then apply the display budget to
 complete items. Test a preamble longer than the entire display budget,
