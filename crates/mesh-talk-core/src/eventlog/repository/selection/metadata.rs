@@ -255,6 +255,24 @@ impl EventRepository {
             .read(|c| self.authority_revisions_on(c, self.committed_source_on(c)?))
     }
 
+    /// Read a companion revision under this same connection and commit stamp.
+    /// The observer must check database identity and use only the supplied
+    /// connection. It cannot acquire another owner lock or reenter storage.
+    pub(crate) fn network_authority_revisions_with<T>(
+        &self,
+        observe: impl FnOnce(
+            &EncryptedDatabase,
+            &Connection,
+            Option<CommittedSource>,
+        ) -> Result<T, LogError>,
+    ) -> Result<(NetworkAuthorityRevisions, T), LogError> {
+        self.database.read(|c| {
+            let committed = self.committed_source_on(c)?;
+            let authority = self.authority_revisions_on(c, committed)?;
+            Ok((authority, observe(&self.database, c, committed)?))
+        })
+    }
+
     fn authority_revisions_on(
         &self,
         c: &Connection,

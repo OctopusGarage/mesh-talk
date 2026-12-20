@@ -1145,6 +1145,13 @@ separately on a populated profile.
    a row limit alone does not bound nested per-row history traversal.
    Bound negative caches as well as successful results; eviction permits a later
    retry instead of retaining every failed identifier until logout.
+   Exercise ordered scans beyond capacity. In the incremental mailbox
+   confirmation test, a 257-offer repeat must retain at least 250 hits
+   at the 256-entry limit without renewing any hint. This bounds repeated
+   preparation in the fixture. It does not guarantee a desktop hit rate.
+   Legacy member lookups check the indexed source once per page of at most
+   eight exact lifetimes. Keep candidate and authority jobs distinct and
+   reject a stale source before reading that page.
    For fully version-qualified derived plans, elapsed idle time alone must not
    force durable cleanup/rebuild. Bound retained resources by entries and bytes;
    invalidate on authoritative change, capacity pressure or owner retirement.

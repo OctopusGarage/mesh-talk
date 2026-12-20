@@ -1721,6 +1721,7 @@
             "node::privacy_runtime::group_membership_query_tests::",
             "concurrent_channel_snapshot_does_not_restore_departed_peer_sync",
             "projected_group_removal_takes_effect_before_channel_book_refresh",
+            "node::channel_account_authority::facts::tests::",
             "node::channel_account_authority::tests::",
             "node::account_group::access::raw_view_tests::",
             "reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive",

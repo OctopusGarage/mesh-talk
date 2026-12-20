@@ -8,6 +8,7 @@ use crate::{
         transcript_repository::{SENT_MANIFEST_SCOPES, publication::PublishedHistorySource},
     },
     storage::{
+        database::{CommittedSource, EncryptedDatabase},
         profile::{context::ProfileStorage, manifest},
         record_log::EncryptedRecordLog,
     },
@@ -175,44 +176,51 @@ impl IndexedManifestScopes {
         &self,
         book: &super::indexed::IndexedFileBook,
     ) -> Result<(u64, u64), LogError> {
-        let profile = self.source.profile();
-        if !std::ptr::eq(profile.database(), book.profile.database())
+        let database = self.source.profile().database();
+        database.read(|c| {
+            self.revisions_with_offers_on(book, database, c, database.committed_source_on(c)?)
+        })
+    }
+
+    pub(in crate::node) fn revisions_with_offers_on(
+        &self,
+        book: &super::indexed::IndexedFileBook,
+        database: &EncryptedDatabase,
+        c: &Connection,
+        committed: Option<CommittedSource>,
+    ) -> Result<(u64, u64), LogError> {
+        if !std::ptr::eq(database, self.source.profile().database())
+            || !std::ptr::eq(database, book.profile.database())
             || self.account != book.account
         {
             return Err(LogError::StaleCursor);
         }
-        profile.database().read(|c| {
-            // Only published books on this exact leased connection can reuse
-            // the pair. Observe under the SQL guard, never across a network await.
-            let source = if book.receive_owner.is_some() {
-                profile.database().committed_source_on(c)?
-            } else {
-                None
-            };
-            if let Some(source) = source
-                && let Ok(last) = book.scope_revisions.try_lock()
-                && let Some(saved) = last.as_ref()
-                && saved.source == source
-            {
-                return Ok(saved.revisions);
-            }
-            // The file book checks the active account and its adoption generation.
-            book.check(c)?;
-            let (offers, scopes): (i64, i64) = c
-                .prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
-                .query_row([self.account.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let revisions = (
-                u64::try_from(offers).map_err(|_| invalid("invalid file eligibility revision"))?,
-                u64::try_from(scopes).map_err(|_| invalid("invalid file scope revision"))?,
-            );
-            if let Some(source) = source
-                && let Ok(mut last) = book.scope_revisions.try_lock()
-            {
-                *last = Some(ScopeRevisions { source, revisions });
-            }
-            Ok(revisions)
-        })
+        // Only a published book on this exact leased connection can reuse the pair.
+        let source = committed.filter(|_| book.receive_owner.is_some());
+        if let Some(source) = source
+            && let Ok(last) = book.scope_revisions.try_lock()
+            && let Some(saved) = last.as_ref()
+            && saved.source == source
+        {
+            return Ok(saved.revisions);
+        }
+        // The file book checks the active account and its adoption generation.
+        book.check(c)?;
+        let (offers, scopes): (i64, i64) = c
+            .prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
+            .query_row([self.account.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let revisions = (
+            u64::try_from(offers).map_err(|_| invalid("invalid file eligibility revision"))?,
+            u64::try_from(scopes).map_err(|_| invalid("invalid file scope revision"))?,
+        );
+        if let Some(source) = source
+            && let Ok(mut last) = book.scope_revisions.try_lock()
+        {
+            *last = Some(ScopeRevisions { source, revisions });
+        }
+        Ok(revisions)
     }
+
     pub(in crate::node) fn page(
         &self,
         file: ConversationId,

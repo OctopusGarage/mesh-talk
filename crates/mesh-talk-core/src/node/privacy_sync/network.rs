@@ -1319,16 +1319,21 @@ impl GuardedSyncStore<'_> {
                 }
                 hash.finalize().into()
             });
-        // Each statement releases its owner guard before acquiring the next.
-        // The before/after observations validate the projection; no combined
-        // owner-lock ordering or lock across repository work is required.
-        let (source, destructive_policy, controls) = self
+        // Capture the published handle and release files before log -> database.
+        // No file lock is acquired inside the shared revision read.
+        let book = self.node.files.lock().expect("files lock").clone();
+        let projection = self.node.privacy.projection_revision.load(Ordering::SeqCst);
+        let ((source, destructive_policy, controls), scopes) = self
             .node
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .network_authority_revisions()?;
+            .network_authority_revisions_with(|database, c, committed| {
+                self.node
+                    .manifest_scopes
+                    .revisions_with_offers_on(&book, database, c, committed)
+            })?;
         let roster = self
             .node
             .roster
@@ -1358,10 +1363,7 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("control ids lock")
             .revision();
-        let file_scopes = (
-            self.node.privacy.projection_revision.load(Ordering::SeqCst),
-            self.node.file_scope_revision()?,
-        );
+        let file_scopes = (projection, scopes);
         let controls = controls.map(|mut revisions| {
             for kind in [
                 EventKind::Message,
@@ -4673,7 +4675,7 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account() {
-        let (_directory, node, _, _, _, _) = dependent_file_authorization_fixture().await;
+        let (_directory, node, peer, _, parent, _) = dependent_file_authorization_fixture().await;
         let database = node.storage.database();
         database
             .transaction(|c| {
@@ -4682,6 +4684,15 @@ mod tests {
             })
             .unwrap();
         let initial = node.file_scope_revision().unwrap();
+        let owner = node.sync_store(&peer.public());
+        let observe = || {
+            owner
+                .lock()
+                .unwrap()
+                .network_observation(&parent)
+                .map(|o| o.file_scopes.1)
+        };
+        assert_eq!(observe().unwrap(), initial);
         use crate::node::filebook::scopes::FILE_SCOPE_REVISIONS_SQL;
         use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
         use rusqlite::StatementStatus::{RePrepare, VmStep};
@@ -4697,6 +4708,7 @@ mod tests {
             })
             .unwrap();
         for _ in 0..32 {
+            assert_eq!(observe().unwrap(), initial);
             assert_eq!(node.file_scope_revision().unwrap(), initial);
         }
         database
@@ -4724,6 +4736,7 @@ mod tests {
             })
             .unwrap();
         assert!(node.file_scope_revision().is_err());
+        assert!(observe().is_err());
         database
             .transaction(|c| {
                 c.execute_batch(
@@ -4763,6 +4776,7 @@ mod tests {
             c.execute("UPDATE participant_event_ownership SET generation=generation+1 WHERE singleton=1", [])?;
             Ok(())
         }).unwrap();
+        assert!(matches!(observe(), Err(LogError::StaleCursor)));
         assert!(matches!(
             node.file_scope_revision(),
             Err(LogError::StaleCursor)

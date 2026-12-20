@@ -561,9 +561,58 @@ impl AccountAuthority {
                 self.legacy_revoked.insert(*id);
             }
         }
-        for key in keys {
-            // Both facts describe one member lifetime. Read them at one guarded
-            // source revision, releasing the connection between members.
+        // Bound the connection hold and recheck the source between pages.
+        // Explicit slots preserve the identity of sparse facts in any row order.
+        let mut remaining = keys.into_iter();
+        while remaining.len() > 1 {
+            let page: Vec<_> = remaining.by_ref().take(8).collect();
+            let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
+            let facts = history.profile.database().read(|c| {
+                history.guard_on(c)?;
+                let mut query = c.prepare_cached(
+                    "WITH requested(slot,lifetime) AS (VALUES
+                       (0,?5),(1,?6),(2,?7),(3,?8),(4,?9),(5,?10),(6,?11),(7,?12))
+                     SELECT slot,
+                       (SELECT value FROM channel_authority_facts
+                        WHERE job=?1 AND channel=?2 AND kind=?3 AND key=r.lifetime),
+                       CASE WHEN ?4 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
+                        WHERE job=?13 AND channel=?2 AND lifetime=r.lifetime) ELSE 0 END
+                     FROM requested r WHERE lifetime IS NOT NULL",
+                )?;
+                let mut rows = query.query(params![
+                    history.job.as_slice(),
+                    history.channel.as_bytes().as_slice(),
+                    LEGACY_SEEN,
+                    enabled,
+                    encoded.first(),
+                    encoded.get(1),
+                    encoded.get(2),
+                    encoded.get(3),
+                    encoded.get(4),
+                    encoded.get(5),
+                    encoded.get(6),
+                    encoded.get(7),
+                    history.source_job.as_slice()
+                ])?;
+                let mut result = Vec::with_capacity(page.len());
+                while let Some(row) = rows.next()? {
+                    let slot = usize::from(row.get::<_, u8>(0)?);
+                    let value: Option<Vec<u8>> = row.get(1)?;
+                    result.push((page[slot], value, row.get::<_, bool>(2)?));
+                }
+                Ok(result)
+            })?;
+            for (key, value, candidate) in facts {
+                if let Some(bytes) = value {
+                    self.legacy_seen.insert(key, decode(&bytes)?);
+                }
+                if candidate {
+                    self.legacy_candidate_lifetimes.insert(key);
+                }
+            }
+        }
+        // A single lifetime needs neither page allocation nor padded slots.
+        if let Some(key) = remaining.next() {
             let (seen, candidate) = history.profile.database().read(|c| {
                 history.guard_on(c)?;
                 let mut query = c.prepare_cached(
@@ -827,12 +876,11 @@ mod tests {
         identity::{account::Account, device::DeviceIdentity},
         storage::profile::ProfileStorageLease,
     };
-    #[test]
-    fn channel_historical_device_binding_keeps_each_account_certificate() {
-        let dir = tempfile::tempdir().unwrap();
-        let device = DeviceIdentity::generate();
-        let first = Account::generate();
-        let second = Account::generate();
+    fn indexed_profile(
+        dir: &tempfile::TempDir,
+        device: &DeviceIdentity,
+        first: &Account,
+    ) -> (Arc<ProfileStorage>, [u8; 16], ConversationId) {
         let profile = ProfileStorage::open_participant(
             ProfileStorageLease::acquire(dir.path()).unwrap(),
             &device.public(),
@@ -846,7 +894,7 @@ mod tests {
         let log = PersistentEventLog::open_profile(profile.clone(), "pw").unwrap();
         let channel = ConversationId::new([37; 32]);
         let root = Event::new(
-            &device,
+            device,
             channel,
             1,
             vec![],
@@ -878,6 +926,82 @@ mod tests {
             .database()
             .transaction(|c| AuthorityHistory::initialize(c, true))
             .unwrap();
+        (profile, job, channel)
+    }
+
+    #[test]
+    fn legacy_member_pages_preserve_sparse_facts_and_source_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let (profile, source, channel) = indexed_profile(&dir, &device, &Account::generate());
+        let mut job = source;
+        job[0] ^= 1;
+        let mut authority =
+            AuthorityHistory::load_bound(profile.clone(), job, source, channel).unwrap();
+        let history = authority.history.clone().unwrap();
+        let members: Vec<_> = (1..=17)
+            .map(|i| LegacyAccountMember {
+                public: device.public(),
+                membership_event: EventId::new([i; 32]),
+                acceptance_event: None,
+            })
+            .collect();
+        let mut seen = HashMap::new();
+        let mut candidates = HashSet::new();
+        profile
+            .database()
+            .transaction(|c| {
+                for (i, member) in members.iter().enumerate() {
+                    let key = lifetime_key(member);
+                    let event = EventId::new([i as u8; 32]);
+                    if i % 2 == 0 {
+                        history.put_on(c, LEGACY_SEEN, encode(&key)?, None, &event)?;
+                        seen.insert(key, event);
+                    }
+                    if i % 3 == 0 {
+                        c.execute(
+                            "INSERT INTO channel_legacy_candidates VALUES(?1,?2,?3,?4,?5)",
+                            params![
+                                source.as_slice(),
+                                channel.as_bytes().as_slice(),
+                                event.as_bytes().as_slice(),
+                                encode(&key)?,
+                                encode(member)?
+                            ],
+                        )?;
+                        candidates.insert(key);
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        authority
+            .prepare_legacy_members(members.iter().chain(members.iter()), true)
+            .unwrap();
+        assert_eq!(authority.legacy_seen, seen);
+        assert_eq!(authority.legacy_candidate_lifetimes, candidates);
+        authority
+            .prepare_legacy_members(members[..1].iter(), false)
+            .unwrap();
+        assert!(authority.legacy_candidate_lifetimes.is_empty());
+        assert_eq!(authority.legacy_seen.len(), 1);
+        drop(history);
+        Arc::get_mut(authority.history.as_mut().unwrap())
+            .unwrap()
+            .source_revision += 1;
+        assert!(matches!(
+            authority.prepare_legacy_members(members.iter(), true),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[test]
+    fn channel_historical_device_binding_keeps_each_account_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let first = Account::generate();
+        let second = Account::generate();
+        let (profile, job, channel) = indexed_profile(&dir, &device, &first);
         let first_proof = Announce::new_with_account(&device, &first, "first", 1);
         let second_proof = Announce::new_with_account(&device, &second, "second", 1);
         assert!(first_proof.valid_presence() && second_proof.valid_presence());

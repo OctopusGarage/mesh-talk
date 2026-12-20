@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep repeated consent scans within the existing budget
+
+Use dispersed eviction ranks when confirmed offers fill the quiet consent
+cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
+each next offer before reuse. Keep the same expiry and authorization fences.
+Read indexed legacy membership facts in guarded pages of at most eight
+lifetimes, releasing the profile connection between pages. See the
+[network contract](network-design-reference.md).
+
 ## Federation retries separate route and local pressure
 
 One failed address must not increase the delay of a later local retry on a

@@ -2742,6 +2742,12 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+For repeated ordered scans, test a second and third sweep at capacity,
+capacity plus one and a larger working set. An entry bound alone can hide
+a complete miss cycle. Check useful reuse alongside invalidation and expiry,
+as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
+in the incremental mailbox control owner.
+
 Validate at the owning trust boundary before allocation and side effects, using
 existing frame, file, count, depth and byte limits. Preserve exact account/device
 bindings and path/consent checks. Display metadata and frontend validation are

@@ -61,15 +61,18 @@ impl QuietConsent {
 }
 
 #[derive(Default)]
-pub(super) struct QuietConsentCache(VecDeque<QuietConsent>);
+pub(super) struct QuietConsentCache {
+    entries: VecDeque<QuietConsent>,
+    victim: u8,
+}
 
 impl QuietConsentCache {
     pub(super) fn len(&self) -> usize {
-        self.0.len()
+        self.entries.len()
     }
     fn observed_reason(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> usize {
         let Some(hint) = self
-            .0
+            .entries
             .iter()
             .find(|hint| hint.scope.key == scope.key && hint.offer == *offer)
         else {
@@ -90,7 +93,7 @@ impl QuietConsentCache {
         }
     }
     fn contains(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> bool {
-        self.0.iter().any(|hint| {
+        self.entries.iter().any(|hint| {
             hint.scope.permits_reuse(scope)
                 && hint.offer == *offer
                 && hint.elapsed_at(now) < QUIET_CONSENT_TTL
@@ -111,12 +114,12 @@ impl QuietConsentCache {
         if scope.key.len() > MAX_SCOPE_BYTES {
             return false;
         }
-        self.0
+        self.entries
             .retain(|hint| hint.elapsed_at(now) < QUIET_CONSENT_TTL);
         // Negative scheduling knowledge must never consume a live positive's
         // slot, including a same-offer observation under a different scope.
         if kind == QuietConsentKind::NoControlDue
-            && self.0.iter().any(|hint| {
+            && self.entries.iter().any(|hint| {
                 hint.kind == QuietConsentKind::Confirmed
                     && hint.scope.key == scope.key
                     && hint.offer == offer
@@ -124,22 +127,27 @@ impl QuietConsentCache {
         {
             return false;
         }
-        self.0
+        self.entries
             .retain(|hint| !(hint.scope.key == scope.key && hint.offer == offer));
-        if self.0.len() >= MAX_QUIET_CONSENTS {
+        if self.entries.len() >= MAX_QUIET_CONSENTS {
             if let Some(index) = self
-                .0
+                .entries
                 .iter()
                 .position(|hint| hint.kind == QuietConsentKind::NoControlDue)
             {
-                self.0.remove(index);
+                self.entries.remove(index);
             } else if kind == QuietConsentKind::Confirmed {
-                self.0.pop_front();
+                // FIFO evicts exactly the next offer on a repeated capacity+1
+                // scan. Bit-reversed ranks visit both halves, then quarters,
+                // while keeping the first victim and the expiry order intact.
+                const { assert!(MAX_QUIET_CONSENTS == u8::MAX as usize + 1) };
+                self.entries.remove(usize::from(self.victim.reverse_bits()));
+                self.victim = self.victim.wrapping_add(1);
             } else {
                 return false;
             }
         }
-        self.0.push_back(QuietConsent {
+        self.entries.push_back(QuietConsent {
             kind,
             scope,
             offer,
@@ -158,7 +166,7 @@ impl Node {
         elapsed: Duration,
     ) -> usize {
         let mut cache = self.opaque_upload_cache.lock().expect("upload cache");
-        for hint in &mut cache.quiet_consents.0 {
+        for hint in &mut cache.quiet_consents.entries {
             hint.extra_age = hint.extra_age.saturating_add(elapsed);
         }
         cache.quiet_consents.len()
@@ -500,7 +508,7 @@ mod tests {
             assert!(cache.contains(&scope, &offer(index), now));
             assert!(
                 cache
-                    .0
+                    .entries
                     .iter()
                     .any(|hint| hint.offer == offer(index)
                         && hint.kind == QuietConsentKind::Confirmed)
@@ -666,7 +674,7 @@ mod tests {
             id[..8].copy_from_slice(&index.to_le_bytes());
             cache.remember(scope.clone(), (offer.0, EventId::new(id)), now);
         }
-        assert_eq!(cache.0.len(), MAX_QUIET_CONSENTS);
+        assert_eq!(cache.entries.len(), MAX_QUIET_CONSENTS);
         assert!(!cache.contains(&scope, &offer, now));
         cache.remember(
             ControlScope {
@@ -676,6 +684,41 @@ mod tests {
             offer,
             now,
         );
-        assert_eq!(cache.0.len(), MAX_QUIET_CONSENTS);
+        assert_eq!(cache.entries.len(), MAX_QUIET_CONSENTS);
+    }
+
+    #[test]
+    fn quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry() {
+        let scope = scope();
+        let now = Instant::now();
+        for count in [256u32, 257, 320, 512] {
+            let mut cache = QuietConsentCache::default();
+            for pass in 0..4 {
+                let mut hits = 0;
+                for index in 0..count {
+                    let mut id = [0; 32];
+                    id[..4].copy_from_slice(&index.to_le_bytes());
+                    let offer = (ConversationId::new([8; 32]), EventId::new(id));
+                    if cache.contains(&scope, &offer, now + Duration::from_secs(pass)) {
+                        hits += 1;
+                    } else {
+                        assert!(cache.remember(scope.clone(), offer, now));
+                    }
+                }
+                assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+                if pass > 0 {
+                    let minimum = match count {
+                        256 => 256,
+                        257 => 250,
+                        320 => 160,
+                        _ => 64,
+                    };
+                    assert!(hits >= minimum, "count={count} pass={pass} hits={hits}");
+                }
+            }
+            for hint in &cache.entries {
+                assert!(!cache.contains(&scope, &hint.offer, now + QUIET_CONSENT_TTL));
+            }
+        }
     }
 }

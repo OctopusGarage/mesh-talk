@@ -3583,6 +3583,10 @@ hint; generic empty, missing/deferred evidence and errors never create one.
 Both variants share at most 256 runtime hints, with at most 512 scope bytes each.
 NoControlDue admission never evicts a live confirmed hint; positive admission
 reclaims NoControlDue hints first. Direct include-pending requests remain fresh.
+When every slot holds a confirmation, each new confirmed admission evicts
+one rank in bit-reversed byte order (0, 128, 64, 192, ...). This spreads
+evictions across the queue without retaining a second history. Hits never
+extend lifetime. Eviction re-enables preparation only.
 Each hint matches the full relay/recipient/mailbox/intent scope, a conservative
 local producer fingerprint and the exact freshly observed remote binding and
 mailbox revision. The window upper is a relay-domain commit cut: unrelated
@@ -3973,7 +3977,11 @@ repeated reconciliation. Stale-view counters distinguish repository and policy
 rejection from changed roster proofs, file scopes, control revisions or
 membership. These counters add no storage reads or timers. The repository
 captures source revision, destructive revision and raw policy watermarks under
-one read guard per network observation. History binding uses the same
+one read guard per network observation. The same guard observes the file
+offer and sent scope revisions only for the identical profile database,
+account and published owner. Capture the file book before locking the event
+log. Never acquire the file lock inside the database callback. An unavailable
+commit stamp requires live reads. History binding uses the same
 validated retirement row for its lifecycle, epoch and revision.
 Receive classification, hint/GET, receipt reuse/rejection and upload-view/stamp
 reasons do not replace or repeat protocol authorization. Counter snapshots and
