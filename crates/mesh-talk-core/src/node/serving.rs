@@ -425,14 +425,25 @@ impl Node {
         if peer.post_office {
             return Err(SessionError::UnexpectedMessage);
         }
+        let mut exchange = super::session_pool::SyncExchange::default();
+        let (channel, origin) = exchange.dial(self, peer).await?;
+        self.reconcile_direct(peer, conv, exchange, channel, origin)
+            .await
+    }
+
+    // A profile dial without an eligible signed pair has sent no frames.
+    // Reconcile on that same channel with its original closed-session retry budget.
+    pub(super) async fn reconcile_direct(
+        self: &Arc<Self>,
+        peer: &PeerRecord,
+        conv: ConversationId,
+        mut exchange: super::session_pool::SyncExchange,
+        mut channel: SecureChannel<TcpStream>,
+        mut origin: super::session_pool::SyncOrigin,
+    ) -> Result<(), SessionError> {
         let is_dm =
             conv == super::conversation::dm_conversation_id(&self.identity.public(), &peer.public);
-        let mut exchange = super::session_pool::SyncExchange::default();
         loop {
-            let (mut channel, origin) = exchange
-                .dial(self, peer)
-                .await
-                .map_err(SessionError::Transport)?;
             let store = self.sync_store(channel.peer_identity());
             let _reception = self
                 .request_reception_scope(&store, &channel)
@@ -472,6 +483,10 @@ impl Node {
             }
             // A peer can close immediately after the idle liveness check.
             // Signed idempotent reconciliation safely retries a fresh session.
+            drop(_reception);
+            drop(store);
+            drop(channel);
+            (channel, origin) = exchange.dial(self, peer).await?;
         }
     }
 

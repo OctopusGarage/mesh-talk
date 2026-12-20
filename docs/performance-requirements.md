@@ -122,6 +122,15 @@ under large history loads remains a native measurement.
 
 ### Participant mailbox and DM recovery
 
+Direct profile delivery must establish the authenticated route before
+loading the signed card and avatar projection for transmission. Each failed
+dial must fetch and decode zero retained bodies during the direct attempt.
+Keep durable preparation and relay recovery independent. With no eligible
+pair, reconcile on the unused channel. After a failed push, discard the
+channel before compatibility fallback. Exercise
+`unavailable_profile_route_skips_retained_bodies` and
+`setting_an_avatar_propagates_to_a_peer_account_over_loopback`.
+
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current
 authority before publishing any replacement. Prepare consent scope evidence

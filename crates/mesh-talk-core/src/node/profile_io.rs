@@ -294,8 +294,14 @@ impl Node {
         peer: &PeerRecord,
         conv: ConversationId,
     ) -> Result<(), super::session::SessionError> {
+        if peer.post_office {
+            return Err(super::session::SessionError::UnexpectedMessage);
+        }
+        // Failed routes need neither the card nor its sealed projection. Resolve
+        // the current pair after dialing, before sending anything on this channel.
+        let mut exchange = super::session_pool::SyncExchange::default();
+        let (mut channel, origin) = exchange.dial(self, peer).await?;
         if let Some(records) = self.contact_profile_records(peer, conv) {
-            let mut channel = self.privacy_sync_dial(peer.addr, &peer.public).await?;
             for event in &records {
                 if !self.known_account_allowed(&peer.public) {
                     return Err(super::session::SessionError::ResourceUnavailable);
@@ -311,7 +317,8 @@ impl Node {
             self.recycle_sync_channel(channel);
             return Ok(());
         }
-        self.deliver_direct(peer, conv).await
+        self.reconcile_direct(peer, conv, exchange, channel, origin)
+            .await
     }
 
     pub(in crate::node) async fn deliver_profile_observing(
@@ -1006,6 +1013,38 @@ mod compaction_lease_tests {
         );
         node
     }
+    #[tokio::test]
+    async fn unavailable_profile_route_skips_retained_bodies() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = owner_node(dir.path());
+        node.set_profile_display_name("Alice").unwrap();
+        let mut peer = node.roster.lock().unwrap().peers().pop().unwrap();
+        // Keep the loopback port reserved without accepting connections.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        peer.addr = socket.local_addr().unwrap();
+        let conv = node
+            .prepare_current_profile_delivery(&peer)
+            .unwrap()
+            .unwrap();
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let cold = reads();
+        assert!(node.contact_profile_records(&peer, conv).is_some());
+        let warm = reads();
+        assert_eq!(warm.0, cold.0 + 2);
+        for _ in 0..3 {
+            assert!(node.deliver_current_profile(&peer, conv).await.is_err());
+        }
+        assert_eq!(reads(), warm, "failed dials must not fetch retained bodies");
+    }
+
     #[tokio::test]
     async fn profile_publication_requires_host_commit() {
         let dir = tempfile::tempdir().unwrap();
