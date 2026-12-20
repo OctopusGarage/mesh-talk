@@ -28,8 +28,10 @@ as optional integrations or modes. Do not make them prerequisites.
 
 Desktop and native offices share the Rust node in `mesh-talk-core`.
 The Worker imports `office-core.mjs` and loads the shared Rust protocol
-through `worker-wasm.mjs`. The Node development server exercises this
-adapter locally. The standalone watcher remains a conformance fixture.
+through `worker-wasm.mjs`. The Node adapter exercises the Worker handler
+locally for conformance tests. The standalone watcher also runs only in tests.
+The [offline snapshot tool](post-office-federation.md#transfer-a-public-account-offline)
+can read and write a stopped local test directory without starting a server.
 For deployed LAN offices, use the [embedded outbound connector](post-office-federation.md#connect-a-native-office-to-an-approved-public-mailbox)
 and give each route one writer.
 
@@ -58,8 +60,9 @@ after a session, account, permission or writer generation changes. The embedded 
 
 ## Deployment choices
 
-Choose one host for each public office. Both hosts serve the same signed
-mailbox protocol. They share request verification, certificate and envelope
+Deploy each public office on either a native relay or a Cloudflare Worker.
+Both hosts serve the same signed mailbox protocol. They share request
+verification, certificate and envelope
 checks, writer roles, custody admission, receipt reuse, notification eligibility,
 mobile proof steps, route capacity, presence leases and live visit validation
 through `mesh-talk-protocol`.

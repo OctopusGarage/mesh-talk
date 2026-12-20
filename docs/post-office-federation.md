@@ -2,9 +2,9 @@
 
 A federation connects equal post offices over reachable LAN or Tailscale paths.
 Managed post offices all use UDP 47478 for their dedicated discovery endpoint,
-plus UDP 47474 for shared LAN discovery, with main TCP 47479 for encrypted data. When migrating older per-host ports,
-update every affected federation seed and legacy bridge endpoint together with
-the service listener; preserve device fingerprints, credentials and custody.
+plus UDP 47474 for shared LAN discovery and TCP 47479 for encrypted data.
+Keep federation seeds aligned with the service listener. Preserve device
+fingerprints, credentials and custody when changing the listener.
 Each relay keeps its own private identity and encrypted storage. All relays may
 use the same **public trust manifest**; there is no primary hub. Discovery finds
 candidates; explicit identity pins or operator-approved network memberships authorize
@@ -558,6 +558,12 @@ to revoke a device's grants and pending challenges. POST `{"account":"…"}`
 to `/v1/disable` to suspend that account and discard all its permissions.
 The service retains already accepted encrypted mail until its expiry deadline.
 
+A bridge grant takes precedence over phone access for the same identity.
+A mailbox bridge loses phone privileges in that mailbox. An account bridge
+loses them across the account. The Worker closes affected phone connections
+and removes their live permits, push registrations and pending passkey
+challenges. Other devices retain their own grants.
+
 Without an account rule or delegation each phone needs its own grant. An operator can include
 `"acceptPaired":true` in a bridge grant to admit any device certified by
 that account for that exact mailbox. This includes previously certified
@@ -633,11 +639,13 @@ and enrollment credentials remain inside the local test topology.
 
 For deployment, use the [native account connector](#discover-account-mailboxes-from-a-native-office).
 It runs inside the LAN office and owns the account session and checkpoints.
-Do not also start a watcher for the same route.
+Give each route one writer.
 
-For development tests of the standalone adapter, run one watcher with
-trusted HTTPS access to both offices. Create a separate transport key with `node office-cli.mjs keygen
-bridge-key.json`. Add the account rule for certified phones and the following
+#### Local bridge conformance tests
+
+The test harness runs a standalone watcher with trusted HTTPS access to
+both test offices. Create a separate transport key with
+`node office-cli.mjs keygen bridge-key.json`. Add the account rule for certified phones and the following
 transport rule at each end (native grants file and authenticated public
 `/v1/grant`). Never copy the operator token or account private key to the bridge.
 
@@ -676,16 +684,14 @@ per route in memory to skip exact echoes after envelope verification.
 Eviction or restart falls back to idempotent deposit. First use skips retained LAN envelopes before
 importing public mail. Keep the private per-mailbox cursor files across
 restarts. Recent files also restore active watches after a migration.
-Stop the old watch with SIGINT or SIGTERM and wait for it to exit before
-transferring validated cursors. The watch retires its sockets, retries and
-pending requests, then joins active work before returning. Updated launchers
-hold `<cursorFile>.writer.sqlite` until the active work settles. Leave the
+To test cursor handoff, stop the watcher with SIGINT or SIGTERM and wait
+for it to exit before transferring validated cursors. It retires its sockets,
+retries and pending requests, then joins active work before returning.
+It holds `<cursorFile>.writer.sqlite` until the active work settles. Leave the
 control file beside the cursor on a local filesystem. A receipt that
 returns after retirement cannot advance the cursor. The replacement uses the
 saved cursor and repeats the same envelope ID where custody was ambiguous.
-During a staged migration `exclude` can list mailbox IDs still owned by
-separate jobs. Never run two
-writers for one route. The restricted alternative below remains supported.
+In the fixture, `exclude` lists mailbox IDs owned by separate jobs.
 
 For device revocation, configure each receiving native office with
 `{"role":"revocation-source","account":"…","key":"<public office signing key>"}`.
@@ -852,8 +858,8 @@ the existing challenge and SHA-256 packet digest. Require a phone grant.
 An authenticated phone supplies a revision and optionally an opaque body.
 Return data only for a newer revision. A complete replacement covers removals.
 Store one value per account, device and mailbox, up to 64 scopes and 120 KiB
-each. The native adapter uses a volatile cache. The public service keeps
-SQLite copies until replacement, device revocation or account shutdown.
+each. A LAN office uses a volatile cache. Both public hosts retain sealed
+copies until replacement, device revocation or account shutdown.
 The paired phone owns the encryption key. Bind ciphertext to the account,
 certificate and revision. Restoring a copy requires the original phone store.
 The paired computer supplies verified contact identities and its local
@@ -966,9 +972,9 @@ Allow one request in flight per socket and at most 128 KiB per request.
 Bind the account, device and subscribed mailboxes to the connection and
 recheck grants and nonce consumption on every operation. Reject other
 operations, binary frames and cross-scope traffic. The native office serializes
-operations in the socket task. Worker and Node reject overlapping requests
-and retain the subscription scope in socket tags. The native office keeps
-the shared four-slot admission budget.
+operations in the socket task. The Worker and its local Node test adapter
+reject overlapping requests and retain the subscription scope in socket
+tags. The native office keeps the shared four-slot admission budget.
 An idle matching session is optional. Use HTTPS for a busy or absent socket,
 a different scope or a caller with a separate cancellation signal. On timeout
 (15 seconds), loss or reset, reject the pending request and discard late
@@ -980,7 +986,7 @@ from the pinned office permits an explicit transfer to another office.
 Once the transfer pins a new office, an earlier office's receipt remains
 historical evidence. It cannot suppress retries to the new office if the
 transfer response is lost.
-The Node development adapter counts queued transport bytes before sending
+The local Node test adapter counts queued transport bytes before sending
 each reply, hint or heartbeat. It drops a connection if the next frame would
 take its queue beyond 512 KiB. Reconnect resumes from the committed cursor or
 original pending envelope. The native gateway has a five-second send deadline.
@@ -1245,7 +1251,7 @@ meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.
 
 ### Mobile alerts and verification
 
-Both the Worker and the single-process Node host use the same office handler.
+The native public office and the Worker both verify signed mobile requests.
 Keep the existing account and mailbox admission policy. A phone sends a signed
 `mobile` operation to the selected office with the same nonce, account,
 device and mailbox binding as reads. Its signed payload digest covers the JSON
@@ -1331,25 +1337,16 @@ challenge, invalidating the previous one. A new pair receives HTTP 429.
 The native process bounds its in-memory map across accounts. Each Worker
 account object bounds its own table. Neither host exports pending challenges.
 
-For the Node office, run `npm ci --omit=dev` in `services/public-post-office`
-with Node 24. Build the [shared Rust verifier](#office-envelope-verifier).
-Run `node server.mjs /private/bindings.json /private/mail 8787` under a
-dedicated unprivileged account. Use a private persistent directory on a local
-filesystem. The process acquires a writer lock before opening any account or
-starting its alarms. A second process against the same directory exits before
-accepting requests. The lock is released on process exit, including forced
-termination. Leave the control file `.office-writer.sqlite` in place. The
-JSON object uses the same settings as the Worker. Front the
-loopback listener with an HTTPS reverse proxy preserving Origin, Authorization,
-WebSocket upgrade and subprotocol headers on /v1/wake and /v1/events. Enforce request limits
-and disable sensitive header logging. Stop the service before copying its
-SQLite directory. Restore the original signing and push keys with the database.
-
 #### Native public custody preview
 
 On a disposable native relay, add `--office-http-public` to the loopback
 `--office-http-port` and `--office-http-grants` configuration. Use the existing
-native grant file and office identity. The profile stores opaque mail by
+native grant file and office identity. Terminate HTTPS and WSS at a reverse
+proxy. Preserve Origin, Authorization, WebSocket upgrade and subprotocol
+headers on `/v1/wake` and `/v1/events`. Enforce request limits and disable
+sensitive header logging.
+
+The profile stores opaque mail by
 account and mailbox in the relay's encrypted database. Identical mailbox and
 event IDs in another account have independent custody and cursor order.
 Each account admits at most 256 retained envelopes and 4 MiB of ciphertext.
@@ -1404,7 +1401,12 @@ Both runs restart the writer, read the retained event at its original
 cursor, retry the deposit and compare the signed receipt and mailbox page.
 The revoked device must still be denied.
 
-#### Move a stopped self-hosted office
+#### Rehearse a local test directory move
+
+The [custody fixture](../services/public-post-office/custody.test.mjs)
+uses two local Node adapter directories for this check. Deployed public
+offices use the [offline account transfer](#transfer-a-public-account-offline)
+below.
 
 1. Drain incoming traffic and stop the only writer. Preserve its version,
    origin, account list, configuration and protected key material. Record
@@ -1423,29 +1425,35 @@ The revoked device must still be denied.
    If the previous program cannot read current data, keep traffic paused until
    the migration is reconciled.
 
-The [bundle fixture](../services/public-post-office/custody.test.mjs) rehearses
-this with two local directories.
+#### Transfer a public account offline
 
-#### Move a public account between Node and a Worker
+For a native relay, follow the [restore and export steps](#restore-a-public-account-into-a-stopped-native-relay).
+Use the private Worker binding below for Cloudflare. The Node adapter is
+only for local tests. Its offline snapshot CLI works on a stopped SQLite
+directory and does not start a listener.
 
 1. Record retained counts, page cursors and sample signed receipts in a private
    location. Pause the public ingress, including WebSockets, and let in-flight
-   writes and alert deliveries finish. Stop the Node process or take the Worker
-   offline before enabling its maintenance deployment. Keep the source offline
-   through verification and cutover. On the Worker, set
+   writes and alert deliveries finish. Stop the native relay or local test
+   adapter. Take a Worker offline before enabling its maintenance deployment.
+   Keep the source offline through verification and cutover. On the Worker, set
    `OFFICE_MIGRATION_ACCOUNT` to the exact allowlisted account during the move.
    This pauses public traffic for the Worker deployment and alarms for the
    selected account.
-2. On Node, from `services/public-post-office`, run
-   `node office-snapshot-cli.mjs export BINDINGS DIRECTORY ACCOUNT OFFICE_KEY SNAPSHOT`
-   against the stopped source. Use `import` with the same arguments on an empty
-   stopped destination. The CLI holds the server's directory writer lock.
-   On a Worker use a private operator Worker with a Durable Object namespace
+2. On a Worker use a private operator Worker with a Durable Object namespace
    binding targeting `AccountMail`. Call `getByName(ACCOUNT)` on the binding,
    then `exportSnapshot(ACCOUNT, OFFICE_KEY)` or
    `importSnapshot(ACCOUNT, OFFICE_KEY, snapshot)` on that stub. The snapshot
    is a JSON object. Treat the file and RPC result as private data and keep
    them out of logs, shell arguments and support exports.
+
+   For local tests, install dependencies in `services/public-post-office`
+   with `npm ci` and build the [shared Rust verifier](#office-envelope-verifier).
+   From that directory, run
+   `node office-snapshot-cli.mjs export BINDINGS DIRECTORY ACCOUNT OFFICE_KEY SNAPSHOT`
+   against the stopped source. Use `import` with the same arguments on an
+   empty stopped destination. Use private local storage and leave the shared
+   writer lock file `.office-writer.sqlite` in place.
 3. Install the original signing key separately on the destination and verify
    against the original pinned office public key. Keep the exact PWA origin
    and push key pair, and rotate the admin token independently. The snapshot
@@ -1465,7 +1473,7 @@ this with two local directories.
    cursors, duplicate signed receipts, a revoked device and the rotated admin
    token. On the Worker remove `OFFICE_MIGRATION_ACCOUNT` and call
    `rearmMigratedAccount(ACCOUNT)` via the private binding before reopening
-   ingress. Node rearms its existing alarm during startup. The private
+   ingress. The local test adapter rearms its alarm at startup. The private
    operation is one-shot per request and adds no recurring scans or timers.
 5. To roll back after any new write, pause and drain the current writer.
    Export its current state and restore into a **fresh** destination with the
@@ -1474,10 +1482,10 @@ this with two local directories.
    has been verified.
 
 The [public custody fixture](../services/public-post-office/custody.test.mjs)
-rehearses a stopped Node to local Workers runtime handoff and a return to
-fresh Node storage. It exercises the real Worker class via a private
-binding. Set `PWA_TEST_NATIVE_SNAPSHOT=1` and `MESH_TALK_NODE` to exercise a
-stopped Node export and the restored native HTTP listener. Live deployment
+moves a snapshot from the stopped Node test adapter to a local Workers
+runtime and back to fresh test storage. It exercises the real Worker class
+via a private binding. Set `PWA_TEST_NATIVE_SNAPSHOT=1` and `MESH_TALK_NODE` to exercise a
+local snapshot export and the restored native HTTP listener. Live deployment
 has a separate acceptance gate.
 
 #### Restore a public account into a stopped native relay
@@ -1485,8 +1493,8 @@ has a separate acceptance gate.
 Keep the source offline. Use a private snapshot, a separate password file
 and the original pinned office identity. Run the native preflight above.
 The verifier reports counts even for accounts that need additional host
-capabilities. Restore imports current Worker and Node office ES256
-credentials together with their account and device. It requires the verified
+capabilities. Restore imports ES256 credentials from Worker or local test
+snapshots together with their account and device. It requires the verified
 registration flag, credential ID, P-256 public key, counter and backup flags.
 A duplicate credential ID, duplicate device, revoked device or disabled
 account with credentials invalidates the import. The original authenticator
@@ -1573,7 +1581,7 @@ lookup, rejection or insertion. Only a new scoped bridge deposit can schedule
 an alert. The host checks subscription eligibility and commits notification
 work with the mail. A rejected deposit must not publish a pending route.
 
-The Worker and Node host use the same Rust rules as the native public office
+Both public hosts and the local Node test adapter use the same Rust rules
 for request and receipt signing input, device certificates, envelopes and
 custody admission. Shared Rust rules also set the seven-day retention period
 and decide when authenticated phone activity renews an account route. Keep
@@ -1589,8 +1597,8 @@ root to install both. The setup reads the exact version from Cargo.
 From `services/public-post-office`, `npm run build` and `npm run dev`
 generate the binding before invoking Cloudflare. Run `npm run build:protocol`
 before invoking `cf deploy` or `cf deploy --dry-run` directly, running
-the source custody suite, or starting the Node host. Regenerate the binding
-from the same checkout after protocol changes. Keep the generated glue and
+the source custody suite, or using the local snapshot CLI. Regenerate the
+binding from the same checkout after protocol changes. Keep the generated glue and
 WASM together under `packages/web-protocol/generated/` and read-only to the
 service.
 

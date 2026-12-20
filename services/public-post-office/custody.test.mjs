@@ -3031,6 +3031,98 @@ test("bridge shutdown retires the socket and rejects late wake hints", async (t)
   assert.deepEqual(frames, ["closed"]);
 });
 
+for (const role of ["bridge", "account-bridge"]) {
+  test(`phone promotion to ${role} retires only the affected live and mobile authority`, async (t) => {
+    const storage = openOfficeStorage(":memory:");
+    t.after(() => storage.close());
+    const { sql } = storage;
+    const account = "11".repeat(32), device = "22".repeat(32), peer = "33".repeat(32);
+    const mailbox = "4d544633" + "44".repeat(28);
+    const other = "4d544633" + "55".repeat(28);
+    const scoped = role === "bridge";
+    const sockets = [];
+    function socket(...tags) {
+      const client = {
+        tags: ["device/" + device, ...tags],
+        readyState: 1,
+        close() { this.readyState = 2; },
+      };
+      sockets.push(client);
+      return client;
+    }
+    const Account = accountClass(class {
+      constructor(ctx) { this.ctx = ctx; }
+    }, checks);
+    const office = new Account({
+      storage,
+      getWebSockets: (tag) => sockets.filter((s) => s.tags.includes(tag)),
+      getTags: (s) => s.tags,
+    }, {});
+    const promote = () => office.handle("grant", {
+      account, role, device, ...(scoped ? { mailbox } : {}),
+    });
+    assert.equal((await office.handle("grant", { account, role: "account" }))[0], 200);
+    const inventory = socket("inventory");
+    const phone = socket("phone", "mail/" + mailbox);
+    const otherPhone = socket("phone", "mail/" + other);
+    const frame = { visit: "66".repeat(32), expires: Date.now() + 20000 };
+    const offer = (target, box) => office.forwardLive(target, {
+      account, device, mailbox: box,
+      packet: JSON.stringify({ ...frame, peer, listen: "offer" }),
+    })[0];
+    const answer = (box) => office.forwardLive({ readyState: 1 }, {
+      account, device: peer, mailbox: box,
+      packet: JSON.stringify({ ...frame, peer: device, listen: "answer" }),
+    })[0];
+    assert.equal(offer(phone, mailbox), 200);
+    assert.equal(offer(otherPhone, other), 200);
+    const alert = (key, box) => sql.exec(
+      "INSERT INTO alerts VALUES(?,?,?,?,1,0,?)", key, box, "{}", "ab".repeat(16), crypto.randomUUID(),
+    );
+    const ceremony = (key, box) => sql.exec(
+      "INSERT INTO ceremony VALUES(?,?,?,?,?)", key, box, "register", crypto.randomUUID(), Date.now() + 60000,
+    );
+    alert(device, mailbox);
+    alert(device, other);
+    alert(peer, mailbox);
+    ceremony(device, mailbox);
+    ceremony(peer, mailbox);
+    const has = (table, key, box) => sql.exec(
+      "SELECT 1 FROM " + table + " WHERE device=? AND mailbox=?", key, box,
+    ).toArray().length === 1;
+    const capabilities = async (box) => {
+      const [status, result] = await office.handle("challenge", { account, device, mailbox: box });
+      assert.equal(status, 200);
+      return [result.live, result.accountAccess];
+    };
+    // An existing device grant must not override a subsequent bridge grant.
+    for (const box of [mailbox, other]) {
+      sql.exec("INSERT INTO grants VALUES(?,?)", device, box);
+      assert.deepEqual(await capabilities(box), [1, true]);
+    }
+    assert.equal((await promote())[0], 200);
+    assert.deepEqual({
+      capability: await capabilities(mailbox),
+      invitation: answer(mailbox),
+      permit: office.live.has(phone),
+      alert: has("alerts", device, mailbox),
+      ceremony: has("ceremony", device, mailbox),
+    }, { capability: [0, false], invitation: 409, permit: false, alert: false, ceremony: false });
+    // Replaying an existing grant also repairs rows retained by an older host.
+    alert(device, mailbox);
+    ceremony(device, scoped ? other : mailbox);
+    assert.equal((await promote())[0], 200);
+    assert.equal(has("alerts", device, mailbox), false);
+    assert.equal(has("alerts", device, other), scoped);
+    assert.equal(has("ceremony", device, scoped ? other : mailbox), scoped);
+    assert.equal(has("alerts", peer, mailbox), true);
+    assert.equal(has("ceremony", peer, mailbox), true);
+    assert.equal(inventory.readyState, 1);
+    assert.equal(answer(other), scoped ? 200 : 409);
+    assert.deepEqual(await capabilities(other), scoped ? [1, true] : [0, false]);
+  });
+}
+
 test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {
   const { DatabaseSync } = await import("node:sqlite");
   const { setup, enqueue, mobile, drain, clear } = await import("./mobile.mjs");

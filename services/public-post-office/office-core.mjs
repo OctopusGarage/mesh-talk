@@ -199,6 +199,10 @@ function pruneAlerts(sql) {
   }
 }
 
+function phoneWriter(writer) {
+  return writer === "AccountPhone" || writer === "Scoped";
+}
+
 export function accountClass(Base, checks) {
   function certified(b) {
     return (
@@ -316,6 +320,9 @@ export function accountClass(Base, checks) {
           this.ctx.getWebSockets("device/" + b.device).length >= 4
         )
           return response({}, 429);
+        // Earlier scopes may have changed role while verifying later ones.
+        if (![b, ...(b.also ?? [])].every((scope) => phoneWriter(this.writer(scope))))
+          return response({}, 403);
         tags.push("phone");
       } else {
         if (
@@ -517,6 +524,30 @@ export function accountClass(Base, checks) {
           .toArray().length > 0
       );
     }
+    accountAccess(b) {
+      return this.sql
+        .exec(
+          "SELECT 1 FROM account_access WHERE NOT EXISTS (SELECT 1 FROM revoked WHERE device=?)",
+          b.device,
+        )
+        .toArray().length === 1;
+    }
+    writer(b) {
+      return checks.publicWriter(
+        this.bridge(b),
+        this.sql.exec("SELECT 1 FROM bridges WHERE device=? AND mailbox=?", b.device, b.mailbox)
+          .toArray().length > 0,
+        this.accountAccess(b),
+      );
+    }
+    retirePhones({ device, mailbox }) {
+      for (const socket of this.ctx.getWebSockets(mailbox ? "mail/" + mailbox : "device/" + device)) {
+        const tags = this.ctx.getTags(socket);
+        if (!tags.includes("phone") || (device && !tags.includes("device/" + device))) continue;
+        this.live.delete(socket);
+        socket.close(1008, "Reauthorize");
+      }
+    }
     invalidateRoutes(mailbox, kind = "changed", origin) {
       for (const socket of this.ctx.getWebSockets("inventory")) {
         try {
@@ -592,7 +623,12 @@ export function accountClass(Base, checks) {
           sql.exec("SELECT COUNT(*) AS n FROM account_bridges").one().n >= 4
         )
           return [429, {}];
-        sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
+        this.ctx.storage.transactionSync(() => {
+          sql.exec("INSERT OR IGNORE INTO account_bridges VALUES(?)", b.device);
+          sql.exec("DELETE FROM alerts WHERE device=?", b.device);
+          sql.exec("DELETE FROM ceremony WHERE device=?", b.device);
+        });
+        this.retirePhones(b);
         return [200, {}];
       }
       if (action === "revoke") {
@@ -639,32 +675,29 @@ export function accountClass(Base, checks) {
         if (sql.exec("SELECT COUNT(*) AS n FROM grants").one().n >= maximumRows)
           return [429, {}];
         if (b.role === "bridge") {
-          if (b.acceptPaired === true) {
-            if (
-              sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >=
-              maximumRows
-            )
-              return [507, {}];
-            sql.exec(
-              "INSERT OR IGNORE INTO paired_access VALUES(?,?)",
-              b.device,
-              b.mailbox,
-            );
-          } else
-            sql.exec(
-              "DELETE FROM paired_access WHERE bridge=? AND mailbox=?",
-              b.device,
-              b.mailbox,
-            );
-          pruneAlerts(sql);
-          for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox))
-            if (this.ctx.getTags(socket).includes("phone"))
-              socket.close(1008, "Reauthorize");
-          sql.exec(
-            "INSERT OR IGNORE INTO bridges VALUES(?,?)",
-            b.device,
-            b.mailbox,
-          );
+          if (b.acceptPaired === true &&
+              sql.exec("SELECT COUNT(*) AS n FROM revoked").one().n >= maximumRows)
+            return [507, {}];
+          const removed = this.ctx.storage.transactionSync(() => {
+            const args = [b.device, b.mailbox];
+            let dropped = false;
+            if (b.acceptPaired === true) {
+              sql.exec("INSERT OR IGNORE INTO paired_access VALUES(?,?)", ...args);
+            } else {
+              dropped = sql.exec(
+                "DELETE FROM paired_access WHERE bridge=? AND mailbox=? RETURNING bridge",
+                ...args,
+              ).toArray().length > 0;
+            }
+            sql.exec("INSERT OR IGNORE INTO bridges VALUES(?,?)", ...args);
+            sql.exec("INSERT OR IGNORE INTO grants VALUES(?,?)", ...args);
+            sql.exec("DELETE FROM alerts WHERE device=? AND mailbox=?", ...args);
+            sql.exec("DELETE FROM ceremony WHERE device=? AND mailbox=?", ...args);
+            pruneAlerts(sql);
+            return dropped;
+          });
+          this.retirePhones(removed ? { mailbox: b.mailbox } : b);
+          return [200, {}];
         }
         sql.exec(
           "INSERT OR IGNORE INTO grants VALUES(?,?)",
@@ -682,13 +715,7 @@ export function accountClass(Base, checks) {
             b.mailbox,
           )
           .toArray().length === 1;
-      const accountAccess = () =>
-        sql
-          .exec(
-            "SELECT 1 FROM account_access WHERE NOT EXISTS (SELECT 1 FROM revoked WHERE device=?)",
-            b.device,
-          )
-          .toArray().length === 1;
+      const accountAccess = () => this.accountAccess(b);
       const delegated = () =>
         accountAccess() ||
         sql
@@ -705,6 +732,7 @@ export function accountClass(Base, checks) {
       if (!allowed()) return [403, {}];
       const now = Date.now();
       if (action === "challenge") {
+        const writer = this.writer(b);
         const window = Math.floor(now / checks.challengeWindowMs);
         sql.exec("DELETE FROM rate WHERE window<>?", window);
         const previous = sql
@@ -745,8 +773,8 @@ export function accountClass(Base, checks) {
             directory: 1,
             events: 1,
             multi: 1,
-            live: 1,
-            accountAccess: !this.bridge(b) && accountAccess(),
+            live: Number(phoneWriter(writer)),
+            accountAccess: writer === "AccountPhone",
           },
         ];
       }
@@ -864,15 +892,7 @@ export function accountClass(Base, checks) {
           return [403, {}];
         // Classify current grants inside the same transaction as custody.
         const custodyNow = Date.now();
-        const writer =
-          action === "presence" || action === "deposit" || action === "read"
-            ? checks.publicWriter(
-                this.bridge(b),
-                sql.exec("SELECT 1 FROM bridges WHERE device=? AND mailbox=?", b.device, b.mailbox)
-                  .toArray().length > 0,
-                accountAccess(),
-              )
-            : undefined;
+        const writer = this.writer(b);
         if (
           (action === "read" || action === "deposit") &&
           writer === "AccountBridge" &&
@@ -916,17 +936,7 @@ export function accountClass(Base, checks) {
           action === "live" ||
           action === "events"
         ) {
-          if (
-            this.bridge(b) ||
-            sql
-              .exec(
-                "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
-                b.device,
-                b.mailbox,
-              )
-              .toArray().length
-          )
-            return [403, {}];
+          if (!phoneWriter(writer)) return [403, {}];
           if (action === "directory") {
             let item;
             try {
@@ -994,15 +1004,7 @@ export function accountClass(Base, checks) {
               },
             ];
           }
-          const bridge =
-            this.bridge(b) ||
-            sql
-              .exec(
-                "SELECT 1 FROM bridges WHERE device=? AND mailbox=?",
-                b.device,
-                b.mailbox,
-              )
-              .toArray().length > 0;
+          const bridge = !phoneWriter(writer);
           if (bridge !== (action === "presence-bridge")) return [403, {}];
           for (const [id, v] of this.leases)
             if (v.expires * 1000 <= custodyNow) this.leases.delete(id);
@@ -1123,7 +1125,8 @@ export function accountClass(Base, checks) {
           return [400, {}];
         }
         if (!data || typeof data !== "object") return [400, {}];
-        return mobile(this.ctx, this.config, b, data, allowed, checks);
+        return mobile(this.ctx, this.config, b, data,
+          () => allowed() && phoneWriter(this.writer(b)), checks);
       }
       if (answer[0] === 201 || (action === "presence" && answer[0] === 200)) {
         for (const socket of this.ctx.getWebSockets("mail/" + b.mailbox)) {

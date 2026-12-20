@@ -103,7 +103,7 @@ for the required quiescent upgrade and mixed-version limits.
 ## Check and operate
 
 ```bash
-ssh windows10 'powershell -NoProfile -Command "(Get-ScheduledTask -TaskName MeshTalk-PostOffice).State; (Get-ScheduledTaskInfo -TaskName MeshTalk-PostOffice).LastTaskResult; Get-NetTCPConnection -State Listen -LocalPort 47479,47476 | Select-Object LocalAddress,LocalPort,OwningProcess"'
+ssh windows10 'powershell -NoProfile -Command "(Get-ScheduledTask -TaskName MeshTalk-PostOffice).State; (Get-ScheduledTaskInfo -TaskName MeshTalk-PostOffice).LastTaskResult; Get-NetTCPConnection -State Listen -LocalPort 47479 | Select-Object LocalAddress,LocalPort,OwningProcess"'
 ssh windows10 'powershell -NoProfile -Command "$task = Get-ScheduledTask -TaskName MeshTalk-PostOffice; $task.Principal.UserId; $data = Join-Path (Split-Path -Parent $task.Actions[0].Execute) data; icacls (Join-Path $data password); icacls (Join-Path $data identity.keystore)"'
 ```
 
