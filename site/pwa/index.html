@@ -124,6 +124,13 @@
         <button id="later" data-zh="稍后">Later</button>
         <button id="upgrade" data-zh="立即更新">Update now</button>
       </aside>
+      <aside id="network-welcome" hidden>
+        <button id="review-network" aria-haspopup="dialog">
+          <strong data-zh="已配对 · 查看连接设置">Linked · Review connections</strong>
+          <span id="welcome-counts"></span>
+        </button>
+        <button id="skip-network" data-zh="稍后">Later</button>
+      </aside>
       <div id="launch" role="status">
         <span lang="en">Opening chats…</span>
         <span lang="zh-Hans">正在打开聊天…</span>
@@ -584,6 +591,24 @@
           <svg><path d="M6 6l12 12M6 18 18 6" /></svg>
         </button>
       </div>
+      <section id="network-summary" hidden>
+        <h2 data-zh="同账号电脑与推荐邮局">Your computers and suggested offices</h2>
+        <p id="network-counts"></p>
+        <details>
+          <summary data-zh="查看地址">Show addresses</summary>
+          <ul id="network-addresses"></ul>
+        </details>
+        <p data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。">
+          Open a chat to check suggested offices. Only approved offices join automatic routing.
+        </p>
+      </section>
+      <section id="network-trust" hidden>
+        <h2 data-zh="局域网证书">LAN certificates</h2>
+        <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
+          Install each verified certificate once. Skip devices that already connect.
+        </p>
+        <div id="network-roots"></div>
+      </section>
       <section id="nodes" hidden>
         <h2 data-zh="转发节点">Forwarding nodes</h2>
         <ul></ul>
@@ -593,13 +618,6 @@
           The sending route is automatic. Connected nodes can signal changes.
           Contact presence and delivery are shown separately.
         </p>
-      </section>
-      <section id="network-trust" hidden>
-        <h2 data-zh="局域网证书">LAN certificates</h2>
-        <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
-          Install each verified certificate once. Skip devices that already connect.
-        </p>
-        <div id="network-roots"></div>
       </section>
       <button
         id="sync-access"

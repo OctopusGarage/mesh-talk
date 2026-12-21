@@ -1087,6 +1087,23 @@ try {
     await page.locator("#choose input:not([type=search])").count(),
     0,
   );
+  const welcome = page.locator("#network-welcome");
+  if (endpoint) {
+    await welcome.waitFor();
+    assert.equal(await page.locator("#welcome-counts").textContent(), "1 computer · 2 suggested offices");
+    await page.locator("#review-network").click();
+    await page.locator("#network-summary summary").click();
+    const addresses = page.locator("#network-addresses bdi");
+    assert.deepEqual((await addresses.allTextContents()).sort(), [
+      new URL(gateway).host, new URL(endpoint.office).host, "desktop.local:8878",
+    ].sort());
+    await page.locator("#network-roots summary").waitFor();
+    assert.equal(await page.locator("#network-roots a").count(), 1);
+    await page.locator("#close").click();
+    await welcome.waitFor({ state: "hidden" });
+    assert.equal(await addresses.count(), 0);
+    await page.waitForFunction(() => history.state?.view !== "details");
+  } else assert.ok(await welcome.isHidden());
   await capture("choose");
   const search = page.locator("#chat-search");
   await page.locator("#people-tab").click();
@@ -1205,6 +1222,7 @@ try {
   assert.equal(await page.locator("#device-id").textContent(), identity);
   assert.ok(await page.locator("#link").isHidden());
   if (endpoint) {
+    assert.ok(await welcome.isHidden());
     // The signed directory arrives before selecting a conversation.
     await page.locator("#settings").click();
     const trust = page.locator("#network-roots details");
@@ -1414,6 +1432,11 @@ try {
   await page.locator("#pair button").click();
   await page.locator("#compose:visible").waitFor();
   assert.equal(enrollRequests, enrolled + 2);
+  if (endpoint) {
+    await welcome.waitFor();
+    await page.locator("#skip-network").click();
+    await welcome.waitFor({ state: "hidden" });
+  }
   await page.locator("#return").click();
   assert.equal(
     await page.locator("#choose input:not([type=search])").count(),
@@ -2523,7 +2546,11 @@ try {
   assert.deepEqual(await pending(), saved);
   await page.locator("#message-text").fill("Keep this draft");
   dropReconnect = true;
+  const resumedDirectory = page.waitForResponse(
+    (r) => r.url() === gateway + "/v1/contacts" && r.request().method() === "POST" && r.ok(),
+  );
   await context.setOffline(false);
+  await resumedDirectory;
   await page
     .locator("li.own")
     .filter({ hasText: reconnectText })

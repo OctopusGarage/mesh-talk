@@ -1978,7 +1978,11 @@ The signed contacts response binds both the gateway list and office suggestions
 to the request nonce. The responding desktop can append live LAN offices using a
 policy-checked Noise query on a contacts request. Recheck authorization after
 the network wait. Keep transient listeners out of synchronized device records.
-Link confirmation enables automatic account probes.
+Link confirmation enables automatic account probes. Show a dismissible
+summary after enrollment when the signed directory contains additional
+computers or office suggestions. Keep a suggestion distinct from a verified
+route. Reuse desktop readiness after offline recovery to refresh the signed
+directory without leaving the conversation or changing its draft.
 Verify the pinned office and a read using the phone's own grant before adding a
 route. Preserve separate permission for restricted mailboxes.
 An operator may authorize the entire account or delegate a single mailbox.

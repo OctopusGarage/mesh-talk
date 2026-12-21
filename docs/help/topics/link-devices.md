@@ -159,6 +159,11 @@ reachable while the phone loads contacts and learns the other addresses.
 The phone remembers verified local gateways and prefers a healthy, faster
 connection. Each HTTPS certificate must be trusted by the phone. Automatic
 discovery covers local and LAN addresses, including `.local` names.
+After linking, tap **Linked · Review connections** to see the number of
+computers and suggested offices. Expand **Show addresses** to check the
+hosts. **Later** dismisses the prompt without disabling automatic routing.
+You can return through **Connection details**.
+
 To find nearby LAN offices, refresh contacts while your computer is on the
 same network as the offices. The computer must allow post offices, and the
 offices must have their LAN HTTPS listeners enabled.

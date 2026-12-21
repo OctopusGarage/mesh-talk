@@ -616,6 +616,13 @@ Sealed reads recheck eligibility without network work. No idle timer,
 broadcast extension or persistent desktop cache. Exercise a routed-only
 peer, cache reuse and policy withdrawal in the LAN contacts loopback test.
 
+After an offline transition or offline startup, coalesce desktop readiness
+through the existing directory timer. In chat, refresh the signed roster
+once without rebuilding contact rows. Discard late results after suspension,
+a view change or replacement of the linked device. The setup prompt uses the
+existing directory response and adds no polling. Build the address list on
+opening connection details and release the rows and downloads on close.
+
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
 at their existing backoff deadlines. Exercise four desktop sockets

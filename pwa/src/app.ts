@@ -529,7 +529,10 @@ function show(next: string) {
   )
     history.pushState({ view: "chat" }, "");
   screen = next;
-  if (next === "link") suspendListener();
+  if (next === "link") {
+    suspendListener();
+    dismissWelcome();
+  }
   scheduleLease();
   setupPrompt();
   tools.enter(recipient && chatKey(recipient));
@@ -814,7 +817,12 @@ function desktopRoutes(binding: Binding) {
     proof: () => desktopProof(route),
   }));
 }
-function bind(binding: Binding) {
+let welcomePending = false;
+function bind(binding: Binding, fresh = false) {
+  directoryRead = undefined;
+  directoryDue = !navigator.onLine;
+  welcomePending = fresh;
+  $("network-welcome").hidden = true;
   linked = binding;
   clearTrust();
   renderHints([]);
@@ -919,11 +927,49 @@ async function checkSentCopy() {
             );
   }
 }
+function dismissWelcome() {
+  welcomePending = false;
+  $("network-welcome").hidden = true;
+}
+function networkSummary(hints: Suggestion[]) {
+  if (!linked) return;
+  const computers = [linked, ...desktops];
+  const counts = t(
+    `${computers.length} ${computers.length === 1 ? "computer" : "computers"} · ${hints.length} suggested ${hints.length === 1 ? "office" : "offices"}`,
+    `${computers.length} 台电脑 · ${hints.length} 个推荐邮局`,
+  );
+  $("welcome-counts").textContent = counts;
+  if (!dialog.open) return;
+  $("network-counts").textContent = counts;
+  $("network-summary").hidden = !hints.length && !desktops.length;
+  $("network-addresses").replaceChildren();
+  for (const node of [...computers, ...hints]) {
+    const row = document.createElement("li");
+    const desktop = "gateway" in node;
+    const url = desktop ? node.gateway : node.url;
+    const kind = desktop
+      ? t("Computer", "电脑")
+      : {
+          public: t("Public office", "公网邮局"),
+          lan: t("LAN office", "局域网邮局"),
+          local: t("Local office", "本机邮局"),
+          unknown: t("Office", "邮局"),
+        }[addressScope(url)];
+    const address = document.createElement("bdi");
+    address.textContent = new URL(url).host;
+    row.append(kind + " · ", address);
+    $("network-addresses").append(row);
+  }
+}
+$("skip-network").onclick = dismissWelcome;
+$("review-network").onclick = () => openDetails($("review-network"));
 const trustDownloads: Array<() => void> = [];
 let trustRevision = 0;
 function clearTrust() {
   trustRevision++;
   for (const release of trustDownloads.splice(0)) release();
+  $("network-addresses").replaceChildren();
+  $("network-summary").hidden = true;
   $("network-roots").replaceChildren();
   $("network-trust").hidden = true;
 }
@@ -933,6 +979,7 @@ async function showTrust() {
   const revision = trustRevision;
   const current = () => dialog.open && revision === trustRevision;
   const hints: Suggestion[] = shownHints ? JSON.parse(shownHints) : [];
+  networkSummary(hints);
   const nodes = [
     ...desktops.map((route) => ({
       desktop: true,
@@ -965,8 +1012,14 @@ async function showTrust() {
   }
   if (!current()) return;
   for (const { ca, nodes } of groups.values()) {
-    // A single office already has its own setup and access request in chat.
-    if (screen === "chat" && nodes.length === 1 && !nodes[0].desktop) continue;
+    // In chat the office panel also owns access requests for restricted nodes.
+    if (
+      !welcomePending &&
+      screen === "chat" &&
+      nodes.length === 1 &&
+      !nodes[0].desktop
+    )
+      continue;
     const hosts = [...new Set(nodes.map((n) => new URL(n.url).host))];
     const panel = document.createElement("div");
     panel.className = "connection-guide office-root";
@@ -1046,6 +1099,7 @@ $("settings").onclick = $("forwarding").onclick = (event) =>
   );
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  if (!$("network-welcome").hidden) dismissWelcome();
   clearTrust();
   $("setup-result").hidden = true;
   detailsSession++;
@@ -1284,25 +1338,12 @@ pair.addEventListener("submit", async (event) => {
     });
     displayScan();
     message.textContent = "";
-    bind(required(await savedBinding()));
+    bind(required(await savedBinding()), true);
     await localPreference(hintKey() + "/automatic", true).catch(() => {});
     if (target) {
       await selectRecipient(target);
-      const binding = required(linked);
-      const guard = () => {
-        if (linked !== binding || document.hidden || screen === "link")
-          throw new DOMException("Inactive", "AbortError");
-      };
-      let snapshot: [Gateway[], unknown[]] | undefined;
-      void listContacts([], new Set(), (routes, hints) => {
-        snapshot = [routes, hints];
-      })
-        .then(
-          () =>
-            snapshot &&
-            applyDirectory(binding, snapshot[0], snapshot[1], guard),
-        )
-        .catch(() => {});
+      if (screen === "chat") refreshNetworkDirectory();
+      else await loadContacts();
     } else await loadContacts();
   } catch (error) {
     if (error instanceof ConnectionProblem) {
@@ -1492,6 +1533,37 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", scheduleLease);
 window.addEventListener("online", scheduleLease);
 document.addEventListener("visibilitychange", scheduleLease);
+// Reuse the signed roster without replacing contact rows, changing the
+// current chat or interrupting a draft when a desktop reconnects.
+let directoryRead: object | undefined;
+let directoryDue = false;
+function refreshNetworkDirectory() {
+  if (!linked || directoryRead || !active()) return;
+  const binding = linked;
+  const run = (directoryRead = {});
+  const view = contactView;
+  const guard = () => {
+    if (
+      run !== directoryRead ||
+      linked !== binding ||
+      view !== contactView ||
+      !active()
+    )
+      throw new DOMException("Inactive", "AbortError");
+  };
+  let snapshot: [Gateway[], unknown[]] | undefined;
+  void listContacts([], new Set(), (routes, hints) => {
+    snapshot = [routes, hints];
+  })
+    .then(
+      () =>
+        snapshot && applyDirectory(binding, snapshot[0], snapshot[1], guard),
+    )
+    .catch(() => {})
+    .finally(() => {
+      if (directoryRead === run) directoryRead = undefined;
+    });
+}
 async function applyDirectory(
   binding: Binding,
   discovered: Gateway[],
@@ -1529,9 +1601,14 @@ async function applyDirectory(
     guard();
   }
 
+  const priorHints = shownHints;
   await updateHints(offices);
   guard();
-  if (dialog.open) void showTrust();
+  if (welcomePending && !dialog.open && (desktops.length || offices.length)) {
+    networkSummary(JSON.parse(shownHints ?? "[]"));
+    $("network-welcome").hidden = false;
+  }
+  if (dialog.open && priorHints === shownHints) void showTrust();
 }
 async function loadContacts() {
   const view = ++contactView;
@@ -1605,7 +1682,6 @@ async function loadContacts() {
       guard();
       if (hints && JSON.stringify(hints) !== shownHints) {
         renderHints(hints);
-        if (dialog.open) void showTrust();
       }
       cached = true;
     }
@@ -2516,6 +2592,8 @@ $("verify-all").onclick = async () => {
 function renderHints(hints: Suggestion[] = []) {
   for (const release of officeDownloads.splice(0)) release();
   shownHints = JSON.stringify(hints);
+  if (dialog.open) void showTrust();
+  else if (!$("network-welcome").hidden) networkSummary(hints);
   const container = $("office-options");
   container.replaceChildren();
   // Keep the hosted shortcut outside desktop discovery and automatic probes.
@@ -2964,7 +3042,8 @@ const listener = officeListener(
       return;
     }
     if (
-      (event === "directory" ||
+      ((!office && event === "ready" && directoryDue) ||
+        event === "directory" ||
         (!office &&
           event === "ready" &&
           desktops.length &&
@@ -2974,14 +3053,20 @@ const listener = officeListener(
     ) {
       directoryTimer = setTimeout(() => {
         directoryTimer = undefined;
+        if (directoryDue && listener.ready(undefined) && active()) {
+          directoryDue = false;
+          refreshNetworkDirectory();
+        }
         if (
           screen === "choose" &&
           !document.hidden &&
           !dialog.open &&
           !$("privacy-gate").open &&
           !reloadContacts.disabled
-        )
+        ) {
+          directoryDue = false;
           void loadContacts();
+        }
       }, 1200);
     }
     if (!recipient) return;
@@ -3106,6 +3191,7 @@ async function maintainLinks(
   showCall();
 }
 function suspendListener() {
+  directoryRead = undefined;
   showCall = () => {};
   voice.reset();
   listener.reset();
@@ -3432,6 +3518,7 @@ document.addEventListener("visibilitychange", () => {
   discoverAccountOffices();
 });
 window.addEventListener("offline", () => {
+  directoryDue = !!linked;
   discovery = undefined;
   suspendListener();
   historyCheck = undefined;
