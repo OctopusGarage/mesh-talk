@@ -90,13 +90,23 @@ impl WrapperReads {
         // Publish no partial page on SQL or blob validation failure.
         if revision.is_some() {
             for (key, value) in missing.into_iter().zip(&values) {
-                if let Some(key) = key {
-                    if self.entries.len() == WRAPPER_READ_LIMIT / 2 {
-                        self.previous.clear();
-                        std::mem::swap(&mut self.previous, &mut self.entries);
+                let Some(key) = key else { continue };
+                if self.entries.len() == WRAPPER_READ_LIMIT / 2 {
+                    if self.entries.contains_key(key) {
+                        continue; // Duplicate miss already inserted by this page.
                     }
-                    self.entries.insert(key.to_vec(), value.clone());
+                    self.previous.clear();
+                    std::mem::swap(&mut self.previous, &mut self.entries);
+                    // The discarded batch may contain hits from this page.
+                    // Restore all displaced slots, including cached absences.
+                    for (&key, value) in keys.iter().zip(&values) {
+                        if !self.previous.contains_key(key) {
+                            self.entries.insert(key.to_vec(), value.clone());
+                        }
+                    }
+                    break;
                 }
+                self.entries.insert(key.to_vec(), value.clone());
             }
         }
         Ok(values)
@@ -758,6 +768,26 @@ mod tests {
             vec![Some(b"updated".to_vec()), Some(b"present".to_vec())]
         );
         assert_eq!(cache.wrapper_reads.borrow().queries, reads + 1);
+    }
+
+    #[test]
+    fn wrapper_reads_keep_older_hits_and_misses_in_the_rotating_page() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"hot", b"sealed").unwrap();
+        let mut keys = vec![b"hot".to_vec(), b"absent".to_vec()];
+        cache.get_wrapper_hint_page(&keys).unwrap();
+        for n in keys.len()..WRAPPER_READ_LIMIT {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        keys.extend([b"new".to_vec(), b"hot".to_vec(), b"new".to_vec()]);
+        let sealed = Some(b"sealed".to_vec());
+        let expected = vec![sealed.clone(), None, None, sealed, None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let queries = cache.wrapper_reads.borrow().queries;
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let reads = cache.wrapper_reads.borrow();
+        assert_eq!(reads.queries, queries);
+        assert!(reads.entries.len() + reads.previous.len() <= WRAPPER_READ_LIMIT);
     }
 
     #[test]

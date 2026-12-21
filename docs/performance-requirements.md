@@ -851,9 +851,12 @@ separately on a populated profile.
    write stamp. TEMP session progress and zero-row updates must keep warm
    hits and misses. Clear both batches on a real MAIN change and bypass
    reuse inside transactions or without a supported stamp. Rotate two
-   256-key batches so crossing capacity preserves the latest page. Verify
-   with `wrapper_reads_survive_scratch_and_noop_but_refresh_on_committed_changes`
-   and `wrapper_reads_keep_recent_page_across_capacity_boundary`.
+   256-key batches. A mixed page may hit the batch being discarded.
+   Restore those positions from the validated page so an immediate repeat
+   uses zero statements, even for duplicates and negative results. Verify
+   with `wrapper_reads_survive_scratch_and_noop_but_refresh_on_committed_changes`,
+   `wrapper_reads_keep_recent_page_across_capacity_boundary` and
+   `wrapper_reads_keep_older_hits_and_misses_in_the_rotating_page`.
    A session fallback queries only TEMP after the durable check. Neither a
    cached mapping nor a session hit proves current retention or delivery.
    For two or more mapped IDs of unknown wrapper shape, use one indexed
