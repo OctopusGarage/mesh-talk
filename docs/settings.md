@@ -857,7 +857,10 @@ shows included messages against the limit, including zero when none qualify.
 Skipping ineligible rows never expands the window. No older page is fetched. Each excerpt is limited to 500 Unicode characters and the
 total to 3,000, prioritizing recent messages. The request distinguishes the
 speakers by direction in direct chats and by temporary numbers in groups.
-It omits member names and account or device IDs from the speaker fields. With no eligible history,
+It omits member names and account or device IDs from the speaker fields.
+When history is included, the prompt asks the service to preserve uncertainty
+about who did what to whom. Check the original if attribution matters.
+With no eligible history,
 only the target is sent. Temporary groups, drafts, comparison
 alternatives and external selections never include history.
 
