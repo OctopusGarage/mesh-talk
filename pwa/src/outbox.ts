@@ -110,6 +110,7 @@ export interface View extends Array<
   listen?: (listener: ReturnType<typeof longPollListener>) => unknown;
 }
 interface SubmitOptions {
+  eventIds?: string[];
   current?: () => boolean;
   recoveryOnly?: boolean;
   explicitRetry?: boolean;
@@ -606,29 +607,50 @@ export async function pendingDestinations(binding: Binding) {
     const rows: Row[] = await result(
       db.transaction("outbox").objectStore("outbox").getAll(),
     );
-    const seen = new Set<string>();
-    const work: { peer: Target; officeKey?: string; fallbackKey?: string }[] =
-      [];
+    const groups = new Map<string, Row[]>();
+    for (const row of rows) {
+      if (row.account !== account) continue;
+      const group = groups.get(row.recipient) ?? [];
+      group.push(row);
+      groups.set(row.recipient, group);
+    }
+    const work: {
+      peer: Target;
+      officeKey?: string;
+      fallbackKey?: string;
+      eventIds: string[];
+    }[] = [];
+    if (!groups.size) return work;
     const key = await storageKey(db);
-    for (const row of rows.sort((a, b) => a.sequence - b.sequence)) {
-      if (
-        row.account !== account ||
-        seen.has(row.recipient) ||
-        (await hasLiveCustody(row, Date.now()))
-      )
-        continue;
-      seen.add(row.recipient);
-      if (row.requiresRetry) continue;
+    const now = Date.now();
+    for (const group of groups.values()) {
       try {
-        const { peer } = await unprotect<Draft>(key, row.eventId, row.draft);
-        if (peer.device === row.recipient)
-          work.push({
-            peer,
-            officeKey: row.officeKey,
-            fallbackKey: row.fallbackKey,
-          });
+        let peer: Target | undefined;
+        let batch: (typeof work)[number] | undefined;
+        for (const row of group.sort(
+          (a, b) => a.created - b.created || a.sequence - b.sequence,
+        )) {
+          if (await hasLiveCustody(row, now)) continue;
+          if (row.requiresRetry) break;
+          peer ??= (await unprotect<Draft>(key, row.eventId, row.draft)).peer;
+          if (peer.device !== row.recipient) break;
+          if (
+            !batch ||
+            batch.officeKey !== row.officeKey ||
+            batch.fallbackKey !== row.fallbackKey
+          ) {
+            batch = {
+              peer,
+              officeKey: row.officeKey,
+              fallbackKey: row.fallbackKey,
+              eventIds: [],
+            };
+            work.push(batch);
+          }
+          batch.eventIds.push(row.eventId);
+        }
       } catch {
-        // Preserve damaged rows for explicit recovery without blocking other peers.
+        // A damaged destination must not block unrelated work.
       }
     }
     return work;
@@ -642,6 +664,7 @@ export async function deliverPending(
   target: Target,
   {
     current,
+    eventIds,
     recoveryOnly = false,
     explicitRetry = false,
     transfer = false,
@@ -659,9 +682,14 @@ export async function deliverPending(
     const db = await openDatabase();
     let attempted;
     try {
-      const rows: Row[] = await result(
-        db.transaction("outbox").objectStore("outbox").getAll(),
-      );
+      const store = db.transaction("outbox").objectStore("outbox");
+      // Recheck only this batch under the submission lock. A receipt in
+      // another window may have retired a row since the account scan.
+      const rows: Row[] = eventIds
+        ? (
+            await Promise.all(eventIds.map((id) => result(store.get(id))))
+          ).filter(Boolean)
+        : await result(store.getAll());
       rows.sort(
         (a, b) =>
           a.recipient.localeCompare(b.recipient) || a.sequence - b.sequence,

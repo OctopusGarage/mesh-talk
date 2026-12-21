@@ -3674,13 +3674,19 @@ async function recoverAccount(step = 0) {
   recovering = true;
   let retryLater = false;
   try {
-    for (const { peer, officeKey, fallbackKey } of await pendingDestinations(
-      binding,
-    )) {
+    let blocked: string | undefined;
+    let unavailableDesktop: string | undefined;
+    for (const {
+      peer,
+      officeKey,
+      fallbackKey,
+      eventIds,
+    } of await pendingDestinations(binding)) {
       const current = () =>
         visible() &&
         !(recipient?.device === peer.device && (sending || screen === "chat"));
-      if (!current()) continue;
+      if (!current() || blocked === peer.device) continue;
+      blocked = peer.device;
       try {
         const choice = await localPreference<OfficeChoice>(
           "route/" + peer.account + "/" + peer.device,
@@ -3694,16 +3700,21 @@ async function recoverAccount(step = 0) {
         const backup = offices.find((o) => o.key === fallbackKey);
         let route = via;
         if (!via && backup) {
+          const desktop = activeDesktop(binding);
           try {
-            await gatewayChallenge(activeDesktop(binding), 3000);
+            if (desktop.gateway === unavailableDesktop) route = backup;
+            else await gatewayChallenge(desktop, 3000);
           } catch (error) {
             if (!(error instanceof ConnectionProblem) || error.status)
               throw error;
+            unavailableDesktop = desktop.gateway;
             route = backup;
           }
         }
         if (!current()) continue;
-        const count = await deliverPending(route, peer, { current });
+        const count = await deliverPending(route, peer, { current, eventIds });
+        if (count === eventIds.length) blocked = undefined;
+        else retryLater = true;
         if (
           count &&
           current() &&
@@ -3711,8 +3722,6 @@ async function recoverAccount(step = 0) {
           screen === "choose"
         )
           await restoreRetry(recipient);
-        if (count && current() && (await pendingWork(peer, route)) === "route")
-          retryLater = true;
       } catch (error) {
         if (temporaryDeliveryFailure(error)) retryLater = true;
       }

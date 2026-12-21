@@ -385,6 +385,7 @@
       "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
         "Connectivity feedback preserves the distinction between saved, accepted, held and delivered.",
+        "A cold start in Chats recovers eligible destinations from durable intents even with no recent contact. Pausing one destination leaves other recipients eligible. A recovery pass never marks unrelated messages read.",
         "A reopened chat can drain its outbox without an online event. Temporary network failure has bounded recovery. Denied authorization and invalid proofs stop automatic retries.",
         "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send.",
         "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route.",
