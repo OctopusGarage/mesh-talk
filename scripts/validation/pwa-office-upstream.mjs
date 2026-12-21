@@ -30,6 +30,7 @@ const children = new Map();
 const sockets = new Set();
 const servers = [];
 let worker;
+let siblingWorker;
 const binary = resolve(
   process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node",
 );
@@ -136,13 +137,11 @@ fixture: try {
     "leaf.pem",
   );
   openssl("x509", "-in", "ca.pem", "-outform", "DER", "-out", "ca.der");
-  const endpoint = await prepareOffice(
-    {
-      key: await readFile(join(dir, "leaf.key")),
-      cert: await readFile(join(dir, "leaf.pem")),
-    },
-    listen,
-  );
+  const tls = {
+    key: await readFile(join(dir, "leaf.key")),
+    cert: await readFile(join(dir, "leaf.pem")),
+  };
+  const endpoint = await prepareOffice(tls, listen);
   const signing = await crypto.subtle.generateKey("Ed25519", false, [
     "sign",
     "verify",
@@ -224,21 +223,24 @@ fixture: try {
     endpoint.key = publicRelay.key;
     endpoint.worker = nativeOfficeAdapter(publicRelay.url);
   } else {
-    worker = endpoint.worker = new Miniflare({
+    worker = endpoint.worker = await createWorker(endpoint, "worker");
+  }
+  async function createWorker(target, name) {
+    return new Miniflare({
       ...(await officeModules()),
       compatibilityDate: "2026-07-01",
       durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      durableObjectsPersist: join(dir, "worker"),
+      durableObjectsPersist: join(dir, name),
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: account,
         PWA_ORIGIN: "https://phone.test",
-        NODE_SIGNING_PKCS8: endpoint.secret,
+        NODE_SIGNING_PKCS8: target.secret,
       },
     });
   }
-  const call = (action, body, authorization) =>
-    endpoint.worker.dispatchFetch("https://office.test/v1/" + action, {
+  const call = (action, body, authorization, target = endpoint) =>
+    target.worker.dispatchFetch("https://office.test/v1/" + action, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -701,7 +703,21 @@ fixture: try {
   const socketDeposits = [];
   endpoint.trackDeposit = (body) =>
     socketDeposits.push(body.event.slice(0, 64));
-  const connector = await start(["--office-upstream", settings]);
+  const routes = ["--office-upstream", settings];
+  let sibling;
+  if (!phone) {
+    sibling = await prepareOffice(tls, listen);
+    siblingWorker = sibling.worker = await createWorker(sibling, "sibling");
+    const rule = { role: "bridge", device: local.key, mailbox };
+    assert.equal((await call("grant", rule, true, sibling)).status, 200);
+    const path = join(dir, "sibling.json");
+    await writeFile(
+      path,
+      JSON.stringify({ ...upstream, url: sibling.office, key: sibling.key }),
+    );
+    routes.push("--office-upstream", path);
+  }
+  const connector = await start(routes);
   const historical = [prior];
   if (phone) {
     await awaitValue(
@@ -771,6 +787,13 @@ fixture: try {
     return page.items.some((item) => item.id === live);
   }, "Outbound custody over WSS");
   assert.deepEqual(socketDeposits, [live]);
+  if (sibling) {
+    await awaitValue(
+      () => sibling.subscribed && sibling.depositIds.includes(live),
+      "Independent public office receives local mail",
+    );
+    assert.deepEqual(sibling.depositIds, [live], "No cross-office transit");
+  }
 
   endpoint.dropNextSocketReceipt = true;
   const disconnected = await deposit(localPost);
@@ -790,7 +813,7 @@ fixture: try {
     await call("revoke", { device: wrongPhone.device }, true);
   }
   endpoint.blockUpgrade = true;
-  const offlineSocket = await start(["--office-upstream", settings]);
+  const offlineSocket = await start(routes);
   // Lose the reply after the Worker commits custody. The connector must
   // resubmit the same envelope ID before advancing from durable local state.
   endpoint.historyMailbox = mailbox;
@@ -804,7 +827,14 @@ fixture: try {
   const resumedCursors = [];
   endpoint.trackRead = (cursor) => resumedCursors.push(cursor);
   endpoint.blockUpgrade = true;
-  const reopened = await start(["--office-upstream", settings]);
+  const reopened = await start([...routes.slice(2), ...routes.slice(0, 2)]);
+  if (sibling) {
+    await awaitValue(
+      () => sibling.depositIds.includes(forwarded),
+      "Healthy office progresses despite blocked peer upgrades",
+    );
+    assert.deepEqual(sibling.depositIds, [live, disconnected, forwarded]);
+  }
   await awaitValue(() => resumedCursors.length, "Persisted upstream cursor");
   assert.ok([4, 5].includes(resumedCursors[0]));
   await awaitValue(
@@ -891,7 +921,7 @@ fixture: try {
     await Promise.all(
       servers.map((server) => new Promise((resolve) => server.close(resolve))),
     );
-    await worker?.dispose();
+    await Promise.all([worker?.dispose(), siblingWorker?.dispose()]);
     await rm(dir, { recursive: true, force: true });
   }
 }

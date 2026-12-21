@@ -824,7 +824,16 @@ exact federated `mailbox` ID. Keys and mailbox IDs are lowercase hex strings.
 Set `ca_der` to the path of a trusted private DER certificate when the
 origin uses a private CA. This scopes TLS trust for both HTTPS and WSS.
 The LAN office's signing public key requires a bridge grant for the selected
-account and mailbox on the upstream Worker.
+account and mailbox on each upstream office.
+
+Repeat `--office-upstream` with separate files for up to four public offices.
+Each requires a distinct pinned key and HTTPS origin. Fixed routes may
+publish the same local mailbox to several offices for one account. An import
+from any office is excluded from every enabled export of that mailbox in
+the custody transaction. Later activations exclude existing mail. Each
+office retries and resumes independently of argument order. Account discovery
+uses one authority per account and cannot be mixed with another route for
+that account. Invalid configuration prevents startup.
 
 The native connector opens an authenticated outbound WSS session and reads
 signed pages on startup, reconnect and mail notifications. It imports only

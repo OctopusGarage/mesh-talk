@@ -81,9 +81,9 @@ struct Args {
     /// Private one-line VAPID JSON for native public mailbox alerts.
     #[arg(long, requires = "office_http_public")]
     office_push_file: Option<std::path::PathBuf>,
-    /// Import opaque mail from one administrator-approved public mailbox.
+    /// Approved upstream settings file. Repeat for up to four distinct public offices.
     #[arg(long, requires = "post_office")]
-    office_upstream: Option<std::path::PathBuf>,
+    office_upstream: Vec<std::path::PathBuf>,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -1020,15 +1020,19 @@ async fn run_post_office(
             }
         }
     };
-    if let Some(path) = &args.office_upstream {
-        let connector = office_upstream::OfficeConnector::open(
-            path,
-            DeviceIdentity::from_secret_bytes(ed, x),
-            store.clone(),
+    if !args.office_upstream.is_empty() {
+        let connectors = office_upstream::OfficeConnector::open_all(
+            &args.office_upstream,
+            ed,
+            x,
+            &store,
             local_office,
         )?;
         let (stop, rx) = tokio::sync::watch::channel(false);
-        background.office_upstream = Some((stop, tokio::spawn(connector.run(rx))));
+        background.upstream_stop = Some(stop);
+        for connector in connectors {
+            background.office_upstreams.spawn(connector.run(rx.clone()));
+        }
     }
 
     let endpoint = endpoint.with_lan_listener(lan_listener);

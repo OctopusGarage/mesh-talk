@@ -666,6 +666,12 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+Allow up to four outbound office owners per process. Each reuses its own
+bounded socket, reconciliation and backoff. Stop all before joining them.
+On admission of a new upstream envelope, check at most 512 export scopes
+in the custody transaction. Do no periodic echo scans. Exercise a blocked
+upgrade alongside a healthy office and verify independent restart cursors.
+
 Apply the headless CPU and private-memory targets to the dedicated post-office
 process, including its attributable helpers. A relay stays available to receive
 connections, serve mailbox requests and maintain required protocol leases while

@@ -108,15 +108,73 @@ fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 }
 
 impl OfficeConnector {
-    pub(super) fn open(
-        path: &Path,
+    pub(super) fn open_all(
+        paths: &[PathBuf],
+        ed: [u8; 32],
+        x: [u8; 32],
+        store: &IndexedPostOffice,
+        local_office: Option<Arc<Office>>,
+    ) -> io::Result<Vec<Self>> {
+        if paths.len() > 4 {
+            return Err(invalid("at most four office upstreams"));
+        }
+        let mut configs: Vec<(String, Settings)> = Vec::new();
+        let own = hex::encode(
+            DeviceIdentity::from_secret_bytes(ed, x)
+                .public()
+                .ed25519_pub,
+        );
+        for path in paths {
+            let settings: Settings = serde_json::from_slice(&read_file(path, 4096)?)
+                .map_err(|_| invalid("invalid office upstream settings"))?;
+            let origin = mesh_talk_core::browser_gateway::https_origin(&settings.url)
+                .map_err(|_| invalid("invalid upstream origin"))?
+                .origin()
+                .ascii_serialization();
+            if settings.key == own {
+                return Err(invalid("office cannot connect to itself"));
+            }
+            for (prior_origin, prior) in &configs {
+                if prior_origin == &origin || prior.key == settings.key {
+                    return Err(invalid("duplicate upstream origin or key"));
+                }
+                if prior.account == settings.account && (prior.discover || settings.discover) {
+                    return Err(invalid(
+                        "account discovery requires one authoritative upstream",
+                    ));
+                }
+                if prior.mailbox.is_some()
+                    && prior.mailbox == settings.mailbox
+                    && prior.account != settings.account
+                {
+                    return Err(invalid("conflicting upstream mailbox accounts"));
+                }
+            }
+            configs.push((origin, settings));
+        }
+        let mut connectors = Vec::new();
+        for (_, settings) in configs {
+            connectors.push(Self::open(
+                settings,
+                DeviceIdentity::from_secret_bytes(ed, x),
+                store.clone(),
+                local_office.clone(),
+            )?);
+        }
+        for connector in &connectors {
+            if let Self::Mailbox(route) = connector {
+                route.initialize_export()?;
+            }
+        }
+        Ok(connectors)
+    }
+
+    fn open(
+        settings: Settings,
         device: DeviceIdentity,
         store: IndexedPostOffice,
         local_office: Option<Arc<Office>>,
     ) -> io::Result<Self> {
-        let data = read_file(path, 4096)?;
-        let settings: Settings = serde_json::from_slice(&data)
-            .map_err(|_| invalid("invalid office upstream settings"))?;
         let key = fixed_hex(&settings.key)?;
         let account = fixed_hex(&settings.account)?;
         if settings.discover == settings.mailbox.is_some() {
@@ -164,7 +222,6 @@ impl OfficeConnector {
             }
             let route =
                 OfficeUpstream::new(remote, store, mailbox_id, settings.publish, gate, None)?;
-            route.initialize_export()?;
             return Ok(Self::Mailbox(route));
         }
         let office = local_office.ok_or(invalid("account discovery requires a LAN office"))?;
@@ -664,6 +721,49 @@ mod tests {
     use mesh_talk_core::{eventlog::EventKind, storage::profile::ProfileStorageLease};
 
     #[test]
+    fn rejects_conflicting_upstream_authorities_before_startup() {
+        let root = tempfile::tempdir().unwrap();
+        let relay = DeviceIdentity::generate();
+        let (ed, x) = relay.secret_bytes();
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "loopback-test",
+            relay,
+        )
+        .unwrap();
+        let paths = [root.path().join("a.json"), root.path().join("b.json")];
+        let check = |paths: &[PathBuf]| {
+            OfficeConnector::open_all(paths, ed, x, &store, None)
+                .err()
+                .expect("invalid configuration")
+                .to_string()
+        };
+        assert_eq!(
+            check(&vec![paths[0].clone(); 5]),
+            "at most four office upstreams"
+        );
+        let first = json!({
+            "url": "https://a.example", "key": hex::encode([11; 32]),
+            "account": hex::encode([12; 32]), "discover": true,
+        });
+        fs::write(&paths[0], first.to_string()).unwrap();
+        let mut other = first.clone();
+        other["url"] = json!("https://b.example");
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "duplicate upstream origin or key");
+        other["key"] = json!(hex::encode([13; 32]));
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(
+            check(&paths),
+            "account discovery requires one authoritative upstream"
+        );
+        other["url"] = json!("https://A.example:443/");
+        fs::write(&paths[1], other.to_string()).unwrap();
+        assert_eq!(check(&paths), "duplicate upstream origin or key");
+    }
+
+    #[test]
     fn import_only_advances_the_cursor_after_local_custody() {
         let root = tempfile::tempdir().unwrap();
         let settings = root.path().join("upstream.json");
@@ -708,13 +808,12 @@ mod tests {
                 DeviceIdentity::from_secret_bytes(ed, x),
             )
             .unwrap();
-            let OfficeConnector::Mailbox(upstream) = OfficeConnector::open(
-                &settings,
-                DeviceIdentity::from_secret_bytes(ed, x),
-                store,
-                None,
-            )
-            .unwrap() else {
+            let OfficeConnector::Mailbox(upstream) =
+                OfficeConnector::open_all(std::slice::from_ref(&settings), ed, x, &store, None)
+                    .unwrap()
+                    .pop()
+                    .unwrap()
+            else {
                 panic!("expected a fixed upstream mailbox")
             };
             upstream
@@ -816,6 +915,8 @@ mod tests {
             more: false,
         };
         assert_eq!(upstream.import(saved, retry, rx).unwrap(), 2);
+        assert!(gated.export_excluded(second.id.as_bytes()).unwrap());
+        assert_eq!(gated.cursor().unwrap(), 0);
         let retained = upstream
             .store
             .browser_mail_page(&first.conversation_id, 0)

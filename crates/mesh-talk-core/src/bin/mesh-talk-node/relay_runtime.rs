@@ -56,20 +56,16 @@ pub(super) async fn drive_only(
 pub(super) struct BackgroundTasks {
     pub handles: FuturesUnordered<JoinHandle<()>>,
     pub office_http: Option<(watch::Sender<bool>, JoinHandle<()>)>,
-    pub office_upstream: Option<(watch::Sender<bool>, JoinHandle<()>)>,
+    pub upstream_stop: Option<watch::Sender<bool>>,
+    pub office_upstreams: JoinSet<()>,
 }
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
-        for task in self.handles.iter() {
+        self.stop_admission();
+        if let Some((_, task)) = &self.office_http {
             task.abort();
         }
-        for (stop, task) in [&self.office_http, &self.office_upstream]
-            .into_iter()
-            .flatten()
-        {
-            stop.send_replace(true);
-            task.abort();
-        }
+        // Dropping the JoinSet aborts any upstream still running.
     }
 }
 impl BackgroundTasks {
@@ -77,10 +73,10 @@ impl BackgroundTasks {
         for task in self.handles.iter() {
             task.abort();
         }
-        for (stop, _) in [&self.office_http, &self.office_upstream]
-            .into_iter()
-            .flatten()
-        {
+        if let Some((stop, _)) = &self.office_http {
+            stop.send_replace(true);
+        }
+        if let Some(stop) = &self.upstream_stop {
             stop.send_replace(true);
         }
     }
@@ -96,9 +92,8 @@ impl BackgroundTasks {
                 self.office_http.take();
                 std::io::Error::other(match result {Ok(())=>"mailbox HTTP owner exited unexpectedly".into(),Err(error)=>format!("mailbox HTTP owner failed: {error}")})
             }
-            result=async {match self.office_upstream.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
-                self.office_upstream.take();
-                std::io::Error::other(match result {Ok(())=>"office upstream owner exited unexpectedly".into(),Err(error)=>format!("office upstream owner failed: {error}")})
+            result=self.office_upstreams.join_next(), if !self.office_upstreams.is_empty()=>{
+                std::io::Error::other(match result {Some(Err(error))=>format!("office upstream owner failed: {error}"),_=>"office upstream owner exited unexpectedly".into()})
             }
         }
     }
@@ -127,12 +122,12 @@ impl BackgroundTasks {
                 std::io::Error::other(format!("mailbox HTTP shutdown: {error}"))
             });
         }
-        if let Some((_, task)) = self.office_upstream.take()
-            && let Err(error) = task.await
-        {
-            failure.get_or_insert_with(|| {
-                std::io::Error::other(format!("office upstream shutdown: {error}"))
-            });
+        while let Some(result) = self.office_upstreams.join_next().await {
+            if let Err(error) = result {
+                failure.get_or_insert_with(|| {
+                    std::io::Error::other(format!("office upstream shutdown: {error}"))
+                });
+            }
         }
         match failure {
             Some(error) => Err(error),

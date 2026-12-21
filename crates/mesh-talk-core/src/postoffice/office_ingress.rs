@@ -229,12 +229,14 @@ impl OfficeIngress {
         db: &rusqlite::Connection,
         id: &[u8; 32],
     ) -> Result<(), LogError> {
+        // An import is never a local publication, even on another armed
+        // route. The last 32 bytes of each bounded scope are the mailbox.
         db.prepare_cached(
             "INSERT OR IGNORE INTO office_export_echo(scope,domain,id)
-             SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM office_export_checkpoint WHERE scope=?1)",
+             SELECT scope,?2,?3 FROM office_export_checkpoint WHERE substr(scope,65,32)=?1",
         )?
         .execute(params![
-            self.scope.as_slice(),
+            &self.scope[64..],
             RELAY_EVENTS.0.as_slice(),
             id.as_slice()
         ])?;
