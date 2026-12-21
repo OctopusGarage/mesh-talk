@@ -3824,6 +3824,40 @@ async fn cached_partial_view_finishes_preparation_before_use() {
 }
 
 #[tokio::test]
+async fn durable_have_observer_distinguishes_send_failure_from_missing_response() {
+    for fail_send in [false, true] {
+        let peer = DeviceIdentity::generate();
+        let signer = DeviceIdentity::generate();
+        let (a, b) = tokio::io::duplex(65536);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &peer, None),
+            SecureChannel::accept(b, &signer)
+        );
+        let mut client = client.unwrap();
+        let mut server = Some(server.unwrap());
+        if fail_send {
+            drop(server.take());
+        }
+        let sent = std::cell::Cell::new(false);
+        let request = request_durable_have_observed(
+            &mut client,
+            ConversationId::new([1; 32]),
+            EventId::new([2; 32]),
+            || sent.set(true),
+        );
+        let close = async {
+            if let Some(mut server) = server {
+                server.recv().await.unwrap();
+                assert!(sent.get());
+            }
+        };
+        let (result, ()) = tokio::join!(request, close);
+        assert!(result.is_err());
+        assert_eq!(sent.get(), !fail_send);
+    }
+}
+
+#[tokio::test]
 async fn cached_partial_view_answers_exact_custody_over_authenticated_channel() {
     let (_dir, mut store, signer, scope) = tiny_fixture();
     let event = Event::new(&signer, scope, 1, vec![], 1, 0, EventKind::Message, vec![1]);

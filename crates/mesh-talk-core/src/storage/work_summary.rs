@@ -317,6 +317,8 @@ impl fmt::Display for Summary {
                 "control",
                 "control_have",
                 "control_upload",
+                "control_have_send",
+                "control_recheck",
                 "legacy",
             ];
             for (label, count) in labels.into_iter().zip(w.phases[failure as usize]) {
@@ -549,6 +551,8 @@ pub(crate) enum DrainPhase {
     Control,
     ControlHave,
     ControlUpload,
+    ControlHaveSend,
+    ControlRecheck,
     Legacy,
 }
 const PHASE_COUNT: usize = DrainPhase::Legacy as usize + 1;
@@ -897,6 +901,8 @@ mod tests {
         w.phases[DrainFailure::Stall as usize][DrainPhase::Delta as usize] = 2;
         w.phases[DrainFailure::Resource as usize][DrainPhase::Lease as usize] = 1;
         w.phases[DrainFailure::Stall as usize][DrainPhase::ControlHave as usize] = 3;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::ControlHaveSend as usize] = 5;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::ControlRecheck as usize] = 6;
         w.phases[DrainFailure::Resource as usize][DrainPhase::ControlUpload as usize] = 4;
         w.work[Activity::Yielded as usize] = 2;
         w.work[Activity::Success as usize] = 1;
@@ -932,6 +938,7 @@ mod tests {
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
         assert!(text.contains("drain_timeout_dial=3 drain_timeout_history=2"));
         assert!(text.contains("drain_stall_delta=2 drain_stall_control_have=3"));
+        assert!(text.contains("drain_stall_control_have_send=5 drain_stall_control_recheck=6"));
         assert!(text.contains("drain_resource_lease=1 drain_resource_control_upload=4"));
         assert!(!text.contains("drain_stall_lease="));
         assert!(!text.contains("drain_timeout_exchange="));

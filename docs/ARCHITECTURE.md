@@ -3228,7 +3228,13 @@ For mailbox exchange stalls and unavailable resources, sparse
 entered by the owning attempt. Background phases cover the scheduler turn,
 negotiation, lease acquisition, receipt work, delta, incoming entry, pending
 retry, control work and legacy fallback. Within background control work,
-`control_have` covers a durable custody query and its permission recheck,
+`control_have_send` covers encoding and sending a durable custody query,
+`control_have` covers waiting for and validating the response, and
+`control_recheck` covers the local permission check after a positive reply.
+Older builds include all three in `control_have`. A completed local send
+does not prove remote receipt. The response phase cannot distinguish network
+delay from remote execution or local scheduling delay.
+Within the same round,
 `control_upload` covers the upload operation, and `control` covers selection
 and local bookkeeping. A live drain idle deadline that expires during
 synchronous control selection or wrapper lookup before dispatch produces

@@ -2770,11 +2770,15 @@ impl Node {
             let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
             observe.check_preparation(control_deadline)?;
             if known.is_some() {
-                observe.phase(DrainPhase::ControlHave);
+                observe.phase(DrainPhase::ControlHaveSend);
             }
             let outer = if let Some(outer) = known
-                && session::request_durable_have(channel, p.mailbox.id(), outer).await?
+                && session::request_durable_have_observed(channel, p.mailbox.id(), outer, || {
+                    observe.phase(DrainPhase::ControlHave);
+                })
+                .await?
             {
+                observe.phase(DrainPhase::ControlRecheck);
                 if !self.upload_permitted(p, current) {
                     return Err(session::SessionError::UnexpectedMessage);
                 }

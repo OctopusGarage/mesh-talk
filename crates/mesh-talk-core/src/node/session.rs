@@ -436,12 +436,27 @@ pub(crate) async fn request_durable_have<IO>(
 where
     IO: AsyncRead + AsyncWrite + Unpin,
 {
+    request_durable_have_observed(channel, conversation, event_id, || {}).await
+}
+
+/// Report local send completion only. A peer may still be processing the
+/// request and no custody claim exists until its response is validated.
+pub(super) async fn request_durable_have_observed<IO>(
+    channel: &mut SecureChannel<IO>,
+    conversation: ConversationId,
+    event_id: EventId,
+    sent: impl FnOnce(),
+) -> Result<bool, SessionError>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
     channel
         .send(&encode(&SyncWire::DurableHaveRequest {
             conversation,
             event_id,
         })?)
         .await?;
+    sent();
     match decode(&channel.recv().await?)? {
         SyncWire::DurableHaveResponse {
             conversation: c,

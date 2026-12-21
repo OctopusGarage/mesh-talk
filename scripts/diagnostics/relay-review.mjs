@@ -167,6 +167,8 @@ const drainPhases = [
   "retry",
   "control",
   "control_have",
+  "control_have_send",
+  "control_recheck",
   "control_upload",
   "legacy",
 ];
