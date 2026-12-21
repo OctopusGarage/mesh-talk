@@ -1654,7 +1654,9 @@ async function applyDirectory(
 }
 async function loadContacts() {
   const view = ++contactView;
-  contactList.replaceChildren();
+  // Keep the last verified rows visible while the directory is in flight.
+  // They cannot select a stale recipient or start another request.
+  for (const row of contactList.querySelectorAll("button")) row.disabled = true;
   reloadContacts.disabled = true;
   $("contacts").setAttribute("aria-busy", "true");
   $("clear-search").hidden = $("no-results").hidden = true;
@@ -1727,7 +1729,7 @@ async function loadContacts() {
       }
       cached = true;
     }
-    if (view !== contactView) return;
+    guard();
     const current = contacts.find((p) => p.account === recipient?.account);
     if (
       recipient &&
@@ -1766,6 +1768,7 @@ async function loadContacts() {
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
       );
+    const rows = document.createDocumentFragment();
     const counts = new Map<string, number>();
     for (const { name } of peers)
       counts.set(name.trim(), (counts.get(name.trim()) ?? 0) + 1);
@@ -1806,12 +1809,14 @@ async function loadContacts() {
           : cached
             ? openChat(peer)
             : selectRecipient(peer.device, peer);
-      contactList.append(row);
+      rows.append(row);
     }
+    contactList.replaceChildren(rows);
     showOnline();
     orderContacts();
   } catch (error) {
     if (view !== contactView) return;
+    contactList.replaceChildren();
     hint.dataset.state = "failed";
     hint.textContent = t(
       "Your phone is linked. Check your computer and refresh.",

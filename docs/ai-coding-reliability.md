@@ -1937,6 +1937,10 @@ the projection proof at the endpoint that requires it. Exercise removal of
 all projected fields together with their signature. The [phone enrollment
 fixture](../scripts/e2e-pwa-enrollment.mjs) strips the desktop profile and
 checks rejection before restoring the authentic contact list.
+Also sample the list during a refresh. Keep the same view's verified rows
+visible but disabled until the current owner replaces them together.
+Clear them on rejected evidence or view retirement. A stable row count
+after a refresh alone misses transient empty lists during navigation.
 
 Browser permission prompts can outlive their originating session. Before
 attaching a returned media stream, recheck the foreground owner and its

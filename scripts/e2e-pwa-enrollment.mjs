@@ -1125,6 +1125,26 @@ try {
   await contact.waitFor();
   await capture("contacts-tab");
   await search.fill("rECipi");
+  // Directory refresh can overlap navigation. Keep verified rows visible
+  // until the new result can replace them in one rendering turn.
+  await page.locator("#reload-contacts:enabled").waitFor();
+  const refreshRows = await page.evaluate(() => {
+    const list = document.querySelector("#contacts");
+    const before = list.getElementsByTagName("*").length;
+    document.querySelector("#reload-contacts").click();
+    return {
+      before,
+      during: list.getElementsByTagName("*").length,
+      actionable: list.querySelectorAll("button:enabled").length,
+      busy: list.getAttribute("aria-busy"),
+    };
+  });
+  assert.ok(refreshRows.before > 0);
+  assert.equal(refreshRows.busy, "true");
+  assert.equal(refreshRows.during, refreshRows.before);
+  assert.equal(refreshRows.actionable, 0);
+  await page.locator("#reload-contacts:enabled").waitFor();
+  await contact.waitFor();
   await page.locator("#prefs-tab").click();
   await page.locator("#preferences").waitFor();
   await page

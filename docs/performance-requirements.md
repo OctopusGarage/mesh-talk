@@ -640,6 +640,10 @@ once without rebuilding contact rows. Discard late results after suspension,
 a view change or replacement of the linked device. The setup prompt uses the
 existing directory response and adds no polling. Build the address list on
 opening connection details and release the rows and downloads on close.
+During contact refresh, keep one disabled list and build at most one
+replacement fragment synchronously after the signed read or authorized
+offline recovery. Replace the rows together. The enrollment fixture
+samples pending rows and checks for zero DOM growth across tab changes.
 
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
