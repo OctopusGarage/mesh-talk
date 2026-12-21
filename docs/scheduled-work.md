@@ -29,6 +29,14 @@ any earlier retry for other groups. When the metadata receiver lags, a
 page overflows or the observed route also changes, admit a broad replay.
 A narrow pass cannot acknowledge deferred roster work.
 
+For a roster-only change, compare ordinary device routes by both public keys.
+Match additions, changes, removals and renewed leases against the current
+control recipients, including invitees and retained departure targets.
+Skip an unrelated device without spending retry credit. Keep the existing
+broad replay for post-office changes, shared policy changes, lost scope,
+deferred broad wakes and unavailable or oversized book snapshots. Membership
+and permission checks still run at dispatch. Custody observes all peers.
+
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
 database commits supply no profile wake. A broad local mailbox source hint can

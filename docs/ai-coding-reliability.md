@@ -1248,6 +1248,9 @@ Preserve an event's group key through coalescing. A narrow successful turn
 must leave other retries and their deadlines intact. A failed one must not
 hide a previously armed full repair. The control metadata tests cover both
 outcomes and receiver lag.
+When scoping a route wake, follow each destination selected by the sender.
+Test an unrelated device, a real recipient and a shared relay separately.
+A transport retry must leave healthy groups parked and preserve pending work.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;

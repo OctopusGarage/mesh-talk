@@ -397,7 +397,18 @@ impl ChannelRecoveryBackoff {
         )
     }
 }
+type ControlDevice = ([u8; 32], [u8; 32]);
+type DirectControlRoutes = HashMap<
+    ControlDevice,
+    (
+        crate::discovery::roster::SchedulingEndpoints,
+        Option<String>,
+        bool,
+    ),
+>;
+
 struct ChannelRouteInput {
+    direct_changes: HashSet<ControlDevice>,
     digest: [u8; 32],
     metadata_epoch: u64,
     renewed: bool,
@@ -517,6 +528,7 @@ struct ChannelControlInputs {
     changed_groups: BTreeSet<[u8; 32]>,
     input: [u8; 32],
     deadlines: ChannelRouteDeadlines,
+    direct: DirectControlRoutes,
 }
 impl ChannelControlInputs {
     fn new(node: &Node) -> Self {
@@ -526,7 +538,10 @@ impl ChannelControlInputs {
         let availability = node.subscribe_sibling_availability();
         let maintenance = node.storage.database().subscribe_maintenance_changes();
         let mut deadlines = HashMap::new();
-        let input = node.channel_route_input(&mut deadlines).digest;
+        let mut direct = DirectControlRoutes::new();
+        let input = node
+            .channel_route_input(&mut deadlines, Some(&mut direct))
+            .digest;
         Self {
             metadata,
             roster,
@@ -537,6 +552,7 @@ impl ChannelControlInputs {
             changed_groups: BTreeSet::new(),
             input,
             deadlines,
+            direct,
         }
     }
     fn apply_changes(&mut self, replay: &mut ChannelControlReplay, full: bool) {
@@ -600,21 +616,23 @@ impl ChannelControlInputs {
         let ChannelRouteInput {
             digest: input,
             renewed,
+            direct_changes,
             ..
-        } = node.channel_route_input(&mut self.deadlines);
-        let changed = force || renewed || input != self.input;
+        } = node.channel_route_input(&mut self.deadlines, Some(&mut self.direct));
+        let global = renewed || input != self.input;
+        let route_changed = global || !direct_changes.is_empty();
+        let changed = force || route_changed;
         if changed {
             node.observe_mailbox_work(counter, None);
             #[cfg(test)]
             node.trace_account_client(&node.identity.public(), || format!(
-                "channel_control_input cause={cause} force={force} renewed={renewed} routes_changed={}", input != self.input,
+                "channel_control_input cause={cause} force={force} renewed={renewed} routes_changed={route_changed}",
             ));
         }
         #[cfg(not(test))]
         let _ = cause;
         // A concurrent route edge needs the broad turn even if metadata won
         // select. A scoped wake must never consume deferred roster credit.
-        let route_changed = renewed || input != self.input;
         self.input = input;
         if let Some(channel) = group
             && !route_changed
@@ -624,6 +642,28 @@ impl ChannelControlInputs {
             return Some(false);
         }
         if changed && counter == reason::REPLAY_ROSTER_INPUT {
+            if !global && let Some(groups) = node.direct_control_groups(&direct_changes) {
+                if groups.is_empty() {
+                    return Some(false);
+                }
+                // A previously deferred broad turn must keep its own credit.
+                if !self.roster_wake.pending {
+                    if !self
+                        .roster_wake
+                        .observe(retrying, tokio::time::Instant::now())
+                    {
+                        return Some(false);
+                    }
+                    for group in groups {
+                        if self.changed_groups.len() == 32 && !self.changed_groups.contains(&group)
+                        {
+                            return Some(true);
+                        }
+                        self.changed_groups.insert(group);
+                    }
+                    return Some(false);
+                }
+            }
             return Some(
                 self.roster_wake
                     .observe(retrying, tokio::time::Instant::now()),
@@ -1591,7 +1631,7 @@ impl Node {
             }
             // Capture before awaiting storage. Concurrent changes retain their own
             // watch permits. A failed read cannot establish a reusable baseline.
-            let routes = self.channel_route_input(&mut deadlines);
+            let routes = self.channel_route_input(&mut deadlines, None);
             let custody = self
                 .channel_custody
                 .lock()
@@ -1703,10 +1743,57 @@ impl Node {
 
     // Raw observations do not grant replay credit. Canonical routing facts,
     // actual availability and privacy changes do; each dial still authorizes now.
-    fn channel_route_input(&self, deadlines: &mut ChannelRouteDeadlines) -> ChannelRouteInput {
+    // Inspect the existing book in bounded pages. No roster lock, database
+    // access or async work here. Include invitees and retained departures,
+    // whose recipient rules differ from joined-group history recovery.
+    fn direct_control_groups(
+        &self,
+        devices: &HashSet<ControlDevice>,
+    ) -> Option<BTreeSet<[u8; 32]>> {
+        let mut groups = BTreeSet::new();
+        // This runs inline with the replay future. If the book is busy or
+        // too large to inspect inline, leave it to the normal paged owner.
+        let Some(upper) = self.channels.try_lock().ok()?.control_replay_upper() else {
+            return Some(groups);
+        };
+        let mut budget = CHANNEL_RECOVERY_QUEUE_LIMIT;
+        let mut after = None;
+        loop {
+            let book = self.channels.try_lock().ok()?;
+            let (page, last, more) = book.control_replay_page(after, upper);
+            budget = budget.checked_sub(page.len())?;
+            for id in page {
+                let Some(state) = book.state(&id) else {
+                    continue;
+                };
+                budget = budget.checked_sub(state.members().len())?;
+                if state
+                    .members()
+                    .iter()
+                    .any(|m| devices.contains(&(m.ed25519_pub, m.x25519_pub)))
+                {
+                    if groups.len() == 32 {
+                        return None;
+                    }
+                    groups.insert(*id.as_bytes());
+                }
+            }
+            if !more {
+                return Some(groups);
+            }
+            after = last;
+        }
+    }
+
+    fn channel_route_input(
+        &self,
+        deadlines: &mut ChannelRouteDeadlines,
+        direct: Option<&mut DirectControlRoutes>,
+    ) -> ChannelRouteInput {
         use sha2::{Digest, Sha256};
         let now = Instant::now();
         let mut current_deadlines = HashMap::new();
+        let mut direct_changes = HashSet::new();
         let mut renewed = false;
         let roster = self.roster.lock().expect("roster mutex");
         let metadata_epoch = roster.metadata_epoch();
@@ -1720,9 +1807,16 @@ impl Node {
                 // granting ordinary heartbeats retry credit. An expired lease
                 // followed by fresh evidence is a new availability edge even
                 // when no intermediate observation saw the peer offline.
-                renewed |= deadlines.get(&identity).is_some_and(|old| {
+                let recovered = deadlines.get(&identity).is_some_and(|old| {
                     old.is_none_or(|at| at <= now) && deadline.is_some_and(|at| at > now)
                 });
+                if recovered {
+                    if direct.is_some() && !peer.post_office {
+                        direct_changes.insert(identity);
+                    } else {
+                        renewed = true;
+                    }
+                }
                 current_deadlines.insert(identity, deadline);
                 let online = deadline.is_some();
                 (
@@ -1735,6 +1829,28 @@ impl Node {
             })
             .collect();
         drop(roster);
+        // Custody still observes every peer. For controls, only post offices
+        // are shared destinations. Ordinary routes belong to exact recipients.
+        if let Some(previous) = direct {
+            let mut current = DirectControlRoutes::new();
+            peers = peers
+                .into_iter()
+                .filter_map(|row| {
+                    if row.2 {
+                        return Some(row);
+                    }
+                    let id = (row.0.ed25519_pub, row.0.x25519_pub);
+                    let route = (row.3, row.1, row.4);
+                    if previous.remove(&id).as_ref() != Some(&route) {
+                        direct_changes.insert(id);
+                    }
+                    current.insert(id, route);
+                    None
+                })
+                .collect();
+            direct_changes.extend(previous.keys().copied());
+            *previous = current;
+        }
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         let (routes, proof_revision) = self
             .privacy
@@ -1761,6 +1877,7 @@ impl Node {
         .expect("routing scheduling input serializes");
         *deadlines = current_deadlines;
         ChannelRouteInput {
+            direct_changes,
             digest: Sha256::digest(bytes).into(),
             metadata_epoch,
             renewed,
@@ -7353,7 +7470,96 @@ mod fanout_tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
+    async fn direct_control_routes_ignore_strangers_and_select_exact_recipients() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let member = DeviceIdentity::generate();
+        let first = node
+            .create_channel("one", vec![member.public()])
+            .await
+            .unwrap();
+        node.create_channel("two", vec![DeviceIdentity::generate().public()])
+            .await
+            .unwrap();
+        let mut inputs = ChannelControlInputs::new(&node);
+        let publish = |peer: &DeviceIdentity, addr: &str| {
+            node.roster.lock().unwrap().update(
+                &Announce::new(peer, "peer", 9),
+                addr.parse().unwrap(),
+                &node.user_id(),
+            );
+        };
+        let stranger = DeviceIdentity::generate();
+        let public = member.public();
+        let key = (public.ed25519_pub, public.x25519_pub);
+        {
+            let _busy = node.channels.lock().unwrap();
+            assert!(node.direct_control_groups(&HashSet::from([key])).is_none());
+        }
+        publish(&stranger, "127.0.0.2");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(inputs.changed_groups.is_empty());
+        assert!(inputs.roster_wake.next.is_none());
+        publish(&member, "127.0.0.3");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*first.as_bytes()])
+        );
+        // Renewal of the same endpoint still counts once its lease expired.
+        inputs.deadlines.insert(key, None);
+        publish(&member, "127.0.0.3");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, false))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*first.as_bytes()])
+        );
+        publish(&member, "127.0.0.6");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(
+            std::mem::take(&mut inputs.changed_groups),
+            BTreeSet::from([*first.as_bytes()])
+        );
+        publish(&stranger, "127.0.0.4");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(!inputs.roster_wake.pending);
+        publish(&member, "127.0.0.5");
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert!(inputs.roster_wake.pending);
+    }
+
+    #[tokio::test]
     async fn accept_owner_identical_presence_is_quiet_and_new_route_replays_controls() {
         use std::sync::atomic::Ordering;
         let dir = tempfile::tempdir().unwrap();
@@ -7366,7 +7572,7 @@ mod fanout_tests {
             .await
             .unwrap();
         let peer = DeviceIdentity::generate();
-        let proof = Announce::new(&peer, "route input", 9);
+        let proof = Announce::new_post_office(&peer, "route input", 9);
         node.roster
             .lock()
             .unwrap()
@@ -7524,6 +7730,11 @@ mod fanout_tests {
                 && before.get(&format!("{failed:?}")).copied().unwrap_or(0) > 0,
             "both healthy and failed controls were actually selected before retry"
         );
+        assert_eq!(
+            before.get(&format!("{healthy:?}")),
+            Some(&1),
+            "the other member's route must leave a settled control parked"
+        );
         assert_eq!(early, scans, "no retry before the owned failure deadline");
         assert_eq!(
             before.get(&format!("{healthy:?}")),
@@ -7554,7 +7765,7 @@ mod fanout_tests {
             .await
             .unwrap();
         let peer = DeviceIdentity::generate();
-        let proof = Announce::new(&peer, "returning peer", 9);
+        let proof = Announce::new_post_office(&peer, "returning peer", 9);
         let ip = "127.0.0.2".parse().unwrap();
         node.roster
             .lock()

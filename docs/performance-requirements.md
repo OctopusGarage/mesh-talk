@@ -1730,6 +1730,16 @@ checks dispatch counts through the original five-minute deadline.
 `control_metadata_keeps_unrelated_retry_and_broadens_on_lag` covers the
 pending cursor and missed inputs. The owner adds no timer or database state.
 
+For direct control routes retain one endpoint observation per ordinary device
+in the current bounded roster. Replace the snapshot on each observation.
+Compare only changed routes against the in-memory book, with at most 32
+groups per lock and 4096 group and member entries per wake. Fall back to
+paged recovery on contention or overflow. An unrelated device must cause
+zero control dispatches on an available book within budget.
+`direct_control_routes_ignore_strangers_and_select_exact_recipients`
+checks route scope and credit. The failed-control loopback test checks that
+one member's return leaves the healthy group at its startup count.
+
 Destination recovery separates positive remote storage evidence from signed
 recipient confirmation. After a fresh exact-event Have, subsequent unfinished
 receipt work uses the same bounded destination lane and scalar reference to pull

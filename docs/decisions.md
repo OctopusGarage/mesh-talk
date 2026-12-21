@@ -1510,6 +1510,10 @@ the full repair deadline. Network restoration still reconciles every group.
 Control replay retains the group IDs on metadata wakes. Scope this work
 independently of pending retries and preserve the original repair deadline.
 Broaden on lost scope or concurrent routing changes.
+For a roster-only wake, control recipients use the same exact device keys
+as direct distribution. Post offices remain shared destinations. Control
+membership includes invitation and departure routes, so the joined-group
+history filter cannot decide which controls need replay.
 
 A comparison-only continuation reuses the preceding local repair pass.
 Keep fresh wakes, periodic sweeps and failed-member retries eligible for
