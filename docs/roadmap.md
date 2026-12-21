@@ -489,13 +489,17 @@ sets the requested video budget. Prepared access supports adjustable grant
 and visit limits and explicit text exchange during control. Picker grants end
 when capture stops. [Saved access and monitor switching](remote-control-requirements.md#saved-access-and-monitor-switching)
 use a separate local policy with fresh native capture on macOS 14+ and Windows.
-Physical restart and mixed-DPI acceptance and Linux host control remain open.
+Physical restart and mixed-DPI acceptance remain open. The native host honors
+local access windows and keep-awake settings. Best-effort scheduled wake
+is Linux-only. Linux host input remains a separate capability.
 
-Evaluate live signaling through the public Cloudflare post office with a
-real-time relay fallback alongside optional [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity).
-Test both with direct connectivity blocked. Mailbox delivery alone cannot
-demonstrate interactive control. See the [remote control requirements](remote-control-requirements.md)
-for scope, route selection, failure cases and acceptance criteria.
+The experimental desktop path uses direct or native post-office signaling and
+can use TURN for media. The dual-NAT fixture covers media across isolated
+gateways. Real public dual-NAT acceptance remains outstanding outside this
+implementation milestone. Track Cloudflare public-office signaling, optional
+[built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity) and
+the [PWA controller](remote-control-requirements.md#later-pwa-controller) as
+separate routes and clients with their own acceptance evidence.
 
 ## Decentralized shared storage for groups
 

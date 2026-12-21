@@ -461,6 +461,8 @@ Bind the approval to the original capture generation across the Mac system
 prompt or the Windows local password challenge. Retire the Windows observer
 on session, display or power interruption. Linux hosts remain view-only
 until input and capture can be bound to the same portal session.
+Saved control on macOS and Windows restores the host's approval after sign-in
+and checks the approved display layout before a new visit.
 Accept omitted WebKitGTK surface metadata only for single-track Linux
 portal viewing. Keep window-only calls and monitor input strict.
 Keep input on the live channel. Keep the last 20 completed visits in
@@ -478,9 +480,11 @@ This keeps
 pre-authorized remote visits reachable during the existing grant window
 without introducing a separate polling owner or persistent wake setting.
 
-Allow one local daily-window schedule (single start/end time plus selected
-weekdays) to gate remote-access grants. Outside that schedule, reject new grants and retire
-existing grants so wake retention and input authorization stop together.
+Allow one local daily-window schedule with selected weekdays to gate native
+capture registrations on macOS and Windows. A saved edit to the schedule or
+keep-awake preference retires the old native capture through its existing
+lifecycle task. A new registration reads the saved preferences. Previously
+saved device approval survives this transition.
 Add a best-effort system wake lead for the next scheduled window. For this
 MVP, arm the host wake timer on Linux only and preserve existing behavior on
 unsupported hosts instead of introducing a failing requirement.

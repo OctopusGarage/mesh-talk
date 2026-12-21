@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 import { useNotificationPermission } from "@/lib/notify";
+import { isLinuxDesktop, supportsLinkedInputHost } from "@/lib/platform";
 import { NotificationSettings } from "./NotificationSettings";
 import type { SettingsController } from "./useSettingsController";
 
@@ -15,6 +16,14 @@ const mocks = vi.hoisted(() => ({
   importTone: vi.fn(),
 }));
 vi.mock("@/lib/api/notifications", () => ({ notifications: mocks }));
+vi.mock("@/lib/platform", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/platform")>();
+  return {
+    ...actual,
+    isLinuxDesktop: vi.fn(actual.isLinuxDesktop),
+    supportsLinkedInputHost: vi.fn(actual.supportsLinkedInputHost),
+  };
+});
 vi.mock("@/lib/ringtones", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ringtones")>()),
   asRingtoneId: (id: string) => id,
@@ -209,6 +218,8 @@ it("preserves call and ringtone controls in the notification page", async () => 
 });
 
 it("updates keep-awake and workday schedule preferences from remote access settings", async () => {
+  vi.mocked(isLinuxDesktop).mockReturnValue(false);
+  vi.mocked(supportsLinkedInputHost).mockReturnValue(true);
   const { PreparedViewSettings } = await import("./PreparedViewSettings");
   const { useSettings } = await import("@/store/settings");
   const { useChat } = await import("@/store/chat");
@@ -261,6 +272,7 @@ it("updates keep-awake and workday schedule preferences from remote access setti
       "#setting-remote-workday-schedule",
     );
     expect(scheduleToggle).not.toBeNull();
+    expect(host.querySelector("#setting-remote-wake-schedule")).toBeNull();
     await act(async () => scheduleToggle!.click());
     expect(update).toHaveBeenLastCalledWith(
       {
@@ -282,6 +294,8 @@ it("updates keep-awake and workday schedule preferences from remote access setti
 });
 
 it("updates selected schedule weekdays from remote access settings", async () => {
+  vi.mocked(isLinuxDesktop).mockReturnValue(false);
+  vi.mocked(supportsLinkedInputHost).mockReturnValue(true);
   const { PreparedViewSettings } = await import("./PreparedViewSettings");
   const { useSettings } = await import("@/store/settings");
   const { useChat } = await import("@/store/chat");
@@ -346,6 +360,8 @@ it("updates selected schedule weekdays from remote access settings", async () =>
 });
 
 it("updates wake schedule preferences from remote access settings", async () => {
+  vi.mocked(isLinuxDesktop).mockReturnValue(true);
+  vi.mocked(supportsLinkedInputHost).mockReturnValue(false);
   const { PreparedViewSettings } = await import("./PreparedViewSettings");
   const { useSettings } = await import("@/store/settings");
   const { useChat } = await import("@/store/chat");
@@ -389,6 +405,8 @@ it("updates wake schedule preferences from remote access settings", async () => 
       "#setting-remote-wake-schedule",
     );
     expect(wakeToggle).not.toBeNull();
+    expect(host.querySelector("#setting-remote-keep-awake")).toBeNull();
+    expect(host.querySelector("#setting-remote-workday-schedule")).toBeNull();
     await act(async () => wakeToggle!.click());
     expect(update).toHaveBeenLastCalledWith(
       { remote_access_wake_enabled: true },

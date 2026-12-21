@@ -181,9 +181,9 @@ pub(crate) async fn watch_linked_display(
     RuntimeAdmission::capture(&app, &state, &owner)?;
     let generation = rand::random::<u32>().max(1);
     let started = TimeSample::now();
-    let account_settings = settings.get_for_owner(&owner).map_err(|_| denied())?;
-    let keep_awake = account_settings.keep_awake_remote_access;
-    let schedule = account_settings.remote_access_schedule;
+    let (schedule, keep_awake, mut policy_changed) = settings
+        .remote_capture_policy(&owner)
+        .map_err(|_| denied())?;
     if !schedule_valid(schedule) || !schedule_allows_now(schedule) {
         return Err(denied());
     }
@@ -226,6 +226,7 @@ pub(crate) async fn watch_linked_display(
         tokio::select! {
             _=locked.changed()=>{},
             _=switched.changed()=>{},
+            _=policy_changed.changed()=>{},
             _=async {
                 if limits.window == Duration::MAX {
                     std::future::pending::<()>().await;

@@ -793,6 +793,21 @@ struct SettingsRuntime {
     global: GlobalSettings,
     owner: Option<String>,
     current: AppSettings,
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    remote_capture_policy: tokio::sync::watch::Sender<()>,
+}
+
+impl SettingsRuntime {
+    fn replace_current(&mut self, next: AppSettings) {
+        #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+        let changed = self.current.remote_access_schedule != next.remote_access_schedule
+            || self.current.keep_awake_remote_access != next.keep_awake_remote_access;
+        self.current = next;
+        #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+        if changed {
+            self.remote_capture_policy.send_replace(());
+        }
+    }
 }
 
 /// The active account's effective settings and the installation-wide controls.
@@ -931,7 +946,7 @@ impl SettingsState {
             ..GlobalSettings::from(&value)
         };
         inner.owner = None;
-        inner.current = value;
+        inner.replace_current(value);
     }
 
     /// A failed settings load retires only the login that requested it. This
@@ -973,7 +988,7 @@ impl SettingsState {
         let loaded = account.with_global(&inner.global);
         loaded.validate_local()?;
         apply_remote_wake_policy(&loaded);
-        inner.current = loaded;
+        inner.replace_current(loaded);
         inner.owner = Some(owner.to_owned());
         Ok(())
     }
@@ -983,7 +998,8 @@ impl SettingsState {
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.owner = None;
-        inner.current = AccountSettings::default().with_global(&inner.global);
+        let settings = AccountSettings::default().with_global(&inner.global);
+        inner.replace_current(settings);
     }
 
     pub(crate) fn get_for_owner(&self, owner: &str) -> Result<AppSettings, CommandError> {
@@ -994,6 +1010,24 @@ impl SettingsState {
             ));
         }
         Ok(inner.current.clone())
+    }
+
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    pub(crate) fn remote_capture_policy(
+        &self,
+        owner: &str,
+    ) -> Result<(RemoteAccessSchedule, bool, tokio::sync::watch::Receiver<()>), CommandError> {
+        let inner = self.0.lock().unwrap();
+        if inner.owner.as_deref() != Some(owner) {
+            return Err(CommandError::Authorization(
+                "settings owner mismatch".into(),
+            ));
+        }
+        Ok((
+            inner.current.remote_access_schedule,
+            inner.current.keep_awake_remote_access,
+            inner.remote_capture_policy.subscribe(),
+        ))
     }
 
     fn update_for_owner(
@@ -1013,7 +1047,8 @@ impl SettingsState {
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user.clone();
-        inner.current = AccountSettings::from(&settings).with_global(&inner.global);
+        let next = AccountSettings::from(&settings).with_global(&inner.global);
+        inner.replace_current(next);
         apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
@@ -1054,7 +1089,8 @@ impl SettingsState {
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user;
-        inner.current = AccountSettings::default().with_global(&inner.global);
+        let settings = AccountSettings::default().with_global(&inner.global);
+        inner.replace_current(settings);
         apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
@@ -3511,6 +3547,36 @@ mod tests {
             "existing installations do not opt into origin disclosure"
         );
         assert!(s.bridge_hub_id.is_empty(), "no hub is pinned by default");
+    }
+
+    #[test]
+    fn remote_capture_watch_observes_only_capture_policy_changes() {
+        let state = SettingsState::default();
+        state.0.lock().unwrap().owner = Some("owner".into());
+        assert!(state.remote_capture_policy("other").is_err());
+        let (schedule, keep_awake, mut watch) = state.remote_capture_policy("owner").unwrap();
+        assert_eq!(schedule, RemoteAccessSchedule::default());
+        assert!(keep_awake);
+
+        let mut next = state.get_for_owner("owner").unwrap();
+        next.remote_access_wake_lead_minutes += 5;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        assert!(!watch.has_changed().unwrap());
+
+        next.remote_access_schedule.enabled = true;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        assert!(watch.has_changed().unwrap());
+        watch.borrow_and_update();
+        assert_eq!(
+            state.remote_capture_policy("owner").unwrap().0,
+            next.remote_access_schedule
+        );
+
+        next.keep_awake_remote_access = false;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        next.keep_awake_remote_access = true;
+        state.update_for_owner("owner", next).unwrap();
+        assert!(watch.has_changed().unwrap());
     }
 
     #[test]

@@ -15,6 +15,7 @@ import {
   subscribeSyncInvalidation,
 } from "@/lib/syncInvalidation";
 import {
+  isLinuxDesktop,
   supportsLinkedInputHost,
   lacksSystemWindowPicker,
 } from "@/lib/platform";
@@ -299,6 +300,11 @@ function AccessSetup({
     controls.settings?.remote_access_schedule ?? DEFAULT_REMOTE_SCHEDULE;
   const scheduleDays =
     schedule.active_weekdays ?? DEFAULT_REMOTE_SCHEDULE.active_weekdays;
+  const nativeCapture = supportsLinkedInputHost();
+  const linuxWake = isLinuxDesktop();
+  const showScheduleFields = nativeCapture
+    ? schedule.enabled
+    : linuxWake && controls.settings?.remote_access_wake_enabled === true;
   // A rendered button may still receive a click before React commits an
   // invalidation. Check the exact snapshot again in the picker gesture.
   const snapshot = useRef<Record<string, string> | null>(null);
@@ -559,210 +565,220 @@ function AccessSetup({
               </Button>
             </>
           )}
-          <label className="flex items-start justify-between gap-3 rounded border px-3 py-2">
-            <div className="space-y-1">
-              <p className="text-sm font-medium">
-                {t("linkedView.keepAwakeTitle")}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {t("linkedView.keepAwakeDescription")}
-              </p>
-            </div>
-            <Switch
-              id="setting-remote-keep-awake"
-              checked={controls.settings?.keep_awake_remote_access ?? true}
-              disabled={controls.saving}
-              onCheckedChange={(on) =>
-                void controls.update(
-                  { keep_awake_remote_access: on },
-                  "notifications",
-                )
-              }
-            />
-          </label>
-          <div className="space-y-2 rounded border px-3 py-2">
-            <label className="flex items-start justify-between gap-3">
+          {nativeCapture && (
+            <label className="flex items-start justify-between gap-3 rounded border px-3 py-2">
               <div className="space-y-1">
                 <p className="text-sm font-medium">
-                  {t("linkedView.wakeScheduleTitle")}
+                  {t("linkedView.keepAwakeTitle")}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {t("linkedView.wakeScheduleDescription")}
+                  {t("linkedView.keepAwakeDescription")}
                 </p>
               </div>
               <Switch
-                id="setting-remote-wake-schedule"
-                checked={controls.settings?.remote_access_wake_enabled ?? false}
+                id="setting-remote-keep-awake"
+                checked={controls.settings?.keep_awake_remote_access ?? true}
                 disabled={controls.saving}
-                onCheckedChange={(enabled) =>
+                onCheckedChange={(on) =>
                   void controls.update(
-                    { remote_access_wake_enabled: enabled },
+                    { keep_awake_remote_access: on },
                     "notifications",
                   )
                 }
               />
             </label>
-            {controls.settings?.remote_access_wake_enabled && (
-              <label className="flex min-w-0 flex-col gap-1 text-xs">
-                {t("linkedView.wakeLead")}
-                <AppSelect
-                  id="setting-remote-wake-lead"
-                  className={SELECT_CLASS + " w-full"}
-                  value={String(
-                    controls.settings?.remote_access_wake_lead_minutes ?? 5,
-                  )}
+          )}
+          {linuxWake && (
+            <div className="space-y-2 rounded border px-3 py-2">
+              <label className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">
+                    {t("linkedView.wakeScheduleTitle")}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("linkedView.wakeScheduleDescription")}
+                  </p>
+                </div>
+                <Switch
+                  id="setting-remote-wake-schedule"
+                  checked={
+                    controls.settings?.remote_access_wake_enabled ?? false
+                  }
                   disabled={controls.saving}
-                  onChange={(event) =>
+                  onCheckedChange={(enabled) =>
                     void controls.update(
-                      {
-                        remote_access_wake_lead_minutes: Number(
-                          event.target.value,
-                        ),
-                      },
+                      { remote_access_wake_enabled: enabled },
                       "notifications",
                     )
                   }
-                >
-                  {[0, 5, 10, 15, 30, 60].map((minutes) => (
-                    <option key={minutes} value={minutes}>
-                      {t("linkedView.wakeLeadMinutes", { count: minutes })}
-                    </option>
-                  ))}
-                </AppSelect>
+                />
               </label>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {t("linkedView.wakeScheduleHint")}
-            </p>
-          </div>
-          <div className="space-y-2 rounded border px-3 py-2">
-            <label className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-sm font-medium">
-                  {t("linkedView.workdayScheduleTitle")}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {t("linkedView.workdayScheduleDescription")}
-                </p>
-              </div>
-              <Switch
-                id="setting-remote-workday-schedule"
-                checked={schedule.enabled}
-                disabled={controls.saving}
-                onCheckedChange={(enabled) =>
-                  void controls.update(
-                    {
-                      remote_access_schedule: {
-                        ...schedule,
-                        enabled,
-                      },
-                    },
-                    "notifications",
-                  )
-                }
-              />
-            </label>
-            {schedule.enabled && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-2">
-                  {WEEKDAY_ORDER.map((day) => {
-                    const active = scheduleDays[day] ?? false;
-                    return (
-                      <label
-                        key={day}
-                        className="inline-flex items-center gap-1 text-xs"
-                      >
-                        <input
-                          id={`setting-remote-schedule-day-${day}`}
-                          type="checkbox"
-                          checked={active}
-                          disabled={controls.saving}
-                          onChange={(event) => {
-                            const nextDays = [...scheduleDays] as [
-                              boolean,
-                              boolean,
-                              boolean,
-                              boolean,
-                              boolean,
-                              boolean,
-                              boolean,
-                            ];
-                            nextDays[day] = event.target.checked;
-                            if (!nextDays.some(Boolean)) return;
-                            void controls.update(
-                              {
-                                remote_access_schedule: {
-                                  ...schedule,
-                                  active_weekdays: nextDays,
+              {controls.settings?.remote_access_wake_enabled && (
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
+                  {t("linkedView.wakeLead")}
+                  <AppSelect
+                    id="setting-remote-wake-lead"
+                    className={SELECT_CLASS + " w-full"}
+                    value={String(
+                      controls.settings?.remote_access_wake_lead_minutes ?? 5,
+                    )}
+                    disabled={controls.saving}
+                    onChange={(event) =>
+                      void controls.update(
+                        {
+                          remote_access_wake_lead_minutes: Number(
+                            event.target.value,
+                          ),
+                        },
+                        "notifications",
+                      )
+                    }
+                  >
+                    {[0, 5, 10, 15, 30, 60].map((minutes) => (
+                      <option key={minutes} value={minutes}>
+                        {t("linkedView.wakeLeadMinutes", { count: minutes })}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </label>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t("linkedView.wakeScheduleHint")}
+              </p>
+            </div>
+          )}
+          {(nativeCapture || showScheduleFields) && (
+            <div className="space-y-2 rounded border px-3 py-2">
+              {nativeCapture && (
+                <label className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">
+                      {t("linkedView.workdayScheduleTitle")}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {t("linkedView.workdayScheduleDescription")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="setting-remote-workday-schedule"
+                    checked={schedule.enabled}
+                    disabled={controls.saving}
+                    onCheckedChange={(enabled) =>
+                      void controls.update(
+                        {
+                          remote_access_schedule: {
+                            ...schedule,
+                            enabled,
+                          },
+                        },
+                        "notifications",
+                      )
+                    }
+                  />
+                </label>
+              )}
+              {showScheduleFields && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAY_ORDER.map((day) => {
+                      const active = scheduleDays[day] ?? false;
+                      return (
+                        <label
+                          key={day}
+                          className="inline-flex items-center gap-1 text-xs"
+                        >
+                          <input
+                            id={`setting-remote-schedule-day-${day}`}
+                            type="checkbox"
+                            checked={active}
+                            disabled={controls.saving}
+                            onChange={(event) => {
+                              const nextDays = [...scheduleDays] as [
+                                boolean,
+                                boolean,
+                                boolean,
+                                boolean,
+                                boolean,
+                                boolean,
+                                boolean,
+                              ];
+                              nextDays[day] = event.target.checked;
+                              if (!nextDays.some(Boolean)) return;
+                              void controls.update(
+                                {
+                                  remote_access_schedule: {
+                                    ...schedule,
+                                    active_weekdays: nextDays,
+                                  },
                                 },
+                                "notifications",
+                              );
+                            }}
+                          />
+                          {weekdayLabel(day, i18n.language)}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="flex min-w-0 flex-col gap-1 text-xs">
+                      {t("linkedView.scheduleStart")}
+                      <input
+                        id="setting-remote-schedule-start"
+                        type="time"
+                        className={SELECT_CLASS + " w-full"}
+                        value={formatTime(schedule.workday_start_minutes)}
+                        disabled={controls.saving}
+                        onChange={(event) => {
+                          const minutes = parseTime(event.target.value);
+                          if (minutes === undefined) return;
+                          const end = schedule.workday_end_minutes;
+                          if (minutes >= end) return;
+                          void controls.update(
+                            {
+                              remote_access_schedule: {
+                                ...schedule,
+                                workday_start_minutes: minutes,
                               },
-                              "notifications",
-                            );
-                          }}
-                        />
-                        {weekdayLabel(day, i18n.language)}
-                      </label>
-                    );
-                  })}
-                </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <label className="flex min-w-0 flex-col gap-1 text-xs">
-                    {t("linkedView.scheduleStart")}
-                    <input
-                      id="setting-remote-schedule-start"
-                      type="time"
-                      className={SELECT_CLASS + " w-full"}
-                      value={formatTime(schedule.workday_start_minutes)}
-                      disabled={controls.saving}
-                      onChange={(event) => {
-                        const minutes = parseTime(event.target.value);
-                        if (minutes === undefined) return;
-                        const end = schedule.workday_end_minutes;
-                        if (minutes >= end) return;
-                        void controls.update(
-                          {
-                            remote_access_schedule: {
-                              ...schedule,
-                              workday_start_minutes: minutes,
                             },
-                          },
-                          "notifications",
-                        );
-                      }}
-                    />
-                  </label>
-                  <label className="flex min-w-0 flex-col gap-1 text-xs">
-                    {t("linkedView.scheduleEnd")}
-                    <input
-                      id="setting-remote-schedule-end"
-                      type="time"
-                      className={SELECT_CLASS + " w-full"}
-                      value={formatTime(schedule.workday_end_minutes)}
-                      disabled={controls.saving}
-                      onChange={(event) => {
-                        const minutes = parseTime(event.target.value);
-                        if (minutes === undefined) return;
-                        const start = schedule.workday_start_minutes;
-                        if (minutes <= start) return;
-                        void controls.update(
-                          {
-                            remote_access_schedule: {
-                              ...schedule,
-                              workday_end_minutes: minutes,
+                            "notifications",
+                          );
+                        }}
+                      />
+                    </label>
+                    <label className="flex min-w-0 flex-col gap-1 text-xs">
+                      {t("linkedView.scheduleEnd")}
+                      <input
+                        id="setting-remote-schedule-end"
+                        type="time"
+                        className={SELECT_CLASS + " w-full"}
+                        value={formatTime(schedule.workday_end_minutes)}
+                        disabled={controls.saving}
+                        onChange={(event) => {
+                          const minutes = parseTime(event.target.value);
+                          if (minutes === undefined) return;
+                          const start = schedule.workday_start_minutes;
+                          if (minutes <= start) return;
+                          void controls.update(
+                            {
+                              remote_access_schedule: {
+                                ...schedule,
+                                workday_end_minutes: minutes,
+                              },
                             },
-                          },
-                          "notifications",
-                        );
-                      }}
-                    />
-                  </label>
+                            "notifications",
+                          );
+                        }}
+                      />
+                    </label>
+                  </div>
                 </div>
-              </div>
-            )}
-            <p className="text-xs text-muted-foreground">
-              {t("linkedView.scheduleWorkdays")}
-            </p>
-          </div>
+              )}
+              <p className="text-xs text-muted-foreground">
+                {t("linkedView.scheduleWorkdays")}
+              </p>
+            </div>
+          )}
           {failure && (
             <p role="alert">
               {t(`linkedView.${failure}`)}{" "}

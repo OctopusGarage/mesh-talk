@@ -118,8 +118,9 @@ request a balanced trade-off between resolution and frame rate. Cap a single
 encoding at 4 Mbps and 15 fps for direct paths or 2 Mbps and 10 fps for TURN.
 Keep stricter limits. WebRTC manages congestion. Missing statistics or
 unsupported parameters leave the browser defaults in place. No periodic
-route sampling is added. These ceilings are not measured throughput. No extra idle
-poll, durable grant or background capture is permitted. Verify first
+route sampling is added. These ceilings are not measured throughput. The
+attended picker grant is ephemeral. Saved approval uses the separate policy
+below. No idle polling or background capture is required. Verify first
 decoded frame, native picker behavior, host stop, lock, sleep and return
 to idle on each platform before claiming support. Physical desktop and
 cross-network acceptance below remain pending.
@@ -154,17 +155,22 @@ leaving. On the other PC, use Message Yourself → Devices → View screen.
 
 The host accepts fresh requests from that PC for eight hours by default, including
 after closing Settings, changing conversations or ending a viewing session.
-While this grant is active, macOS, Windows and Linux hosts hold a system-awake
-lease for the same lifetime and release it shortly after retirement with a
-small grace period to bridge immediate reconnects. Lock, display sleep or power
+On macOS and Windows, a native capture registration holds a system-awake
+lease when **Keep computer awake** is enabled. The lease ends with the
+registration, subject to a short release grace period. Lock, display sleep or power
 interruption still retire the grant and end control eligibility.
-Hosts can optionally restrict remote access to one local daily window
-(single start and end time with selected weekdays). Outside that window, new grants are
-rejected and active grants retire shortly after the next schedule poll.
-Hosts can also request a best-effort system wake lead (0–60 minutes) before
-the next allowed window. The initial MVP arms Linux wake timers via the local
-OS alarm capability. Availability still depends on host permissions, firmware
-and power policy; unsupported hosts keep existing behavior without wake.
+On those hosts one local daily window with selected weekdays can gate native
+capture. Outside the window, new registrations are denied. An active registration
+checks the clock every 30 seconds. Saving a change to the window or keep-awake
+setting wakes the registration's existing retirement task. This ends the visit
+and clears any active picker grant. Saved approval remains available for a new
+eligible visit. Linux portal viewing has no equivalent native capture registration.
+
+Linux can request a best-effort system wake 0–60 minutes before the configured
+window using the operating system's alarm capability. Availability depends on
+host permissions, firmware and power policy. A wake alarm grants no access.
+Linux shows the wake controls and their time window. macOS and Windows show
+the native capture window and keep-awake controls.
 Choose a window of 1, 8, 24 or 168 hours or allow access until stopped
 or locked. Each visit defaults to ten minutes. Choose 30, 60 or 240 minutes
 or the rest of the grant. The earlier deadline wins. The host validates
@@ -679,7 +685,7 @@ The [access decision](#unattended-access-decision) covers an empty home
 office. A LAN demonstration alone does not complete Phase 1.
 
 Exclude access to other accounts, controlling a phone, system login screens,
-privilege prompts, background services before sign-in, waking a sleeping PC,
+privilege prompts, background services before sign-in, wake on demand,
 remote shell access and automatic file or clipboard sharing from Phase 1.
 
 ## Phase 1 experience
