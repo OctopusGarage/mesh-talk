@@ -190,6 +190,74 @@ export function accountOfficeKey(binding: Binding) {
   return "account-offices/" + hex(binding.certificate.signature);
 }
 
+interface DirectoryPage {
+  slot: number;
+  revision: number;
+  digest: string;
+}
+interface Manifest {
+  pages: DirectoryPage[];
+}
+type Replica = { revision: number; data?: string };
+const pageLimit = 15;
+const pageBytes = 91000;
+async function checksum(value: unknown) {
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.digest("SHA-256", utf8(JSON.stringify(value))),
+    ),
+  );
+}
+
+// Reserve both slots per page so an interrupted upload never mutates the
+// published generation. Prioritize identities over optional avatar bytes.
+function partition(contacts: Contact[], limit: number) {
+  const pages: Contact[][] = [[]];
+  const identityBytes = contacts.reduce(
+    (total, { avatar, avatarRevision, ...row }) =>
+      total + utf8(JSON.stringify(row)).length + 1,
+    0,
+  );
+  const identityLimit =
+    limit === 1
+      ? pageBytes
+      : Math.min(
+          pageBytes,
+          Math.max(40000, Math.ceil(identityBytes / limit) + 2048),
+        );
+  const sizes = [2];
+  // Keep page boundaries independent of avatar changes. An omitted image
+  // must not advertise a revision that would suppress a later desktop fetch.
+  for (const contact of contacts) {
+    const { avatar, avatarRevision, ...row } = contact;
+    const identity = avatar ? row : contact;
+    const bytes = utf8(JSON.stringify(identity)).length + 1;
+    if (sizes[sizes.length - 1] + bytes > identityLimit) {
+      if (pages.length >= limit || bytes + 2 > pageBytes)
+        throw Error("Directory too large");
+      pages.push([]);
+      sizes.push(2);
+    }
+    pages[pages.length - 1].push(identity);
+    sizes[sizes.length - 1] += bytes;
+  }
+  let index = 0;
+  for (const [i, page] of pages.entries()) {
+    for (const [j, identity] of page.entries()) {
+      const original = contacts[index++];
+      if (original === identity) continue;
+      const extra =
+        utf8(JSON.stringify(original)).length -
+        utf8(JSON.stringify(identity)).length;
+      if (sizes[i] + extra <= pageBytes) {
+        page[j] = original;
+        sizes[i] += extra;
+      }
+    }
+  }
+  return pages;
+}
+
 // Each office gets only the paired phone's authenticated ciphertext. The
 // local key stays inside the same privacy boundary as history and drafts.
 export async function directoryExchange(
@@ -217,34 +285,27 @@ export async function directoryExchange(
     db.close();
   }
   const version = local?.revision ?? 0;
-  let sealed: Promise<string> | undefined;
-  async function seal() {
-    if (!local) throw Error("Missing directory snapshot");
-    const contacts: Contact[] = local.contacts.map(
-      ({ avatar, ...peer }) => peer,
-    );
-    let remaining = 91000 - utf8(JSON.stringify(contacts)).length;
-    if (remaining < 0) throw Error("Directory too large");
-    for (const [i, p] of local.contacts.entries()) {
-      if (!p.avatar) continue;
-      if (p.avatar.length + 16 > remaining) {
-        delete contacts[i].avatarRevision;
-        continue;
-      }
-      contacts[i].avatar = p.avatar;
-      remaining -= p.avatar.length + 16;
-    }
-    const { iv, encrypted } = await protect(
-      key,
-      scope + "/" + version,
-      contacts,
-    );
+  async function seal(id: string, value: Contact[] | Manifest) {
+    const { iv, encrypted } = await protect(key, scope + "/" + id, value);
     const data = new Uint8Array(encrypted);
     let binary = "";
     for (let i = 0; i < data.length; i += 8192)
       binary += String.fromCharCode(...data.subarray(i, i + 8192));
     return hex(iv) + btoa(binary);
   }
+  async function open(id: string, reply: Replica) {
+    if (typeof reply.data !== "string" || reply.data.length > 120 * 1024)
+      throw Error("Missing directory page");
+    return unprotect<Contact[] | Manifest>(key, scope + "/" + id, {
+      iv: unhex(reply.data.slice(0, 24), 12),
+      encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
+        c.charCodeAt(0),
+      ).buffer,
+    });
+  }
+  const pageBox = async (slot: number) =>
+    "4d544633" + (await checksum([scope, "page", slot])).slice(0, 56);
+  let prepared: Contact[][] | undefined;
   const rows = await Promise.allSettled(
     offices.map(async (office) => {
       const stable =
@@ -274,35 +335,110 @@ export async function directoryExchange(
           "directory",
           JSON.stringify(body),
         );
-      let reply = await send({ revision: version });
-      if (
-        stable &&
-        peer &&
-        !local &&
-        reply.revision === 0 &&
-        hex(peer.public.ed25519_pub) !== hex(binding.source.ed25519_pub)
-      ) {
-        const previous = await (legacy ??= federatedMailbox(device, peer));
-        reply = await send({ revision: 0 }, hex(previous.id));
-      }
-      if (!Number.isSafeInteger(reply.revision) || reply.revision < 0) return;
-      if (reply.revision < version) {
-        sealed ??= seal();
-        await send({ revision: version, data: await sealed });
-      } else if (
-        reply.revision > version &&
-        typeof reply.data === "string" &&
-        reply.data.length <= 120 * 1024
-      ) {
-        const contacts = await unprotect(key, scope + "/" + reply.revision, {
-          iv: unhex(reply.data.slice(0, 24), 12),
-          encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
-            c.charCodeAt(0),
-          ).buffer,
-        });
-        if (Array.isArray(contacts) && contacts.length <= 2048)
-          return { revision: reply.revision, contacts };
-      }
+      return navigator.locks.request(
+        "directory/" + scope + "/" + office.key,
+        async () => {
+          guard?.();
+          let reply = await send({ revision: version });
+          if (
+            stable &&
+            peer &&
+            !local &&
+            reply.revision === 0 &&
+            hex(peer.public.ed25519_pub) !== hex(binding.source.ed25519_pub)
+          ) {
+            const previous = await (legacy ??= federatedMailbox(device, peer));
+            reply = await send({ revision: 0 }, hex(previous.id));
+          }
+          if (!Number.isSafeInteger(reply.revision) || reply.revision < 0)
+            return;
+          if (reply.revision < version && local) {
+            const chunks = stable
+              ? (prepared ??= partition(local.contacts, pageLimit))
+              : partition(local.contacts, 1);
+            let root: Contact[] | Manifest = chunks[0];
+            if (chunks.length > 1) {
+              const prior = reply.revision
+                ? await send({ revision: 0 })
+                : undefined;
+              const old = prior && (await open(String(prior.revision), prior));
+              const pages: DirectoryPage[] = [];
+              for (const [i, chunk] of chunks.entries()) {
+                guard?.();
+                const prev =
+                  old && !Array.isArray(old) ? old.pages[i] : undefined;
+                const digest = await checksum(chunk);
+                if (prev?.digest === digest) {
+                  pages.push(prev);
+                  continue;
+                }
+                const slot = prev?.slot === i * 2 ? i * 2 + 1 : i * 2;
+                const data = await seal("page/" + slot + "/" + version, chunk);
+                const written = await send(
+                  { revision: version, data },
+                  await pageBox(slot),
+                );
+                if (written.revision !== version)
+                  throw Error("Directory write superseded");
+                pages.push({ slot, revision: version, digest });
+              }
+              root = { pages };
+            }
+            guard?.();
+            await send({
+              revision: version,
+              data: await seal(String(version), root),
+            });
+          } else if (reply.revision > version) {
+            const root = await open(String(reply.revision), reply);
+            const contacts: Contact[] = [];
+            if (Array.isArray(root)) contacts.push(...root);
+            else {
+              if (
+                !stable ||
+                !root.pages.length ||
+                root.pages.length > pageLimit
+              )
+                return;
+              // A newer manifest can reuse authenticated local pages. A cache
+              // too large for this replica must not block recovery of a smaller one.
+              if (local && !prepared) {
+                try {
+                  prepared = partition(local.contacts, pageLimit);
+                } catch {
+                  // Fall back to fetching the published pages.
+                }
+              }
+              for (const [i, page] of root.pages.entries()) {
+                guard?.();
+                if (page.slot !== i * 2 && page.slot !== i * 2 + 1) return;
+                const cached = prepared?.[i];
+                if (cached && (await checksum(cached)) === page.digest) {
+                  contacts.push(...cached);
+                  continue;
+                }
+                const row = await send(
+                  { revision: 0 },
+                  await pageBox(page.slot),
+                );
+                if (row.revision !== page.revision) return;
+                const chunk = await open(
+                  "page/" + page.slot + "/" + page.revision,
+                  row,
+                );
+                if (
+                  !Array.isArray(chunk) ||
+                  (await checksum(chunk)) !== page.digest
+                )
+                  return;
+                contacts.push(...chunk);
+              }
+            }
+            if (contacts.length <= 2048)
+              return { revision: reply.revision, contacts };
+          }
+        },
+      );
     }),
   );
   return rows

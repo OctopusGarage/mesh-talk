@@ -315,8 +315,44 @@ export async function phoneProfiles(browser, origin) {
         if (restored?.contacts[0]?.device !== peer.device ||
             restored.revision !== snapshot.revision)
           throw Error("Account directory depends on the selected conversation");
+        const contacts = Array.from({length: 2048}, (_, index) => ({
+          ...peer, name: "Fixture " + index, account: index.toString(16).padStart(32, "0"),
+        }));
+        const save = async (offset, stopAt = Infinity) => {
+          let checks = 0;
+          await directoryExchange([office], undefined, {
+            revision: snapshot.revision + offset, contacts,
+          }, () => {
+            if (++checks >= stopAt) throw new DOMException("Paused", "AbortError");
+          });
+          return checks;
+        };
+        const read = () => directoryExchange([office], undefined, undefined, () => {});
+        const full = await save(1);
+        if ((await read())?.contacts[2047]?.name !== "Fixture 2047")
+          throw Error("Missing final directory page");
+        const previous = {revision: snapshot.revision + 1, contacts: structuredClone(contacts)};
+        contacts[0].name = "Changed 0";
+        contacts[0].avatar = "data:image/png;base64,AA==";
+        contacts[0].avatarRevision = "3";
+        await save(2, 10);
+        if ((await read())?.contacts[0]?.name !== "Fixture 0")
+          throw Error("Partial directory escaped before commit");
+        const delta = await save(2);
+        let incremental = 0, cold = 0;
+        const updated = await directoryExchange([office], undefined, previous, () => incremental++);
+        const complete = await directoryExchange([office], undefined, undefined, () => cold++);
+        if (incremental >= cold || JSON.stringify(updated) !== JSON.stringify(complete))
+          throw Error("Incremental fetch did not reuse verified pages");
+        if (delta >= full || updated?.contacts.length !== 2048 ||
+            updated.contacts[0].avatar !== contacts[0].avatar || updated.contacts[0].name !== "Changed 0")
+          throw Error("Missing incremental directory update");
+        await directoryExchange([office], undefined,
+          {revision: snapshot.revision + 3, contacts: [peer]}, () => {});
+        if ((await read())?.contacts.length !== 1)
+          throw Error("Removed directory pages reappeared");
       }, { office, peer: contacts[1] });
-      console.log("Passed account directory recovery without a selected chat.");
+      console.log("Passed 2048-contact directory, interrupted update, delta and removal without a selected chat.");
       await second.context().setOffline(true);
       // A desktop can publish a profile and a reaction before the mailbox
       // returns earlier text. Use independent native tags and real signatures.

@@ -1638,6 +1638,19 @@ does no directory polling. A LAN host keeps only a process-local cache.
 A bridge cannot fetch the list. If a phone depends on a bridge grant, the
 grant must still be active at the time of the exchange.
 
+A phone with confirmed account access can split a large encrypted contact
+list across up to 15 pages of 91,000 plaintext bytes each. The original
+directory row holds either a small list or an encrypted manifest. Reserve
+two alternating directory slots per page and serialize writes per installation
+and office. Unchanged pages retain their revision. Publish the manifest last.
+Reject a partial restore if any page fails authentication, revision or digest
+checks. A page slot is used only for directory requests. It creates no
+delivery route, mailbox grant, watcher or timer. Up to 31 directory rows
+per installation count against the existing shared quota. A single-mailbox
+grant keeps the original one-row format. Preserve identity rows before
+optional avatar bytes. The local installation key never leaves the phone,
+so these replicas support recovery on that installation only.
+
 Run the [custody fixture](../services/public-post-office/custody.test.mjs)
 with `MESH_TALK_NODE` pointing to the current binary. Repeat with
 `PWA_TEST_NATIVE_PUBLIC=1` to start the public profile on a fresh store.
