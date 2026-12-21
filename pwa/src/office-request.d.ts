@@ -8,6 +8,8 @@ export interface Office {
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;
   live?: (enabled: boolean) => void;
+  confirmAccount?: () => void;
+  inbox?: () => Promise<Iterable<string>>;
   multiplex?: (enabled: boolean) => void;
 }
 

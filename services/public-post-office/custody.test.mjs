@@ -1792,6 +1792,28 @@ test("custody survives process replacement, retries and account revocation", asy
       const greeting = message();
       wake.accept();
       assert.equal((await greeting)[0].data, "heartbeat-v1");
+      // A certified sibling receives an opaque hint for an unopened mailbox.
+      const sibling = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      const siblingKey = await raw("raw", sibling.publicKey);
+      const signature = new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", nodeKeys.privateKey,
+        join(text("mesh-talk-device-cert-v1"), bytes(owner,32), bytes(siblingKey,32)),
+      ));
+      const inboxProof = await mailProof(
+        { ...remote, inbox: true }, { signing: sibling, certificate: { signature } },
+        owner, mailbox, "events", '{"subscribe":true}',
+      );
+      assert.equal(inboxProof.packet, '{"subscribe":true,"inbox":1}');
+      const inboxUpgrade = await runtime.dispatchFetch("https://office.test/v1/events", {
+        headers: { Origin: "https://example.org", Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify(inboxProof)).toString("base64url") },
+      });
+      assert.equal(inboxUpgrade.status, 101);
+      const inboxSocket = inboxUpgrade.webSocket;
+      const nextHint = () => once(inboxSocket, "message", {signal: AbortSignal.timeout(5000)});
+      const inboxGreeting = nextHint();
+      inboxSocket.accept();
+      assert.equal((await inboxGreeting)[0].data, "heartbeat-v1");
       const discovered = message();
       const old = mailbox;
       mailbox = secondBox;
@@ -1810,6 +1832,7 @@ test("custody survives process replacement, retries and account revocation", asy
       await phoneLease();
       assert.equal((await renewal)[0].data, "presence/" + secondBox);
       const incoming = message();
+      const hinted = nextHint();
       const wire = await makeEnvelope();
       const envelope = await signed("deposit", owner, {
         certificate,
@@ -1817,6 +1840,8 @@ test("custody survives process replacement, retries and account revocation", asy
       });
       assert.equal((await call("deposit", owner, envelope)).status, 201);
       assert.equal((await incoming)[0].data, "mail/" + secondBox);
+      assert.equal((await hinted)[0].data, "inbox/" + secondBox);
+      inboxSocket.close();
       assert.deepEqual((await query()).mailboxes, [secondBox]);
       const revoked = message();
       mailbox = old;
@@ -2103,6 +2128,39 @@ test("custody survives process replacement, retries and account revocation", asy
               assert.equal((await contacts({ revision: 2, data: "sealed" })).status, 200);
               assert.deepEqual(await (await contacts({ revision: 1, data: "stale" })).json(),
                 { revision: 2, data: "sealed" });
+              // Exercise the real native upgrade with a full signed watch set.
+              // The pre-existing mail in the final slot must wake the phone.
+              const watches = Array.from({ length: 62 }, (_, i) =>
+                "4d544633" + (256 + i).toString(16).padStart(56, "0"));
+              watches.push(secondBox);
+              const watchProof = await mailProof(
+                { ...local, inbox: async () => watches }, phone, owner, old,
+                "events", '{"subscribe":true}',
+              );
+              assert.match(watchProof.packet, /^inbox-v1\//);
+              const encoded = Buffer.from(JSON.stringify(watchProof)).toString("base64url");
+              assert.ok(encoded.length < 4096);
+              const watcher = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                ["mt-mail-v2", encoded], { origin: "https://native.test" },
+              );
+              const received = [];
+              try {
+                await new Promise((resolve, reject) => {
+                  const timeout = setTimeout(() => reject(Error("Missing inbox catch-up")), 5000);
+                  watcher.on("error", reject);
+                  watcher.on("message", data => {
+                    received.push(String(data));
+                    if (received.length === 2) {
+                      clearTimeout(timeout);
+                      resolve();
+                    }
+                  });
+                });
+                assert.deepEqual(received, ["heartbeat-v1", "inbox/" + secondBox]);
+              } finally {
+                watcher.terminate();
+              }
               const ticket = await prove("events", '{"subscribe":true}');
               const client = new WebSocket(
                 localUrl.replace("http:", "ws:") + "/v1/events",

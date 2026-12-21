@@ -69,7 +69,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
       getTags: (s) => sockets.get(s) ?? [],
       getWebSockets: (tag) =>
         [...sockets.keys()].filter((s) => !tag || sockets.get(s).includes(tag)),
-      upgrade: (tags) => ({
+      upgrade: (tags, catchup = []) => ({
         accept(socket) {
           sockets.set(socket, tags);
           socket.on("close", () => sockets.delete(socket));
@@ -84,6 +84,7 @@ for (const id of env.ACCOUNT_KEYS.split(",")) {
                 .catch(() => socket.terminate());
           });
           sendNodeOfficeFrame(socket, "heartbeat-v1");
+          for (const hint of catchup) sendNodeOfficeFrame(socket, hint);
         },
       }),
     },

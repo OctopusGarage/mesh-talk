@@ -64,6 +64,7 @@ const actions = [
 ];
 // Transport a single-use proof in the upgrade header, never in the URL.
 // Each operation on the upgraded socket still requires a fresh proof.
+const accountInbox = '{"subscribe":true,"inbox":1}';
 function subscription(request) {
   const header = request.headers.get("Sec-WebSocket-Protocol") ?? "";
   if (
@@ -77,7 +78,7 @@ function subscription(request) {
         header.split(",")[1].trim().replaceAll("-", "+").replaceAll("_", "/"),
       ),
     );
-    if (validId(proof?.account) && proof.packet === '{"subscribe":true}')
+    if (validId(proof?.account) && (proof.packet === '{"subscribe":true}' || proof.packet === accountInbox))
       return proof;
   } catch {
     return;
@@ -331,6 +332,9 @@ export function accountClass(Base, checks) {
           (phone ? 202 : 200)
       )
         return response({}, 403);
+      if (b.packet === accountInbox &&
+          (pathname !== "/v1/events" || !(await certified(b)) || this.writer(b) !== "AccountPhone"))
+        return response({}, 403);
       const tag = b.device + "/" + b.mailbox;
       const tags = [tag, "mail/" + b.mailbox, "device/" + b.device];
       if (phone) {
@@ -361,6 +365,10 @@ export function accountClass(Base, checks) {
         // Earlier scopes may have changed role while verifying later ones.
         if (![b, ...(b.also ?? [])].every((scope) => checks.publicPhoneWriter(this.writer(scope))))
           return response({}, 403);
+        if (b.packet === accountInbox) {
+          if (this.writer(b) !== "AccountPhone") return response({}, 403);
+          tags.push("inbox");
+        }
         tags.push("phone");
       } else {
         if (
@@ -386,10 +394,21 @@ export function accountClass(Base, checks) {
           socket.close(1000, "Replaced");
       }
       tags.push("account/" + b.account);
-      if (this.ctx.upgrade) return this.ctx.upgrade(tags);
+      // Snapshot and registration are synchronous under the same account owner.
+      // The primary mailbox already catches up on heartbeat.
+      const catchup = tags.includes("inbox")
+        ? this.sql.exec(
+            "SELECT mailbox, MAX(cursor) AS tail FROM mail WHERE expires>? GROUP BY mailbox ORDER BY tail DESC LIMIT 256",
+            Date.now(),
+          ).toArray().filter(({mailbox}) => !tags.includes("mail/" + mailbox) &&
+              this.writer({device: b.device, mailbox}) === "AccountPhone")
+          .map(({mailbox,tail}) => "inbox/" + mailbox + "/" + tail)
+        : [];
+      if (this.ctx.upgrade) return this.ctx.upgrade(tags, catchup);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, tags);
       server.send("heartbeat-v1");
+      for (const hint of catchup) server.send(hint);
       return new Response(null, {
         status: 101,
         webSocket: client,
@@ -815,6 +834,7 @@ export function accountClass(Base, checks) {
             phoneSocket: Number(checks.publicPhoneWriter(writer)),
             events: 1,
             multi: 1,
+            inbox: Number(writer === "AccountPhone"),
             live: Number(checks.publicPhoneWriter(writer)),
             accountAccess: writer === "AccountPhone",
           },
@@ -1197,6 +1217,19 @@ export function accountClass(Base, checks) {
         }
       }
       if (wire && answer[0] === 201) {
+        // Each object owns one account. An inbox hint conveys no mail or read authority.
+        for (const socket of this.ctx.getWebSockets("inbox")) {
+          const tags = this.ctx.getTags(socket);
+          const device = tags.find(tag => tag.startsWith("device/"))?.slice(7);
+          if (!device || device === b.device || socket.readyState !== 1 ||
+              tags.includes("mail/" + b.mailbox) ||
+              this.writer({device, mailbox: b.mailbox}) !== "AccountPhone") continue;
+          try {
+            this.sendSocket(socket, "inbox/" + b.mailbox);
+          } catch {
+            // Do not fail a committed deposit on a disconnected reader.
+          }
+        }
         const due = sql.exec("SELECT MIN(due) AS due FROM alerts").one().due;
         await arm(this.ctx, Math.min(answer[1].expires, due ?? Infinity));
       }

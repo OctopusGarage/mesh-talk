@@ -57,8 +57,8 @@ export function alerts(t: Translate, current: () => Selection) {
     const { peer, office } = current();
     if (!office || !peer) {
       status.textContent = t(
-        "Select a public post office for this chat first.",
-        "请先为本次聊天选择公网邮局。",
+        "Connect a public post office to enable notifications.",
+        "请先接入公网邮局以启用通知。",
       );
       return;
     }

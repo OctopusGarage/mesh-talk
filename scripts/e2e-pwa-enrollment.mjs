@@ -1563,6 +1563,45 @@ try {
   await capture("offline");
   const first = await pending();
   assert.equal(first.length, 1);
+  // No navigation hints for the other devices. Scope, pause and deduplicate
+  // by durable intent before any network request can be made.
+  await page.evaluate(async () => {
+    const { openDatabase, savedBinding } = await import("./device.js");
+    const { pendingDestinations, localPreference } = await import("./outbox.js");
+    const { result, storageKey, protect, committed } = await import("./message-storage.js");
+    const binding = await savedBinding();
+    const original = await localPreference("last-recipient");
+    const db = await openDatabase();
+    const markers = [];
+    try {
+      const [first] = await result(db.transaction("outbox").objectStore("outbox").getAll());
+      const key = await storageKey(db);
+      for (let i = 0; i < 8; i++) {
+        const recipient = "fixture-" + (i === 7 ? 0 : i);
+        const eventId = "recovery-" + i;
+        const peer = { ...original, device: recipient };
+        markers.push({
+          eventId, recipient, account: i === 6 ? "other" : first.account,
+          requiresRetry: i === 5, sequence: i, route: "desktop",
+          draft: await protect(key, eventId, { peer, text: "offline" }),
+        });
+      }
+      const tx = db.transaction("outbox", "readwrite");
+      const done = committed(tx);
+      for (const row of markers) tx.objectStore("outbox").add(row);
+      await done;
+      const work = await pendingDestinations(binding);
+      const expected = new Set([original.device, ...markers.slice(0,5).map(row => row.recipient)]);
+      if (work.length !== expected.size || !work.every(({peer}) => expected.delete(peer.device)))
+        throw Error("Account queue dropped, duplicated or unpaused a destination");
+    } finally {
+      const tx = db.transaction("outbox", "readwrite");
+      const done = committed(tx);
+      for (const row of markers) tx.objectStore("outbox").delete(row.eventId);
+      await done;
+      db.close();
+    }
+  });
   // Exercise the real storage owner with a pending record outside the
   // rendered inbox. Stay offline and remove only this synthetic marker.
   await page.evaluate(async () => {
@@ -2605,10 +2644,33 @@ try {
   // Close the app before connectivity returns. No online event reaches the new page.
   await context.setOffline(true);
   await queue("Relaunch online");
+  // Simulate an absent navigation hint. The sealed queue owns its destinations.
+  const savedRecent = await page.evaluate(async () => {
+    const { localPreference } = await import("./outbox.js");
+    const peer = await localPreference("last-recipient");
+    await localPreference("last-recipient", null);
+    return peer;
+  });
   await page.goto("about:blank");
   await context.setOffline(false);
   await page.goto(origin + "/mesh-talk/pwa/");
   await page.locator('#chats-tab[aria-current="page"]').waitFor();
+  await page.waitForFunction(async () => {
+    const { openDatabase } = await import("./device.js");
+    const { result } = await import("./message-storage.js");
+    const db = await openDatabase();
+    try {
+      return (await result(db.transaction("outbox").objectStore("outbox").count())) === 0;
+    } finally {
+      db.close();
+    }
+  });
+  assert.equal(await page.locator("#chat").isVisible(), false);
+  await page.evaluate(async (peer) => {
+    const { localPreference } = await import("./outbox.js");
+    await localPreference("last-recipient", peer);
+  }, savedRecent);
+  await page.reload();
   await page.waitForFunction(
     () =>
       !document.querySelector("#settings").disabled &&

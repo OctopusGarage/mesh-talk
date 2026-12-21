@@ -260,7 +260,7 @@ impl PublicCustody {
         account: &[u8; 32],
         mailboxes: &[[u8; 32]],
     ) -> Result<Vec<Option<i64>>, LogError> {
-        if mailboxes.len() > 3 {
+        if mailboxes.len() > 64 {
             return Err(LogError::InvalidPageBudget);
         }
         let now = sql_timestamp(super::plain_custody::unix_ms())?;

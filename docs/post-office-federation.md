@@ -1031,9 +1031,36 @@ configured PWA origin and a fresh proof for each mailbox. Keep the proof
 in the second WebSocket subprotocol and exclude it from logs. With `multi: 1`,
 the primary proof can include `also`, an array of up to two independently
 signed proofs for distinct mailboxes of the same device and account.
-Only recently opened chats with matching office consent participate.
-A greeting triggers catch-up. The only mail hints are `changed`, `changed/1`
-and `changed/2`, referring to the subscription order. Neither socket state
+This compatibility mode covers recently opened chats with matching office
+consent. A greeting triggers catch-up. Its hints are `changed`, `changed/1`
+and `changed/2`, referring to subscription order.
+
+A certified phone with account access can negotiate an inbox on the same
+socket. The public JavaScript hosts advertise `inbox: 1`. The signed events
+packet `{"subscribe":true,"inbox":1}` requests hints across the account.
+After the greeting, resume from at most 256 retained mailbox heads, newest
+first. Compare each hinted cursor with the local checkpoint before fetching.
+A committed deposit wakes other eligible devices. Exclude the primary scope
+which already has its own notifications. Recheck the writer role on publish.
+
+Native offices advertise `inbox: 2` for account grants. The signed packet
+contains `inbox-v1/` and the unpadded base64url concatenation of up to 63
+distinct 28-byte MTF3 suffixes from the verified directory. Together with
+the primary scope this fits one 4096-byte upgrade proof and the indexed
+64-mailbox watch budget. The relay can correlate these opaque IDs with one
+device. It receives no names, contact keys or avatar data. This extends the
+wake set only. A socket RPC outside its original scope still fails. Both
+modes send `inbox/<mailbox>` with an optional decimal cursor suffix.
+The browser maps hints locally, coalesces work per source and mailbox, and
+uses the existing authenticated read and commit path. Unknown IDs cannot
+create contacts. A missing or stale directory can delay a match.
+
+The account queue resumes on startup, visibility and network recovery and
+when returning to the inbox. Discover destinations from the sealed intents
+in the bounded outbox even if the last-recipient preference is missing.
+The open chat retains its retry owner. Preserve manual pauses, live custody
+and route pins. Verify these paths with the enrollment fixture and the
+public custody suite against the native binary. Neither socket state
 nor a hint proves delivery. Maintain an independent cursor per office and
 checkpoint a pending receipt with its originating office before upload.
 

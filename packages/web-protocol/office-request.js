@@ -228,15 +228,30 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, events, multi, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, events, multi, inbox, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
-  if (capabilities)
+  if (capabilities) {
     capabilities.phoneSocket = phoneSocket === 1 && phoneMetadata(action);
+    capabilities.accountAccess = supportsAccounts && accountAccess === true;
+  }
   if (action === "live" && live !== 1)
     throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
   if (action === "events") {
+    if (office.inbox && inbox === 1 && accountAccess === true && device.certificate)
+      value = '{"subscribe":true,"inbox":1}';
+    if (typeof office.inbox === "function" && inbox === 2 && accountAccess === true && device.certificate) {
+      // MTF3 is constant. A single signed watch set fits the 4096-byte upgrade limit.
+      const ids = await office.inbox();
+      let suffixes = "";
+      for (const id of ids) {
+        if (id === mailbox || !id.startsWith("4d544633")) continue;
+        suffixes += String.fromCharCode(...unhex(id.slice(8), 28));
+        if (suffixes.length === 63 * 28) break;
+      }
+      value = "inbox-v1/" + btoa(suffixes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    }
     office.multiplex?.(multi === 1);
     office.live?.(live === 1);
   }
@@ -322,6 +337,7 @@ export async function mailRequest(
   ) {
     throw Error("Invalid post-office page");
   }
+  if (action === "read" && capabilities.accountAccess) office.confirmAccount?.();
   if (action === "deposit") {
     if (
       result.id !== hex(value.subarray(0, 32)) ||

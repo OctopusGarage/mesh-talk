@@ -1,3 +1,4 @@
+import { inboxIndex } from "./directory.js";
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
@@ -17,6 +18,7 @@ import {
   renewPhone,
   deliverPending,
   pendingWork,
+  pendingDestinations,
   temporaryDeliveryFailure,
   openHistory,
   resumeSentHistory,
@@ -325,6 +327,8 @@ function updateNodes(report = true) {
 const recoveryDelays = [1500, 3000, 6000, 12000];
 let recoveryStep: number | null = null;
 let recipient: Contact | undefined,
+  accountEndpoint: Contact | undefined,
+  accountOffices: Office[] = [],
   linked: Binding | undefined,
   screen: string,
   timer: number | undefined,
@@ -531,6 +535,7 @@ function show(next: string) {
   )
     history.pushState({ view: "chat" }, "");
   screen = next;
+  if (returning) void recoverAccount();
   if (next === "link") {
     suspendListener();
     dismissWelcome();
@@ -757,7 +762,13 @@ try {
       ". Allow site storage and open this page over HTTPS in a recent version of Safari or Chrome. Then reload.";
   } else {
     await privacy(t);
-    alerts(t, () => ({ peer: recipient, office: officeRoute }));
+    alerts(t, () => ({
+      peer: recipient,
+      office:
+        orderedOffices(backups, officeRoute).find(
+          (o) => addressScope(o.url) === "public",
+        ) ?? officeRoute,
+    }));
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
   }
@@ -820,7 +831,32 @@ function desktopRoutes(binding: Binding) {
   }));
 }
 let welcomePending = false;
-function bind(binding: Binding, fresh = false) {
+function accountOfficeKey(binding: Binding) {
+  return "account-offices/" + hex(binding.certificate.signature);
+}
+async function bind(binding: Binding, fresh = false) {
+  // Use the certified source device for the initial mailbox challenge, even
+  // with no conversation selected. Never create a chat or mark it read.
+  accountEndpoint = binding.source.x25519_pub
+    ? {
+        name: "",
+        device: await fingerprint(
+          "mesh-talk-id-v1",
+          Uint8Array.from(binding.source.ed25519_pub),
+        ),
+        account: await fingerprint(
+          "mesh-talk-account-v1",
+          Uint8Array.from(binding.certificate.account_ed25519_pub),
+        ),
+        public: binding.source,
+      }
+    : undefined;
+  accountOffices =
+    (await localPreference<Office[]>(accountOfficeKey(binding)).catch(
+      () => undefined,
+    )) ?? [];
+  backups = orderedOffices(accountOffices);
+  backupOffice = backups[0];
   directoryRead = undefined;
   directoryDue = !navigator.onLine;
   welcomePending = fresh;
@@ -1373,7 +1409,7 @@ pair.addEventListener("submit", async (event) => {
     });
     displayScan();
     message.textContent = "";
-    bind(required(await savedBinding()), true);
+    await bind(required(await savedBinding()), true);
     await localPreference(hintKey() + "/automatic", true).catch(() => {});
     if (target) {
       await selectRecipient(target);
@@ -1522,10 +1558,10 @@ let leaseTimer: number | undefined,
 function scheduleLease() {
   clearTimeout(leaseTimer);
   const generation = ++leaseGeneration;
-  const peer = recipient;
+  const peer = recipient ?? accountEndpoint;
   const ready = () =>
     generation === leaseGeneration &&
-    peer === recipient &&
+    peer === (recipient ?? accountEndpoint) &&
     !!linked &&
     !document.hidden &&
     navigator.onLine &&
@@ -1700,13 +1736,20 @@ async function loadContacts() {
           contacts,
         };
         await localPreference(key, local);
+        resetInboxIndex();
+        scheduleLease();
       }
-      void directoryExchange(nodes, recipient, local, guard).catch(() => {});
+      void directoryExchange(
+        nodes,
+        recipient ?? accountEndpoint,
+        local,
+        guard,
+      ).catch(() => {});
     } catch (error) {
       if (!(error instanceof ConnectionProblem) || error.status) throw error;
       const recovered = await directoryExchange(
         nodes,
-        recipient,
+        recipient ?? accountEndpoint,
         local,
         guard,
       ).catch(() => undefined);
@@ -1714,10 +1757,15 @@ async function loadContacts() {
       if (recovered) {
         fromOffice = true;
         await localPreference(key, recovered);
+        resetInboxIndex();
+        scheduleLease();
         if (nodes.length > 1)
-          void directoryExchange(nodes, recipient, recovered, guard).catch(
-            () => {},
-          );
+          void directoryExchange(
+            nodes,
+            recipient ?? accountEndpoint,
+            recovered,
+            guard,
+          ).catch(() => {});
       }
       contacts = recovered?.contacts ?? previous;
       if (!contacts.length && !recovered && !local) throw error;
@@ -2201,7 +2249,7 @@ async function openChat(peer: Contact, restore = false, home = false) {
     nextProbe = 0;
     officeRoute = choice?.office;
     backups = orderedOffices(
-      [...(choice?.backups ?? []), officeRoute],
+      [...(choice?.backups ?? []), officeRoute, ...accountOffices],
       choice?.backup,
     );
     backupOffice = backups[0];
@@ -2219,7 +2267,6 @@ async function openChat(peer: Contact, restore = false, home = false) {
     show("choose");
     previewTime($("recent"), peer);
     void loadContacts();
-    void resumeHomeSend();
     return;
   }
   show("chat");
@@ -2435,8 +2482,14 @@ let discovery:
     }
   | undefined;
 function discoverAccountOffices() {
-  if (!active() || !recipient || !shownHints || !linked) return;
-  const peer = recipient,
+  const available = () =>
+    screen !== "link" &&
+    !$("privacy-gate").open &&
+    !document.hidden &&
+    navigator.onLine;
+  if (!available() || !(recipient ?? accountEndpoint) || !shownHints || !linked)
+    return;
+  const peer = required(recipient ?? accountEndpoint),
     binding = linked,
     epoch = routeEpoch,
     snapshot = shownHints;
@@ -2458,8 +2511,8 @@ function discoverAccountOffices() {
   });
   const current = () =>
     discovery === run &&
-    active() &&
-    peer === recipient &&
+    available() &&
+    peer === (recipient ?? accountEndpoint) &&
     binding === linked &&
     epoch === routeEpoch &&
     snapshot === shownHints;
@@ -2485,10 +2538,9 @@ function discoverAccountOffices() {
           commits = commits
             .then(async () => {
               if (!current()) return;
-              backups = orderedOffices(
-                [...backups, { url, key, presence: true }],
-                backupOffice,
-              );
+              const confirmed = { url, key, presence: true };
+
+              backups = orderedOffices([...backups, confirmed], backupOffice);
               backupOffice = backups[0];
               setupPrompt();
               updateNodes();
@@ -2524,10 +2576,15 @@ async function officeRequest(
   const device = await loadDevice();
   const { certificate } = required(await savedBinding());
   const box = await federatedMailbox(device, target);
-  return (action: "read" | "apply") =>
-    mailRequest(
+  const binding = required(linked);
+  return async (action: "read" | "apply") => {
+    let admitted = false;
+    const result = await mailRequest(
       {
         ...hint,
+        confirmAccount: () => {
+          admitted = true;
+        },
         signal: AbortSignal.timeout(6000),
         beforeRequest() {
           if (!current()) throw new DOMException("Setup closed", "AbortError");
@@ -2539,6 +2596,19 @@ async function officeRequest(
       action,
       0,
     );
+    if (admitted && current() && binding === linked) {
+      const name = accountOfficeKey(binding);
+      await navigator.locks.request("mesh-talk-pwa/" + name, async () => {
+        const previous = await localPreference<Office[]>(name);
+        if (!current() || binding !== linked) return;
+        const confirmed = { url: hint.url, key: hint.key, presence: true };
+        const routes = orderedOffices(previous ?? [], confirmed);
+        await localPreference(name, routes);
+        if (binding === linked) accountOffices = routes;
+      });
+    }
+    return result;
+  };
 }
 $("verify-all").onclick = async () => {
   stopHintRefresh();
@@ -2586,8 +2656,8 @@ $("verify-all").onclick = async () => {
           issues.push(
             host +
               t(
-                " · Ask the operator to approve this chat, then verify again.",
-                " · 请管理员批准本次会话，再点验证。",
+                " · Ask the operator to approve access, then verify again.",
+                " · 请管理员批准接入，再点验证。",
               ),
           );
           continue;
@@ -2996,17 +3066,56 @@ type MailEntry = { peer: Contact; offices: Set<string> };
 const subscriptions = new Map<string, MailEntry>();
 const otherMail = new Map<
   string,
-  { office: Office; mailbox: string; entry: MailEntry }
+  { office: Office; mailbox: string; entry: MailEntry; tail?: number }
 >();
 let otherReading = false,
   activeMailbox: string | undefined,
   subscriptionOwner: string | undefined;
+let inboxGeneration = 0;
+let inboxLookup: ReturnType<typeof inboxIndex> | undefined;
+const indexedMail = new Map<string, MailEntry>();
+function resetInboxIndex() {
+  inboxGeneration++;
+  inboxLookup = undefined;
+  indexedMail.clear();
+}
+async function accountHint(office: Office, mailbox: string, tail?: number) {
+  const binding = linked;
+  if (
+    !binding ||
+    document.hidden ||
+    !navigator.onLine ||
+    $("privacy-gate").open
+  )
+    return;
+  const lookup = (inboxLookup ??= inboxIndex(binding));
+  const peer = (await lookup).get(mailbox);
+  if (
+    !peer ||
+    lookup !== inboxLookup ||
+    linked !== binding ||
+    !approvedDirectoryNodes().some(
+      (o) => o.key === office.key && o.url === office.url,
+    )
+  )
+    return;
+  const entry = indexedMail.get(mailbox) ?? {
+    peer,
+    offices: new Set<string>(),
+  };
+  entry.offices.add(office.key);
+  indexedMail.set(mailbox, entry);
+  const key = office.key + mailbox;
+  if (!tail || !otherMail.has(key))
+    otherMail.set(key, { office, mailbox, entry, tail });
+  void drainOthers();
+}
 async function drainOthers() {
   if (otherReading) return;
   otherReading = true;
   try {
     while (otherMail.size) {
-      const [key, { office, mailbox, entry }] = required(
+      const [key, { office, mailbox, entry, tail }] = required(
         otherMail.entries().next().value,
       );
       otherMail.delete(key);
@@ -3017,7 +3126,8 @@ async function drainOthers() {
           !navigator.onLine ||
           $("privacy-gate").open ||
           screen === "link" ||
-          subscriptions.get(mailbox) !== entry ||
+          (subscriptions.get(mailbox) !== entry &&
+            indexedMail.get(mailbox) !== entry) ||
           !entry.offices.has(office.key) ||
           (screen === "chat" &&
             recipient &&
@@ -3036,6 +3146,7 @@ async function drainOthers() {
           undefined,
           guard,
           true,
+          tail,
         );
         guard();
         if (rows.more) otherMail.set(key, { office, mailbox, entry });
@@ -3079,10 +3190,20 @@ async function drainOthers() {
   }
 }
 const listener = officeListener(
-  (office, event, mailbox) => {
+  (office, event, mailbox, tail) => {
     if (mailbox && (mailbox !== activeMailbox || screen === "choose")) {
-      const entry = subscriptions.get(mailbox);
-      if (office && entry?.offices.has(office.key)) {
+      if (office && event === "inbox") {
+        void accountHint(office, mailbox, tail).catch(() =>
+          listener.retryRead(office, mailbox),
+        );
+        return;
+      }
+      const entry = subscriptions.get(mailbox) ?? indexedMail.get(mailbox);
+      if (
+        office &&
+        entry?.peer !== accountEndpoint &&
+        entry?.offices.has(office.key)
+      ) {
         otherMail.set(office.key + mailbox, { office, mailbox, entry });
         void drainOthers();
       }
@@ -3165,6 +3286,7 @@ async function maintainLinks(
     mailbox = hex(box.id);
   const owner = hex(binding.certificate.signature);
   if (subscriptionOwner !== owner) {
+    resetInboxIndex();
     subscriptions.clear();
     subscriptionOwner = owner;
   }
@@ -3201,7 +3323,7 @@ async function maintainLinks(
           office,
           mailbox,
           url: office.url,
-          scope: owner + boxes.join(""),
+          scope: owner + inboxGeneration + "/" + boxes.join(""),
           bias: addressScope(office.url) === "public" ? 180 : 60,
           async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
             let multi = false;
@@ -3211,6 +3333,17 @@ async function maintainLinks(
                   ...office,
                   signal,
                   live,
+                  inbox: async () => {
+                    const lookup = (inboxLookup ??= inboxIndex(binding));
+                    const entries = await lookup;
+                    if (
+                      signal.aborted ||
+                      lookup !== inboxLookup ||
+                      binding !== linked
+                    )
+                      throw new DOMException("Inactive", "AbortError");
+                    return entries.keys();
+                  },
                   multiplex: (value) => (multi = value),
                 },
                 device,
@@ -3220,7 +3353,12 @@ async function maintainLinks(
                 '{"subscribe":true}',
               );
             const first = await sign(mailbox);
-            if (first && multi && boxes.length > 1) {
+            if (
+              first &&
+              first.packet === '{"subscribe":true}' &&
+              multi &&
+              boxes.length > 1
+            ) {
               const also = await Promise.all(
                 boxes
                   .filter((id) => id !== mailbox)
@@ -3238,10 +3376,12 @@ async function maintainLinks(
   showCall();
 }
 function suspendListener() {
+  clearTimeout(accountRetry);
   directoryRead = undefined;
   showCall = () => {};
   voice.reset();
   listener.reset();
+  resetInboxIndex();
   subscriptions.clear();
   otherMail.clear();
   activeMailbox = undefined;
@@ -3513,28 +3653,87 @@ async function check(now = false) {
     schedule();
   }
 }
-// Keep the last conversation's pending send live without reading its transcript.
-async function resumeHomeSend() {
-  if (
-    !unopenedRecent ||
-    screen !== "choose" ||
-    sending ||
-    retry.hidden ||
-    recoveryStep !== 0 ||
-    !navigator.onLine ||
-    document.hidden ||
-    $("privacy-gate").open
-  )
+// Resume the account queue without navigating or marking any chat read.
+let accountRetry: number | undefined;
+let recovering = false,
+  recoverAgain = false;
+async function recoverAccount(step = 0) {
+  clearTimeout(accountRetry);
+  const binding = linked;
+  const visible = () =>
+    binding === linked &&
+    screen !== "link" &&
+    !document.hidden &&
+    navigator.onLine &&
+    !$("privacy-gate").open;
+  if (!binding || !visible()) return;
+  if (recovering) {
+    recoverAgain = true;
     return;
-  $("recent").disabled = true;
+  }
+  recovering = true;
+  let retryLater = false;
   try {
-    await send(undefined, true);
+    for (const { peer, officeKey, fallbackKey } of await pendingDestinations(
+      binding,
+    )) {
+      const current = () =>
+        visible() &&
+        !(recipient?.device === peer.device && (sending || screen === "chat"));
+      if (!current()) continue;
+      try {
+        const choice = await localPreference<OfficeChoice>(
+          "route/" + peer.account + "/" + peer.device,
+        );
+        const offices = orderedOffices(
+          [...(choice?.backups ?? []), choice?.office, ...accountOffices],
+          choice?.backup,
+        );
+        const via = offices.find((o) => o.key === officeKey);
+        if (officeKey && !via) continue;
+        const backup = offices.find((o) => o.key === fallbackKey);
+        let route = via;
+        if (!via && backup) {
+          try {
+            await gatewayChallenge(activeDesktop(binding), 3000);
+          } catch (error) {
+            if (!(error instanceof ConnectionProblem) || error.status)
+              throw error;
+            route = backup;
+          }
+        }
+        if (!current()) continue;
+        const count = await deliverPending(route, peer, { current });
+        if (
+          count &&
+          current() &&
+          recipient?.device === peer.device &&
+          screen === "choose"
+        )
+          await restoreRetry(recipient);
+        if (count && current() && (await pendingWork(peer, route)) === "route")
+          retryLater = true;
+      } catch (error) {
+        if (temporaryDeliveryFailure(error)) retryLater = true;
+      }
+    }
+  } catch {
+    // The durable queue remains available on the next foreground event.
   } finally {
-    $("recent").disabled = false;
+    recovering = false;
+    if (recoverAgain) {
+      recoverAgain = false;
+      void recoverAccount();
+    } else if (visible() && retryLater && step < recoveryDelays.length)
+      accountRetry = setTimeout(
+        () => void recoverAccount(step + 1),
+        recoveryDelays[step],
+      );
   }
 }
 function resumeChat(now = false) {
-  if (screen === "choose") return void resumeHomeSend();
+  void recoverAccount();
+  if (screen === "choose") return;
   if (!active() || sending || reading || !recipient) return;
   if (retry.hidden || recoveryStep === null) check(now);
   else {
@@ -4177,7 +4376,7 @@ async function restore() {
         displayScan();
       }
     } else if (binding) {
-      bind(binding);
+      await bind(binding);
       void resumeSentHistory(binding).catch(() => {});
       const office = await localPreference<Office>("post-office");
       if (office)
@@ -4223,6 +4422,7 @@ async function restore() {
 }
 if (deviceReady) {
   await restore();
+  void recoverAccount();
   performance.mark("chat-ready");
 }
 if (linked && history.state?.preferences) {

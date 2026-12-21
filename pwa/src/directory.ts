@@ -315,3 +315,19 @@ export async function renewPhone(
     onPresence,
   );
 }
+
+// Resolve opaque account hints locally. No contact identifiers go to the relay.
+// Build at most once per directory generation and only on an unmatched hint.
+export async function inboxIndex(binding: Binding) {
+  const owner = hex(binding.certificate.signature);
+  const directory = await localPreference<Snapshot>("directory/" + owner);
+  const entries = new Map<string, Contact>();
+  if (!directory) return entries;
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
+  for (const peer of directory.contacts.slice(0, 64)) {
+    if (document.hidden) break;
+    const box = await federatedMailbox(device, peer);
+    entries.set(hex(box.id), peer);
+  }
+  return entries;
+}

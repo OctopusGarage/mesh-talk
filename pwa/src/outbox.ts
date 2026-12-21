@@ -110,6 +110,7 @@ export interface View extends Array<
   listen?: (listener: ReturnType<typeof longPollListener>) => unknown;
 }
 interface SubmitOptions {
+  current?: () => boolean;
   recoveryOnly?: boolean;
   explicitRetry?: boolean;
   transfer?: boolean;
@@ -593,10 +594,54 @@ export async function pendingWork(target: Target, office?: Office) {
     db.close();
   }
 }
+// Discover work from durable intents, never from the visible conversation list.
+// Submission re-reads the rows under the existing cross-window lock.
+export async function pendingDestinations(binding: Binding) {
+  const account = await fingerprint(
+    "mesh-talk-account-v1",
+    Uint8Array.from(binding.certificate.account_ed25519_pub),
+  );
+  const db = await openDatabase();
+  try {
+    const rows: Row[] = await result(
+      db.transaction("outbox").objectStore("outbox").getAll(),
+    );
+    const seen = new Set<string>();
+    const work: { peer: Target; officeKey?: string; fallbackKey?: string }[] =
+      [];
+    const key = await storageKey(db);
+    for (const row of rows.sort((a, b) => a.sequence - b.sequence)) {
+      if (
+        row.account !== account ||
+        seen.has(row.recipient) ||
+        (await hasLiveCustody(row, Date.now()))
+      )
+        continue;
+      seen.add(row.recipient);
+      if (row.requiresRetry) continue;
+      try {
+        const { peer } = await unprotect<Draft>(key, row.eventId, row.draft);
+        if (peer.device === row.recipient)
+          work.push({
+            peer,
+            officeKey: row.officeKey,
+            fallbackKey: row.fallbackKey,
+          });
+      } catch {
+        // Preserve damaged rows for explicit recovery without blocking other peers.
+      }
+    }
+    return work;
+  } finally {
+    db.close();
+  }
+}
+
 export async function deliverPending(
   office: Office | undefined,
   target: Target,
   {
+    current,
     recoveryOnly = false,
     explicitRetry = false,
     transfer = false,
@@ -626,6 +671,7 @@ export async function deliverPending(
       const policy = await outboxPolicy();
       const key = await storageKey(db);
       for (let row of rows) {
+        if (current && !current()) break;
         if (recoveryOnly && (!office || row.recoveryOffice !== office.key))
           continue;
         if (row.account !== owner || row.recipient !== target.device) continue;
@@ -1076,6 +1122,7 @@ export async function replies(
   onFirstReply?: (view: View) => void,
   guard?: () => void,
   standby = false,
+  hintedTail?: number,
 ): Promise<View> {
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
@@ -1205,6 +1252,13 @@ export async function replies(
               }
             : undefined;
         }
+        if (
+          standby &&
+          office &&
+          hintedTail &&
+          (inbox.cursors?.[office.key] ?? 0) >= hintedTail
+        )
+          return [];
         if (refresh && office) {
           // Attach the guard to this read only. Never persist it on the route.
           let kind: "events" | "watch" | undefined;

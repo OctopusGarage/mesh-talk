@@ -560,6 +560,34 @@ pub(super) fn router(
         .with_state(office.clone());
     Ok((origins.protect(router), office))
 }
+// The signed watch set carries only the opaque suffixes of MTF3 IDs.
+// Reads, writes and calls retain their independent authorization.
+fn inbox_scopes(packet: &str, primary: &Scope) -> Result<Vec<ConversationId>, Error> {
+    use base64::Engine;
+    let encoded = packet
+        .strip_prefix("inbox-v1/")
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    if raw.len() > 63 * 28 || !raw.len().is_multiple_of(28) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut extra = Vec::new();
+    for suffix in raw.chunks_exact(28) {
+        let mut id = [0; 32];
+        id[..4].copy_from_slice(b"MTF3");
+        id[4..].copy_from_slice(suffix);
+        let conversation = ConversationId::new(id);
+        if hex::encode(id) == primary.mailbox || extra.contains(&conversation) || suffix == [0; 28]
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        extra.push(conversation);
+    }
+    Ok(extra)
+}
+
 async fn events<const DESKTOP: bool>(
     State(office): State<Arc<Office>>,
     origin: Option<axum::Extension<HeaderValue>>,
@@ -608,6 +636,20 @@ async fn events<const DESKTOP: bool>(
         .clone()
         .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let permitted = scopes.clone();
+    let packet = field(&proof, "packet")?;
+    if packet.starts_with("inbox-v1/") {
+        if DESKTOP || !extra.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        scopes.extend(inbox_scopes(packet, &primary)?.into_iter().filter(|id| {
+            let scope = Scope {
+                mailbox: hex::encode(id.as_bytes()),
+                ..primary.clone()
+            };
+            office.phone_allowed(&scope) && !office.bridge_allowed(&scope)
+        }));
+    }
     let mut changes = office.subscribe_mail_changes();
     let mut denied = office.denial_change.subscribe();
     if scopes.iter().any(|id| {
@@ -618,7 +660,7 @@ async fn events<const DESKTOP: bool>(
     }) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let permitted = scopes.clone();
+    let watched = scopes.clone();
     let session = office.clone();
     let account = decode::<32>(&primary.account)?;
     let snapshot = move || {
@@ -638,7 +680,17 @@ async fn events<const DESKTOP: bool>(
             let _permit = permit;
             let (tx, rx) = tokio::sync::mpsc::channel(1);
             let live = tx.clone();
+            let permitted_count = permitted.len();
             let publish = async move {
+                for (id,stamp) in watched.iter().zip(&last).skip(permitted_count) {
+                    let retained = match stamp {
+                        OfficeMailboxStamp::Lan(token) => token.first_seen.is_some(),
+                        OfficeMailboxStamp::Public(cursor) => cursor.is_some(),
+                    };
+                    if retained && tx.send(format!("inbox/{}",hex::encode(id.as_bytes()))).await.is_err() {
+                        return;
+                    }
+                }
                 while changes.changed().await.is_ok() {
                     tokio::time::sleep(Duration::from_millis(150)).await;
                     changes.borrow_and_update();
@@ -646,7 +698,9 @@ async fn events<const DESKTOP: bool>(
                     for (i, (before, after)) in last.iter().zip(&now).enumerate() {
                         if before != after
                             && tx
-                                .send(["changed", "changed/1", "changed/2"][i].to_owned())
+                                .send(if i >= permitted_count {
+                                    format!("inbox/{}",hex::encode(watched[i].as_bytes()))
+                                } else { ["changed", "changed/1", "changed/2"][i].to_owned() })
                                 .await
                                 .is_err()
                         {
@@ -811,7 +865,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -925,7 +979,11 @@ async fn handle(
         return Err(StatusCode::FORBIDDEN);
     }
     if action == "events" {
-        if field(&body, "packet")? != r#"{"subscribe":true}"#
+        let packet = field(&body, "packet")?;
+        let inbox = packet.starts_with("inbox-v1/")
+            && account_access
+            && valid_certificate(&scope, certificate);
+        if (!inbox && packet != r#"{"subscribe":true}"#)
             || (office.grants.contains(&scope) && !office.devices.contains(&scope))
         {
             return Err(StatusCode::FORBIDDEN);
@@ -2232,6 +2290,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn signed_inbox_watch_is_bounded_and_unique() {
+        use base64::Engine;
+        let scope = Scope {
+            account: String::new(),
+            device: String::new(),
+            mailbox: format!("4d544633{}", "01".repeat(28)),
+        };
+        let watch = |ids: &[u8]| {
+            inbox_scopes(
+                &format!(
+                    "inbox-v1/{}",
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(ids)
+                ),
+                &scope,
+            )
+        };
+        assert!(watch(&[0; 28]).is_err());
+        assert!(watch(&[1; 28]).is_err());
+        assert!(watch(&[2; 27]).is_err());
+        assert!(watch(&[2; 56]).is_err());
+        let ids = (2..=65).flat_map(|id| [id; 28]).collect::<Vec<u8>>();
+        assert_eq!(watch(&ids[..63 * 28]).unwrap().len(), 63);
+        assert!(watch(&ids).is_err());
     }
 
     #[test]

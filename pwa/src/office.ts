@@ -16,7 +16,13 @@ interface DesktopProof {
 
 type Endpoint = Office | undefined;
 type Hint =
-  "changed" | "changed/1" | "changed/2" | "directory" | "ready" | "retry";
+  | "inbox"
+  | "changed"
+  | "changed/1"
+  | "changed/2"
+  | "directory"
+  | "ready"
+  | "retry";
 interface Route {
   desktopId?: string;
   scope: string;
@@ -31,6 +37,7 @@ interface Route {
 }
 interface Link extends Route {
   live?: boolean;
+  inbox?: boolean;
   failures: number;
   ready: boolean;
   rtt: number;
@@ -71,7 +78,12 @@ export async function observeOfficeLeases(
 
 // A notification has no delivery authority. Only replies() advances a cursor.
 export function officeListener(
-  changed: (office: Endpoint, hint: Hint, mailbox?: string) => void,
+  changed: (
+    office: Endpoint,
+    hint: Hint,
+    mailbox?: string,
+    tail?: number,
+  ) => void,
   status: (office: Endpoint, ready: boolean, rtt?: number) => void,
 ) {
   const links = new Map<string, Link>();
@@ -189,6 +201,9 @@ export function officeListener(
       }
       const subscription = "mailbox" in proof ? proof : undefined;
       if (!!link.office !== !!subscription) return fail();
+      link.inbox =
+        subscription?.packet?.startsWith("inbox-v1/") ||
+        subscription?.packet === '{"subscribe":true,"inbox":1}';
       link.mailboxes = subscription
         ? [
             subscription.mailbox,
@@ -219,6 +234,18 @@ export function officeListener(
           (ping !== undefined && now - ping >= timeoutMs)
         )
           return fail();
+        if (
+          link.ready &&
+          link.inbox &&
+          typeof data === "string" &&
+          /^inbox\/[a-f0-9]{64}(?:\/[1-9][0-9]{0,15})?$/.test(data)
+        )
+          return changed(
+            link.office,
+            "inbox",
+            data.slice(6, 70),
+            data.length > 70 ? Number(data.slice(71)) : undefined,
+          );
         if (reply && typeof data === "string" && data.startsWith("{"))
           return reply(data);
         if (
@@ -413,7 +440,11 @@ export function officeListener(
   // Reuse the heartbeat deadline for failed HTTPS reads on live standbys.
   function retryRead(office: Office, mailbox: string) {
     const link = routeFor(office);
-    if (link?.ready && link.mailboxes.includes(mailbox))
+    if (
+      link?.ready &&
+      (link.mailboxes.includes(mailbox) ||
+        (link.inbox && (link.retry?.size ?? 0) < 64))
+    )
       (link.retry ??= new Set()).add(mailbox);
   }
   function callSession(office: Office, mailbox: string) {
