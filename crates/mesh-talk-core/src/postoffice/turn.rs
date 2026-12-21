@@ -1,4 +1,4 @@
-//! Issue coturn REST credentials only to enrolled, Noise-authenticated devices.
+//! Issue coturn REST credentials only to enrolled, authenticated devices.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::hmac;
 use serde::Deserialize;
@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 pub(crate) const REQUEST: &[u8] = b"MTTURN1";
 pub(crate) const DENIED: &[u8] = b"MTTURN1-DENIED";
 
-pub(crate) struct Issuer {
+pub struct Issuer {
     key: hmac::Key,
     urls: Vec<String>,
     stun_urls: Vec<String>,
@@ -96,6 +96,14 @@ impl Issuer {
             stun_urls: config.stun_urls,
             devices: config.allowed_devices,
         })
+    }
+
+    /// The caller verifies the device proof and live mailbox authority first.
+    pub fn issue_for_key(&self, key: &[u8; 32], now: u64) -> Option<Vec<u8>> {
+        self.issue(
+            &crate::identity::device::PublicIdentity::user_id_from(key),
+            now,
+        )
     }
 
     pub(crate) fn issue(&self, device: &str, now: u64) -> Option<Vec<u8>> {

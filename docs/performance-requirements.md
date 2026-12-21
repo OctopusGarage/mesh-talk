@@ -600,6 +600,14 @@ their own bounded work budgets and progress evidence.
 
 ### Mobile conversation checks
 
+A foreground audio call has one 20-second budget including any TURN request,
+ICE gathering, signaling and microphone startup. Use at most one live grant
+request per attempt. Send a usable relay candidate without waiting for every
+interface. Mixed mode can use available direct candidates after two seconds.
+Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
+while idle. Verify selected candidate types and stopped tracks in the
+[phone call fixture](post-office-federation.md#foreground-phone-notifications).
+
 An authenticated phone contact refresh can query up to eight locally
 announced LAN offices, two at a time with 200 ms per attempt. Reuse one
 in-memory batch for 30 seconds while the eligible addresses, keys and

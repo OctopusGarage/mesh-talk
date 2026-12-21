@@ -1071,7 +1071,9 @@ unmatched requests. Generic receive permits remain private. Verify the
 returned peer signature, route, role and expiry before sending an offer.
 A matching permit conveys no microphone or input authority.
 
-Require completed ICE gathering and a local candidate. Seal a fresh
+Require a local ICE candidate. Direct mode waits for completed gathering.
+A usable TURN candidate can be sent immediately. Mixed mode can send an
+available direct path after two seconds if TURN gathering stalls. Seal a fresh
 32-byte random nonce input
 and the UTF-8 JSON array `["mt-call-v1", visit, kind, sdp, replyVisit]` with
 the pair mailbox keys. The encrypted offer carries the caller's answer
@@ -1082,11 +1084,26 @@ single audio section, cancellation and wall-clock deadline.
 
 The foreground session owns one peer connection and a 20-second setup
 deadline. Request call audio only after both signed descriptions and the
-direct WebRTC connection succeed. A separate local microphone test stops
+WebRTC connection succeed. A separate local microphone test stops
 its tracks immediately. Close on hangup, route or peer change, page hide,
 socket loss or failed media. Stop late permission results without attaching
-them. No background ringing, media relay or TURN credentials are provided
-by this PWA flow.
+them. There is no background ringing.
+
+Direct mode contacts no TURN provider. Relay approval permits one extra
+`live` request with `turn: true` and a separate random visit on the same
+authorized phone socket. The office signs the newline-separated domain
+`mesh-talk-live-turn-v1`, challenge nonce, visit and exact ICE JSON string.
+The client checks the pinned key, device fingerprint, expiry and TURN URLs
+before configuring WebRTC. Only the requesting device receives this reply.
+Keep coturn credentials in memory and never include them in an invitation.
+The office handles signaling. A separate coturn service carries relay media.
+
+Use the [site TURN configuration](#one-to-one-call-deployment) on a native
+public office. For a Worker, set the secret binding `TURN_ISSUER_CONFIG` to
+the same private JSON string. Include the phone device IDs in `allowed_devices`.
+Both mailbox approval and TURN enrollment are required. Revocation prevents
+new grants. Existing coturn credentials expire in 30 to 60 minutes. Closing
+the dialog releases the connection and resets the next call to direct mode.
 
 Each socket retains at most one permit for up to 20 seconds. Office hibernation,
 disconnection or revocation requires fresh authorization. No office polling,
@@ -1501,7 +1518,11 @@ sealed frame of up to 48 KiB. A busy or retired socket cannot turn that
 frame into stored mail. The socket owner clears the permit on disconnect.
 Test with `PWA_TEST_NATIVE_PUBLIC=1 node scripts/validation/pwa-live-call.mjs tmp/site`
 after building the site and native relay. The fixture uses a private TLS
-proxy, two simulated devices and generated audio.
+proxy, two simulated devices and generated audio. With local coturn installed,
+set `PWA_TEST_TURN=1` and run against each host. Use `PWA_TEST_OFFICE_BUNDLE=1`
+for the built Worker. Verify selected relay pairs on both sides, blocked
+TURN cleanup, mixed-mode direct fallback and zero custody deposits. This
+loopback exercise does not establish connectivity through two physical NATs.
 
 Up to four account bridges can discover the account's active routes and
 signed device denials. Only a certified phone using account access may

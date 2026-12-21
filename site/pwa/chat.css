@@ -569,6 +569,22 @@ main {
 :is(#camera-help, #voice-state, #alert-status)[data-access="blocked"] {
   border-inline-start: 3px solid var(--accent);
 }
+#voice-path:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+#voice-transport {
+  width: 100%;
+  min-height: 44px;
+  font: inherit;
+  color: inherit;
+  background: var(--paper);
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  padding-inline: 10px;
+}
 #voice-state[data-access="ready"]::before {
   content: "✓ ";
   color: var(--accent);

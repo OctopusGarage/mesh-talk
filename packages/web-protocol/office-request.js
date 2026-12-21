@@ -7,7 +7,7 @@ import {
 } from "./envelope.js";
 import { ConnectionProblem, contact, identityReply } from "./http.js";
 // Every operation is explicitly directed to the selected post office.
-import { hex, unhex, utf8, verify } from "./wire.js";
+import { fingerprint, hex, unhex, utf8, verify } from "./wire.js";
 
 // One foreground socket per selected office. Only an idle, exact-scope
 // session may take a request. A lost reply never triggers an implicit resend.
@@ -360,11 +360,12 @@ export async function liveRequest(
   unhex(peer, 32);
   unhex(visit, 32);
   const expires = Date.now() + 20000;
+  const turn = operation === "turn";
   const listen = typeof operation === "function";
   if (role !== undefined && (!listen || !["offer", "answer"].includes(role)))
     throw Error("Invalid live role");
   if (
-    !listen &&
+    !listen && !turn &&
     (!(operation instanceof Uint8Array) ||
       !operation.length ||
       operation.length > 48 * 1024)
@@ -374,7 +375,7 @@ export async function liveRequest(
     peer,
     visit,
     expires,
-    ...(listen ? { listen: role ?? true } : { sealed: hex(operation) }),
+    ...(turn ? { turn: true } : listen ? { listen: role ?? true } : { sealed: hex(operation) }),
   });
   const proof = await mailProof(
     signal
@@ -407,6 +408,28 @@ export async function liveRequest(
   signal?.throwIfAborted();
   if (sessions.get(office.key) !== session || Date.now() >= expires)
     throw Error("Live office session changed");
+  if (turn) {
+    const { servers, signature } = value;
+    if (typeof servers !== "string" || utf8(servers).length > 8192 ||
+        !(await verify(unhex(office.key, 32), unhex(signature, 64),
+          utf8(["mesh-talk-live-turn-v1", proof.nonce, visit, servers].join("\n")))))
+      throw Error("Invalid relay issuer");
+    const id = await fingerprint("mesh-talk-id-v1", unhex(proof.device, 32));
+    const list = JSON.parse(servers);
+    const entry = list?.[0];
+    const expiry = Number(entry?.username?.split(":")[0]);
+    signal?.throwIfAborted();
+    if (sessions.get(office.key) !== session || Date.now() >= expires ||
+        !Array.isArray(list) || !Number.isSafeInteger(expiry) ||
+        expiry * 1000 <= Date.now() || expiry * 1000 > Date.now() + 3660000 ||
+        entry.username !== expiry + ":" + id ||
+        typeof entry.credential !== "string" || !/^[a-zA-Z0-9+/]{27}=$/.test(entry.credential) ||
+        !Array.isArray(entry.urls) || !entry.urls.length || entry.urls.length > 4 ||
+        !entry.urls.every((url) => typeof url === "string" && url.length <= 512 &&
+          /^turns?:[^/@#?\s]+(?:\?transport=(?:udp|tcp))?$/.test(url)))
+      throw Error("Invalid relay configuration");
+    return JSON.stringify({ urls: entry.urls, username: entry.username, credential: entry.credential });
+  }
   if ((listen ? value.listening : value.forwarded) !== true)
     throw Error("Invalid live reply");
   if (role === "answer") {

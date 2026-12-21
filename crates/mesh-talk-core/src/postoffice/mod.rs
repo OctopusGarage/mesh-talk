@@ -46,6 +46,7 @@ pub mod opaque;
 pub(crate) mod plain_custody;
 pub mod public_custody;
 pub(crate) mod turn;
+pub use turn::Issuer as TurnIssuer;
 
 pub use election::{elect, is_post_office};
 

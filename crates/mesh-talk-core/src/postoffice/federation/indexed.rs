@@ -182,6 +182,10 @@ impl IndexedRelayEndpoint {
         self
     }
 
+    pub fn turn_issuer(&self) -> Option<Arc<crate::postoffice::TurnIssuer>> {
+        self.turn_issuer.clone()
+    }
+
     pub fn with_turn_issuer(mut self, path: &std::path::Path) -> std::io::Result<Self> {
         self.turn_issuer = Some(Arc::new(crate::postoffice::turn::Issuer::load(path)?));
         Ok(self)

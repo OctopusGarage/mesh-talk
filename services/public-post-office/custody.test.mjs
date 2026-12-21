@@ -262,6 +262,23 @@ async function liveSocketFixture(t) {
         sent = Promise.withResolvers();
         frame(JSON.stringify({ id, status: 200, value: { listening: true } }));
       },
+      requestRelay(signal) {
+        return api.liveRequest(route, { signing }, account, mailbox, peer, visit, "turn", signal);
+      },
+      async grantRelay({ expires, urls, id, token = visit } = {}) {
+        const fingerprint = hex((await digest(join(text("mesh-talk-id-v1"), bytes(key, 32)))).slice(0, 16));
+        const servers = JSON.stringify([{
+          username: (expires ?? Math.floor(Date.now() / 1000) + 300) + ":" + (id ?? fingerprint),
+          credential: "A".repeat(27) + "=",
+          urls: urls ?? ["turn:relay.test:3478?transport=udp"],
+        }]);
+        const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+          text(["mesh-talk-live-turn-v1", "cc".repeat(32), token, servers].join("\n")));
+        const idValue = await sent.promise;
+        sent = Promise.withResolvers();
+        await frame(JSON.stringify({ id: idValue, status: 200,
+          value: { servers, signature: hex(new Uint8Array(signature)) } }));
+      },
       listen(signal, token = visit) {
         return api.liveRequest(route, { signing }, account, mailbox, peer, token,
           receive, signal);
@@ -278,6 +295,33 @@ async function liveSocketFixture(t) {
   }
   return connect;
 }
+
+test("TURN grants bind the office, device, setup visit and deadline", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  for (const invalid of [
+    { token: "55".repeat(32) },
+    { expires: Math.floor(Date.now() / 1000) - 1 },
+    { expires: Math.floor(Date.now() / 1000) + 86400 },
+    { id: "00".repeat(16) },
+    { urls: ["https://relay.test"] },
+    { urls: ["turn:relay.test", "turn:user@relay.test"] },
+  ]) {
+    const rejected = assert.rejects(link.requestRelay(), /Invalid relay/);
+    await link.grantRelay(invalid);
+    await rejected;
+  }
+  const approved = link.requestRelay();
+  await link.grantRelay();
+  assert.deepEqual(JSON.parse(await approved).urls, ["turn:relay.test:3478?transport=udp"]);
+  const controller = new AbortController();
+  const cancelled = assert.rejects(link.requestRelay(controller.signal));
+  await link.sent;
+  controller.abort();
+  await cancelled;
+  assert.ok(link.socket.signal.aborted);
+  assert.equal(link.receive.mock.callCount(), 0);
+});
 
 test("live visit cancellation retires an unacknowledged request immediately", async (t) => {
   const connect = await liveSocketFixture(t);

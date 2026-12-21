@@ -59,6 +59,22 @@ impl Office {
         {
             return Err(StatusCode::BAD_REQUEST);
         }
+        // The signed request already consumed its challenge. Never put the
+        // grant into a peer invitation, receive permit or custody record.
+        if packet["turn"] == true {
+            let device = decode::<32>(&scope.device)?;
+            let servers = self
+                .turn
+                .get()
+                .and_then(|issuer| issuer.issue_for_key(&device, now / 1000))
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or(StatusCode::FORBIDDEN)?;
+            let nonce = field(&body, "nonce")?;
+            let proof = format!("mesh-talk-live-turn-v1\n{nonce}\n{visit}\n{servers}");
+            return Ok(Json(
+                json!({"servers": servers, "signature":hex::encode(self.identity.sign(proof.as_bytes()))}),
+            ));
+        }
         let signed = json!({"account":scope.account,"mailbox":scope.mailbox,"device":scope.device,
             "packet":raw,"nonce":body["nonce"],"signature":body["signature"]});
         let mut active = self.live.0.lock().expect("live permits");

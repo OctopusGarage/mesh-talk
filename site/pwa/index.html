@@ -562,6 +562,15 @@
     <dialog id="voice-session" aria-labelledby="voice-peer">
       <h2 id="voice-peer"></h2>
       <p id="voice-state" role="status"></p>
+      <label id="voice-path">
+        <span data-zh="语音线路">Audio route</span>
+        <select id="voice-transport" aria-describedby="voice-issuer">
+          <option value="direct" data-zh="仅直连">Direct only</option>
+          <option value="all" data-zh="允许中继，优先直连">Prefer direct, allow relay</option>
+          <option value="relay" data-zh="仅中继">Relay only</option>
+        </select>
+        <small id="voice-issuer"></small>
+      </label>
       <button id="voice-check" data-zh="本机测试麦克风（不发送音频）">Test microphone locally · No audio sent</button>
       <button id="voice-wait" data-zh="允许接听 20 秒">Allow a call for 20 seconds</button>
       <button id="voice-start" class="primary" data-zh="呼叫这台设备">Call this device</button>

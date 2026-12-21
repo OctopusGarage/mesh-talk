@@ -1842,6 +1842,10 @@ Pin up to two call ICE issuers locally per account. Let WebRTC check actual
 candidate pairs instead of rating a relay by its credential response time. A synced message routing
 preference cannot authorize contacting a STUN or TURN provider. Fetch
 credentials only during setup and discard results after a policy change.
+The PWA starts each call dialog in direct mode. Only an explicit relay
+selection approves the displayed, pinned office as issuer for the call.
+Require a signed challenge and a fresh setup visit on the foreground socket.
+Keep the grant local to setup and outside invitations, history and custody.
 Keep media in WebRTC with optional site-managed TURN credentials and no
 per-call changes to host routing tables. Group meetings reuse the sealed
 device-addressed envelope and independently require both devices to have

@@ -21,6 +21,9 @@ export function voiceSession(
   const button = document.querySelector<HTMLButtonElement>("#audio-call")!;
   const sheet = document.querySelector<HTMLDialogElement>("#voice-session")!;
   const start = sheet.querySelector<HTMLButtonElement>("#voice-start")!;
+  const path = sheet.querySelector<HTMLElement>("#voice-path")!;
+  const transport = sheet.querySelector<HTMLSelectElement>("#voice-transport")!;
+  const issuer = sheet.querySelector<HTMLElement>("#voice-issuer")!;
   const check = sheet.querySelector<HTMLButtonElement>("#voice-check")!;
   const wait = sheet.querySelector<HTMLButtonElement>("#voice-wait")!;
   const end = sheet.querySelector<HTMLButtonElement>("#voice-end")!;
@@ -47,13 +50,25 @@ export function voiceSession(
     );
     check.hidden = start.hidden = wait.hidden = false;
     end.textContent = t("Cancel", "取消");
+    transport.value = "direct";
+    path.hidden = false;
+    const host = new URL(route.office.url).host;
+    issuer.textContent = t(
+      "Allowing relay lets " +
+        host +
+        " provide TURN servers for this call. They can see your IP address.",
+      "允许中继后，" +
+        host +
+        " 可为本次通话提供 TURN 服务器。中继服务器可见你的 IP 地址。",
+    );
     sheet.showModal();
     remember(sheet);
   };
 
   function microphoneFailure(error: unknown) {
     const name = error instanceof Error ? error.name : "";
-    state.dataset.access = name === "NotAllowedError" ? "blocked" : "unavailable";
+    state.dataset.access =
+      name === "NotAllowedError" ? "blocked" : "unavailable";
     if (name === "NotAllowedError")
       return t(
         "Allow the microphone in site or system settings, then test again.",
@@ -127,6 +142,8 @@ export function voiceSession(
       target.socket.aborted
     )
       return;
+    const mode = transport.value;
+    path.hidden = true;
     const control = new AbortController();
     const { signal } = control;
     const connection = new RTCPeerConnection({ iceServers: [] });
@@ -147,6 +164,7 @@ export function voiceSession(
       output.srcObject = null;
       stop = undefined;
       if (message && sheet.open) {
+        path.hidden = false;
         state.textContent = message;
         check.hidden = start.hidden = wait.hidden = false;
         end.textContent = t("Close", "关闭");
@@ -232,6 +250,19 @@ export function voiceSession(
         signal,
         account: hex(device.certificate.account_ed25519_pub),
       });
+      if (mode === "relay" || mode === "all") {
+        try {
+          await call.configureRelay(mode);
+        } catch {
+          return finish(
+            t(
+              "Relay access unavailable. Check this office’s TURN settings or choose direct only.",
+              "无法获得中继授权。请检查此邮局的 TURN 设置，或选择仅直连。",
+            ),
+          );
+        }
+        if (!current()) return finish();
+      }
       await call.negotiate(caller, () => {
         state.textContent = t(
           "Waiting for the other device…",

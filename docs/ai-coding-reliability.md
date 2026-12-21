@@ -839,6 +839,12 @@ this with continuous group updates in `repairs failed boot despite group churn`
 and checks transient pressure and revocation in `bounds running identity recovery`
 in [chat tests](../frontend/src/store/chat.test.ts).
 
+For WebRTC setup, a slow interface can keep ICE gathering after a usable
+relay candidate arrives. The foreground call owner may send the authorized
+candidate within the original deadline. Require a candidate and verify the
+selected pair, advancing audio in both directions and track cleanup with
+TURN blocked in `scripts/validation/pwa-live-call.mjs` using `PWA_TEST_TURN=1`.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

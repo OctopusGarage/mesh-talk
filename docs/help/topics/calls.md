@@ -10,10 +10,18 @@ Calling is on by default. If the call buttons are missing, check **More → Sett
 ## Call another browser device on your account
 
 Open the verified device chat on both phones or tablets. Both devices need
-the same public post office with live calls enabled and a direct network path.
+the same public post office with live calls enabled.
 Select **Audio call** in each chat. On first use, choose **Test microphone
 locally** and allow browser access. This checks the microphone briefly
 without sending sound.
+
+Each time you open the call panel, **Audio route** starts at **Direct only**.
+If the devices cannot reach each other, check the office name on both devices.
+Choose **Prefer direct, allow relay** to let WebRTC use a relay when needed,
+or **Relay only** to require one. Both options let that office supply TURN
+servers for this call. These servers can see your IP address. Your operator
+must enable TURN for each participating device that requests it. If approval
+fails, check with the operator or choose **Direct only** and retry.
 
 On one device, choose **Allow a call for 20 seconds**. On the other, choose
 **Call this device**. Keep both pages visible. Audio starts when connected.

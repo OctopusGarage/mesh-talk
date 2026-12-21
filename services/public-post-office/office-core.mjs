@@ -166,6 +166,41 @@ export const office = {
   },
 };
 
+// Same device fingerprint and coturn REST window as the native issuer.
+// Only an authenticated live socket reaches this branch. No durable writes.
+async function turnReply(env, device, nonce, frame, now) {
+  const raw = env.TURN_ISSUER_CONFIG;
+  if (!raw || typeof raw !== "string" || text(raw).length > 65536) return [403, {}];
+  let config;
+  try {
+    config = JSON.parse(raw);
+  } catch {
+    return [403, {}];
+  }
+  const { urls, allowed_devices: devices, shared_secret: secret, stun_urls: stun = [] } = config ?? {};
+  const valid = (list, prefix) => Array.isArray(list) && list.length <= 4 &&
+    list.every((url) => typeof url === "string" && text(url).length <= 512 && prefix.test(url));
+  if (
+    typeof secret !== "string" || text(secret).length < 32 || text(secret).length > 512 ||
+    !valid(urls, /^turns?:[^/@#\s]+$/) || !urls.length ||
+    !valid(stun, /^stun:[^/@#?\s]+$/) ||
+    !Array.isArray(devices) || devices.length > 1024 ||
+    !devices.every((id) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id))
+  ) return [403, {}];
+  const id = hex((await digest(join(text("mesh-talk-id-v1"), bytes(device, 32)))).slice(0, 16));
+  if (!devices.includes(id)) return [403, {}];
+  const username = (Math.floor(now / 1800000) + 2) * 1800 + ":" + id;
+  const key = await crypto.subtle.importKey("raw", text(secret), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, text(username));
+  const credential = btoa(String.fromCharCode(...new Uint8Array(mac)));
+  const servers = JSON.stringify([{ urls, username, credential }, ...(stun.length ? [{ urls: stun }] : [])]);
+  if (text(servers).length > 8192) return [403, {}];
+  const signature = await nodeSignature(await signingKey(env),
+    ["mesh-talk-live-turn-v1", nonce, frame.visit, servers].join("\n"));
+  if (frame.expires <= Date.now()) return [403, {}];
+  return [200, { servers, signature }];
+}
+
 async function signReply(checks, env, action, body, status, value) {
   if (action === "presence-bridge" && status === 200 && value.denied?.length) {
     const key = await signingKey(env);
@@ -414,7 +449,7 @@ export function accountClass(Base, checks) {
           return socket.close(1008, "Invalid scope");
         let [status, value] = await this.handle(action, body, inventory);
         if (action === "live" && status === 202)
-          [status, value] = this.forwardLive(socket, body);
+          [status, value] = await this.forwardLive(socket, body);
         await signReply(checks, this.config, action, body, status, value);
         if (socket.readyState === 1)
           this.sendSocket(socket, JSON.stringify({ id, status, value }));
@@ -439,6 +474,8 @@ export function accountClass(Base, checks) {
         Object.keys(frame).length !== 4
       )
         return [400, {}];
+      if (frame.turn === true)
+        return turnReply(this.config, device, nonce, frame, now);
       if ([true, "offer", "answer"].includes(frame.listen) && frame.sealed === undefined) {
         // Only an explicit offer window exposes its signed visit, and only
         // to the selected device registering the reciprocal answer permit.

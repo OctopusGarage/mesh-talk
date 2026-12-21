@@ -13,6 +13,7 @@ import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
+import { createSocket } from "node:dgram";
 import { setTimeout as delay } from "node:timers/promises";
 import { createRequire } from "node:module";
 import {
@@ -25,7 +26,13 @@ const { Miniflare } = createRequire(
 )("miniflare");
 const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
 const root = await mkdtemp(resolve("tmp/live-call-"));
-let server, browser, worker, native, exited;
+let server, browser, worker, native, exited, relay, stopped;
+const relayTest = process.env.PWA_TEST_TURN === "1";
+async function stopRelay() {
+  if (relay && relay.exitCode === null && !relay.signalCode) relay.kill();
+  await stopped;
+}
+
 const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
 const sockets = new Set();
 try {
@@ -72,19 +79,6 @@ try {
     keys.publicKey.export({ format: "jwk" }).x,
     "base64url",
   ).toString("hex");
-  if (!nativePublic) {
-    worker = endpoint.worker = new Miniflare({
-      ...(await officeModules()),
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      bindings: {
-        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
-        ACCOUNT_KEYS: account,
-        NODE_SIGNING_PKCS8: endpoint.secret,
-        PWA_ORIGIN: origin,
-      },
-    });
-  }
   const pin = createHash("sha256")
     .update(
       new X509Certificate(tls.cert).publicKey.export({
@@ -156,6 +150,48 @@ try {
     ).toString("hex");
     return { account, device: pub.toString("hex"), role: "device", certificate };
   });
+  let issuer;
+  const issuerFile = join(root, "issuer.json");
+  if (relayTest) {
+    const probe = createSocket("udp4");
+    probe.bind(0, "127.0.0.1");
+    await once(probe, "listening");
+    const port = probe.address().port;
+    await new Promise((done) => probe.close(done));
+    issuer = {
+      urls: ["turn:127.0.0.1:" + port + "?transport=udp"],
+      allowed_devices: grants.map(({ device }) => createHash("sha256")
+        .update("mesh-talk-id-v1").update(Buffer.from(device, "hex")).digest("hex").slice(0, 32)),
+      shared_secret: randomUUID(),
+    };
+    await writeFile(issuerFile, JSON.stringify(issuer), { mode: 0o600 });
+    await writeFile(join(root, "turn.conf"), [
+      "listening-ip=127.0.0.1", "relay-ip=127.0.0.1", "listening-port=" + port,
+      "no-tcp", "no-tls", "no-dtls", "no-cli", "no-tcp-relay", "no-multicast-peers",
+      "allow-loopback-peers", "denied-peer-ip=0.0.0.0-255.255.255.255",
+      "allowed-peer-ip=127.0.0.1", "realm=local.test", "use-auth-secret",
+      "static-auth-secret=" + issuer.shared_secret, "relay-threads=1",
+      "userdb=" + join(root, "turn.db"), "pidfile=" + join(root, "turn.pid"),
+      "log-file=stdout", "",
+    ].join("\n"), { mode: 0o600 });
+    relay = spawn("turnserver", ["-c", join(root, "turn.conf")], { cwd: root, stdio: "ignore" });
+    stopped = once(relay, "exit");
+    await once(relay, "spawn");
+  }
+  if (!nativePublic) {
+    worker = endpoint.worker = new Miniflare({
+      ...(await officeModules()),
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      bindings: {
+        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+        ACCOUNT_KEYS: account,
+        NODE_SIGNING_PKCS8: endpoint.secret,
+        PWA_ORIGIN: origin,
+        ...(relayTest ? { TURN_ISSUER_CONFIG: JSON.stringify(issuer) } : {}),
+      },
+    });
+  }
   if (nativePublic) {
     for (const [i, page] of pages.entries()) {
       grants[i].mailbox = await page.evaluate(async (peer) => {
@@ -175,6 +211,7 @@ try {
       "--password", "temporary", "--post-office", "--port", "0", "--discovery-port", "0",
       "--office-http-port", String(port), "--office-http-public",
       "--office-http-grants", rules, "--pwa-origin", origin,
+      ...(relayTest ? ["--turn-issuer-config", issuerFile] : []),
     ], { stdio: ["ignore", "ignore", "inherit"] });
     exited = once(native, "exit");
     endpoint.worker = nativeOfficeAdapter("http://127.0.0.1:" + port);
@@ -500,6 +537,32 @@ try {
       ["ended"],
     );
   }
+  for (const page of pages) {
+    assert.equal(await page.locator("#voice-transport").inputValue(), "direct");
+    assert.ok((await page.locator("#voice-issuer").textContent()).includes(new URL(origin).host));
+  }
+  await a.locator("#voice-transport").selectOption("relay");
+  if (relayTest) {
+    assert.equal(relay.exitCode, null);
+    await b.locator("#voice-transport").selectOption("relay");
+    await a.evaluate(() => {
+      const read = Response.prototype.json;
+      Response.prototype.json = async function () {
+        const value = await read.call(this);
+        if (value?.servers) {
+          value.signature = "00".repeat(64);
+          window.badIssuer = true;
+          Response.prototype.json = read;
+        }
+        return value;
+      };
+    });
+  }
+  await a.locator("#voice-start").click();
+  await a.getByText(/Relay access unavailable/).waitFor();
+  if (relayTest) assert.equal(await a.evaluate(() => window.badIssuer), true);
+  else await a.locator("#voice-transport").selectOption("direct");
+  assert.equal(await a.evaluate(() => window.opened.length), 1);
   await b.locator("#voice-wait").click();
   await b.getByText(/Waiting for the other device/).waitFor();
   // Even a successful office reply cannot replace the waiting device's signature.
@@ -521,7 +584,7 @@ try {
   assert.equal(await a.evaluate(() => window.opened.length), 1);
   await a.locator("#voice-start").click();
   for (const page of pages) {
-    await page.getByText(/Connected · Microphone on/).waitFor();
+    await page.getByText(/Connected · Microphone on/).waitFor({ timeout: 22000 });
     assert.deepEqual(
       await page.evaluate(() => window.opened.map((t) => t.readyState)),
       ["ended", "live"],
@@ -536,6 +599,17 @@ try {
       return audio.totalSamplesReceived > window.first;
     });
   }
+  if (relayTest) {
+    for (const page of pages) {
+      assert.deepEqual(await page.evaluate(async () => {
+        const stats = await window.connection.getStats();
+        const transport = [...stats.values()].find((row) => row.selectedCandidatePairId);
+        const pair = stats.get(transport.selectedCandidatePairId);
+        return [stats.get(pair.localCandidateId).candidateType, stats.get(pair.remoteCandidateId).candidateType];
+      }), ["relay", "relay"]);
+    }
+    console.log("Verified relay-only selected ICE pairs and advancing audio on both phones.");
+  }
   await a.locator("#voice-end").click();
   await b.getByText("Call ended.").waitFor();
   for (const page of pages)
@@ -543,9 +617,28 @@ try {
       await page.evaluate(() => window.opened.map((t) => t.readyState)),
       ["ended", "ended"],
     );
+  if (relayTest) {
+    await stopRelay();
+    await a.locator("#audio-call").click();
+    await a.locator("#voice-transport").selectOption("relay");
+    await b.locator("#voice-wait").click();
+    await b.getByText(/Waiting for the other device/).waitFor();
+    await a.locator("#voice-start").click();
+    await a.getByText(/Couldn’t connect|Call timed out/).waitFor({timeout: 23000});
+    await b.getByText(/Couldn’t connect|Call timed out/).waitFor({timeout: 23000});
+    for (const page of pages) {
+      assert.deepEqual(await page.evaluate(() => window.opened.map((t) => t.readyState)), ["ended", "ended"]);
+      assert.equal(await page.evaluate(() => window.connection.signalingState), "closed");
+    }
+    await a.locator("#voice-end").click();
+    await b.locator("#voice-transport").selectOption("all");
+    console.log("Blocked TURN closed both connections without starting a microphone.");
+  }
   // Repeat with the roles reversed. Hold the browser permission result
   // past loss of the foreground socket. No late stream may be published.
   await a.locator("#audio-call").click();
+  assert.equal(await a.locator("#voice-transport").inputValue(), "direct");
+  if (relayTest) await a.locator("#voice-transport").selectOption("all");
   await a.locator("#voice-wait").click();
   await a.getByText(/Waiting for the other device/).waitFor();
   await a.evaluate(() => {
@@ -559,6 +652,16 @@ try {
   });
   await b.locator("#voice-start").click();
   await a.waitForFunction(() => !!window.grant);
+  if (relayTest) {
+    for (const page of pages)
+      assert.equal(await page.evaluate(async () => {
+        const stats = await window.connection.getStats();
+        const transport = [...stats.values()].find((row) => row.selectedCandidatePairId);
+        const pair = stats.get(transport.selectedCandidatePairId);
+        return stats.get(pair.localCandidateId).candidateType;
+      }), "host");
+    console.log("Mixed mode used direct audio transport while TURN was offline.");
+  }
   await a.context().setOffline(true);
   await a.locator("#voice-session").waitFor({ state: "hidden" });
   await a.evaluate(() => window.grant());
@@ -584,6 +687,7 @@ try {
     "Two foreground WSS sessions negotiated WebRTC. Both received advancing non-silent audio. No custody deposits.",
   );
 } finally {
+  await stopRelay();
   await browser?.close();
   for (const socket of sockets) socket.destroy();
   server?.close();

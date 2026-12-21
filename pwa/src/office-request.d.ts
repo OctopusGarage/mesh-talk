@@ -43,7 +43,7 @@ export function liveRequest(
   mailbox: string,
   peer: string,
   visit: string,
-  operation: Uint8Array | ((sealed: Uint8Array<ArrayBuffer>) => void),
+  operation: "turn" | Uint8Array | ((sealed: Uint8Array<ArrayBuffer>) => void),
   signal?: AbortSignal,
   role?: "offer" | "answer",
 ): Promise<string | undefined>;

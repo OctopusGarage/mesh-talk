@@ -475,7 +475,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir_lock = ProfileStorageLease::acquire(&data_dir)?;
 
     if args.post_office {
-        return run_post_office(args, network_configuration, data_dir_lock).await;
+        return Box::pin(run_post_office(args, network_configuration, data_dir_lock)).await;
     }
     let password = args
         .password
@@ -941,6 +941,21 @@ async fn run_post_office(
     } else {
         None
     };
+    let trust = network.clone().map(IndexedRelayTrust::Network).or_else(|| {
+        federation_enabled.then(|| {
+            IndexedRelayTrust::Pinned(Arc::new(
+                args.federation_peers
+                    .iter()
+                    .map(|seed| seed.id.clone())
+                    .collect(),
+            ))
+        })
+    });
+    let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust);
+    let endpoint = match args.turn_issuer_config.as_deref() {
+        Some(path) => endpoint.with_turn_issuer(path)?,
+        None => endpoint,
+    };
     let mut lan_listener = None;
     let local_office = if let (Some(port), Some(grants)) =
         (args.office_http_port, args.office_http_grants.as_ref())
@@ -955,6 +970,9 @@ async fn run_post_office(
             None,
             public_custody,
         )?;
+        if let Some(issuer) = endpoint.turn_issuer() {
+            office.turn.get_or_init(|| issuer);
+        }
         if let Some(path) = &args.office_push_file {
             office.configure_push(path)?;
         }
@@ -1013,24 +1031,9 @@ async fn run_post_office(
         background.office_upstream = Some((stop, tokio::spawn(connector.run(rx))));
     }
 
-    let trust = network.clone().map(IndexedRelayTrust::Network).or_else(|| {
-        federation_enabled.then(|| {
-            IndexedRelayTrust::Pinned(Arc::new(
-                args.federation_peers
-                    .iter()
-                    .map(|seed| seed.id.clone())
-                    .collect(),
-            ))
-        })
-    });
-    let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust)
-        .with_lan_listener(lan_listener);
+    let endpoint = endpoint.with_lan_listener(lan_listener);
     let endpoint = match args.drive_config.as_deref() {
         Some(path) => endpoint.with_drive_config(path)?,
-        None => endpoint,
-    };
-    let endpoint = match args.turn_issuer_config.as_deref() {
-        Some(path) => endpoint.with_turn_issuer(path)?,
         None => endpoint,
     };
     let endpoint = match args.voice_fanout_config.as_deref() {

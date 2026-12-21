@@ -30,15 +30,23 @@ export async function liveCall(session: Session) {
   }
   active();
 
+  let mode: "direct" | "all" | "relay" = "direct";
+  let directFallback = false;
+  function ready() {
+    const sdp = connection.localDescription?.sdp ?? "";
+    if (mode !== "direct" && /^a=candidate:.* typ relay(?: |$)/m.test(sdp))
+      return true;
+    if (mode === "all" && directFallback && /^a=candidate:\S+/m.test(sdp))
+      return true;
+    return connection.iceGatheringState === "complete";
+  }
+
   // Include a random prefix because wrapMail derives its IV from the first
   // 32 bytes. Bind the description to its direction and one-use visit.
   async function send(kind: Kind, visit: string, reply?: string) {
     active();
     const description = connection.localDescription;
-    if (
-      description?.type !== kind ||
-      connection.iceGatheringState !== "complete"
-    )
+    if (description?.type !== kind || !ready())
       throw Error("Call description not ready");
     if (!/^a=candidate:\S+/m.test(description.sdp))
       throw Error("ICE gathering completed without a media candidate");
@@ -141,19 +149,54 @@ export async function liveCall(session: Session) {
     active();
     await connection.setLocalDescription();
     active();
-    if (connection.iceGatheringState === "complete") return;
+    if (ready()) return;
     await new Promise<void>((resolve, reject) => {
+      // A slow secondary interface can keep ICE gathering after a usable
+      // relay is present. A mixed route can also use an existing direct path.
+      const fallback =
+        mode === "all"
+          ? setTimeout(() => {
+              directFallback = true;
+              changed();
+            }, 2000)
+          : undefined;
       function changed() {
-        if (connection.iceGatheringState === "complete" || signal.aborted) {
+        if (ready() || signal.aborted) {
+          clearTimeout(fallback);
+          connection.removeEventListener("icecandidate", changed);
           connection.removeEventListener("icegatheringstatechange", changed);
           signal.removeEventListener("abort", changed);
           if (signal.aborted) reject(signal.reason);
           else resolve();
         }
       }
+      connection.addEventListener("icecandidate", changed);
       connection.addEventListener("icegatheringstatechange", changed);
       signal.addEventListener("abort", changed);
     });
+  }
+
+  // A separate signed request keeps credentials out of reciprocal permits.
+  // Apply before any local description so relay-only never gathers host ICE.
+  async function configureRelay(policy: "all" | "relay") {
+    active();
+    const grant = await liveRequest(
+      office,
+      device,
+      account,
+      mailbox,
+      remote,
+      hex(crypto.getRandomValues(new Uint8Array(32))),
+      "turn",
+      signal,
+    );
+    active();
+    if (!grant || connection.localDescription) throw Error("Relay unavailable");
+    connection.setConfiguration({
+      iceServers: [JSON.parse(grant)],
+      iceTransportPolicy: policy,
+    });
+    mode = policy;
   }
 
   // Both devices generate their own receive visit. The answer address
@@ -180,5 +223,5 @@ export async function liveCall(session: Session) {
     }
     active();
   }
-  return { mailbox, send, listen, negotiate };
+  return { mailbox, send, listen, negotiate, configureRelay };
 }
