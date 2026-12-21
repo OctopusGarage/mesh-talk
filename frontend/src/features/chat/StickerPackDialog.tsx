@@ -50,6 +50,7 @@ export function StickerPackDialog({
   const [attempt, retry] = useState(0);
   const [selected, select] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [refresh, setRefresh] = useState<PackRefreshError>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<string>();
@@ -219,6 +220,21 @@ export function StickerPackDialog({
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  const safeAction = useRef<HTMLButtonElement>(null);
+  const phase = refresh
+    ? "refresh"
+    : failed || local.error
+      ? "retry"
+      : !image || local.loading
+        ? "loading"
+        : installed
+          ? "installed"
+          : confirm === key
+            ? "confirm"
+            : "install";
+  useEffect(() => {
+    if (!retired) safeAction.current?.focus();
+  }, [phase, retired]);
   if (retired) return null;
   return (
     <Dialog
@@ -242,16 +258,21 @@ export function StickerPackDialog({
         </DialogDescription>
         {refresh ? (
           <>
-            <p role="alert">{t("personalStickers.refreshInstalled")}</p>
+            <p role="alert">
+              {t("personalStickers.refreshInstalled")}{" "}
+              {refreshFailed && t("common.loadFailed")}
+            </p>
             <button
+              ref={safeAction}
               disabled={busy}
               onClick={async () => {
+                setRefreshFailed(false);
                 setBusy(true);
                 try {
                   await refresh.retry();
                   setRefresh(undefined);
                 } catch {
-                  /* Keep the refresh action available. */
+                  setRefreshFailed(true);
                 } finally {
                   setBusy(false);
                 }
@@ -266,6 +287,7 @@ export function StickerPackDialog({
               {t(failed ? "files.unavailable" : "common.loadFailed")}
             </p>
             <button
+              ref={safeAction}
               onClick={() => {
                 setFailed(false);
                 retry(attempt + 1);
@@ -306,6 +328,7 @@ export function StickerPackDialog({
               ))}
             </div>
             <button
+              ref={safeAction}
               className="rounded-md bg-primary p-2 text-primary-foreground"
               onClick={() => {
                 const lib = personal();
@@ -359,6 +382,7 @@ export function StickerPackDialog({
             {confirm === key ? (
               <div className="flex flex-wrap justify-end gap-2">
                 <button
+                  ref={safeAction}
                   type="button"
                   disabled={busy}
                   className="rounded-md px-3 py-2 hover:bg-accent"
@@ -384,6 +408,7 @@ export function StickerPackDialog({
               </div>
             ) : (
               <button
+                ref={safeAction}
                 type="button"
                 disabled={busy}
                 className="rounded-md bg-primary p-2 text-primary-foreground disabled:opacity-60"

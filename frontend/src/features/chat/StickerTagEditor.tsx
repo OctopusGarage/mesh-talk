@@ -86,7 +86,7 @@ export function StickerTagEditor({
   };
   return (
     <div
-      className="space-y-2 p-3 text-sm"
+      className="min-h-0 overflow-y-auto space-y-2 p-3 text-sm"
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (
@@ -112,6 +112,9 @@ export function StickerTagEditor({
         value={value}
         maxLength={80}
         disabled={busy}
+        onCompositionStart={() => {
+          changed.current = true;
+        }}
         onChange={(e) => {
           changed.current = true;
           setValue(e.target.value);

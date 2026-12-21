@@ -857,6 +857,7 @@ export function createPacksStore(
             await reload();
           } catch {
             lease.requireCurrent();
+            set({ loaded: false });
             throw new PackRefreshError(async () => {
               lease.requireCurrent();
               await reload();

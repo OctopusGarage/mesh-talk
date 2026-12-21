@@ -960,7 +960,8 @@ it("retries a failed post-install refresh without another write or crossing acco
     .catch((error: unknown) => error);
   expect(result).toBeInstanceOf(PackRefreshError);
   if (!(result instanceof PackRefreshError)) throw result;
-  await result.retry();
+  expect(use.getState().loaded).toBe(false);
+  await store.load();
   expect(use.getState().packs[0].id).toBe("test.library");
   expect(update).toHaveBeenCalledOnce();
   store.setScope("owner", "second");

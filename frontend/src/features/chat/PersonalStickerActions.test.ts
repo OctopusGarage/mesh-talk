@@ -149,3 +149,28 @@ it("opens an uninstalled source, reports save failure and discards expired or st
     vi.useRealTimers();
   }
 });
+
+it("requires a capable picker and hands a pack to only one listener", async () => {
+  const lib = personal()!;
+  const open = vi.fn();
+  function Listener({ enabled }: { enabled: boolean }) {
+    useStickerActions(open, enabled);
+    return null;
+  }
+  await act(async () =>
+    root.render(createElement(Listener, { enabled: false })),
+  );
+  expect(signal({ lib, pack: "cats" })).toBe(false);
+  await act(async () =>
+    root.render(
+      createElement(
+        "div",
+        null,
+        createElement(Listener, { enabled: true }),
+        createElement(Listener, { enabled: true }),
+      ),
+    ),
+  );
+  expect(signal({ lib, pack: "cats" })).toBe(true);
+  expect(open).toHaveBeenCalledOnce();
+});

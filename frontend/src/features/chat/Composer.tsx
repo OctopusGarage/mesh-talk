@@ -413,6 +413,7 @@ export function Composer({
       setStickerPack(id);
       setExpressionTab("stickers");
     }, []),
+    Boolean(onSendSticker),
   );
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };

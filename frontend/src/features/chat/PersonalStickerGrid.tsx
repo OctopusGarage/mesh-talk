@@ -100,7 +100,13 @@ function Cell({
           type="button"
           className={tile + (drop ? " ring-2 ring-primary bg-accent" : "")}
           aria-pressed={editing ? selected : undefined}
-          title={failure ? t("common.loadFailed") : title}
+          title={
+            failure
+              ? t("common.loadFailed")
+              : row.rank != null
+                ? title + " · " + t("personalStickers.tag") + " (Shift+F10)"
+                : title
+          }
           aria-label={
             editing
               ? title
@@ -201,12 +207,11 @@ export function PersonalStickerGrid({
     if (!tagging && returnHash.current) {
       const input = searchBox.current;
       input?.focus();
-      if (
-        !input
-          ?.closest("[data-personal-grid]")
-          ?.querySelector(`[data-sticker-hash="${returnHash.current}"]`)
-      )
-        returnHash.current = undefined;
+      const target = input
+        ?.closest("[data-personal-grid]")
+        ?.querySelector(`[data-sticker-hash="${returnHash.current}"]`);
+      if (target) target.scrollIntoView?.({ block: "nearest" });
+      else returnHash.current = undefined;
     }
     return () => onTagEditing?.(false);
   }, [tagging, onTagEditing]);
@@ -265,11 +270,21 @@ export function PersonalStickerGrid({
         <input
           type="search"
           ref={searchBox}
+          onCompositionStart={() => {
+            returnHash.current = undefined;
+          }}
+          onKeyDown={() => {
+            returnHash.current = undefined;
+          }}
+          onPointerDown={() => {
+            returnHash.current = undefined;
+          }}
           className="h-8 min-w-0 flex-1 rounded-md bg-muted px-2"
           aria-label={t("personalStickers.search")}
           placeholder={t("personalStickers.search")}
           value={query}
           onChange={(e) => {
+            returnHash.current = undefined;
             search(e.target.value);
             go(0);
           }}
