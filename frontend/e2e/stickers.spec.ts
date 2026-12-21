@@ -822,7 +822,7 @@ test("installs a shared pack without subscribing, retries and reopens offline", 
     },
   );
   const button = page
-    .getByRole("button", { name: "View sticker pack", exact: true })
+    .getByRole("button", { name: /^View sticker pack · / })
     .last();
   await button.press("Enter");
   const dialog = page.getByRole("dialog");

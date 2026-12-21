@@ -968,3 +968,26 @@ it("retries a failed post-install refresh without another write or crossing acco
   await expect(result.retry()).rejects.toThrow();
   expect(use.getState().packs).toEqual([]);
 });
+
+it("invalidates the stale catalog after another window replaces a pack", async () => {
+  const { io } = memory();
+  const first = createPacksStore(io).getState();
+  const second = createPacksStore(io).getState();
+  for (const store of [first, second]) store.setScope("owner", "account");
+  await first.load();
+  const expected = first.contentToken("test.library");
+  await second.install(archive("test.library", "Newer"));
+  await expect(
+    first.install(archive(), undefined, {
+      expected,
+      current: () => true,
+      origin: {
+        url: "https://market.example/catalog.json",
+        sha256: "a".repeat(64),
+      },
+    }),
+  ).rejects.toThrow("Installed pack or marketplace changed");
+  await first.load();
+  expect(first.contentToken("test.library")).not.toBe(expected);
+  expect((await first.readPack("test.library"))?.name).toBe("Newer");
+});

@@ -1469,7 +1469,11 @@ export function MessageBubble({
                     triggerRef={stickerTrigger}
                   />
                 ) : isSticker ? (
-                  <StickerStage openPack={openPack} triggerRef={stickerTrigger}>
+                  <StickerStage
+                    description={presentation.label || presentation.fallback}
+                    openPack={openPack}
+                    triggerRef={stickerTrigger}
+                  >
                     {sticker ? (
                       <img
                         src={sticker.url}

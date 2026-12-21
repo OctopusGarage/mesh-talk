@@ -18,7 +18,12 @@ import {
   sameBytes,
   type StickerOrigin,
 } from "@/lib/stickerOrigin";
-import { usePacks, PackIdConflictError, PackRefreshError } from "@/store/packs";
+import {
+  usePacks,
+  PackIdConflictError,
+  PackRefreshError,
+  PackChangedError,
+} from "@/store/packs";
 import { captureRuntimeOwner } from "@/store/ownership";
 import type { ChatMessage } from "@/store/conversationModel";
 import { personal } from "@/lib/personalStickers";
@@ -202,11 +207,12 @@ export function StickerPackDialog({
       }
       if (
         store.contentToken(packId) !== token ||
-        (cause instanceof Error &&
-          cause.message.includes("Installed pack or marketplace changed"))
+        cause instanceof PackChangedError
       ) {
         setConfirm(undefined);
+        setImage(undefined);
         setError(t("personalStickers.libraryChanged"));
+        retry((n) => n + 1);
         return;
       }
       setError(
@@ -387,12 +393,15 @@ export function StickerPackDialog({
               {t("personalStickers.connect", { url: source.url })}
             </p>
             {confirm === key && (
-              <p role="alert" className="break-all">
+              <div role="alert" className="break-all">
+                <p>
+                  {entry?.name} · {entry?.version} → {packId} {origin?.version}
+                </p>
                 {t("packs.marketReplacingFrom", {
                   origin: from?.url ?? t("packs.marketUnknownSource"),
                   target: source.url,
                 })}
-              </p>
+              </div>
             )}
             {error && <p role="alert">{error}</p>}
             {confirm === key ? (

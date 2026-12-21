@@ -16,6 +16,7 @@ const BUNDLED_IDS = (import.meta.env.VITE_BUNDLED_PACK_IDS as string)
   .filter(Boolean);
 const bundledOrder = new Map(BUNDLED_IDS.map((id, index) => [id, index]));
 export const isBundledPack = (id: string) => bundledOrder.has(id);
+export class PackChangedError extends Error {}
 export class PackRefreshError extends Error {
   constructor(readonly retry: () => Promise<void>) {
     super("Pack installed but the library could not refresh.");
@@ -828,7 +829,7 @@ export function createPacksStore(
                 catalogContentToken(pack.id, previous, bundled?.version) !==
                   marketplace.expected)
             )
-              throw new Error(
+              throw new PackChangedError(
                 "Installed pack or marketplace changed. Review and try again.",
               );
             const installed = previous ? previous.pack : bundled;
@@ -864,6 +865,10 @@ export function createPacksStore(
             });
           }
           return pack;
+        } catch (error) {
+          if (error instanceof PackChangedError && lease.current())
+            set({ loaded: false });
+          throw error;
         } finally {
           if (busy.get(pack.id) === token) {
             busy.delete(pack.id);

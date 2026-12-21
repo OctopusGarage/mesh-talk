@@ -8,6 +8,7 @@ import { useFileObjectUrl } from "./mediaFile";
 import { stickerSummary } from "@/lib/stickerMedia";
 
 export function StickerStage({
+  description,
   openPack,
   triggerRef,
   children,
@@ -15,6 +16,7 @@ export function StickerStage({
   openPack?: () => void;
   triggerRef?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
+  description: string;
 }) {
   const { t } = useTranslation();
   const frame = "relative block h-32 w-32 max-w-full";
@@ -24,7 +26,7 @@ export function StickerStage({
       ref={triggerRef}
       type="button"
       title={t("personalStickers.source")}
-      aria-label={t("personalStickers.source")}
+      aria-label={t("personalStickers.source") + " · " + description}
       aria-haspopup="dialog"
       className={
         frame +
@@ -97,7 +99,11 @@ export function MediaSticker({
   const decoded = durable && decodedUrl === url;
   return (
     <div className="w-32 max-w-full space-y-2 text-center">
-      <StickerStage openPack={openPack} triggerRef={triggerRef}>
+      <StickerStage
+        description={label || fallback}
+        openPack={openPack}
+        triggerRef={triggerRef}
+      >
         {preview && !decoded ? (
           <img
             data-testid="outgoing-media-preview"
