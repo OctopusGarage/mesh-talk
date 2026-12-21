@@ -335,7 +335,6 @@ export function chatTools(
     },
     { passive: false },
   );
-  $("cancel-action").onclick = () => actions.close();
   $("copy-message").onclick = async () => {
     const text = selected;
     if (text === undefined) return;
@@ -353,7 +352,26 @@ export function chatTools(
       $("selection").select();
     }
   };
+  let actionSource:
+    { chat: ChatKey; bubble: HTMLButtonElement; id?: string } | undefined;
+  function closeActions() {
+    const source = actionSource;
+    actions.close();
+    if (!source || source.chat !== key) return;
+    // A receipt may replace the original bubble while the dialog is open.
+    const target = source.bubble.isConnected
+      ? source.bubble
+      : source.id
+        ? Array.from(list.querySelectorAll("li"))
+            .find((item) => item.dataset.message === source.id)
+            ?.querySelector("button")
+        : undefined;
+    target?.focus({ preventScroll: true });
+  }
+  $("cancel-action").onclick = closeActions;
   actions.onclose = () => {
+    if (actions.open) return;
+    actionSource = undefined;
     selected = undefined;
     $("selection").value = "";
     $("message-times").textContent = "";
@@ -363,6 +381,8 @@ export function chatTools(
     const bubble =
       event.target instanceof Element && event.target.closest("button");
     if (!bubble || !key) return;
+    const id = bubble.closest("li")?.dataset.message;
+    actionSource = { chat: key, bubble, id };
     selected = bubble.textContent;
     $("selection").value = selected;
     $("message-times").textContent = bubble.dataset.times
@@ -383,6 +403,7 @@ export function chatTools(
     update();
   };
   return {
+    closeActions,
     filter,
     match,
     nearEnd,

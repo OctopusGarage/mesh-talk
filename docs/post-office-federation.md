@@ -986,6 +986,11 @@ Offices advertising `directory: 1` accept a signed `directory` action using
 the existing challenge and SHA-256 packet digest. Require a phone grant.
 An authenticated phone supplies a revision and optionally an opaque body.
 Return data only for a newer revision. A complete replacement covers removals.
+With a confirmed account grant, locate the replica using the mailbox derived
+from the phone and its certified pairing computer, regardless of the selected
+chat. Neither an open conversation nor a reachable computer is required.
+When both the local copy and that slot are empty, a previously used chat can
+supply a legacy replica. A mailbox-only grant stays within its original scope.
 Store one value per account, device and mailbox, up to 64 scopes and 120 KiB
 each. A LAN office uses a volatile cache. Both public hosts retain sealed
 copies until replacement, device revocation or account shutdown.

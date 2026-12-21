@@ -2,6 +2,16 @@
 // No desktop endpoint exists during this independent phone-to-phone exchange.
 import assert from "node:assert/strict";
 
+// Await the result itself. Playwright can treat a Promise from a page
+// predicate as truthy before the IndexedDB or gateway read has settled.
+export async function waitForCommit(read, description, polling = 100, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (!(await read())) {
+    assert.ok(Date.now() < deadline, description);
+    await new Promise((resolve) => setTimeout(resolve, polling));
+  }
+}
+
 export async function phoneProfiles(browser, origin) {
   const pages = await Promise.all(
     [0, 1].map(async () => {
@@ -276,7 +286,7 @@ export async function phoneProfiles(browser, origin) {
           await page.reload();
           await page.locator("#recent").click();
           await page.locator("#compose:visible").waitFor();
-          await page.waitForFunction(
+          await waitForCommit(() => page.evaluate(
             async ({ peer, key }) => {
               const { localPreference } = await import("./outbox.js");
               const route = await localPreference(
@@ -285,13 +295,28 @@ export async function phoneProfiles(browser, origin) {
               return route?.backup?.key === key;
             },
             { peer: contacts[1 - i], key: office.key },
-          );
+          ), "Missing committed account route");
         }),
       );
       console.log(
         "Passed automatic account access on two phones without mailbox grants.",
       );
       const [first, second] = pages;
+      await first.evaluate(async ({ office, peer }) => {
+        const { directoryExchange, accountOfficeKey } = await import("./directory.js");
+        const { savedBinding } = await import("./device.js");
+        const { localPreference } = await import("./outbox.js");
+        const routes = await localPreference(accountOfficeKey(await savedBinding()));
+        if (!routes?.some(r => r.key === office.key && r.url === office.url))
+          throw Error("Missing approved account route");
+        const snapshot = { revision: Date.now(), contacts: [peer] };
+        await directoryExchange([office], peer, snapshot, () => {});
+        const restored = await directoryExchange([office], undefined, undefined, () => {});
+        if (restored?.contacts[0]?.device !== peer.device ||
+            restored.revision !== snapshot.revision)
+          throw Error("Account directory depends on the selected conversation");
+      }, { office, peer: contacts[1] });
+      console.log("Passed account directory recovery without a selected chat.");
       await second.context().setOffline(true);
       // A desktop can publish a profile and a reaction before the mailbox
       // returns earlier text. Use independent native tags and real signatures.

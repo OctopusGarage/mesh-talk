@@ -625,12 +625,14 @@
       "min_score": 0.85,
       "scenario": "Filter the inbox without losing context. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
+        "An office reply updates the preview, unread badge and current filter without opening the chat. A local draft keeps its preview.",
         "The local All, Unread and Drafts scopes include the recent row and work without history fetches.",
         "Search temporarily spans all scopes and clearing restores the previous scope. Contacts searches names independently.",
         "Selection has a programmatic state. Empty filtered results explain what happened."
       ],
       "captures": [
         "draft",
+        "inbox-reply",
         "empty-filter",
         "contacts-tab"
       ]

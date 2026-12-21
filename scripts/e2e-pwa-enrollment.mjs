@@ -15,6 +15,7 @@ import {
   chromium,
   webkit,
 } from "../frontend/node_modules/playwright/index.mjs";
+import { waitForCommit } from "./validation/pwa-phone-pair.mjs";
 import { capturePhone, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
@@ -636,6 +637,9 @@ try {
       [
         "--name",
         "Browser test",
+        // Independent sibling history reception requires explicit bridge
+        // discovery on the paired desktop, including after a restart.
+        ...(process.env.PWA_TEST_NATIVE_OFFICE === "1" ? ["--bridge-discovery"] : []),
         "--keystore",
         join(dir, "profile/device"),
         "--password",
@@ -2090,9 +2094,10 @@ try {
   await capture("actions");
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
-  assert.ok(
-    await incomingBubble.evaluate((el) => el === document.activeElement),
+  await page.waitForFunction(
+    () => document.activeElement?.closest("#reply-list button")?.textContent === "Got it, see you soon!",
   );
+  assert.ok(await incomingBubble.evaluate((el) => el === document.activeElement));
   assert.ok(await page.locator("#chat").isVisible());
   await incomingBubble.click();
   await page.evaluate(() =>
@@ -2655,16 +2660,10 @@ try {
   await context.setOffline(false);
   await page.goto(origin + "/mesh-talk/pwa/");
   await page.locator('#chats-tab[aria-current="page"]').waitFor();
-  await page.waitForFunction(async () => {
-    const { openDatabase } = await import("./device.js");
-    const { result } = await import("./message-storage.js");
-    const db = await openDatabase();
-    try {
-      return (await result(db.transaction("outbox").objectStore("outbox").count())) === 0;
-    } finally {
-      db.close();
-    }
-  });
+  await waitForCommit(
+    async () => (await pending()).length === 0,
+    "Cold start left unsent messages without a selected recipient",
+  );
   assert.equal(await page.locator("#chat").isVisible(), false);
   await page.evaluate(async (peer) => {
     const { localPreference } = await import("./outbox.js");

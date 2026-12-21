@@ -607,6 +607,7 @@ main {
     padding-bottom: max(18px, env(safe-area-inset-bottom));
   }
 }
+#camera #camera-help,
 #camera small {
   color: #cbdbd6;
 }

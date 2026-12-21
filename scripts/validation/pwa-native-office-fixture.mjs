@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { join, resolve } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 
-import { phoneProfiles } from "./pwa-phone-pair.mjs";
+import { phoneProfiles, waitForCommit } from "./pwa-phone-pair.mjs";
 const run = promisify(execFile);
 async function checkRepliesUntil(page, matches, advance) {
   const deadline = Date.now() + 90000;
@@ -349,7 +349,11 @@ export async function verifyNativeOffice({
       const send = WebSocket.prototype.send;
       window.replyProbe = { original, send, read: false, visible: false };
       function observe(action, body) {
-        if (action === "read" && Number.isSafeInteger(body.after) && !Object.hasOwn(body, "batch"))
+        if (
+          action === "read" &&
+          Number.isSafeInteger(body.after) &&
+          !Object.hasOwn(body, "batch")
+        )
           window.replyProbe.read = true;
         if (
           action === "deposit" &&
@@ -564,6 +568,11 @@ export async function verifyNativeOffice({
       (key) => document.querySelector("#office-key").value === key,
       identity.publicKey,
     );
+    if (!process.env.PWA_TEST_WATCH) {
+      await page.locator("#close").click();
+      await page.locator("#return").click();
+      await page.locator("#recent").waitFor();
+    }
     peer.stdin.write(
       "/account-msg " + account + " Direct native office reply\n",
     );
@@ -574,7 +583,25 @@ export async function verifyNativeOffice({
       ),
       "account message sent",
     );
-    const reply = page.getByText("Direct native office reply", { exact: true });
+    if (!process.env.PWA_TEST_WATCH) {
+      await page
+        .locator("#preview")
+        .filter({ hasText: /^Direct native office reply$/ })
+        .waitFor({ timeout: 30000 });
+      await page.locator("#recent .unread-count").waitFor();
+      await capturePhone(page, "inbox-reply");
+      await page.locator("#recent").click();
+      await sent.filter({ hasText: "Delivered" }).waitFor({ timeout: 30000 });
+      await page.locator("#settings").click();
+      if (!(await page.locator("#pull-mail").isVisible()))
+        await page.locator("#office-settings > summary").click();
+      console.log(
+        "Passed foreground inbox preview and unread badge without opening a chat.",
+      );
+    }
+    const reply = page
+      .locator("#reply-list")
+      .getByText("Direct native office reply", { exact: true });
     await checkRepliesUntil(page, async () => {
       const received = await reply.isVisible();
       const delivered = (await sent.innerText()).includes("Delivered");
@@ -734,24 +761,26 @@ export async function verifyNativeOffice({
     } finally {
       await page.context().setOffline(false);
     }
-    await page.waitForFunction(
-      async () => {
-        const { accountChat } = await import("./recipient.js");
-        const { localPreference } = await import("./outbox.js");
-        const answer = await accountChat(
-          await localPreference("last-recipient"),
-        );
-        return [
-          "Offline custody via public office",
-          "Direct native office delivery",
-        ].every(
-          (text) =>
-            answer.messages.filter((m) => m.own && m.text === text).length ===
-            1,
-        );
-      },
-      undefined,
-      { polling: 1000, timeout: 60000 },
+    await waitForCommit(
+      () =>
+        page.evaluate(async () => {
+          const { accountChat } = await import("./recipient.js");
+          const { localPreference } = await import("./outbox.js");
+          const answer = await accountChat(
+            await localPreference("last-recipient"),
+          );
+          return [
+            "Offline custody via public office",
+            "Direct native office delivery",
+          ].every(
+            (text) =>
+              answer.messages.filter((m) => m.own && m.text === text).length ===
+              1,
+          );
+        }),
+      "Missing independent desktop history before phone backfill",
+      1000,
+      60000,
     );
     await page.evaluate(() => window.unlockHistory());
     console.log(
@@ -841,29 +870,34 @@ export async function verifyNativeOffice({
       },
       { url: local, key: identity.publicKey },
     );
-    await page.waitForFunction(() => window.testHistoryReady(), undefined, {
-      polling: 1000,
-    });
-    await page.waitForFunction(
-      async () => {
-        const { openDatabase } = await import("./device.js");
-        const db = await openDatabase();
-        try {
-          const count = await new Promise((resolve, reject) => {
-            const request = db
-              .transaction("sentHistory")
-              .objectStore("sentHistory")
-              .count();
-            request.onsuccess = () => resolve(request.result);
-            request.onerror = () => reject(request.error);
-          });
-          return count === 0;
-        } finally {
-          db.close();
-        }
-      },
-      undefined,
-      { polling: 250 },
+    await waitForCommit(
+      () => page.evaluate(() => window.testHistoryReady()),
+      "Missing desktop history acknowledgement",
+      1000,
+      30000,
+    );
+    await waitForCommit(
+      () =>
+        page.evaluate(async () => {
+          const { openDatabase } = await import("./device.js");
+          const db = await openDatabase();
+          try {
+            const count = await new Promise((resolve, reject) => {
+              const request = db
+                .transaction("sentHistory")
+                .objectStore("sentHistory")
+                .count();
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            return count === 0;
+          } finally {
+            db.close();
+          }
+        }),
+      "Unacknowledged phone sent history",
+      250,
+      30000,
     );
     await page.evaluate(async () => {
       const { localPreference } = await import("./outbox.js");

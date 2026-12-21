@@ -1,4 +1,4 @@
-import { inboxIndex } from "./directory.js";
+import { accountOfficeKey, inboxIndex } from "./directory.js";
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
@@ -831,9 +831,6 @@ function desktopRoutes(binding: Binding) {
   }));
 }
 let welcomePending = false;
-function accountOfficeKey(binding: Binding) {
-  return "account-offices/" + hex(binding.certificate.signature);
-}
 async function bind(binding: Binding, fresh = false) {
   // Use the certified source device for the initial mailbox challenge, even
   // with no conversation selected. Never create a chat or mark it read.
@@ -1187,7 +1184,7 @@ window.addEventListener("popstate", () => {
     return;
   }
   if ($("message-actions").open) {
-    $("message-actions").close();
+    tools.closeActions();
     return;
   }
   if (dialog.open) {
@@ -1835,21 +1832,13 @@ async function loadContacts() {
         peer.name.trim() || t("Unnamed contact", "未命名联系人");
       const summary = document.createElement("div");
       summary.append(name);
-      if (drafts.has(chatKey(peer)) || recents.has(chatKey(peer))) {
-        row.classList.add("has-preview");
-        const preview = document.createElement("small");
-        preview.dir = "auto";
-        row.classList.toggle("draft", drafts.has(chatKey(peer)));
-        preview.textContent = previewFor(peer);
-        summary.append(preview);
-      }
       row.append(initial, summary);
       if ((counts.get(peer.name.trim()) ?? 0) > 1) {
         const suffix = document.createElement("small");
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
       }
-      previewTime(row, peer);
+      updatePreview(row, peer);
       contactPeers.set(row, peer);
       row.onclick = () =>
         sending
@@ -2218,6 +2207,21 @@ function previewTime(row: HTMLElement, peer?: Contact) {
       ? timeFormat.format(date)
       : dayFormat.format(date);
   if (!stamp.parentNode) row.append(stamp);
+}
+function updatePreview(row: HTMLElement, peer: Contact) {
+  const key = chatKey(peer);
+  if (row === $("recent")) $("preview").textContent = previewFor(peer);
+  else if (drafts.has(key) || recents.has(key)) {
+    const summary = required(row.querySelector("div"));
+    const preview =
+      summary.querySelector("small") ?? document.createElement("small");
+    preview.dir = "auto";
+    preview.textContent = previewFor(peer);
+    if (!preview.parentNode) summary.append(preview);
+    row.classList.add("has-preview");
+  }
+  row.classList.toggle("draft", drafts.has(key));
+  previewTime(row, peer);
 }
 function previewFor(peer: Contact) {
   const draft = drafts.get(chatKey(peer)),
@@ -3106,7 +3110,9 @@ async function accountHint(office: Office, mailbox: string, tail?: number) {
   entry.offices.add(office.key);
   indexedMail.set(mailbox, entry);
   const key = office.key + mailbox;
-  if (!tail || !otherMail.has(key))
+  // A live wake has no cursor and must win over any catch-up hint.
+  const queued = otherMail.get(key);
+  if (!queued || !tail || (queued.tail && tail > queued.tail))
     otherMail.set(key, { office, mailbox, entry, tail });
   void drainOthers();
 }
@@ -3136,6 +3142,8 @@ async function drainOthers() {
           throw new DOMException("Inactive", "AbortError");
       };
       try {
+        guard();
+        await loadRecents();
         guard();
         const rows = await replies(
           peer,
@@ -3175,10 +3183,12 @@ async function drainOthers() {
           )) {
             const contact = contactPeers.get(row);
             if (contact && chatKey(contact) === chatKey(peer))
-              previewTime(row, peer);
+              updatePreview(row, peer);
           }
-          if (recipient === peer) previewTime($("recent"), peer);
+          if (recipient && chatKey(recipient) === chatKey(peer))
+            updatePreview($("recent"), peer);
           orderContacts();
+          tools.filter();
         }
       } catch (error) {
         if (!(error instanceof Error && error.name === "AbortError"))
@@ -3191,8 +3201,16 @@ async function drainOthers() {
 }
 const listener = officeListener(
   (office, event, mailbox, tail) => {
-    if (mailbox && (mailbox !== activeMailbox || screen === "choose")) {
-      if (office && event === "inbox") {
+    if (
+      event !== "directory" &&
+      mailbox &&
+      (mailbox !== activeMailbox || screen === "choose")
+    ) {
+      if (
+        office &&
+        (event === "inbox" ||
+          (event === "retry" && !subscriptions.has(mailbox)))
+      ) {
         void accountHint(office, mailbox, tail).catch(() =>
           listener.retryRead(office, mailbox),
         );

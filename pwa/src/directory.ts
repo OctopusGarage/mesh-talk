@@ -186,6 +186,10 @@ export async function announceAtOffice(
     : false;
 }
 
+export function accountOfficeKey(binding: Binding) {
+  return "account-offices/" + hex(binding.certificate.signature);
+}
+
 // Each office gets only the paired phone's authenticated ciphertext. The
 // local key stays inside the same privacy boundary as history and drafts.
 export async function directoryExchange(
@@ -194,11 +198,14 @@ export async function directoryExchange(
   local: Snapshot | undefined,
   guard: Guard,
 ) {
-  if (!peer || !offices.length || !navigator.onLine) return;
+  if (!offices.length || !navigator.onLine) return;
   const binding = await savedBinding();
   if (!binding) throw Error("Link this phone first");
   const device = { ...(await loadDevice()), certificate: binding.certificate };
-  const box = await federatedMailbox(device, peer);
+  // A certified account grant has one stable directory per installation.
+  // Only a legacy single-mailbox grant needs a conversation to locate it.
+  const approved = await localPreference<Office[]>(accountOfficeKey(binding));
+  let shared: Promise<Box> | undefined, legacy: Promise<Box> | undefined;
   const account = hex(binding.certificate.account_ed25519_pub);
   const scope =
     "contacts-v1/" + account + "/" + hex(binding.certificate.signature);
@@ -240,7 +247,21 @@ export async function directoryExchange(
   }
   const rows = await Promise.allSettled(
     offices.map(async (office) => {
-      const send = (body: { revision: number; data?: string }) =>
+      const stable =
+        binding.source.x25519_pub &&
+        approved?.some(
+          (route) => route.key === office.key && route.url === office.url,
+        );
+      if (!stable && !peer) return;
+      const box = stable
+        ? await (shared ??= federatedMailbox(device, {
+            public: binding.source,
+          }))
+        : await (legacy ??= federatedMailbox(device, peer!));
+      const send = (
+        body: { revision: number; data?: string },
+        mailbox = hex(box.id),
+      ) =>
         mailRequest(
           {
             ...office,
@@ -249,11 +270,21 @@ export async function directoryExchange(
           },
           device,
           account,
-          hex(box.id),
+          mailbox,
           "directory",
           JSON.stringify(body),
         );
-      const reply = await send({ revision: version });
+      let reply = await send({ revision: version });
+      if (
+        stable &&
+        peer &&
+        !local &&
+        reply.revision === 0 &&
+        hex(peer.public.ed25519_pub) !== hex(binding.source.ed25519_pub)
+      ) {
+        const previous = await (legacy ??= federatedMailbox(device, peer));
+        reply = await send({ revision: 0 }, hex(previous.id));
+      }
       if (!Number.isSafeInteger(reply.revision) || reply.revision < 0) return;
       if (reply.revision < version) {
         sealed ??= seal();
