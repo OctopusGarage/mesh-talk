@@ -7243,6 +7243,66 @@ it("revokes an old staged identity when a full reply races a newer pending start
   }
 });
 
+it.each([
+  ["https://third.example.org/catalog.json", null, true],
+  ["https://third.example.org/catalog.json", 12345678900000, false],
+  ["https://third.example.org/catalog.json?private=1", null, false],
+] as const)(
+  "stages sticker source %s with expiry %s only when eligible",
+  async (url, expiry, shared) => {
+    const { usePacks } = await import("./packs");
+    const { splitOrigin } = await import("@/lib/stickerOrigin");
+    const previous = usePacks.getState();
+    const pack: import("@/lib/pack").StickerPack = {
+      kind: "sticker",
+      id: "cats",
+      name: "Cats",
+      format: 1,
+      version: "1.0.0",
+      stickers: [
+        {
+          id: "wave",
+          label: "Wave",
+          fallback: "👋",
+          url: "data:image/jpeg;base64,/9j/2Q==",
+        },
+      ],
+    };
+    const origin = { url, sha256: "a".repeat(64) };
+    usePacks.setState({
+      packs: [pack],
+      readPack: async () => pack,
+      marketplaceOrigin: () => origin,
+    });
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    let staged: number[] = [];
+    invoke.mockImplementation(
+      async (cmd: string, args: { bytes: number[] }) => {
+        if (cmd === "write_temp_file") {
+          staged = args.bytes;
+          throw new Error("stop after staging");
+        }
+        return [];
+      },
+    );
+    try {
+      await useChat.getState().sendSticker("pack:cats:wave", "👋", expiry);
+      const { art, origin: reference } = splitOrigin(
+        Uint8Array.from(staged),
+        "image/jpeg",
+      );
+      expect([...art]).toEqual([255, 216, 255, 217]);
+      expect(reference).toEqual(
+        shared ? { ...origin, version: pack.version } : undefined,
+      );
+    } finally {
+      usePacks.setState(previous, true);
+    }
+  },
+);
+
 // Hybrid sticker delivery keeps the chosen bytes in the ordinary retryable file intent.
 it("sends installed sticker bytes as media and retries that snapshot after pack removal", async () => {
   const { usePacks } = await import("./packs");

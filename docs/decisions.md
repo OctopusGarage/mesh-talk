@@ -782,8 +782,8 @@ See [CI maintenance](ci-maintenance.md).
 
 Keep the existing sticker filename and media manifest. A removable image
 metadata record can pin a catalog and archive without requiring a second
-message. Share third-party URLs only with sender consent. Only the recipient's
-install action may contact the publisher. Verify the pack and original artwork
+message. Include valid official and third-party origins by default. Only the
+recipient's install action may contact the publisher. Verify the pack and original artwork
 before committing to the scoped library. See [installation from chat](CUSTOMIZATION_PACKS.md#install-a-sticker-pack-from-chat).
 
 ## Keep saved stickers independent of pack membership

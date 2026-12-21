@@ -514,7 +514,6 @@
     "saved": "已儲存副本"
   },
   "personalStickers": {
-    "shareSource": "下次傳送時分享貼圖來源 · {{url}}",
     "openPack": "喺貼圖面板開啟",
     "installPack": "加入成套貼圖",
     "connect": "安裝時會連去 {{url}}，唔會自動訂閱。",

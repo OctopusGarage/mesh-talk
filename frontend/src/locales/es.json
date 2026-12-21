@@ -514,7 +514,6 @@
     "saved": "Copia guardada"
   },
   "personalStickers": {
-    "shareSource": "Compartir el enlace con el próximo sticker · {{url}}",
     "openPack": "Abrir en el selector de stickers",
     "installPack": "Instalar paquete de stickers",
     "connect": "La instalación se conecta a {{url}} sin suscribirte.",

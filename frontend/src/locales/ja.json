@@ -514,7 +514,6 @@
     "saved": "保存しました"
   },
   "personalStickers": {
-    "shareSource": "次のスタンプに配布元を添付 · {{url}}",
     "openPack": "スタンプ一覧で開く",
     "installPack": "スタンプ一式を追加",
     "connect": "インストール時に {{url}} に接続します。購読はしません。",

@@ -267,7 +267,7 @@ it.each([true, false])(
   },
 );
 
-it("only shares a custom catalog when the sender selects its URL", async () => {
+it("sends from a custom marketplace without a sharing prompt", async () => {
   const cats = pack("cats");
   const url = "https://third.example.org/catalog.json";
   usePacks.setState({
@@ -276,18 +276,7 @@ it("only shares a custom catalog when the sender selects its URL", async () => {
     marketplaceOrigin: () => ({ url, sha256: "a".repeat(64) }),
   });
   await render();
-  const choice = host.querySelector<HTMLInputElement>(
-    'input[type="checkbox"]',
-  )!;
-  expect(choice.checked).toBe(false);
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
   await click("sticker-option-pack:cats:wave");
   expect(onSend).toHaveBeenLastCalledWith("pack:cats:wave", "👋");
-  await act(async () => choice.click());
-  await click("sticker-option-pack:cats:wave");
-  expect(onSend).toHaveBeenLastCalledWith(
-    "pack:cats:wave",
-    "👋",
-    undefined,
-    url,
-  );
 });

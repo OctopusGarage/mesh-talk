@@ -11,7 +11,6 @@ import { ArrowLeft, Check, ChevronDown, Settings2 } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PackManager } from "@/components/PackManager";
-import { officialMarketplace } from "@/lib/marketplace";
 import { installedStickers } from "@/lib/stickerPacks";
 import { usePackRequest } from "@/lib/usePack";
 import { usePacks } from "@/store/packs";
@@ -32,12 +31,7 @@ export function StickerPicker({
   selected: string | null;
   onSelect: (id: string) => void;
   disabled: boolean;
-  onSend: (
-    id: string,
-    fallback: string,
-    saved?: Saved,
-    shareUrl?: string,
-  ) => void;
+  onSend: (id: string, fallback: string, saved?: Saved) => void;
 }) {
   const { t } = useTranslation();
   const { lib, selected: last } = usePersonal();
@@ -52,9 +46,6 @@ export function StickerPicker({
     packs.find((pack) => pack.id === category) ??
     packs.find((pack) => pack.id === "google-noto") ??
     packs[0];
-  const [shared, setShared] = useState<string>();
-  const url = current && usePacks.getState().marketplaceOrigin(current.id)?.url;
-  const shareKey = JSON.stringify([current?.id, url]);
   const name = (pack: (typeof packs)[number]) =>
     pack.id === "cats" && pack.name === "Cat Stickers"
       ? t("composer.stickerPackCats")
@@ -308,20 +299,6 @@ export function StickerPicker({
           className={scrollArea}
           data-testid="sticker-grid-scroll"
         >
-          {url && url !== officialMarketplace.url && (
-            <label className="flex items-center gap-2 p-1 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={shared === shareKey}
-                onChange={(e) =>
-                  setShared(e.target.checked ? shareKey : undefined)
-                }
-              />
-              <span className="break-all">
-                {t("personalStickers.shareSource", { url })}
-              </span>
-            </label>
-          )}
           {request.error && (
             <p role="alert" className="p-2 text-sm">
               {t("common.loadFailed")}{" "}
@@ -352,11 +329,7 @@ export function StickerPicker({
                     type="button"
                     data-testid={`sticker-option-${s.id}`}
                     disabled={disabled}
-                    onClick={() =>
-                      shared === shareKey && url
-                        ? onSend(s.id, s.emoji, undefined, url)
-                        : onSend(s.id, s.emoji)
-                    }
+                    onClick={() => onSend(s.id, s.emoji)}
                     title={s.label ?? s.emoji}
                     aria-label={t("composer.sendSticker", {
                       emoji: s.label ?? s.emoji,

@@ -514,7 +514,6 @@
     "saved": "副本已保存"
   },
   "personalStickers": {
-    "shareSource": "下次发送时分享表情包来源 · {{url}}",
     "openPack": "在表情面板中打开",
     "installPack": "添加整套表情",
     "connect": "安装时将连接 {{url}}，不会自动订阅该市场。",

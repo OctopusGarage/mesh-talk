@@ -32,7 +32,6 @@ import { useDrafts } from "./drafts";
 import { usePacks } from "./packs";
 import { stickerPackId, stickerById } from "@/lib/stickerPacks";
 import { attachOrigin, splitOrigin } from "@/lib/stickerOrigin";
-import { officialMarketplace } from "@/lib/marketplace";
 import { snapshotSticker } from "@/lib/stickerMedia";
 import { mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
@@ -577,7 +576,6 @@ export interface ChatState
     fallback: string,
     expiresAtMs?: number | null,
     saved?: Saved,
-    shareUrl?: string,
   ) => Promise<void>;
 }
 
@@ -2666,7 +2664,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     }
   },
 
-  sendSticker: async (stickerId, fallback, expiresAtMs, saved, shareUrl) => {
+  sendSticker: async (stickerId, fallback, expiresAtMs, saved) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
@@ -2725,23 +2723,21 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       let transferred = false;
       try {
         const snapshot = snapshotSticker(installed, fallback);
-        const origin =
-          !saved &&
-          packId &&
-          entry &&
-          usePacks.getState().marketplaceOrigin(packId);
         const art = splitOrigin(snapshot.bytes, snapshot.mime).art;
         snapshot.bytes = art;
-        if (
-          origin &&
-          entry &&
-          expiresAtMs == null &&
-          (origin.url === officialMarketplace.url || origin.url === shareUrl)
-        ) {
-          snapshot.bytes = attachOrigin(art, snapshot.mime, {
-            ...origin,
-            version: entry.version,
-          });
+        if (!saved && expiresAtMs == null && packId && entry) {
+          const origin = usePacks.getState().marketplaceOrigin(packId);
+          if (origin) {
+            try {
+              snapshot.bytes = attachOrigin(art, snapshot.mime, {
+                ...origin,
+                version: entry.version,
+              });
+            } catch {
+              // Invalid local provenance must not prevent sending the artwork.
+              snapshot.bytes = art;
+            }
+          }
         }
         stagedPath = await chat.writeTempFile(
           Array.from(snapshot.bytes),

@@ -514,7 +514,6 @@
     "saved": "사본 저장됨"
   },
   "personalStickers": {
-    "shareSource": "다음 스티커와 함께 출처 공유 · {{url}}",
     "openPack": "스티커 선택기에서 열기",
     "installPack": "스티커 팩 설치",
     "connect": "설치 시 구독 없이 {{url}}에 연결합니다.",

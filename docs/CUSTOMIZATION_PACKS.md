@@ -316,12 +316,11 @@ identify an unknown publisher. Keep the single sticker independently if the
 original release is unavailable. Protected, expiring and read-only views
 do not offer this action.
 
-Official marketplace sends include a release reference when it fits.
-For a custom catalog, enable **Share this pack link with the next sticker**
-in the picker before sending. Anyone with the resulting image, including
-recipients of forwarded copies, can read the full catalog URL. Only share
-public links. Personal saves strip the reference and never infer a publisher
-from a matching local ID.
+Stickers sent from installed official and third-party marketplace packs
+automatically include the release reference when it fits. Anyone with the
+image, including recipients of forwarded copies, can read the full catalog
+URL. Use public catalog links. Personal saves strip the reference and never
+infer a publisher from a matching local ID.
 
 The optional image metadata uses ASCII `MeshTalkPackV1`, NUL and a compact
 JSON array of canonical catalog URL, archive SHA-256 and version. The existing

@@ -514,7 +514,6 @@
     "saved": "Copy saved"
   },
   "personalStickers": {
-    "shareSource": "Share this pack link with the next sticker · {{url}}",
     "openPack": "Open in sticker picker",
     "installPack": "Install sticker pack",
     "connect": "Installing connects to {{url}} without subscribing.",

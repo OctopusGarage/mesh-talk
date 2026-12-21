@@ -514,7 +514,6 @@
     "saved": "Cópia salva"
   },
   "personalStickers": {
-    "shareSource": "Compartilhar o link com a próxima figurinha · {{url}}",
     "openPack": "Abrir no seletor de figurinhas",
     "installPack": "Instalar pacote de figurinhas",
     "connect": "A instalação se conecta a {{url}} sem fazer uma assinatura.",
