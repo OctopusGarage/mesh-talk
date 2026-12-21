@@ -3358,3 +3358,118 @@ async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
     .await;
     assert!(office.durable_have(&mailbox.id(), &outer).unwrap());
 }
+
+#[tokio::test]
+async fn interrupted_publication_keeps_contiguous_dispatch_across_append() {
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let peer = remote.public();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let relay = DeviceIdentity::generate();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &peer);
+    let mut previous = None;
+    let mut append = |seq| {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            previous.into_iter().collect(),
+            seq,
+            0,
+            EventKind::Message,
+            vec![9; 128],
+        );
+        previous = Some(event.id);
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        previous.unwrap()
+    };
+    let publish = || {
+        recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &peer,
+            conversation,
+            false,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+    };
+    // Establish a nonempty authenticated mailbox before splitting the next page.
+    let first = append(1);
+    assert!(publish().await.2.iter().any(|pair| pair.0 == first));
+    for seq in 2..=37 {
+        append(seq);
+    }
+    let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+    let mailbox_id = mailbox.id();
+    let mut progress = OpaqueMailboxProgress::new_history_publication(
+        &relay.public(),
+        &peer,
+        conversation,
+        mailbox,
+    );
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    for _ in 0..128 {
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+        );
+        if progress.uploaded.len() == 19 {
+            break;
+        }
+    }
+    assert_eq!(progress.uploaded.len(), 19);
+    drop(progress);
+    drop(channel);
+    task.await.unwrap();
+    publish().await;
+    let old = office
+        .mailbox_delta_page(&mailbox_id, None, 64)
+        .unwrap()
+        .ids;
+    assert_eq!(old.len(), 37);
+    // Only the signed completion survives. The wrapper cache can still find
+    // old IDs, making accidental per-event HAVE requests visible on the wire.
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let new_id = append(38);
+    let (_, probes, selected) = publish().await;
+    assert!(selected.iter().any(|pair| pair.0 == new_id));
+    assert_eq!(
+        office
+            .mailbox_delta_page(&mailbox_id, None, 64)
+            .unwrap()
+            .ids
+            .len(),
+        38
+    );
+    assert_eq!(
+        probes
+            .iter()
+            .filter(|(_, outer, _)| old.contains(outer))
+            .count(),
+        0
+    );
+}

@@ -476,7 +476,34 @@ struct UnselectedTarget {
 }
 type FileDispatchRemote = (RemoteBinding, (i64, i64));
 
+// Connection-local page state disappears on cancellation. Keep only the
+// acknowledged contiguous ranks on the exclusive publication owner. This
+// cannot answer a custody request or establish a completed publication.
+#[derive(Clone)]
+struct PendingDispatch {
+    remote: RemoteBinding,
+    floor: (i64, i64),
+    ranks: DispatchedRanks,
+}
+
+impl PendingDispatch {
+    fn resume(
+        &self,
+        remote: &RemoteBinding,
+        floor: (i64, i64),
+        order: crate::eventlog::repository::order::OrderGeneration,
+    ) -> Option<DispatchedRanks> {
+        (self.remote == *remote
+            && self.floor.0 <= floor.0
+            && self.floor.1 <= floor.1
+            && self.ranks.job == order.job
+            && (self.ranks.last as u64) < order.count)
+            .then_some(self.ranks)
+    }
+}
+
 struct PublicationPrefix {
+    pending_dispatch: Option<PendingDispatch>,
     file_dispatch_remote: Option<FileDispatchRemote>,
     selection: [u8; 16],
     stamp: HistorySyncStamp,
@@ -487,6 +514,7 @@ struct PublicationPrefix {
 struct UploadEntry {
     history_publication: bool,
     displaced_prefix: Option<PublicationPrefix>,
+    pending_dispatch: Option<PendingDispatch>,
     active_leases: usize,
     used: std::time::Instant,
     progress_at: std::time::Instant,
@@ -631,7 +659,7 @@ impl UploadCache {
     }
 
     #[cfg(test)]
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.verified_receipts.clear();
         self.entries.clear();
         self.receive_entries.clear();
@@ -775,6 +803,7 @@ impl UploadCache {
                         self.publication_prefixes.push_back((
                             oldest,
                             PublicationPrefix {
+                                pending_dispatch: entry.pending_dispatch.clone(),
                                 file_dispatch_remote: entry.file_dispatch_remote.clone(),
                                 selection,
                                 stamp,
@@ -823,6 +852,7 @@ impl UploadCache {
                         .as_ref()
                         .and_then(|prefix| prefix.file_dispatch_remote.clone()),
                     displaced_prefix,
+                    pending_dispatch: None,
                     active_leases: 0,
                     used: now,
                     progress_at: now,
@@ -1281,6 +1311,24 @@ impl Node {
             let mut entry = state(p).lease.0.lock().expect("upload entry");
             let changed = entry.last != Some((inner, outer));
             entry.last = Some((inner, outer));
+            let active = state(p);
+            if let (Some(page), Some(remote), Some(floor)) = (
+                active.dense_page,
+                active.remote.as_ref(),
+                active.remote_floor,
+            ) {
+                // The acknowledged front is still queued. Never count the rest
+                // of this page, even if the channel closes on the next request.
+                let remaining = active.history_ids.len() - 1;
+                entry.pending_dispatch = Some(PendingDispatch {
+                    remote: remote.clone(),
+                    floor,
+                    ranks: DispatchedRanks {
+                        job: page.job,
+                        last: page.last - remaining as i64,
+                    },
+                });
+            }
             // Only validated preparation may advance the authority generation;
             // an acknowledgement cannot relabel an old view after revocation.
             let generation = entry.progress_generation;
@@ -2912,6 +2960,9 @@ impl Node {
                 return Ok(());
             }
             let mut e = state(p).lease.0.lock().expect("upload entry");
+            if e.stamp.is_none() || e.stamp != stamp || e.view.is_none() {
+                e.pending_dispatch = None;
+            }
             if e.view.is_none() {
                 self.observe_mailbox_work(reason::VIEW_ABSENT, None);
                 e.view = Some(store.open_history_upload(&conv)?);
@@ -2926,6 +2977,7 @@ impl Node {
                 {
                     e.rank = prefix.rank;
                     e.last = Some(prefix.last);
+                    e.pending_dispatch = prefix.pending_dispatch;
                 }
                 e.stamp = stamp;
             } else if !e.complete {
@@ -2936,6 +2988,7 @@ impl Node {
                         e.view = Some(store.open_history_upload(&conv)?);
                         e.rank = -1;
                         e.last = None;
+                        e.pending_dispatch = None;
                         e.stamp = stamp;
                     }
                     Err(error) => return Err(error.into()),
@@ -2968,7 +3021,21 @@ impl Node {
             }
             let done = e.complete;
             let last = e.last;
+            let pending = e.pending_dispatch.as_ref().and_then(|pending| {
+                let active = state(p);
+                pending.resume(
+                    active.remote.as_ref()?,
+                    active.remote_floor?,
+                    e.view.as_ref()?.history_generation()?,
+                )
+            });
+            if pending.is_none() {
+                e.pending_dispatch = None;
+            }
             drop(e);
+            if let Some(ranks) = pending {
+                state_mut(p).dispatched = Some(ranks);
+            }
             state_mut(p).history_checked = true;
             state_mut(p).history_done = done;
             if done && let Some((inner, outer)) = last {
@@ -3218,6 +3285,40 @@ impl Node {
 #[cfg(test)]
 mod upload_admission_tests {
     use super::*;
+    #[test]
+    fn pending_dispatch_requires_same_relay_floors_and_order() {
+        let mut remote = RemoteBinding {
+            store_uuid: [1; 16],
+            conversation: ConversationId::new([2; 32]),
+            epoch: 3,
+            first_seen: Some(4),
+        };
+        let mut order = crate::eventlog::repository::order::OrderGeneration {
+            job: [5; 16],
+            source_revision: 7,
+            count: 40,
+        };
+        let pending = PendingDispatch {
+            remote: remote.clone(),
+            floor: (15, 10),
+            ranks: DispatchedRanks {
+                job: order.job,
+                last: 18,
+            },
+        };
+        assert_eq!(pending.resume(&remote, (16, 11), order).unwrap().last, 18);
+        assert!(pending.resume(&remote, (14, 11), order).is_none());
+        assert!(pending.resume(&remote, (16, 9), order).is_none());
+        order.count = 18;
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+        order.count = 40;
+        order.job = [6; 16];
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+        order.job = pending.ranks.job;
+        remote.store_uuid = [7; 16];
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+    }
+
     #[test]
     fn dispatch_rank_watermark_never_crosses_unselected_rows_or_generations() {
         let job = [4; 16];

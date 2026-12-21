@@ -3221,6 +3221,12 @@ The same regression requires 32 reads for 32 ready history validations.
 Release preparation and file locks before taking the log and database guards.
 Repeat validation after each network wait, including successful custody probes.
 
+For paged publication, exercise the next append after cancellation, resume
+and eviction. A continuation cursor may advance correctly while losing
+evidence that all earlier ranks were acknowledged. Count actual custody
+requests after reopening the completed checkpoint, as in
+`interrupted_publication_keeps_contiguous_dispatch_across_append`.
+
 Reuse compiled static SQL through the existing bounded connection cache rather
 than caching authorization results. Every execution must still bind the current
 parameters and perform the original source, account and lifetime checks. Warming

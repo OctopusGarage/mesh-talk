@@ -1884,7 +1884,10 @@ changed usage counters and reserve cleanup atomic. Attribute shared writes
 to their producers so a replacement can be distinguished from a lookup.
 
 Record the last contiguous dispatched rank under the repository's ordered
-generation and the authenticated mailbox checkpoint. Explicit custody requests
+generation and the authenticated mailbox checkpoint. The exclusive upload
+owner also retains the contiguous acknowledged rank while a stream is
+unfinished. Requalify it on reconnect so the next completed checkpoint
+includes work from earlier streams. Explicit custody requests
 still obtain a current answer. The calling layer can use the answer established
 in that exchange. Indexed private-file dispatch uses its known manifest to select
 the recipient's identity supplement. Peer-wide discovery stays with the shared

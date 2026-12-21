@@ -4466,6 +4466,8 @@
             "outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping",
             "outbound_wrapper_lookup_batches_only_known_single_shapes",
             "completed_publication_survives_view_and_checkpoint_eviction",
+            "interrupted_publication_keeps_contiguous_dispatch_across_append",
+            "pending_dispatch_requires_same_relay_floors_and_order",
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",

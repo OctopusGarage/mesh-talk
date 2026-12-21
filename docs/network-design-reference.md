@@ -3708,7 +3708,13 @@ retain the logical-order job and last contiguous rank actually dispatched. A
 fresh remote binding and nonregressing floor qualify reuse across an ordinary
 local append. Selection gaps, replaced order jobs and missing checkpoints fall
 back to current authorized traversal. Skipping a dispatched prefix returns no
-selected IDs and cannot confirm an explicit target. The local history/authority
+selected IDs and cannot confirm an explicit target. When cancellation splits
+a dense publication page, the exclusive upload owner may retain the last
+acknowledged rank, its order job and the observed relay binding and floors.
+A displaced owner transfers this evidence only with the same qualified
+selection. Reuse requires a matching local stamp, order job, rank within
+the current order, authenticated relay binding and nonregressing floors.
+Only completed publication can update the signed checkpoint. The local history/authority
 stamp captured before target resolution must still match before and after HAVE
 and repair; unknown or changed evidence defers confirmation. Legacy negotiation
 retains its ordinary dispatch and separate custody check. Transport and storage failures

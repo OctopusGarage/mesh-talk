@@ -1870,6 +1870,11 @@ An interrupted archival upload resumes after the last acknowledged event in its
 validated selection page. Dropping and reopening a stream after fewer than one
 page of acknowledgements must allow later rows to progress. A changed view
 restarts selection. Explicit target confirmation still requires fresh custody.
+Keep one pending contiguous rank and authenticated remote binding with each
+existing upload owner or displaced prefix. Add no timers or per-event writes.
+Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
+with a break after 19 acknowledgements, completion, cache eviction and one
+append. The new message must arrive with zero probes for the 37 older messages.
 
 Ordinary signed-control replay also retains More/Limited in its existing pending
 sweep. Clean continuation uses 500 ms without spending failure backoff; blocked
