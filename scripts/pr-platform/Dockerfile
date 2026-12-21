@@ -1,5 +1,5 @@
 # Rebuilt only when this file or the exact locked Playwright version changes.
-ARG RUST_IMAGE=rust:1.95-bookworm
+ARG RUST_IMAGE=rust:1.100.1-bookworm
 FROM node:24-bookworm AS node
 FROM ${RUST_IMAGE} AS consumer-tools
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

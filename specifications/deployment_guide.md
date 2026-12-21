@@ -19,8 +19,27 @@ To install a published build, follow the [release installation guide](../docs/up
 
 ### Rust Toolchain
 
-- Rust compiler and Cargo (latest stable version)
-- Installation: https://www.rust-lang.org/tools/install
+Install [rustup](https://www.rust-lang.org/tools/install) and update the
+[project toolchain](../rust-toolchain.toml) before building. The stable channel
+includes Cargo, rustfmt and Clippy in this checkout. The Linux preflight
+[image](../scripts/pr-platform/Dockerfile) uses Rust 1.100.1. Refresh the image
+tag when updating the preflight baseline.
+
+```sh
+rustup update stable
+rustup show active-toolchain
+rustc -V
+cargo -V
+cargo fmt --version
+cargo clippy --version
+```
+
+If the reported compiler differs from `rustup run stable rustc -V`, check
+the executable search path. A standalone compiler such as Homebrew Rust
+does not follow the rustup toolchain file. Update that installation or put
+the rustup proxies first. For PWA builds also install the target with
+`rustup target add wasm32-unknown-unknown --toolchain stable`. The fuzz
+and sanitizer runners select their own nightly toolchains.
 
 ### Node.js and npm
 
