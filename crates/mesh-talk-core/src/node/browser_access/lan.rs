@@ -208,7 +208,7 @@ mod tests {
         for i in 0..67 {
             let account = Account::generate();
             let identity = DeviceIdentity::generate();
-            let proof = Announce::new_with_account(&identity, &account, &format!("Peer {i}"), 1234);
+            let proof = Announce::new_with_account(&identity, &account, format!("Peer {i}"), 1234);
             desktop.roster.lock().unwrap().update(
                 &proof,
                 Ipv4Addr::LOCALHOST.into(),
