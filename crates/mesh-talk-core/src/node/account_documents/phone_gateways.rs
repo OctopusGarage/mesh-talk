@@ -1,5 +1,6 @@
 //! Private, account-signed device directory. A certificate alone never grants browser access.
 use super::*;
+use crate::node::browser_access::{GatewayOffer, OfficeHint, merge_offices};
 use crate::{identity::device::PublicIdentity, node::account_devices::AccountDevice};
 
 fn certified_phone(meta: &AccountDocumentMeta, payload: &[u8]) -> Option<PublicIdentity> {
@@ -26,10 +27,7 @@ pub(super) fn valid_payload(meta: &AccountDocumentMeta, payload: &[u8]) -> bool 
         AccountDocumentKey::PhoneGrant { .. } => certified_phone(meta, payload).is_some(),
         AccountDocumentKey::PhoneGateway { device_id } => {
             device_id == &meta.writer_device
-                && std::str::from_utf8(payload).is_ok_and(|origin| {
-                    crate::browser_gateway::https_origin(origin)
-                        .is_ok_and(|url| url.origin().ascii_serialization() == origin)
-                })
+                && serde_json::from_slice::<GatewayOffer>(payload).is_ok_and(|offer| offer.valid())
         }
         _ => false,
     }
@@ -74,15 +72,18 @@ impl Node {
         Ok(changed)
     }
 
-    pub(in crate::node) fn publish_phone_gateway(&self, gateway: &str) -> Result<(), NodeError> {
-        if gateway.is_empty() {
+    pub(in crate::node) fn publish_phone_gateway(
+        &self,
+        gateway: &GatewayOffer,
+    ) -> Result<(), NodeError> {
+        if !gateway.valid() {
             return Err(invalid());
         }
         self.publish_phone_record(
             AccountDocumentKey::PhoneGateway {
                 device_id: self.user_id(),
             },
-            gateway.as_bytes(),
+            &serde_json::to_vec(gateway).map_err(|_| invalid())?,
         )?;
         Ok(())
     }
@@ -134,7 +135,10 @@ impl Node {
             && certified_phone(&doc.meta, doc.payload()).as_ref() == Some(device)
     }
 
-    pub(in crate::node) fn phone_gateways(&self) -> Vec<serde_json::Value> {
+    pub(in crate::node) fn phone_gateways(
+        &self,
+        offices: &mut Vec<OfficeHint>,
+    ) -> Vec<serde_json::Value> {
         let mut devices = self.linked_devices();
         devices.sort_by_key(|d| d.public.user_id());
         devices
@@ -147,11 +151,13 @@ impl Node {
                 let doc = self
                     .account_document(&AccountDocumentKey::PhoneGateway { device_id })
                     .ok()??;
-                let origin = std::str::from_utf8(doc.payload()).ok()?;
+                let offer: GatewayOffer = serde_json::from_slice(doc.payload()).ok()?;
+                merge_offices(offices, offer.offices);
                 Some(serde_json::json!([
-                    origin,
+                    offer.origin,
                     hex::encode(d.public.ed25519_pub),
-                    hex::encode(d.public.x25519_pub)
+                    hex::encode(d.public.x25519_pub),
+                    offer.root
                 ]))
             })
             .take(64)

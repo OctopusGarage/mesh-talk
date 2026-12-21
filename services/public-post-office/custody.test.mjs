@@ -3777,9 +3777,12 @@ test("foreground nodes reuse sockets, bound subscriptions and retire stale callb
   assert.ok(sockets.slice(1).every((s) => !s.closed));
   sockets[6].receive("heartbeat-v1");
   assert.deepEqual(changes.slice(-2), [
-    ["0", "ready", "a"],
-    ["0", "ready", "b"],
+    ["6", "ready", "a"],
+    ["6", "ready", "b"],
   ]);
+  pool.sync(routes);
+  assert.ok(pool.ready(routes[6].office));
+  assert.ok(!pool.ready(routes[0].office));
   pool.reset();
   stale({ data: "changed" });
   assert.equal(changes.length, 16);
@@ -3937,4 +3940,59 @@ test("foreground desktops compete by latency without evicting LAN and public mai
   assert.ok(mail.every(m => pool.ready(m.office)));
   assert.ok(sockets.slice(0,4).every(s => s.closed));
   assert.ok(sockets.slice(4,8).every(s => !s.closed));
+});
+
+test("HTTPS-only suggestions yield slots, preferred offices can join, and reset retires queued routes", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  let checks = 0;
+  const routes = Array.from({ length: 9 }, (_, i) => ({
+    office: { key: "office" + i },
+    url: "https://office" + i + ".example",
+    scope: "account/chat", mailbox: "chat",
+    proof: async () => {
+      if (i === 0) { checks++; return; }
+      return {mailbox: "chat"};
+    },
+  }));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  pool.sync(routes);
+  await flush();
+  assert.equal(sockets.length, 6);
+  for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
+  assert.ok(pool.ready(routes[6].office));
+  assert.ok(!pool.ready(routes[7].office));
+  pool.sync(routes, routes[7].office);
+  await flush();
+  assert.equal(checks, 1);
+  assert.equal(sockets.length, 7);
+  assert.equal(sockets.filter(s => !s.closed).length, 6);
+  assert.equal(sockets.at(-1).url.hostname, "office7.example");
+  sockets.at(-1).onclose();
+  t.mock.timers.tick(1600);
+  await flush();
+  assert.equal(sockets.length, 8);
+  assert.equal(sockets.at(-1).url.hostname, "office6.example");
+  assert.ok(!sockets.some(s => s.url.hostname === "office8.example"));
+  pool.sync(routes, routes[7].office);
+  assert.ok(!sockets.at(-1).closed);
+  sockets.at(-1).onclose();
+  pool.reset();
+  t.mock.timers.tick(65000);
+  await flush();
+  assert.equal(sockets.length, 8);
+  assert.ok(sockets.every(s => s.closed));
 });

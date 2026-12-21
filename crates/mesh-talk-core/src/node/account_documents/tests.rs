@@ -9776,9 +9776,19 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     let gateway = crate::node::BrowserAccess::open(target.clone(), "https://other.local").unwrap();
     assert!(gateway.phone_authorized(&phone).await.is_err());
     source.grant_phone(&phone).unwrap();
+    let (_, root) = crate::lan_https::identity(&dir.path().join("ca"), "office.local").unwrap();
+    let office = DeviceIdentity::generate().public();
+    let settings = serde_json::json!([{
+        "account":hex::encode(account.public().ed25519_pub),
+        "device":hex::encode(source.identity.public().ed25519_pub),
+        "url":"https://relay.example","office":office,"peers":[phone],"send":true,"receive":true
+    }]);
     source
-        .publish_phone_gateway("https://office.local")
+        .configure_public_mailboxes(&settings.to_string(), Some(&root))
         .unwrap();
+    let access = crate::node::BrowserAccess::prepare(source.clone());
+    assert!(access.publish("https://wrong.local", Some(&root)).is_err());
+    access.publish("https://office.local", Some(&root)).unwrap();
     assert!(gateway.phone_authorized(&phone).await.is_err());
     source
         .set_device_hostname(Some("Private-Office-PC"))
@@ -9853,7 +9863,22 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
             .await
             .is_err()
     );
-    assert_eq!(target.phone_gateways()[0][0], "https://office.local");
+    assert_eq!(
+        target.phone_gateways(&mut Vec::new())[0][0],
+        "https://office.local"
+    );
+    assert!(
+        directory["gateways"][0][3]
+            .as_str()
+            .unwrap()
+            .starts_with(&hex::encode(Sha256::digest(&root)))
+    );
+    assert_eq!(
+        directory["offices"][0]["key"],
+        hex::encode(office.ed25519_pub)
+    );
+    assert_eq!(directory["offices"][0]["url"], "https://relay.example");
+    assert!(directory["offices"][0].get("peers").is_none());
     assert!(source.revoke_phone(&phone.user_id()).unwrap());
     let bytes = std::fs::read(
         dir.path()

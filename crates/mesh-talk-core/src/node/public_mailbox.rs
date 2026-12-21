@@ -142,6 +142,7 @@ pub(super) struct PublicMailboxes {
 }
 
 struct PublicMailbox {
+    origin: String,
     client: MailboxHttp,
     office: PublicIdentity,
     peers: Vec<Correspondent>,
@@ -215,6 +216,7 @@ impl Node {
             }
             let client = MailboxHttp::new(&config.url, config.office.ed25519_pub, ca_der)?;
             routes.push(Arc::new(PublicMailbox {
+                origin: origin.origin().ascii_serialization(),
                 client,
                 office: config.office,
                 peers,
@@ -234,6 +236,15 @@ impl Node {
             })
             .map_err(|_| io::ErrorKind::AlreadyExists)?;
         Ok(true)
+    }
+
+    // No grants, contact list, directions or credentials cross this boundary.
+    pub(super) fn public_office_origins(&self) -> impl Iterator<Item = (&str, String)> {
+        self.public_mailbox
+            .get()
+            .into_iter()
+            .flat_map(|set| set.routes.iter())
+            .map(|route| (route.origin.as_str(), hex::encode(route.office.ed25519_pub)))
     }
 
     fn authorize_public_mail(

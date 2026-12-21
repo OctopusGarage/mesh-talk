@@ -254,10 +254,11 @@
         <form id="pair">
           <p id="scan-host" hidden></p>
           <p
-            data-zh="配对后，手机会自动验证电脑推荐的邮局，并在前台向已接入的邮局共享在线状态。"
+            data-zh="配对后，手机会自动验证同账号电脑和推荐的邮局，并在前台向已接入的邮局共享在线状态。局域网证书请在连接详情中核对。"
           >
-            Your phone checks offices recommended by your computer and shares
-            online status with connected offices while the app is open.
+            Your phone checks your linked computers and their suggested offices.
+            It shares online status with connected offices while open. Review LAN
+            certificates in Connection details.
           </p>
           <p id="scan-note" hidden></p>
           <div id="gateway-certificate" hidden></div>
@@ -583,6 +584,13 @@
           The sending route is automatic. Connected nodes can signal changes.
           Contact presence and delivery are shown separately.
         </p>
+      </section>
+      <section id="network-trust" hidden>
+        <h2 data-zh="局域网证书">LAN certificates</h2>
+        <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
+          Install each verified certificate once. Skip devices that already connect.
+        </p>
+        <div id="network-roots"></div>
       </section>
       <button
         id="sync-access"

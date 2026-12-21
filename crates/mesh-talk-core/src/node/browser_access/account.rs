@@ -34,19 +34,44 @@ struct SendText {
     text: String,
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct OfficeHint {
-    url: String,
-    key: String,
+pub(in crate::node) struct OfficeHint {
+    pub(super) url: String,
+    pub(super) key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    root: Option<String>,
+    pub(super) root: Option<String>,
 }
 
-// Optional hints travel only inside the authenticated account response.
+pub(super) fn valid_root(url: &url::Url, root: Option<&str>) -> Option<()> {
+    if let Some(root) = root {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        let (digest, encoded) = root.split_once('.')?;
+        let der = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+        let host = url.domain()?;
+        if !host.ends_with(".local")
+            || !(300..=768).contains(&der.len())
+            || hex::encode(Sha256::digest(&der)) != digest
+        {
+            return None;
+        }
+        let ([], cert) = x509_parser::parse_x509_certificate(&der).ok()? else {
+            return None;
+        };
+        if !cert.is_ca()
+            || !crate::lan_https::issuer_for_host(&cert, host)
+            || cert.verify_signature(None).is_err()
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+// Only public endpoint metadata travels in the authenticated directory.
 // A malformed operator setting must not prevent ordinary desktop chat.
 pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
-    if value.len() > 4096 {
+    if value.len() > 12288 {
         return None;
     }
     let mut hints: Vec<OfficeHint> = serde_json::from_str(value).ok()?;
@@ -57,27 +82,7 @@ pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
     for hint in &mut hints {
         let url = crate::browser_gateway::https_origin(&hint.url).ok()?;
         hint.url = url.origin().ascii_serialization();
-        if let Some(root) = &hint.root {
-            use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-            let (digest, encoded) = root.split_once('.')?;
-            let der = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-            let host = url.domain()?;
-            if !host.ends_with(".local")
-                || !(300..=768).contains(&der.len())
-                || hex::encode(Sha256::digest(&der)) != digest
-            {
-                return None;
-            }
-            let ([], cert) = x509_parser::parse_x509_certificate(&der).ok()? else {
-                return None;
-            };
-            if !cert.is_ca()
-                || !crate::lan_https::issuer_for_host(&cert, host)
-                || cert.verify_signature(None).is_err()
-            {
-                return None;
-            }
-        }
+        valid_root(&url, hint.root.as_deref())?;
         let mut raw = [0; 32];
         hex::decode_to_slice(&hint.key, &mut raw).ok()?;
         if !keys.insert(raw) {
@@ -306,6 +311,11 @@ impl BrowserAccess {
         } else {
             None
         };
+        let offices = self
+            .directory_offices
+            .lock()
+            .expect("office directory")
+            .clone();
         let reply = serde_json::json!({
             "historyVersion":version, "unchanged":unchanged,
             "nonce":hex::encode(nonce),"account":command.account, "online":online,
@@ -313,7 +323,7 @@ impl BrowserAccess {
             // Only the local account profile is authoritative. A peer name may
             // itself have come from a linked device's discovery announcement.
             "displayName": self.node.profile_display_name(&self.node.account_id()).ok().flatten(),
-            "historySync":self.node.device_sync_policy().history, "copied":copied, "messages":messages, "offices":self.offices
+            "historySync":self.node.device_sync_policy().history, "copied":copied, "messages":messages, "offices":offices
         });
         let mut plaintext = DOMAIN.to_vec();
         serde_json::to_writer(&mut plaintext, &reply).map_err(|_| denied())?;

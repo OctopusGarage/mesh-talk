@@ -1935,7 +1935,11 @@ Enroll a phone once. Each full desktop holds the account signing key and
 its own device keys. A browser keeps its own keys and receives only a
 device certificate. The account signs a separate messaging grant binding
 both phone keys. Replicate the grant, its withdrawal and each gateway's
-HTTPS origin in the mandatory private device directory. A desktop must
+HTTPS origin in the mandatory private device directory. Publish the gateway
+only after listener preparation. Its signed record includes the optional
+public LAN root and bounded office suggestions. Keep private keys, peer
+lists and device grants out of the suggestions. Validate a private issuer
+against its advertised host and require user verification for system trust. A desktop must
 enable its listener and verify both the certified device and the current
 grant. Offline replicas learn withdrawals on synchronization. Enabling a
 gateway confers no public mailbox, Drive or remote-control permission.
@@ -1961,8 +1965,10 @@ user-initiated identity check for one node. Do not poll saved alternatives.
 Network labels describe the address only. Keep up to 32 drafts and short
 previews per tab in memory. Browser navigation state contains only view names.
 
-The pairing computer may suggest office origins and signing keys. The phone
-contacts a suggestion only after user approval and verifies access before saving.
+The signed contacts response binds both the gateway list and office suggestions
+to the request nonce. Link confirmation enables automatic account probes.
+Verify the pinned office and a read using the phone's own grant before adding a
+route. Preserve separate permission for restricted mailboxes.
 An operator may authorize the entire account or delegate a single mailbox.
 While on backup, reuse foreground checks to probe the computer at most every
 30 seconds or on explicit refresh. Return only after an authorized chat read

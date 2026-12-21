@@ -155,6 +155,9 @@ not carry desktop video by default. Host consent remains authoritative.
 
 A [single phone enrollment](decisions.md#one-phone-enrollment-across-same-account-desktops)
 authorizes messaging through enabled, synchronized same-account desktops.
+Their signed directory includes public LAN roots and office suggestions.
+The phone groups roots by fingerprint, checks each host separately and only
+activates offices that admit its own account and device.
 Desktop account commands and direct mailbox events have different signers.
 The phone signs a sealed command for the selected computer, which sends
 through its native account outbox. A direct mailbox event carries the

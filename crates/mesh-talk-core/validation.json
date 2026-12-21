@@ -54,7 +54,7 @@
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
           {
-            "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
+            "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. A nonce-bound signature covers sibling gateway roots and office recommendations. Reject a wrong-host issuer or altered list. Account probes require independent phone access and failed slots rotate only within their pool. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
             "reference": "docs/decisions.md#one-phone-enrollment-across-same-account-desktops"
           },
           {

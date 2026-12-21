@@ -719,6 +719,8 @@ function describe(error: unknown, office = false) {
       "对方身份验证失败，请在电脑上核实联系人。",
     "Desktop declined pairing. Request a fresh invitation.":
       "邀请过期或已使用，请在电脑重新生成邀请。",
+    "Invalid desktop directory": "无法验证电脑与邮局列表，已保留原有设置。",
+    "Invalid desktop origin": "同账号电脑的地址无效。",
     "Invalid desktop invitation": "邀请无效，请重新扫描电脑上的二维码。",
   };
   return (
@@ -814,6 +816,8 @@ function desktopRoutes(binding: Binding) {
 }
 function bind(binding: Binding) {
   linked = binding;
+  clearTrust();
+  renderHints([]);
   desktops = [];
   const initial = desktops;
   void localPreference<Gateway[]>(directoryKey(binding))
@@ -915,6 +919,107 @@ async function checkSentCopy() {
             );
   }
 }
+const trustDownloads: Array<() => void> = [];
+let trustRevision = 0;
+function clearTrust() {
+  trustRevision++;
+  for (const release of trustDownloads.splice(0)) release();
+  $("network-roots").replaceChildren();
+  $("network-trust").hidden = true;
+}
+async function showTrust() {
+  clearTrust();
+  if (!linked || screen === "link" || !dialog.open) return;
+  const revision = trustRevision;
+  const current = () => dialog.open && revision === trustRevision;
+  const hints: Suggestion[] = shownHints ? JSON.parse(shownHints) : [];
+  const nodes = [
+    ...desktops.map((route) => ({
+      desktop: true,
+      url: route.gateway,
+      root: route.root,
+      check: () => gatewayChallenge(route, 3000),
+    })),
+    ...hints.map((hint) => ({
+      desktop: false,
+      url: hint.url,
+      root: hint.root,
+      check: () => checkOffice(hint),
+    })),
+  ];
+  const groups = new Map<
+    string,
+    {
+      ca: NonNullable<Awaited<ReturnType<typeof readRoot>>>;
+      nodes: typeof nodes;
+    }
+  >();
+  for (const node of nodes) {
+    if (!current()) return;
+    if (!node.root) continue;
+    const ca = await readRoot(node.root, node.url).catch(() => undefined);
+    if (!ca) continue;
+    const group = groups.get(ca.hash) ?? { ca, nodes: [] as typeof nodes };
+    group.nodes.push(node);
+    groups.set(ca.hash, group);
+  }
+  if (!current()) return;
+  for (const { ca, nodes } of groups.values()) {
+    // A single office already has its own setup and access request in chat.
+    if (screen === "chat" && nodes.length === 1 && !nodes[0].desktop) continue;
+    const hosts = [...new Set(nodes.map((n) => new URL(n.url).host))];
+    const panel = document.createElement("div");
+    panel.className = "connection-guide office-root";
+    $("network-roots").append(panel);
+    const release = rootSetup(
+      panel,
+      ca,
+      t,
+      async () => {
+        let verified = 0;
+        const queue = [...nodes];
+        async function verify() {
+          while (
+            current() &&
+            !document.hidden &&
+            navigator.onLine &&
+            queue.length
+          ) {
+            const node = required(queue.shift());
+            try {
+              await node.check();
+              verified++;
+            } catch {
+              /* Keep the remaining hosts available. */
+            }
+          }
+        }
+        await Promise.all([verify(), verify()]);
+        if (!current()) return "";
+        if (verified) {
+          discovery = undefined;
+          scheduleLease();
+        }
+        return (
+          t("Verified ", "已验证 ") +
+          verified +
+          " / " +
+          nodes.length +
+          (verified === nodes.length
+            ? ""
+            : t(
+                ". Check Wi-Fi, trust and node availability.",
+                "。请检查 Wi-Fi、证书信任和节点是否在线。",
+              ))
+        );
+      },
+      new URL(nodes[0].url).hostname,
+      hosts,
+    );
+    if (release) trustDownloads.push(release);
+  }
+  $("network-trust").hidden = !trustDownloads.length;
+}
 function openDetails(opener?: HTMLElement) {
   if (dialog.open || sending) return;
   clearTimeout(timer);
@@ -925,6 +1030,7 @@ function openDetails(opener?: HTMLElement) {
   opener?.focus({ preventScroll: true });
   longPoll.reset();
   dialog.showModal();
+  void showTrust();
   dialog.dispatchEvent(new Event("check-offline"));
   void checkSentCopy();
   if (officeRoute && $("office-settings").open) void refreshSuggestions();
@@ -940,10 +1046,12 @@ $("settings").onclick = $("forwarding").onclick = (event) =>
   );
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
+  clearTrust();
   $("setup-result").hidden = true;
   detailsSession++;
   stopHintRefresh();
   hideGrant();
+  discoverAccountOffices();
   if (history.state?.view === "details") history.back();
   schedule();
 };
@@ -1178,8 +1286,24 @@ pair.addEventListener("submit", async (event) => {
     message.textContent = "";
     bind(required(await savedBinding()));
     await localPreference(hintKey() + "/automatic", true).catch(() => {});
-    if (target) await selectRecipient(target);
-    else await loadContacts();
+    if (target) {
+      await selectRecipient(target);
+      const binding = required(linked);
+      const guard = () => {
+        if (linked !== binding || document.hidden || screen === "link")
+          throw new DOMException("Inactive", "AbortError");
+      };
+      let snapshot: [Gateway[], unknown[]] | undefined;
+      void listContacts([], new Set(), (routes, hints) => {
+        snapshot = [routes, hints];
+      })
+        .then(
+          () =>
+            snapshot &&
+            applyDirectory(binding, snapshot[0], snapshot[1], guard),
+        )
+        .catch(() => {});
+    } else await loadContacts();
   } catch (error) {
     if (error instanceof ConnectionProblem) {
       scanned = pending;
@@ -1368,6 +1492,47 @@ window.addEventListener("pagehide", () => {
 window.addEventListener("pageshow", scheduleLease);
 window.addEventListener("online", scheduleLease);
 document.addEventListener("visibilitychange", scheduleLease);
+async function applyDirectory(
+  binding: Binding,
+  discovered: Gateway[],
+  offices: unknown[],
+  guard: () => void,
+) {
+  guard();
+  const candidates = new Map<string, Gateway>();
+  const original = hex(binding.source.ed25519_pub);
+  for (const route of [...discovered, ...desktops]) {
+    const id = hex(route.source.ed25519_pub);
+    if (
+      id === original ||
+      candidates.has(id) ||
+      route.gateway === binding.gateway
+    )
+      continue;
+    // Sibling discovery must not opt a phone into public networking.
+    if (
+      addressScope(route.gateway) !== "lan" &&
+      addressScope(route.gateway) !== "local"
+    )
+      continue;
+    candidates.set(id, route);
+    if (candidates.size === 63) break;
+  }
+  const next = [...candidates.values()].sort((a, b) =>
+    hex(a.source.ed25519_pub).localeCompare(hex(b.source.ed25519_pub)),
+  );
+  if (JSON.stringify(next) !== JSON.stringify(desktops)) {
+    desktops = next;
+    scheduleLease();
+    updateNodes();
+    await localPreference(directoryKey(binding), next);
+    guard();
+  }
+
+  await updateHints(offices);
+  guard();
+  if (dialog.open) void showTrust();
+}
 async function loadContacts() {
   const view = ++contactView;
   contactList.replaceChildren();
@@ -1395,40 +1560,15 @@ async function loadContacts() {
     const nodes = directoryNodes();
     try {
       const online = new Set<string>();
-      let discovered: Gateway[] = [];
-      contacts = await listContacts(previous, online, (routes) => {
+      let discovered: Gateway[] = [],
+        offices: unknown[] = [];
+      contacts = await listContacts(previous, online, (routes, hints) => {
+        offices = hints;
         discovered = routes;
       });
       guard();
-      const candidates = new Map<string, Gateway>();
-      const original = hex(binding.source.ed25519_pub);
-      for (const route of [...discovered, ...desktops]) {
-        const id = hex(route.source.ed25519_pub);
-        if (
-          id === original ||
-          candidates.has(id) ||
-          route.gateway === binding.gateway
-        )
-          continue;
-        // Sibling discovery must not opt a phone into public networking.
-        if (
-          addressScope(route.gateway) !== "lan" &&
-          addressScope(route.gateway) !== "local"
-        )
-          continue;
-        candidates.set(id, route);
-        if (candidates.size === 63) break;
-      }
-      const next = [...candidates.values()].sort((a, b) =>
-        hex(a.source.ed25519_pub).localeCompare(hex(b.source.ed25519_pub)),
-      );
-      if (JSON.stringify(next) !== JSON.stringify(desktops)) {
-        desktops = next;
-        scheduleLease();
-        updateNodes();
-        await localPreference(directoryKey(binding), next);
-        guard();
-      }
+      await applyDirectory(binding, discovered, offices, guard);
+      guard();
       for (const id of online) observe(id, Date.now() + 10000);
       if (
         !local ||
@@ -1460,6 +1600,13 @@ async function loadContacts() {
       }
       contacts = recovered?.contacts ?? previous;
       if (!contacts.length && !recovered && !local) throw error;
+      // A phone may need the LAN root to reconnect to any desktop.
+      const hints = await localPreference<Suggestion[]>(hintKey());
+      guard();
+      if (hints && JSON.stringify(hints) !== shownHints) {
+        renderHints(hints);
+        if (dialog.open) void showTrust();
+      }
       cached = true;
     }
     if (view !== contactView) return;
@@ -2910,49 +3057,52 @@ async function maintainLinks(
   });
   if (subscriptions.size > 3)
     subscriptions.delete(required(subscriptions.keys().next().value));
-  listener.sync([
-    ...desktopRoutes(binding),
-    ...nodes.map((office) => {
-      const boxes = [...subscriptions]
-        .filter(([, entry]) => entry.offices.has(office.key))
-        .map(([id]) => id)
-        .sort();
-      return {
-        office,
-        mailbox,
-        url: office.url,
-        scope: owner + boxes.join(""),
-        bias: addressScope(office.url) === "public" ? 180 : 60,
-        async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
-          let multi = false;
-          const sign = (id: string) =>
-            mailProof(
-              {
-                ...office,
-                signal,
-                live,
-                multiplex: (value) => (multi = value),
-              },
-              device,
-              account,
-              id,
-              "events",
-              '{"subscribe":true}',
-            );
-          const first = await sign(mailbox);
-          if (first && multi && boxes.length > 1) {
-            const also = await Promise.all(
-              boxes
-                .filter((id) => id !== mailbox)
-                .map((id) => sign(id).catch(() => undefined)),
-            );
-            first.also = also.filter((proof) => proof !== undefined);
-          }
-          return first;
-        },
-      };
-    }),
-  ]);
+  listener.sync(
+    [
+      ...desktopRoutes(binding),
+      ...nodes.map((office) => {
+        const boxes = [...subscriptions]
+          .filter(([, entry]) => entry.offices.has(office.key))
+          .map(([id]) => id)
+          .sort();
+        return {
+          office,
+          mailbox,
+          url: office.url,
+          scope: owner + boxes.join(""),
+          bias: addressScope(office.url) === "public" ? 180 : 60,
+          async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
+            let multi = false;
+            const sign = (id: string) =>
+              mailProof(
+                {
+                  ...office,
+                  signal,
+                  live,
+                  multiplex: (value) => (multi = value),
+                },
+                device,
+                account,
+                id,
+                "events",
+                '{"subscribe":true}',
+              );
+            const first = await sign(mailbox);
+            if (first && multi && boxes.length > 1) {
+              const also = await Promise.all(
+                boxes
+                  .filter((id) => id !== mailbox)
+                  .map((id) => sign(id).catch(() => undefined)),
+              );
+              first.also = also.filter((proof) => proof !== undefined);
+            }
+            return first;
+          },
+        };
+      }),
+    ],
+    officeRoute,
+  );
   showCall();
 }
 function suspendListener() {

@@ -159,7 +159,18 @@ reachable while the phone loads contacts and learns the other addresses.
 The phone remembers verified local gateways and prefers a healthy, faster
 connection. Each HTTPS certificate must be trusted by the phone. Automatic
 discovery covers local and LAN addresses, including `.local` names.
-Public offices have separate access rules.
+Open **Connection details → LAN certificates** from the contact list to
+review certificates shared by your computers and suggested LAN offices.
+Hosts sharing one root appear together. Compare each fingerprint with the
+computer or administrator before installing. Skip working connections.
+After enabling trust in system settings, tap **Verify connections**.
+The phone checks the listed identities. Only the operating system can
+grant certificate trust.
+
+On opening a chat, the phone checks the offices recommended by synchronized
+computers. An office with account access can accept the phone automatically.
+A desktop-only permission does not transfer to the phone. Use **Post-office
+access** in the chat for a restricted office. No new phone pairing is needed.
 
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.

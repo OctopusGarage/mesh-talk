@@ -1204,6 +1204,35 @@ try {
   await contact.waitFor();
   assert.equal(await page.locator("#device-id").textContent(), identity);
   assert.ok(await page.locator("#link").isHidden());
+  if (endpoint) {
+    // The signed directory arrives before selecting a conversation.
+    await page.locator("#settings").click();
+    const trust = page.locator("#network-roots details");
+    await trust.locator("summary").click();
+    assert.equal(await trust.count(), 1);
+    assert.match(await trust.locator("summary").textContent(), /desktop\.local:8878/);
+    assert.equal((await trust.locator("code").textContent()).replaceAll(" ", "").toLowerCase(), digest);
+    assert.equal(await trust.locator("a").getAttribute("download"), "Mesh-Talk-desktop.local.cer");
+    await page.locator("#close").click();
+    await page.locator("#details").waitFor({ state: "hidden" });
+    await page.locator("#network-roots a").waitFor({ state: "detached" });
+    await page.waitForFunction(() => history.state?.view !== "details");
+    await context.setOffline(true);
+    await page.reload();
+    await contact.waitFor();
+    await page.locator("#settings").click();
+    await trust.locator("summary").click();
+    assert.equal((await trust.locator("code").textContent()).replaceAll(" ", "").toLowerCase(), digest);
+    await page.locator("#close").click();
+    await page.waitForFunction(() => history.state?.view !== "details");
+    await context.setOffline(false);
+  }
+  alteredReplies.set("/v1/contacts", (reply) => ({
+    ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
+  }));
+  await page.locator("#reload-contacts").click();
+  await page.locator("#recipient-status").getByText("Invalid desktop directory").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
   alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();

@@ -506,12 +506,18 @@ The computer need not stay online once the phone has saved the route.
 
 ### Provision an office
 
-To suggest offices, set `MESH_TALK_PWA_OFFICES` on the pairing computer
-before startup. Supply a JSON array of up to eight entries (4096 bytes total)
+A signed-in desktop suggests the HTTPS origins and signing keys from its
+[configured routes](#connect-a-signed-in-desktop-to-a-public-mailbox).
+To include other offices or a LAN root, set `MESH_TALK_PWA_OFFICES`
+before startup. Supply a JSON array of up to eight entries (12 KiB total)
 such as `[{"url":"https://office.example","key":"<64 hex digits>"}]`.
-Use the HTTPS origin and the office signing public key. Invalid configuration
-disables suggestions. A suggestion travels inside the authenticated account
-response. New links and existing users who enable automatic routing check
+Use the HTTPS origin and the office signing public key. Invalid optional
+suggestions are ignored. Explicit entries take priority over desktop routes.
+The account directory carries each enabled gateway's public LAN certificate
+and suggestions. The signed contact list includes up to eight distinct offices,
+local entries first, followed by synchronized desktops in device order.
+Only the public identity and installation information travel to the phone.
+The sealed chat reply reuses the most recent directory suggestions. New links and existing users who enable automatic routing check
 the signed suggestions on chat open, recommendation changes and foreground
 recovery. Two concurrent probes can run. The phone checks office identity
 before sending a device certificate and requires an account-authorized read
@@ -971,8 +977,10 @@ remains eligible for retry even if that upload fails.
 
 The unlocked foreground application uses independent limits of four desktop
 and six office WSS connections. LAN and public offices share the office
-limit. A failed desktop slot can rotate through the remaining certified
-computers at the existing reconnect deadline. Prefer the current desktop
+limit. A failed slot rotates through remaining approved offices or certified
+computers in its own pool at the existing reconnect deadline. An HTTPS-only
+node yields its socket slot immediately. Changing the active office can
+promote a waiting endpoint. Keep at most eight office candidates. Prefer the current desktop
 unless another ready connection improves its latency and failure score by
 more than 75 ms. See [phone enrollment](decisions.md#one-phone-enrollment-across-same-account-desktops).
 Changing the sending route does not tear down healthy listeners.

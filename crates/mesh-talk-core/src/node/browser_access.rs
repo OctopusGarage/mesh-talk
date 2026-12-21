@@ -1,6 +1,48 @@
 //! A browser proves possession of its enrolled signing key for each lookup.
 //! Outstanding challenges belong to the lifetime of this gateway listener.
 mod account;
+pub(super) use account::OfficeHint;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GatewayOffer {
+    pub origin: String,
+    pub root: Option<String>,
+    pub offices: Vec<OfficeHint>,
+}
+
+impl GatewayOffer {
+    pub(super) fn valid(&self) -> bool {
+        let Ok(url) = crate::browser_gateway::https_origin(&self.origin) else {
+            return false;
+        };
+        self.origin.len() <= 255
+            && url.origin().ascii_serialization() == self.origin
+            && account::valid_root(&url, self.root.as_deref()).is_some()
+            && serde_json::to_string(&self.offices)
+                .ok()
+                .and_then(|s| account::office_hints(&s))
+                .is_some()
+    }
+}
+
+pub(super) fn merge_offices(
+    target: &mut Vec<OfficeHint>,
+    additions: impl IntoIterator<Item = OfficeHint>,
+) {
+    for hint in additions {
+        if target.len() == 8 {
+            break;
+        }
+        if !target
+            .iter()
+            .any(|old| old.key == hint.key || old.url == hint.url)
+        {
+            target.push(hint);
+        }
+    }
+}
+
 use super::Node;
 use crate::discovery::Announce;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
@@ -12,7 +54,8 @@ use std::time::{Duration, Instant};
 type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
 
 pub struct BrowserAccess {
-    offices: Vec<account::OfficeHint>,
+    offices: Vec<OfficeHint>,
+    directory_offices: Mutex<Vec<OfficeHint>>,
     grants: tokio::sync::RwLock<()>,
     verified: Mutex<HashMap<String, VerifiedPhoneGrant>>,
     node: Arc<Node>,
@@ -24,14 +67,52 @@ pub struct BrowserAccess {
 
 impl BrowserAccess {
     pub fn open(node: Arc<Node>, gateway: &str) -> Result<Self, super::NodeError> {
-        node.publish_phone_gateway(gateway)?;
+        let access = Self::prepare(node);
+        access.publish(gateway, None)?;
+        Ok(access)
+    }
+
+    pub(crate) fn publish(
+        &self,
+        gateway: &str,
+        root: Option<&[u8]>,
+    ) -> Result<(), super::NodeError> {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::{Digest, Sha256};
+        self.node.publish_phone_gateway(&GatewayOffer {
+            origin: gateway.to_owned(),
+            root: root.map(|bytes| {
+                format!(
+                    "{}.{}",
+                    hex::encode(Sha256::digest(bytes)),
+                    URL_SAFE_NO_PAD.encode(bytes)
+                )
+            }),
+            offices: self.offices.clone(),
+        })
+    }
+
+    pub(crate) fn prepare(node: Arc<Node>) -> Self {
         // A host advertises only public endpoints. No office credentials
         // or automatic consent are shared between accounts on this machine.
-        let offices = std::env::var("MESH_TALK_PWA_OFFICES")
+        let configured = std::env::var("MESH_TALK_PWA_OFFICES")
             .ok()
             .and_then(|value| account::office_hints(&value))
             .unwrap_or_default();
-        Ok(Self {
+        let mut offices = Vec::new();
+        merge_offices(&mut offices, configured);
+        merge_offices(
+            &mut offices,
+            node.public_office_origins()
+                .filter(|(url, _)| url.len() <= 255)
+                .map(|(url, key)| OfficeHint {
+                    url: url.to_owned(),
+                    key,
+                    root: None,
+                }),
+        );
+        Self {
+            directory_offices: Mutex::new(offices.clone()),
             offices,
             node,
             grants: tokio::sync::RwLock::new(()),
@@ -39,7 +120,7 @@ impl BrowserAccess {
             last_warning: Mutex::default(),
             challenges: Mutex::default(),
             history_windows: Mutex::default(),
-        })
+        }
     }
     pub async fn enroll(
         &self,
@@ -310,12 +391,22 @@ impl BrowserAccess {
             })
             .collect();
         self.require_certified(device)?;
-        let gateways = self.node.phone_gateways();
-        let projection =
-            serde_json::json!(["mesh-talk-phone-gateways-v1", hex::encode(nonce), gateways]);
+        let mut offices = self.offices.clone();
+        let gateways = self.node.phone_gateways(&mut offices);
+        let offices = serde_json::to_value({
+            *self.directory_offices.lock().expect("office directory") = offices.clone();
+            offices
+        })
+        .expect("office metadata");
+        let projection = serde_json::json!([
+            "mesh-talk-phone-gateways-v2",
+            hex::encode(nonce),
+            gateways,
+            offices
+        ]);
         let proof = self.node.identity.sign(projection.to_string().as_bytes());
         Ok(
-            serde_json::json!({"records":records,"gateways":gateways,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 

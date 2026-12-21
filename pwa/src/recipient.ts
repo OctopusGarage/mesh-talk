@@ -7,7 +7,7 @@ import type { Binding, PublicDevice } from "./device.js";
 import type { DeviceKeys, Peer } from "./message.js";
 import type { Bytes } from "./wire.js";
 
-export type Gateway = Pick<Binding, "gateway" | "source">;
+export type Gateway = Pick<Binding, "gateway" | "source"> & { root?: string };
 // The enrolled account stays fixed while the foreground socket owner selects
 // a reachable computer. Never use another tab's replacement enrollment.
 let selectDesktop: ((binding: Binding) => Gateway) | undefined;
@@ -22,7 +22,8 @@ export function activeDesktop(binding: Binding): Binding {
 }
 interface ContactReply {
   records: Announcement[];
-  gateways: [string, string, string][];
+  gateways: [string, string, string, string | null][];
+  offices: unknown[];
   gatewayProof: string;
 }
 export interface Announcement extends PublicDevice {
@@ -44,6 +45,7 @@ export interface Contact extends Peer {
   avatar?: string | null;
 }
 interface Directory {
+  offices: unknown[];
   desktops: Gateway[];
   records: Announcement[];
   nonce: Bytes;
@@ -310,7 +312,7 @@ export async function findRecipient(target: string) {
 export async function listContacts(
   previous: Contact[] = [],
   online = new Set<string>(),
-  discovered?: (desktops: Gateway[]) => void,
+  discovered?: (desktops: Gateway[], offices: unknown[]) => void,
 ) {
   const known = new Map(previous.map((p) => [p.account, p]));
   const avatars = Object.fromEntries(
@@ -318,7 +320,7 @@ export async function listContacts(
       .filter((p) => p.avatarRevision)
       .map((p) => [p.account, p.avatarRevision]),
   );
-  const { records, nonce, gateway, desktops } = await lookup(
+  const { records, nonce, gateway, desktops, offices } = await lookup(
     undefined,
     Object.keys(avatars).length ? avatars : undefined,
   );
@@ -367,7 +369,7 @@ export async function listContacts(
     }
     peers.push(peer);
   }
-  discovered?.(desktops);
+  discovered?.(desktops, offices);
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -422,7 +424,7 @@ async function lookup(target?: string, avatars?: Avatars) {
     signature,
   };
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
-  const { records, gateways, gatewayProof } = await post(
+  const { records, gateways, offices, gatewayProof } = await post(
     binding.gateway,
     "/v1/contacts",
     request,
@@ -430,25 +432,34 @@ async function lookup(target?: string, avatars?: Avatars) {
   if (
     !Array.isArray(gateways) ||
     gateways.length > 64 ||
+    !Array.isArray(offices) ||
+    offices.length > 8 ||
     !(await verify(
       bytes(binding.source.ed25519_pub, 32),
       unhex(gatewayProof, 64),
       utf8(
-        JSON.stringify(["mesh-talk-phone-gateways-v1", hex(nonce), gateways]),
+        JSON.stringify([
+          "mesh-talk-phone-gateways-v2",
+          hex(nonce),
+          gateways,
+          offices,
+        ]),
       ),
     ))
   )
     throw Error("Invalid desktop directory");
-  const desktops = gateways.map(([gateway, ed, x]) => {
+  const desktops = gateways.map(([gateway, ed, x, root]) => {
     const url = new URL(gateway);
     if (
       url.protocol !== "https:" ||
       url.origin !== gateway ||
+      (root !== null && (typeof root !== "string" || root.length > 1090)) ||
       gateway.length > 255
     )
       throw Error("Invalid desktop origin");
     return {
       gateway,
+      ...(root ? { root } : {}),
       source: {
         ed25519_pub: [...unhex(ed, 32)],
         x25519_pub: [...unhex(x, 32)],
@@ -458,6 +469,7 @@ async function lookup(target?: string, avatars?: Avatars) {
   desktops.unshift({ gateway: binding.gateway, source: binding.source });
   return {
     desktops,
+    offices,
     records,
     nonce: Uint8Array.from(nonce),
     gateway: bytes(binding.source.ed25519_pub, 32),

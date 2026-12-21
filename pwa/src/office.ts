@@ -76,6 +76,9 @@ export function officeListener(
     office?.key ?? "desktop/" + (desktopId ?? "");
   let selected: Link | undefined;
   const waiting = new Map<string, Route>();
+  const standby = new Map<string, Route>();
+  const unsupported = new Map<string, Route>();
+  let preferred: string | undefined;
   function desktop() {
     let best = selected?.ready ? selected : undefined;
     const score = (link: Link) => link.rtt + (link.penalty ?? 0);
@@ -116,6 +119,9 @@ export function officeListener(
     for (const link of links.values()) stop(link);
     links.clear();
     waiting.clear();
+    standby.clear();
+    unsupported.clear();
+    preferred = undefined;
     selected = undefined;
   }
   function connect(link: Link) {
@@ -126,27 +132,33 @@ export function officeListener(
       links.get(key(link.office, link.desktopId)) === link;
     const started = performance.now();
     const timeoutMs = 10000;
+    function rotate(retry: boolean) {
+      const id = key(link.office, link.desktopId);
+      if (links.get(id) !== link) return;
+      const queue = link.office ? standby : waiting;
+      const next = queue.entries().next().value;
+      if (!next && retry) return connect(link);
+      links.delete(id);
+      const { scope, url, desktopId, office, mailbox, bias, proof } = link;
+      (retry ? queue : unsupported).set(id, {
+        scope,
+        url,
+        desktopId,
+        office,
+        mailbox,
+        bias,
+        proof,
+      });
+      if (!next) return;
+      const [nextId, route] = next;
+      queue.delete(nextId);
+      start(nextId, route, link.failures);
+    }
     function fail() {
       if (!current()) return;
       stop(link);
       link.timer = setTimeout(
-        () => {
-          const id = key(link.office, link.desktopId);
-          if (links.get(id) !== link) return;
-          const next = !link.office && waiting.entries().next().value;
-          if (!next) return connect(link);
-          // Rotate only a failed slot. Healthy computers and offices stay live.
-          const [nextId, route] = next;
-          waiting.delete(nextId);
-          links.delete(id);
-          waiting.set(id, {
-            scope: link.scope,
-            url: link.url,
-            desktopId: link.desktopId,
-            proof: link.proof,
-          });
-          start(nextId, route, link.failures);
-        },
+        () => rotate(true),
         Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
           Math.random() * 500,
       );
@@ -166,7 +178,10 @@ export function officeListener(
       if (!current()) return;
       if (performance.now() - started >= timeoutMs) return fail();
       if (!proof) {
-        clearTimeout(link.timer);
+        // An HTTPS-only host does not own a socket or a reconnect timer.
+        stop(link);
+        rotate(false);
+        publish(link);
         return;
       }
       const subscription = "mailbox" in proof ? proof : undefined;
@@ -281,28 +296,56 @@ export function officeListener(
     links.set(id, link);
     connect(link);
   }
-  function sync(routes: readonly Route[]) {
-    const candidates = new Map<string, Route>();
+  function sync(routes: readonly Route[], active?: Office) {
+    const computers = new Map<string, Route>();
+    const offices = new Map<string, Route>();
     const desired = new Map<string, Route>();
     for (const route of routes) {
       const id = key(route.office, route.desktopId);
-      if (route.office) {
-        if (desired.size < 6 && !desired.has(id)) desired.set(id, route);
-      } else if (candidates.size < 64 && !candidates.has(id))
-        candidates.set(id, route);
+      const pool = route.office ? offices : computers;
+      if (pool.size < (route.office ? 8 : 64) && !pool.has(id))
+        pool.set(id, route);
     }
-    // Keep active slots across chat changes and preserve the retry order.
-    let slots = 4;
-    const order = new Set([
-      ...links.keys(),
-      ...waiting.keys(),
-      ...candidates.keys(),
-    ]);
-    waiting.clear();
-    for (const id of order) {
-      const route = candidates.get(id);
-      if (route) (slots-- > 0 ? desired : waiting).set(id, route);
+    for (const [id, prior] of unsupported) {
+      const pool = prior.office ? offices : computers;
+      const route = pool.get(id);
+      if (
+        route &&
+        route.url === prior.url &&
+        route.scope === prior.scope &&
+        route.mailbox === prior.mailbox
+      )
+        pool.delete(id);
+      else unsupported.delete(id);
     }
+    // Refresh waiting proofs on every scope change without reviving a
+    // failed slot at the expense of its working replacement.
+    function fill(
+      pool: Map<string, Route>,
+      queue: Map<string, Route>,
+      slots: number,
+      promote?: string,
+    ) {
+      const order = new Set([
+        ...(promote ? [promote] : []),
+        ...links.keys(),
+        ...queue.keys(),
+        ...pool.keys(),
+      ]);
+      queue.clear();
+      for (const id of order) {
+        const route = pool.get(id);
+        if (route) (slots-- > 0 ? desired : queue).set(id, route);
+      }
+    }
+    fill(
+      offices,
+      standby,
+      6,
+      preferred !== active?.key ? active?.key : undefined,
+    );
+    preferred = active?.key;
+    fill(computers, waiting, 4);
     for (const [id, link] of links) {
       const route = desired.get(id);
       if (

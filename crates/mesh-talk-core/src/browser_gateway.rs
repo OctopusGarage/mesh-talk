@@ -565,14 +565,17 @@ impl NodeRuntime {
                     _ = &mut stopped => return,
                     result = installed.wait_for(|v| *v) => if result.is_err() {return},
                 }
-                let Ok(Ok(access)) =
-                    tokio::task::spawn_blocking(move || BrowserAccess::open(node, &advertised))
-                        .await
-                else {
-                    return;
-                };
-                let router = router(Arc::new(access), origin);
+                let access = Arc::new(BrowserAccess::prepare(node));
+                let router = router(access.clone(), origin);
                 if let Some((public_root, serve)) = prepare(router, stopped).await {
+                    let root = public_root.clone();
+                    let published = tokio::task::spawn_blocking(move || {
+                        access.publish(&advertised, root.as_deref())
+                    })
+                    .await;
+                    if !matches!(published, Ok(Ok(()))) {
+                        return;
+                    }
                     ready.send_replace(Some(PhoneEndpoint {
                         app,
                         gateway,
