@@ -663,11 +663,14 @@ impl Node {
             let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
             let (primary, reserve) = {
                 let cache = self.opaque_receive_cache.lock().expect("opaque cache");
-                let primary = cache.put_checkpoint(key, &sealed);
-                let reserve = (matches!(primary, Ok(false))
-                    && publication
-                    && state(p).receipt.completed.is_some())
-                .then(|| cache.reserve_completed_publication(key, &sealed));
+                let completed = publication && state(p).receipt.completed.is_some();
+                let primary = if completed {
+                    cache.put_completed_publication_primary(key, &sealed)
+                } else {
+                    cache.put_checkpoint(key, &sealed)
+                };
+                let reserve = (completed && matches!(primary, Ok(false)))
+                    .then(|| cache.reserve_completed_publication(key, &sealed));
                 (primary, reserve)
             };
             if publication {
@@ -1598,6 +1601,70 @@ mod tests {
         drop(progress);
         drop(channel);
         (receipt, key, task.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn publication_rotation_uses_spare_reserve_before_replaying_history() {
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, conversation, expected) =
+            publication_fixture(root.path(), relay_root.path());
+        {
+            let cache = node.opaque_receive_cache.lock().unwrap();
+            for n in 0u64..511 {
+                assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+            }
+        }
+        // One primary slot remains for two independent publication scopes.
+        // Lose the runtime receipts between requests, keeping wrapper IDs.
+        let mut repeated = Vec::new();
+        for pass in 0..4 {
+            let mailbox = if pass % 2 == 0 {
+                RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap()
+            } else {
+                RelayMailbox::federated(&node.identity, &peer).unwrap()
+            };
+            let mut progress = OpaqueMailboxProgress::new_history_publication(
+                &relay.public(),
+                &peer,
+                conversation,
+                mailbox,
+            );
+            let (mut channel, server) = connection(&node, office.clone(), &relay).await;
+            HISTORY_METADATA_ROWS.with(|rows| rows.set(0));
+            while !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+            {}
+            assert!(state(&progress).receipt.completed.is_some());
+            let rows = HISTORY_METADATA_ROWS.with(|rows| rows.get());
+            if pass < 2 {
+                assert_eq!(
+                    progress
+                        .uploaded
+                        .iter()
+                        .map(|pair| pair.0)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+            drop(progress);
+            drop(channel);
+            let probes = server.await.unwrap();
+            if pass >= 2 {
+                repeated.push((probes, rows));
+            }
+            node.opaque_upload_cache.lock().unwrap().clear();
+        }
+        assert_eq!(repeated, [(0, 0), (0, 0)], "(wire probes, history rows)");
+        let cache = node.opaque_receive_cache.lock().unwrap();
+        for n in 0u64..511 {
+            assert_eq!(
+                cache.get_checkpoint(&n.to_be_bytes()).unwrap().as_deref(),
+                Some(b"receive".as_slice())
+            );
+        }
     }
 
     #[tokio::test]

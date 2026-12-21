@@ -276,12 +276,35 @@ impl Bucket {
         }
         Ok(value.to_vec())
     }
+    /// Check scalar usage before looking up a replacement. No other row
+    /// is needed to decide whether this bucket can avoid FIFO eviction.
+    fn fits_without_eviction(
+        &self,
+        c: &Connection,
+        key: &[u8],
+        charge: i64,
+    ) -> Result<bool, LogError> {
+        let (records, bytes) = self.usage(c)?;
+        if records < self.entries && bytes + charge <= self.bytes {
+            return Ok(true);
+        }
+        let previous: Option<i64> = c
+            .prepare_cached(&format!(
+                "SELECT length(key)+length(value) FROM {} WHERE key=?1",
+                self.table
+            ))?
+            .query_row([key], |row| row.get(0))
+            .optional()?;
+        Ok(previous.is_some_and(|old| old <= bytes && bytes - old + charge <= self.bytes))
+    }
+
     fn preflight(
         &self,
         cache: &OpaqueReceiveCache,
         profile: &ProfileStorage,
         key: &[u8],
         value: &[u8],
+        overflow: Option<&Bucket>,
     ) -> Result<Option<bool>, LogError> {
         profile.database().read(|c| {
             let existing: Option<(i64, bool)> = c
@@ -304,6 +327,13 @@ impl Bucket {
                 if records + i64::from(existing.is_none()) > self.entries
                     || bytes - previous + charge > self.bytes
                 {
+                    // A nearly full receive store may have just one publication
+                    // slot. Keep it when the completed receipt fits the reserve.
+                    if let Some(reserve) = overflow
+                        && reserve.fits_without_eviction(c, key, charge)?
+                    {
+                        return Ok(Some(false));
+                    }
                     // At most 512 metadata rows; never fetch cached blobs. If all
                     // publication victims together cannot make room, installing
                     // a write authorizer would only expire unrelated SQL plans.
@@ -321,13 +351,19 @@ impl Bucket {
     // Keep the read-only probe at its own site. Attribute mutations to the
     // receipt, publication reserve or wrapper producer in host work summaries.
     #[track_caller]
-    fn put(&self, cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]) -> Result<bool, LogError> {
+    fn put(
+        &self,
+        cache: &OpaqueReceiveCache,
+        key: &[u8],
+        value: &[u8],
+        overflow: Option<&Bucket>,
+    ) -> Result<bool, LogError> {
         self.key(key)?;
         if value.len() > self.value_limit {
             return Err(invalid("opaque cache blob limit"));
         }
         let profile = cache.checkpoint_profile()?;
-        if let Some(result) = self.preflight(cache, profile, key, value)? {
+        if let Some(result) = self.preflight(cache, profile, key, value, overflow)? {
             return Ok(result);
         }
         // Validate the published barrier before entering the SQL guard. The
@@ -347,6 +383,12 @@ impl Bucket {
             let added = i64::from(existing.is_none());
             if self.table == CHECKPOINTS.table && (records+added > self.entries || bytes+charge > self.bytes) {
                 let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
+                // Capacity may have changed since the read-only probe.
+                if let Some(reserve) = overflow
+                    && reserve.fits_without_eviction(c, key, charge)?
+                {
+                    return Ok(false);
+                }
                 // Plan before deleting. A publication can lack enough eligible
                 // victims; declining its optional write must leave both existing
                 // rows and usage counters untouched. Read at most 512 headers.
@@ -481,7 +523,21 @@ impl OpaqueReceiveCache {
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        CHECKPOINTS.put(self, key, value)
+        CHECKPOINTS.put(self, key, value, None)
+    }
+    /// Only the signed, completed publication caller can retry a declined
+    /// primary save in the reserve. General checkpoints retain their FIFO.
+    #[track_caller]
+    pub(in crate::node) fn put_completed_publication_primary(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, LogError> {
+        if !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            return Err(invalid("expected publication checkpoint"));
+        }
+        let overflow = self.publication_reserve_ready.then_some(PUBLICATIONS);
+        CHECKPOINTS.put(self, key, value, overflow.as_ref())
     }
     pub(in crate::node) fn remove_checkpoint(&self, key: &[u8]) -> Result<(), LogError> {
         if self.publication_reserve_ready && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
@@ -497,7 +553,7 @@ impl OpaqueReceiveCache {
         if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
             return Ok(false);
         }
-        PUBLICATIONS.put(self, key, value)
+        PUBLICATIONS.put(self, key, value, None)
     }
     pub(in crate::node) fn get_wrapper_hint(
         &self,
@@ -536,7 +592,7 @@ impl OpaqueReceiveCache {
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        WRAPPERS.put(self, key, value)
+        WRAPPERS.put(self, key, value, None)
     }
     pub(in crate::node) fn session_epoch(&self) -> [u8; 16] {
         self.session
@@ -1284,6 +1340,87 @@ mod tests {
         assert_eq!(
             profile.database().read(|c| Ok(c.total_changes())).unwrap(),
             changes
+        );
+    }
+
+    #[test]
+    fn completed_publication_prefers_free_reserve_space_and_preserves_fifo_at_capacity() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let primary = publication_key(0);
+        let incoming = publication_key(1);
+        for n in 0u64..511 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        assert!(
+            cache
+                .put_completed_publication_primary(&primary, b"old")
+                .unwrap()
+        );
+        let changes = || profile.database().read(|c| Ok(c.total_changes())).unwrap();
+        let before = changes();
+        assert!(
+            !cache
+                .put_completed_publication_primary(&incoming, b"new")
+                .unwrap()
+        );
+        assert_eq!(changes(), before);
+        assert!(
+            cache
+                .reserve_completed_publication(&incoming, b"new")
+                .unwrap()
+        );
+        for n in 2..=128 {
+            assert!(
+                cache
+                    .reserve_completed_publication(&publication_key(n), b"other")
+                    .unwrap()
+            );
+        }
+        // An exact replacement can fit even with both buckets at their row limit.
+        let before = changes();
+        assert!(
+            !cache
+                .put_completed_publication_primary(&incoming, b"new")
+                .unwrap()
+        );
+        assert!(
+            cache
+                .reserve_completed_publication(&incoming, b"new")
+                .unwrap()
+        );
+        assert_eq!(changes(), before);
+        assert_eq!(
+            cache.get_checkpoint(&primary).unwrap(),
+            Some(b"old".to_vec())
+        );
+        // If neither bucket has spare capacity, the primary may still
+        // replace a publication. No receive cursor can be its victim.
+        let next = publication_key(129);
+        assert!(
+            cache
+                .put_completed_publication_primary(&next, b"third")
+                .unwrap()
+        );
+        assert!(cache.get_checkpoint(&primary).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&incoming).unwrap(),
+            Some(b"new".to_vec())
+        );
+        cache.remove_checkpoint(&incoming).unwrap();
+        cache.publication_reserve_ready = false;
+        assert!(
+            cache
+                .put_completed_publication_primary(&primary, b"again")
+                .unwrap()
+        );
+        assert!(cache.get_checkpoint(&next).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            profile.database().read(|c| CHECKPOINTS.usage(c)).unwrap().0,
+            512
         );
     }
 

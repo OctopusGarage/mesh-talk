@@ -1744,6 +1744,10 @@ testing repeated work. The mailbox regression
 authenticated connection after both losses. It checks that a still-qualified
 publication skips history and a changed source resumes selection. A scheduling
 hint must never advance a receive cursor or substitute for custody evidence.
+Exercise mixed capacity as well as complete exhaustion. Alternate two keys
+through the last primary slot, clear the runtime owner and count replay on
+the next authenticated requests. See
+`publication_rotation_uses_spare_reserve_before_replaying_history`.
 
 Compare repeated exact queries with their first preparation too. A metadata-only
 probe cache does not eliminate selection reconstruction in a different request

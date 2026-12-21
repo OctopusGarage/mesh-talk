@@ -3802,7 +3802,12 @@ under the same committed MAIN stamp as wrapper reads. Keep the publication
 barrier and the transactional admission check. A changed stamp, a transaction
 or missing evidence requires a fresh aggregate. Exercise
 `publication_refusal_scans_once_until_capacity_changes`. Receiver-only
-pressure retains bounded FIFO fallback. If this bucket declines a completed
+pressure retains bounded FIFO fallback. For a completed send-only receipt,
+the primary bucket also declines a save that would evict a publication
+when the reserve can store the key without eviction. Check both row and
+byte limits, accounting for any existing reserve copy. The transaction
+rechecks capacity before eviction. A full or unavailable reserve leaves
+the primary eviction rules intact. If this bucket declines a completed
 send-only receipt, the same encrypted participant database may retain its
 unchanged sealed envelope in a separate FIFO of 128 entries and 2 MiB total
 key and value bytes. Each envelope remains at most 16 KiB. This reserve cannot

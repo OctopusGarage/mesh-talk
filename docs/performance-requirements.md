@@ -202,6 +202,13 @@ capacity changes with `publication_refusal_scans_once_until_capacity_changes`
 and compare [checkpoint counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 against measured desktop reads. A missing row alone does not prove pressure.
 
+When another completed publication would evict a primary hint, consult
+reserve usage and at most one exact key under the current read guard.
+Prefer an available reserve slot, including a replacement that fits both
+limits. With 511 receive cursors and two alternating mailboxes, require
+zero repeat custody probes and zero history rows after clearing runtime
+state. Exercise `publication_rotation_uses_spare_reserve_before_replaying_history`.
+
 After primary refusal, bound sealed send-only completions to a separate
 128-row, 2 MiB FIFO on encrypted disk. Open reads scalar usage only. A repeat
 with unchanged authority and the same qualified remote should select zero

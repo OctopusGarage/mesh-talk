@@ -1889,6 +1889,9 @@ Read a completed publication from the primary and optional reserve under
 one profile guard. Only a primary miss permits fallback. Keep the payload,
 changed usage counters and reserve cleanup atomic. Attribute shared writes
 to their producers so a replacement can be distinguished from a lookup.
+Before evicting a primary publication for a completed one, prefer a reserve
+save that fits without eviction. This keeps alternating scopes reusable even
+when receive progress leaves only one primary publication slot.
 
 Record the last contiguous dispatched rank under the repository's ordered
 generation and the authenticated mailbox checkpoint. The exclusive upload
