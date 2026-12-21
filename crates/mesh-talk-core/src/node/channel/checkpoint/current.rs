@@ -168,26 +168,33 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<Option<super::super::ChannelMembershipProjection>, LogError> {
-        let binding: Option<(Vec<u8>, i64, i64)> = self.profile.database().read(|c| {
+        let binding = self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            c.prepare_cached(PUBLISHED_PROJECTION_SQL)?
+            let Some((job, revision, count)) = c
+                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
                 .query_row(
                     params![channel.as_bytes().as_slice(), self.account.as_slice()],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, Vec<u8>>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    },
                 )
-                .optional()
-                .map_err(Into::into)
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let job: [u8; 16] = job
+                .try_into()
+                .map_err(|_| invalid("invalid channel current job"))?;
+            replay::require_source_on(c, channel, job, revision)?;
+            Ok(Some((job, revision, count)))
         })?;
         let Some((job, revision, count)) = binding else {
             return Ok(None);
         };
-        let job: [u8; 16] = job
-            .try_into()
-            .map_err(|_| invalid("invalid channel current job"))?;
-        self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            replay::require_source_on(c, channel, job, revision)
-        })?;
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
         let (reducer, next) = super::super::projection_facts::ProjectionFacts::load(

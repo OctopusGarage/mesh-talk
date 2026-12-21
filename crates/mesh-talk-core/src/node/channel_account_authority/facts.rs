@@ -7,7 +7,6 @@ use bincode::Options;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
 
-const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=?1 AND conversation=?2 AND order_kind=0 AND job=?3";
 const CONTROL: i64 = 1;
 const REVOKED: i64 = 2;
 const ADDED: i64 = 3;
@@ -76,14 +75,30 @@ impl AuthorityHistory {
     ) -> Result<AccountAuthority, LogError> {
         Self::load_bound(profile, job, job, channel)
     }
+    #[cfg(test)]
     pub(in crate::node) fn load_bound(
         profile: Arc<ProfileStorage>,
         job: [u8; 16],
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<AccountAuthority, LogError> {
-        let source_revision = profile.database().read(|c| {
-            let revision: i64 = c.prepare_cached(SOURCE_REVISION_SQL)?.query_row(
+        Self::load_bound_with(profile, job, source_job, channel, |_| Ok(()))
+            .map(|(authority, _, ())| authority)
+    }
+
+    pub(in crate::node) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND order_kind=0 AND job=CAST(?3 AS BLOB)";
+
+    /// Capture the reducer's companion row against the same validated source.
+    /// Only copy bounded rows here. Decode after releasing the connection.
+    pub(in crate::node) fn load_bound_with<T>(
+        profile: Arc<ProfileStorage>,
+        job: [u8; 16],
+        source_job: [u8; 16],
+        channel: ConversationId,
+        companion: impl FnOnce(&Connection) -> Result<T, LogError>,
+    ) -> Result<(AccountAuthority, i64, T), LogError> {
+        let (source_revision, bytes, row) = profile.database().read(|c| {
+            let revision: i64 = c.prepare_cached(Self::SOURCE_REVISION_SQL)?.query_row(
                 params![
                     b"MeshPartEventsV1".as_slice(),
                     channel.as_bytes().as_slice(),
@@ -92,16 +107,16 @@ impl AuthorityHistory {
                 |r| r.get(0),
             )?;
             crate::node::channel::graph::require_source_on(c, channel, source_job, revision)?;
-            Ok(revision)
-        })?;
-        let bytes: Option<Vec<u8>> = profile.database().read(|c| {
-            c.query_row(
-                "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
-                params![job.as_slice(), channel.as_bytes().as_slice()],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(Into::into)
+            let bytes: Option<Vec<u8>> = c
+                .prepare_cached(
+                    "SELECT state FROM channel_authority_current WHERE job=?1 AND channel=?2",
+                )?
+                .query_row(
+                    params![job.as_slice(), channel.as_bytes().as_slice()],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            Ok((revision, bytes, companion(c)?))
         })?;
         let mut authority: AccountAuthority = bytes
             .as_deref()
@@ -117,7 +132,7 @@ impl AuthorityHistory {
             append_only_network: false,
             _query_lease: None,
         }));
-        Ok(authority)
+        Ok((authority, source_revision, row))
     }
     fn guard_on(&self, c: &Connection) -> Result<(), LogError> {
         if self.append_only_network {
@@ -936,8 +951,11 @@ mod tests {
         let (profile, source, channel) = indexed_profile(&dir, &device, &Account::generate());
         let mut job = source;
         job[0] ^= 1;
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
         let mut authority =
             AuthorityHistory::load_bound(profile.clone(), job, source, channel).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
         let history = authority.history.clone().unwrap();
         let members: Vec<_> = (1..=17)
             .map(|i| LegacyAccountMember {

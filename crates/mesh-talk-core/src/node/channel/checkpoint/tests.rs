@@ -3319,12 +3319,19 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         assert!(fixture.store.source_binding(missing).unwrap().is_none());
         let current = fixture.store.control_stamp(&binding).unwrap();
         assert_eq!(*stamp.get_or_insert(current), current);
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
         assert!(
             fixture
                 .store
                 .published_projection(fixture.channel)
                 .unwrap()
                 .is_some()
+        );
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            4,
+            "binding, reducer, member page and final validation"
         );
         assert!(
             fixture
@@ -3353,7 +3360,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 event_ownership::CHECK_EVENT_OWNER_SQL,
                 current::PUBLISHED_PROJECTION_SQL,
                 projection_facts::LOAD_PROJECTION_SQL,
-                projection_facts::SOURCE_REVISION_SQL,
+                crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
                 current::CHECK_SOURCE_SQL,
                 current::CONTROL_RANK_SQL,
             ]
@@ -3429,6 +3436,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .read(|c| event_ownership::check_event_owner_on(c, &current_owner))
         .unwrap();
 
+    assert_eq!(runs[5], (4, 0), "one source query per loaded reducer");
     // Ten indexed lookups per stamp, reusing the same VM across all four calls.
     assert_eq!(runs.last(), Some(&(40, 0)));
     // Report all owners together: uncached Connection::query_row leaves each

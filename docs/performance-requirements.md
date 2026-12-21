@@ -1957,6 +1957,16 @@ and the local channel checkpoint together. A foreign profile fails closed.
 change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
+### Current channel membership reads
+
+Read a published job with its account and source checks. Load the projection
+and authority rows against one exact source under a second guard. Decode
+outside the guard, retain bounded member pages and independently revalidate
+the published job after reconstruction. The two-member fixture in
+`channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state` checks
+four guards, one source revision query, append invalidation and owner turnover.
+No new cache, background wake or durable mutation is needed.
+
 ### Channel decision replacement
 
 During projection replay the same job and channel can advance to another

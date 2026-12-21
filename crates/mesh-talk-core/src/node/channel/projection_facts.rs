@@ -1,5 +1,5 @@
 //! Indexed per-event channel authority and bounded resumable reducer state.
-pub(crate) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND order_kind=0 AND job=CAST(?3 AS BLOB)";
+use super::super::channel_account_authority::AuthorityHistory;
 pub(crate) const LOAD_PROJECTION_SQL: &str = "SELECT next_rank,state,context FROM channel_projection_work WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)";
 use super::{graph::AuthorityGraph, projection::MembershipReducer, *};
 use crate::{
@@ -100,27 +100,21 @@ impl ProjectionFacts {
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<(MembershipReducer, i64), LogError> {
-        let row: Option<(i64, Option<Vec<u8>>, Vec<u8>)> = profile.database().read(|c| {
-            c.prepare_cached(LOAD_PROJECTION_SQL)?
-                .query_row(
-                    params![job.as_slice(), channel.as_bytes().as_slice()],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(Into::into)
-        })?;
-        let source_revision = profile.database().read(|c| {
-            let revision: i64 = c.prepare_cached(SOURCE_REVISION_SQL)?.query_row(
-                params![
-                    DOMAIN.as_slice(),
-                    channel.as_bytes().as_slice(),
-                    source_job.as_slice()
-                ],
-                |r| r.get(0),
-            )?;
-            super::graph::require_source_on(c, channel, source_job, revision)?;
-            Ok(revision)
-        })?;
+        let (authority, source_revision, row) =
+            AuthorityHistory::load_bound_with(profile.clone(), job, source_job, channel, |c| {
+                Ok(c.prepare_cached(LOAD_PROJECTION_SQL)?
+                    .query_row(
+                        params![job.as_slice(), channel.as_bytes().as_slice()],
+                        |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, Option<Vec<u8>>>(1)?,
+                                r.get::<_, Vec<u8>>(2)?,
+                            ))
+                        },
+                    )
+                    .optional()?)
+            })?;
         let mut reducer = MembershipReducer::new(channel);
         let next = if let Some((rank, state, context)) = row {
             let context: Context = decode(&context)?;
@@ -138,12 +132,7 @@ impl ProjectionFacts {
         } else {
             0
         };
-        reducer.authority = super::super::channel_account_authority::AuthorityHistory::load_bound(
-            profile.clone(),
-            job,
-            source_job,
-            channel,
-        )?;
+        reducer.authority = authority;
         let members: Vec<_> = reducer
             .roots
             .values()
