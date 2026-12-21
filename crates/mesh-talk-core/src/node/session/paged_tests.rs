@@ -3977,4 +3977,13 @@ async fn independent_custody_refreshes_retained_range_cut_after_incoming_append(
             .durable_have_in_view(&refreshed, &scope, &second.id)
             .unwrap()
     );
+    // The refreshed selection can now answer a second independent request.
+    // Checkout takes one stamp and one validation. Exact reuse takes two
+    // stamps bracketing one validation, with no second preparation phase.
+    assert!(adapter.retain_custody_view(refreshed).unwrap().is_none());
+    let (stamps, checks) = owner.lock().unwrap().qualification_counts();
+    let warm = backend::open_prepared_view(&adapter, &scope).await.unwrap();
+    let (after_stamps, after_checks) = owner.lock().unwrap().qualification_counts();
+    assert_eq!((after_stamps - stamps, after_checks - checks), (3, 2));
+    assert_eq!(owner.lock().unwrap().metadata(&warm).unwrap().count, 2);
 }

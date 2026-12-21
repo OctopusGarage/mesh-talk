@@ -1524,6 +1524,13 @@ thread_local! {
     static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+impl GuardedSyncStore<'_> {
+    pub(in crate::node) fn qualification_counts(&self) -> (usize, usize) {
+        (HISTORY_STAMPS.get(), VIEW_CHECKS.get())
+    }
+}
+
 impl NetworkSyncStore for GuardedSyncStore<'_> {
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
@@ -1912,10 +1919,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         if !self.node.has_file_scope(view.conversation)? {
             return Ok(None);
         }
-        let end = start
-            .checked_add(count)
-            .ok_or(LogError::InvalidPageBudget)?;
-        if !(1..=32).contains(&count) {
+        if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
             return Err(LogError::InvalidPageBudget);
         }
         let available = {
@@ -1926,18 +1930,17 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             }
             let log = self.node.log.lock().expect("log lock");
             let repository = log.repository()?;
-            (start..end)
-                .map(|index| {
-                    repository
-                        .selected_file_chunk_header(
-                            preparation.selection()?,
-                            &view.repository,
-                            author,
-                            index,
-                        )
-                        .map(|header| header.is_some())
-                })
-                .collect::<Result<Vec<_>, _>>()?
+            repository
+                .selected_file_chunk_headers(
+                    preparation.selection()?,
+                    &view.repository,
+                    author,
+                    start,
+                    count,
+                )?
+                .into_iter()
+                .map(|header| header.is_some())
+                .collect()
         };
         self.validate_view(view)?;
         Ok(Some(available))

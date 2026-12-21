@@ -103,6 +103,15 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+For an independent request with an unchanged ready selection, checkout and
+exact reuse together take three history stamps and two participant checks.
+Keep partial or obsolete cuts on the fresh preparation path. Exercise
+`independent_custody_refreshes_retained_range_cut_after_incoming_append`.
+A signed file availability request reads up to 32 consecutive sequence
+slots in one repository read, preserving gaps and per-event outgoing
+authority. Release the guard before revalidating the participant and sending.
+Exercise `chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement`
+and `exact_chunk_lookup_requires_outgoing_authority`.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.
 Keep only the last successful check on the leased view. Revalidate on a

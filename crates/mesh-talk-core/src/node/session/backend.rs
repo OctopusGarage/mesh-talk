@@ -746,7 +746,9 @@ pub(super) async fn open_prepared_view<B: SessionBackend>(
     // A retained range selection may still be partially prepared. Checkout
     // qualifies its owner and authority, but does not establish readiness.
     let view = match backend.take_custody_view(conversation)? {
-        Some(view) if backend.reusable_view(&view)? => view,
+        // Exact reuse already certifies readiness. No work or wait separates
+        // checkout from return, so do not repeat that check in prepare_view.
+        Some(view) if backend.reusable_view(&view)? => return Ok(view),
         Some(view) => {
             // An independent custody request needs the current source cut.
             // Range checkout may legitimately preserve an older continuation;

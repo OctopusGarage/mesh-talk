@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Qualify a retained selection once per independent checkout
+
+An exact reuse result already verifies readiness, current authority and the
+source cut. Return that view directly from the session helper. Preserve the
+separate checks before export and after any wait. File availability reads
+one bounded window against outgoing membership and the captured cutoff.
+Keep the result local to the request. See the
+[performance requirements](performance-requirements.md) for regression tests.
+
 ## Separate contact work from inventory pagination
 
 Account maintenance owns two independent [contact scans](performance-requirements.md#account-contact-reconciliation).

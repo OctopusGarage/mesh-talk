@@ -420,33 +420,61 @@ impl EventRepository {
         author: Author,
         index: u32,
     ) -> Result<Option<EventHeader>, LogError> {
+        Ok(self
+            .selected_file_chunk_headers(selection, view, author, index, 1)?
+            .pop()
+            .flatten())
+    }
+
+    /// The unique (domain, conversation, author, seq) key bounds the scan.
+    /// A missing or unauthorized sequence leaves its own slot empty.
+    pub(crate) fn selected_file_chunk_headers(
+        &self,
+        selection: &Selection,
+        view: &NetworkView,
+        author: Author,
+        start: u32,
+        count: u32,
+    ) -> Result<Vec<Option<EventHeader>>, LogError> {
+        if !(1..=32).contains(&count) || start.checked_add(count - 1).is_none() {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let first = u64::from(start) + 1;
+        let last = u64::from(start) + u64::from(count);
         self.database.read(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
-            let id: Option<Vec<u8>> = c
-                .query_row(
-                    "SELECT e.id FROM retained_events e
-                 JOIN participant_work.participant_sync_rows r ON r.view=?1 AND r.id=e.id
-                 WHERE e.domain=?2 AND e.conversation=?3 AND e.author=?4 AND e.seq=?5
-                   AND e.commit_ordinal<?6 AND r.outgoing=1",
-                    params![
-                        selection.id.as_slice(),
-                        self.domain.0.as_slice(),
-                        view.binding.conversation.as_bytes().as_slice(),
-                        author.ed25519_pub().as_slice(),
-                        (u64::from(index) + 1).to_be_bytes().as_slice(),
-                        view.binding.cutoff,
-                    ],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let Some(id) = id else { return Ok(None) };
-            let id = EventId::new(
-                id.try_into()
-                    .map_err(|_| corrupt("invalid selected event ID"))?,
-            );
-            let header = self.network_header_on(c, &id)?;
-            Ok((header.kind == EventKind::Message).then_some(header))
+            let mut statement = c.prepare_cached(&format!(
+                "SELECT {HEADER_COLUMNS},length(body) FROM retained_events e
+                 WHERE domain=?2 AND conversation=?3 AND author=?4 AND seq BETWEEN ?5 AND ?6
+                   AND commit_ordinal<?7 AND EXISTS (
+                     SELECT 1 FROM participant_work.participant_sync_rows r
+                     WHERE r.view=?1 AND r.id=e.id AND r.outgoing=1)"
+            ))?;
+            let mut rows = statement.query(params![
+                selection.id.as_slice(),
+                self.domain.0.as_slice(),
+                view.binding.conversation.as_bytes().as_slice(),
+                author.ed25519_pub().as_slice(),
+                first.to_be_bytes().as_slice(),
+                last.to_be_bytes().as_slice(),
+                view.binding.cutoff,
+            ])?;
+            let mut headers: Vec<_> = (0..count).map(|_| None).collect();
+            while let Some(row) = rows.next()? {
+                #[cfg(test)]
+                self.network_header_fetches
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let header = read_header(row)?;
+                if size(row, 12)? != size(row, 11)? {
+                    return Err(corrupt("stored event length disagrees with body"));
+                }
+                if header.kind == EventKind::Message {
+                    let slot = (header.seq - first) as usize;
+                    headers[slot] = Some(header);
+                }
+            }
+            Ok(headers)
         })
     }
 
@@ -760,6 +788,87 @@ mod retirement_tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn chunk_window_reads_sparse_outgoing_headers_once_and_rechecks_retirement() {
+        use super::super::tests::{database, event};
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::storage::database::observations::READ_GUARDS;
+        let directory = tempfile::tempdir().unwrap();
+        let repository =
+            EventRepository::new(database(&directory), EventDomainId([1; 16])).unwrap();
+        repository.initialize_selections().unwrap();
+        let identity = crate::identity::device::DeviceIdentity::generate();
+        let chunks = [2, 3, 4, 33].map(|seq| {
+            event(
+                &identity,
+                seq,
+                vec![],
+                seq,
+                if seq == 4 {
+                    EventKind::Edit
+                } else {
+                    EventKind::Message
+                },
+            )
+        });
+        for chunk in &chunks {
+            repository.append(chunk).unwrap();
+        }
+        let view = NetworkSyncStore::open_view(&repository, &chunks[0].conversation_id).unwrap();
+        let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
+        repository
+            .database
+            .selection_work_transaction(|c| {
+                for (rank, chunk) in (0_i64..).zip(&chunks) {
+                    c.execute(
+                        "INSERT INTO participant_work.participant_sync_rows
+                    (view,id,rank,candidate,selected,own,outgoing) VALUES(?1,?2,?3,1,1,0,?4)",
+                        params![
+                            selection.id.as_slice(),
+                            chunk.id.as_bytes().as_slice(),
+                            rank,
+                            rank != 1
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let lookup = |start, count| {
+            repository.selected_file_chunk_headers(
+                &selection,
+                &view,
+                chunks[0].author,
+                start,
+                count,
+            )
+        };
+        let before = READ_GUARDS.get();
+        let window = lookup(1, 32).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(window.len(), 32);
+        assert_eq!(window[0].as_ref().unwrap().id, chunks[0].id);
+        assert!(window[1..31].iter().all(Option::is_none));
+        assert_eq!(window[31].as_ref().unwrap().id, chunks[3].id);
+        for (start, count) in [(0, 0), (0, 33), (u32::MAX, 2)] {
+            assert!(matches!(
+                lookup(start, count),
+                Err(LogError::InvalidPageBudget)
+            ));
+        }
+        repository
+            .database
+            .selection_work_transaction(|c| {
+                c.execute(
+                    "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                    [selection.id.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(lookup(1, 32), Err(LogError::StaleCursor)));
     }
 
     #[test]
