@@ -196,9 +196,9 @@ Phone pairing and messaging grants do not authorize remote desktop access.
 ### Device identity and HTTPS access
 
 An authorized account device approves the phone as a linked device with its
-own keys. The phone encrypts and decrypts messages locally. Pairing with a
-gateway is a separate grant: a one-time QR invitation identifies the expected
-node and endpoint. Verify the node on reconnect, protect local keys, and
+own keys. The [account messaging grant](decisions.md#one-phone-enrollment-across-same-account-desktops)
+follows the phone across enabled desktops. A one-time invitation identifies
+the first node and endpoint. Verify the node on reconnect, protect local keys, and
 support re-linking and revoking the lost device after browser storage loss.
 
 Use one HTTPS interface for capability discovery, authenticated submission,
@@ -217,7 +217,7 @@ the user's public-network consent. A manual preference is optional.
 **Partial.** The paired computer supplies verified contacts and avatar revisions.
 The phone can replicate encrypted snapshots through approved offices and
 renew foreground leases outside chat. See [limits and scope](post-office-federation.md#phone-directory-replicas).
-Independent same-account readers and incremental contact subscriptions remain open. A public office can accept
+Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
 mail independently, but native directory lookups currently use a bridge.
 
 Offer the same phone operations through the paired computer, LAN offices

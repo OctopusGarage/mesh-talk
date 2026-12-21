@@ -9760,6 +9760,26 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
             a.set_device_sync_category(category, false).unwrap();
         }
     }
+    let signing = DeviceIdentity::generate();
+    let phone = signing.public();
+    // The target receives no optional history page and has never seen the phone.
+    assert!(source.grant_phone(&phone).is_err());
+    source
+        .account_devices
+        .lock()
+        .unwrap()
+        .insert(AccountDevice {
+            public: phone.clone(),
+            certificate: account.certify(&phone.ed25519_pub),
+        })
+        .unwrap();
+    let gateway = crate::node::BrowserAccess::open(target.clone(), "https://other.local").unwrap();
+    assert!(gateway.phone_authorized(&phone).await.is_err());
+    source.grant_phone(&phone).unwrap();
+    source
+        .publish_phone_gateway("https://office.local")
+        .unwrap();
+    assert!(gateway.phone_authorized(&phone).await.is_err());
     source
         .set_device_hostname(Some("Private-Office-PC"))
         .unwrap();
@@ -9809,6 +9829,32 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         target.device_hostnames().unwrap()[&source.user_id()],
         "Private-Office-PC"
     );
+    gateway.phone_authorized(&phone).await.unwrap();
+    let mut swapped = phone.clone();
+    swapped.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
+    assert!(gateway.phone_authorized(&swapped).await.is_err());
+    let (nonce, _) = gateway.challenge(&[7; 32]).unwrap();
+    let signature = signing.sign(
+        &[
+            b"mesh-talk-browser-contacts-v1".as_slice(),
+            &target.identity.public().ed25519_pub,
+            &nonce,
+        ]
+        .concat(),
+    );
+    let directory = gateway
+        .contacts(&phone, nonce, signature, &Default::default())
+        .await
+        .unwrap();
+    assert_eq!(directory["gateways"][0][0], "https://office.local");
+    assert!(
+        gateway
+            .contacts(&phone, nonce, signature, &Default::default())
+            .await
+            .is_err()
+    );
+    assert_eq!(target.phone_gateways()[0][0], "https://office.local");
+    assert!(source.revoke_phone(&phone.user_id()).unwrap());
     let bytes = std::fs::read(
         dir.path()
             .join("target")
@@ -9832,6 +9878,8 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         target.device_hostnames().unwrap()[&source.user_id()],
         "Renamed-Office-PC"
     );
+    assert!(gateway.phone_authorized(&phone).await.is_err());
+    source.grant_phone(&phone).unwrap();
     source.set_device_hostname(None).unwrap();
     cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
     target
@@ -9844,6 +9892,7 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
             .unwrap()
             .contains_key(&source.user_id())
     );
+    gateway.phone_authorized(&phone).await.unwrap();
     server.abort();
     if let Err(error) = server.await {
         assert!(error.is_cancelled());

@@ -150,6 +150,20 @@ Ed25519 and X25519. Safari 17.6 on macOS Monterey lacks X25519. On that
 system, use a browser with both algorithms. Browser device identities are
 specific to the browser and site where you linked them.
 
+### Using several computers
+
+Link the phone once. Other computers on your account can serve it after
+they receive the device certificate and messaging grant through account
+sync. Enable the phone gateway on each computer. Keep the first gateway
+reachable while the phone loads contacts and learns the other addresses.
+The phone remembers verified local gateways and prefers a healthy, faster
+connection. Each HTTPS certificate must be trusted by the phone. Automatic
+discovery covers local and LAN addresses, including `.local` names.
+Public offices have separate access rules.
+
+If a computer may already have accepted a message, the phone retries
+through that same computer. It can use another computer for new requests.
+
 ### Connect a phone
 
 1. Open Mesh Talk where you plan to chat. For a Home Screen app, add it first and open its icon. Browser tabs and Home Screen apps can have independent device keys.
@@ -329,9 +343,10 @@ saved message identifier. A denial or invalid response pauses automatic
 sending even after restart. For 403, check phone and contact permissions.
 After verifying access, tap **Retry** in that chat on the original route.
 
-To revoke this gateway's access for a lost phone, enter
-`/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
-local HTTP grant. Ask the public office operator to revoke the device too.
+To revoke a lost phone's messaging grant, enter
+`/pwa-revoke <full-phone-device-id>` on a gateway node with the current grant.
+Other desktops apply the withdrawal when they synchronize. A disconnected
+computer may still accept the phone until then. Ask the public office operator to revoke the device too.
 Linked offices receive the signed exclusion when reachable. Revoke access
 separately on independent offices.
 A fresh one-time invitation is required to authorize the device again.

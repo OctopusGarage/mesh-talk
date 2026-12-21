@@ -13,6 +13,7 @@ mod group_legacy_operations;
 mod group_operations;
 mod inventory;
 pub(in crate::node) mod personal;
+mod phone_gateways;
 pub use personal::ConversationPersonalState;
 mod public_profile;
 pub use inventory::{GroupInventoryMember, GroupInventoryReference};
@@ -164,6 +165,12 @@ pub enum AccountDocumentKey {
         note_id: String,
         source_device: String,
     },
+    PhoneGrant {
+        device_id: String,
+    },
+    PhoneGateway {
+        device_id: String,
+    },
 }
 impl DocumentConversation {
     fn valid(&self) -> bool {
@@ -188,7 +195,10 @@ impl AccountDocumentKey {
             Self::ConversationPersonal { .. } => AccountDocumentDomain::GroupControl,
             Self::PublicProfile { .. } => AccountDocumentDomain::PublicProfile,
             Self::GroupActivity { .. } => AccountDocumentDomain::GroupActivity,
-            Self::DeviceHostname { .. } => AccountDocumentDomain::DeviceHostname,
+            // Mandatory, private per-device directory. Independent of history settings.
+            Self::PhoneGrant { .. } | Self::PhoneGateway { .. } | Self::DeviceHostname { .. } => {
+                AccountDocumentDomain::DeviceHostname
+            }
             Self::Draft { .. } => AccountDocumentDomain::Draft,
             Self::ReadReceipt { .. } => AccountDocumentDomain::ReadReceipt,
             Self::CustomizationPack { .. } => AccountDocumentDomain::CustomizationPack,
@@ -236,7 +246,9 @@ impl AccountDocumentKey {
                 channel,
                 source_device,
             } => hex(channel, 64) && hex(source_device, 32),
-            Self::DeviceHostname { device_id } => hex(device_id, 32),
+            Self::PhoneGrant { device_id }
+            | Self::PhoneGateway { device_id }
+            | Self::DeviceHostname { device_id } => hex(device_id, 32),
             Self::GroupInventory {
                 channel,
                 source_device,
@@ -307,7 +319,8 @@ impl AccountDocumentKey {
             Self::ConversationPersonal { .. } => 64 * 1024,
             Self::PublicProfile { .. } => 1024 * 1024,
             Self::GroupActivity { .. } => 8 * 1024,
-            Self::DeviceHostname { .. } => 255,
+            Self::PhoneGrant { .. } => 2048,
+            Self::PhoneGateway { .. } | Self::DeviceHostname { .. } => 255,
             Self::GroupInventory { .. } => 128 * 1024,
             Self::GroupControl { .. } => super::account_group::wire::MAX_HEAD_BYTES,
             Self::GroupOperation { .. } | Self::GroupLegacyOperation { .. } => 4 * 1024 * 1024,
@@ -334,6 +347,8 @@ impl AccountDocumentKey {
                 | Self::GroupOperation { .. }
                 | Self::GroupLegacyOperation { .. }
                 | Self::DeviceHostname { .. }
+                | Self::PhoneGrant { .. }
+                | Self::PhoneGateway { .. }
         )
     }
     fn protocol_version(&self) -> u8 {
@@ -342,7 +357,7 @@ impl AccountDocumentKey {
             Self::RecallAgreement { .. } => 8,
             Self::ConversationPersonal { .. } => 7,
             Self::PublicProfile { .. } | Self::GroupActivity { .. } => 6,
-            Self::DeviceHostname { .. } => 5,
+            Self::DeviceHostname { .. } | Self::PhoneGrant { .. } | Self::PhoneGateway { .. } => 5,
             Self::GroupInventory { .. } => 4,
             Self::GroupControl { .. }
             | Self::GroupOperation { .. }
@@ -408,7 +423,7 @@ impl AccountDocumentMeta {
             && (!matches!(&self.key, AccountDocumentKey::GroupInventory { source_device, .. } if source_device != &self.writer_device))
             && (!matches!(&self.key, AccountDocumentKey::GroupControl { source_device, .. } if source_device != &self.writer_device))
             && (!matches!(&self.key, AccountDocumentKey::GroupLegacyOperation { source_device, .. } if source_device != &self.writer_device))
-            && (!matches!(&self.key, AccountDocumentKey::DeviceHostname { device_id } if device_id != &self.writer_device))
+            && (!matches!(&self.key, AccountDocumentKey::DeviceHostname { device_id } | AccountDocumentKey::PhoneGateway { device_id } if device_id != &self.writer_device))
             && self.content_len as usize <= self.key.limit()
             && (self.content_len != 0
                 || self.content_hash

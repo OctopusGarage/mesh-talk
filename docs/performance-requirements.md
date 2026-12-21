@@ -584,6 +584,12 @@ their own bounded work budgets and progress evidence.
 
 ### Mobile conversation checks
 
+Reuse the foreground heartbeat for desktop latency. Bound discovered
+computers to the account roster of 64 and reuse failed connection slots
+at their existing backoff deadlines. Exercise four desktop sockets
+alongside independent LAN and public office sockets, and release all
+timers on hide. See [connection budgets](post-office-federation.md#foreground-phone-notifications).
+
 Start a single check on opening or resuming the active chat. Back off quiet
 desktop reads from five to thirty seconds. Fetch at most 32 eligible text
 rows. An approved office conversation renews its 15-second introduction on

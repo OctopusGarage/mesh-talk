@@ -44,6 +44,9 @@ import {
   listContacts,
   gatewayChallenge,
   desktopProof,
+  activeDesktop,
+  desktopSelector,
+  type Gateway,
 } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
@@ -303,7 +306,7 @@ const retry = $("deliver"),
   refresh = $("refresh");
 const panel = routePanel(t, locale);
 let savedOffices: Office[] = [];
-function updateNodes() {
+function updateNodes(report = true) {
   const peer = screen === "chat" ? recipient : undefined;
   panel.configure(
     linked,
@@ -311,8 +314,9 @@ function updateNodes() {
     peer && officeRoute,
     peer && backupOffice,
     orderedOffices([...backups, ...savedOffices]),
+    listener.desktopStates(),
   );
-  listener.report();
+  if (report) listener.report();
 }
 // One foreground timer owns both reads and recovery. A null step means
 // a refusal, invalid proof or other failure requires explicit user action.
@@ -796,8 +800,30 @@ function canReload(prepare = false) {
     );
   }
 }
+let desktops: Gateway[] = [];
+const directoryKey = (binding: Binding) =>
+  "desktop-gateways/" + hex(binding.certificate.signature);
+function desktopRoutes(binding: Binding) {
+  return [binding, ...desktops].map((route) => ({
+    desktopId: hex(route.source.ed25519_pub),
+    scope:
+      hex(binding.certificate.signature) + "/" + hex(route.source.x25519_pub),
+    url: route.gateway,
+    proof: () => desktopProof(route),
+  }));
+}
 function bind(binding: Binding) {
   linked = binding;
+  desktops = [];
+  const initial = desktops;
+  void localPreference<Gateway[]>(directoryKey(binding))
+    .then((cached) => {
+      if (linked !== binding || initial !== desktops || !cached?.length) return;
+      desktops = cached;
+      scheduleLease();
+      updateNodes();
+    })
+    .catch(() => {});
   $("linked").textContent =
     t("Paired computer · ", "已配对电脑 · ") + binding.gateway;
   show("choose");
@@ -1301,13 +1327,7 @@ function scheduleLease() {
   if (!ready() || !linked) return;
   if (!peer) {
     const binding = linked;
-    listener.sync([
-      {
-        scope: hex(binding.certificate.signature),
-        url: binding.gateway,
-        proof: () => desktopProof(binding),
-      },
-    ]);
+    listener.sync(desktopRoutes(binding));
     return;
   }
   void maintainLinks(peer, linked, ready).catch(() => {});
@@ -1375,8 +1395,40 @@ async function loadContacts() {
     const nodes = directoryNodes();
     try {
       const online = new Set<string>();
-      contacts = await listContacts(previous, online);
+      let discovered: Gateway[] = [];
+      contacts = await listContacts(previous, online, (routes) => {
+        discovered = routes;
+      });
       guard();
+      const candidates = new Map<string, Gateway>();
+      const original = hex(binding.source.ed25519_pub);
+      for (const route of [...discovered, ...desktops]) {
+        const id = hex(route.source.ed25519_pub);
+        if (
+          id === original ||
+          candidates.has(id) ||
+          route.gateway === binding.gateway
+        )
+          continue;
+        // Sibling discovery must not opt a phone into public networking.
+        if (
+          addressScope(route.gateway) !== "lan" &&
+          addressScope(route.gateway) !== "local"
+        )
+          continue;
+        candidates.set(id, route);
+        if (candidates.size === 63) break;
+      }
+      const next = [...candidates.values()].sort((a, b) =>
+        hex(a.source.ed25519_pub).localeCompare(hex(b.source.ed25519_pub)),
+      );
+      if (JSON.stringify(next) !== JSON.stringify(desktops)) {
+        desktops = next;
+        scheduleLease();
+        updateNodes();
+        await localPreference(directoryKey(binding), next);
+        guard();
+      }
       for (const id of online) observe(id, Date.now() + 10000);
       if (
         !local ||
@@ -2324,7 +2376,8 @@ function renderHints(hints: Suggestion[] = []) {
   shortcut.replaceChildren();
   const hosted = hostedOffice(new URL("./", location.href).href);
   const options: Suggestion[] =
-    hosted && !hints.some((hint) => hint.url === hosted.url && hint.key === hosted.key)
+    hosted &&
+    !hints.some((hint) => hint.url === hosted.url && hint.key === hosted.key)
       ? [hosted, ...hints]
       : hints;
   for (const option of options) {
@@ -2765,6 +2818,10 @@ const listener = officeListener(
     }
     if (
       (event === "directory" ||
+        (!office &&
+          event === "ready" &&
+          desktops.length &&
+          screen === "choose") ||
         (!office && event === "changed" && screen === "choose")) &&
       !directoryTimer
     ) {
@@ -2785,6 +2842,7 @@ const listener = officeListener(
     invalidate(office);
   },
   (office, ready, rtt) => {
+    if (!office && desktops.length) updateNodes(false);
     panel.live(office, ready, rtt);
     if (ready && office && office.key === officeRoute?.key) showCall();
     if (
@@ -2798,6 +2856,17 @@ const listener = officeListener(
       schedule(1000);
   },
 );
+desktopSelector((binding) => {
+  if (
+    !linked ||
+    linked.gateway !== binding.gateway ||
+    hex(linked.source.ed25519_pub) !== hex(binding.source.ed25519_pub) ||
+    hex(linked.certificate.signature) !== hex(binding.certificate.signature)
+  )
+    return binding;
+  const id = listener.desktopId();
+  return desktops.find((d) => hex(d.source.ed25519_pub) === id) ?? binding;
+});
 let showCall = () => {};
 async function maintainLinks(
   peer: Contact,
@@ -2842,7 +2911,7 @@ async function maintainLinks(
   if (subscriptions.size > 3)
     subscriptions.delete(required(subscriptions.keys().next().value));
   listener.sync([
-    { scope: owner, url: binding.gateway, proof: () => desktopProof(binding) },
+    ...desktopRoutes(binding),
     ...nodes.map((office) => {
       const boxes = [...subscriptions]
         .filter(([, entry]) => entry.offices.has(office.key))
@@ -2906,12 +2975,13 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
     guard();
     dirty.delete(id);
     if (!listener.ready(office)) continue;
+    const observed = listener.desktopId();
     try {
       const rows = await panel.watch(office, () =>
         replies(target, true, office, false, false, undefined, guard, true),
       );
       guard();
-      listener.result(office, true);
+      listener.result(office, true, observed);
       if (rows.more) invalidate(office);
       paint(rows);
       if (
@@ -2927,7 +2997,7 @@ async function readStandby(target: Contact, via: Endpoint, epoch: number) {
       }
     } catch (error) {
       if (error instanceof Error && error.name === "AbortError") return;
-      listener.result(office, false);
+      listener.result(office, false, observed);
       if (office && activeMailbox) listener.retryRead(office, activeMailbox);
       // An unavailable standby cannot fail the primary route.
     }
@@ -3051,6 +3121,7 @@ async function check(now = false) {
   const target = recipient;
   const via = officeRoute;
   const epoch = routeEpoch;
+  const observed = listener.desktopId();
   const onlyStandby = !now && dirty.size && !dirty.has(via?.key);
   dirty.delete(via?.key);
   notified = false;
@@ -3071,7 +3142,7 @@ async function check(now = false) {
         now,
         inboxGuard(target, via, epoch),
       );
-      listener.result(via, true);
+      listener.result(via, true, observed);
       await restoreDesktop(target, via, epoch, now);
     } catch (error) {
       if (
@@ -3092,7 +3163,8 @@ async function check(now = false) {
         !active()
       )
         return;
-      listener.result(via, false);
+      if (error instanceof Error && error.name === "AbortError") return;
+      listener.result(via, false, observed);
       const backup = await failover(error);
       if (!backup) throw error;
       // Saving the route yields to navigation, sends and connectivity changes.
@@ -3362,7 +3434,7 @@ async function send(text?: string, automatic = false) {
       !via && backupOffice
         ? async () => {
             try {
-              await gatewayChallenge(required(linked), 3000);
+              await gatewayChallenge(activeDesktop(required(linked)), 3000);
               return true;
             } catch (error) {
               if (!(await failover(error))) throw error;

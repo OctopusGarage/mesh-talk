@@ -133,7 +133,7 @@ struct ContactLookup {
 async fn contacts(
     State(access): State<Arc<BrowserAccess>>,
     Json(lookup): Json<ContactLookup>,
-) -> Result<Json<Vec<serde_json::Value>>, StatusCode> {
+) -> Result<Json<serde_json::Value>, StatusCode> {
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
@@ -533,7 +533,7 @@ impl NodeRuntime {
     /// only when both the account grant store and listener are ready.
     pub fn attach_phone_service<Prepare, Serve>(
         &mut self,
-        base: &std::path::Path,
+        _base: &std::path::Path,
         gateway: &str,
         app: &str,
         mut installed: tokio::sync::watch::Receiver<bool>,
@@ -553,10 +553,7 @@ impl NodeRuntime {
         if self.phone_link.is_some() {
             return Err("Invalid phone listener".into());
         }
-        let directory = base
-            .join("accounts")
-            .join(self.host_account_id().ok_or("Missing desktop owner")?);
-        let password = self.restart_password().to_owned();
+        let advertised = gateway.clone();
         let node = self.handle();
         let (ready, state) = tokio::sync::watch::channel(None);
         self.phone_link = Some(state);
@@ -568,10 +565,9 @@ impl NodeRuntime {
                     _ = &mut stopped => return,
                     result = installed.wait_for(|v| *v) => if result.is_err() {return},
                 }
-                let Ok(Ok(access)) = tokio::task::spawn_blocking(move || {
-                    BrowserAccess::open(node, &directory, &password)
-                })
-                .await
+                let Ok(Ok(access)) =
+                    tokio::task::spawn_blocking(move || BrowserAccess::open(node, &advertised))
+                        .await
                 else {
                     return;
                 };

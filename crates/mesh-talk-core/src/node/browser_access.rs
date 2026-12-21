@@ -9,13 +9,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-struct Grants {
-    file: crate::storage::record_log::EncryptedRecordLog<PublicIdentity>,
-    devices: Vec<PublicIdentity>,
-}
+type VerifiedPhoneGrant = ([u8; 32], PublicIdentity);
+
 pub struct BrowserAccess {
     offices: Vec<account::OfficeHint>,
-    grants: tokio::sync::RwLock<Grants>,
+    grants: tokio::sync::RwLock<()>,
+    verified: Mutex<HashMap<String, VerifiedPhoneGrant>>,
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
@@ -24,19 +23,8 @@ pub struct BrowserAccess {
 }
 
 impl BrowserAccess {
-    pub fn open(
-        node: Arc<Node>,
-        directory: &std::path::Path,
-        password: &str,
-    ) -> Result<Self, super::NodeError> {
-        let path = directory.join(format!("browser-access-{}.log", node.account_id()));
-        let (file, devices) =
-            crate::storage::record_log::EncryptedRecordLog::open(&path, password, b"MTBWG1")?;
-        if devices.len() > 64 {
-            return Err(super::NodeError::InvalidInput(
-                "browser grant limit exceeded".into(),
-            ));
-        }
+    pub fn open(node: Arc<Node>, gateway: &str) -> Result<Self, super::NodeError> {
+        node.publish_phone_gateway(gateway)?;
         // A host advertises only public endpoints. No office credentials
         // or automatic consent are shared between accounts on this machine.
         let offices = std::env::var("MESH_TALK_PWA_OFFICES")
@@ -46,7 +34,8 @@ impl BrowserAccess {
         Ok(Self {
             offices,
             node,
-            grants: tokio::sync::RwLock::new(Grants { file, devices }),
+            grants: tokio::sync::RwLock::new(()),
+            verified: Mutex::default(),
             last_warning: Mutex::default(),
             challenges: Mutex::default(),
             history_windows: Mutex::default(),
@@ -57,36 +46,19 @@ impl BrowserAccess {
         device: PublicIdentity,
         signature: [u8; 64],
     ) -> Result<crate::identity::account::DeviceCertificate, super::NodeError> {
-        let mut grants = self.grants.write().await;
-        let exists = grants.devices.contains(&device);
-        if !exists && grants.devices.len() >= 64 {
-            return Err(super::NodeError::Authorization(
-                "browser grant limit reached".into(),
-            ));
-        }
+        let _guard = self.grants.write().await;
         let certificate = self
             .node
             .approve_browser_device(device.clone(), signature)
             .await?;
-        if !exists {
-            grants.file.append(&device)?;
-            grants.devices.push(device);
-        }
+        self.node.grant_phone(&device)?;
         Ok(certificate)
     }
     pub async fn revoke(&self, fingerprint: &str) -> Result<bool, super::NodeError> {
-        let mut grants = self.grants.write().await;
-        let remaining: Vec<_> = grants
-            .devices
-            .iter()
-            .filter(|d| d.user_id() != fingerprint)
-            .cloned()
-            .collect();
-        if remaining.len() == grants.devices.len() {
+        let _guard = self.grants.write().await;
+        if !self.node.revoke_phone(fingerprint)? {
             return Ok(false);
         }
-        grants.file.rewrite(&remaining)?;
-        grants.devices = remaining;
         self.history_windows
             .lock()
             .expect("phone history windows")
@@ -124,18 +96,14 @@ impl BrowserAccess {
         device: &PublicIdentity,
     ) -> Result<(), super::NodeError> {
         let _grant = self.granted(device).await?;
-        self.require_certified(device)
+        Ok(())
     }
     async fn granted(
         &self,
         device: &PublicIdentity,
-    ) -> Result<tokio::sync::RwLockReadGuard<'_, Grants>, super::NodeError> {
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, super::NodeError> {
         let grants = self.grants.read().await;
-        if !grants.devices.contains(device) {
-            return Err(super::NodeError::Authorization(
-                "browser access revoked".into(),
-            ));
-        }
+        self.require_certified(device)?;
         Ok(grants)
     }
 
@@ -206,17 +174,28 @@ impl BrowserAccess {
     }
 
     fn require_certified(&self, device: &PublicIdentity) -> Result<(), super::NodeError> {
-        if !self
-            .node
-            .account_devices
+        let denied = || super::NodeError::Authorization("browser access revoked".into());
+        let hash = self.node.phone_grant_hash(device).ok_or_else(denied)?;
+        let id = device.user_id();
+        if self
+            .verified
             .lock()
-            .expect("account devices")
-            .is_certified_device(device, &self.node.account_id())
+            .expect("phone proofs")
+            .get(&id)
+            .is_some_and(|(known, public)| *known == hash && public == device)
         {
-            return Err(super::NodeError::Authorization(
-                "browser lookup denied".into(),
-            ));
+            return Ok(());
         }
+        if !self.node.phone_grant_matches(device, hash)
+            || self.node.phone_grant_hash(device) != Some(hash)
+        {
+            return Err(denied());
+        }
+        let mut proofs = self.verified.lock().expect("phone proofs");
+        if proofs.len() >= 64 {
+            proofs.clear();
+        }
+        proofs.insert(id, (hash, device.clone()));
         Ok(())
     }
 
@@ -230,15 +209,15 @@ impl BrowserAccess {
         })
     }
 
-    /// Current DM peers first, then offline accounts with history. Never export routes or
-    /// addresses. Release its mutex before looking up privacy proofs.
+    /// Recipient rows exclude peer addresses. Only verified account siblings
+    /// can appear in the separately signed gateway list.
     pub async fn contacts(
         &self,
         device: &PublicIdentity,
         nonce: [u8; 32],
         signature: [u8; 64],
         avatars: &std::collections::HashMap<String, String>,
-    ) -> Result<Vec<serde_json::Value>, super::NodeError> {
+    ) -> Result<serde_json::Value, super::NodeError> {
         self.authenticate(
             device,
             nonce,
@@ -289,7 +268,7 @@ impl BrowserAccess {
         }
         let mut accounts = std::collections::HashSet::new();
         let mut remaining = 256 * 1024;
-        Ok(peers
+        let records: Vec<_> = peers
             .into_iter()
             .filter_map(|(_, public, account)| {
                 let proof = self.recipient_proof(&public.user_id())?;
@@ -329,7 +308,15 @@ impl BrowserAccess {
                     hex::encode(self.node.identity.sign(projection.to_string().as_bytes())).into();
                 row
             })
-            .collect())
+            .collect();
+        self.require_certified(device)?;
+        let gateways = self.node.phone_gateways();
+        let projection =
+            serde_json::json!(["mesh-talk-phone-gateways-v1", hex::encode(nonce), gateways]);
+        let proof = self.node.identity.sign(projection.to_string().as_bytes());
+        Ok(
+            serde_json::json!({"records":records,"gateways":gateways,"gatewayProof":hex::encode(proof)}),
+        )
     }
 
     pub async fn submit(
@@ -394,14 +381,9 @@ impl BrowserAccess {
                 .node
                 .historical_identity_proof(&target_id)
                 .ok_or_else(denied)?;
+            self.require_certified(&public)?;
             if !author.verify()
                 || author.account_id().as_deref() != Some(&self.node.account_id())
-                || !self
-                    .node
-                    .account_devices
-                    .lock()
-                    .expect("account devices")
-                    .is_certified_device(&public, &self.node.account_id())
                 || proof.post_office
                 || !proof.verify()
                 || proof.account_cert.is_none()

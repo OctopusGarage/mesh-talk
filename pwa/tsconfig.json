@@ -5,6 +5,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
     "strict": true,
+    "removeComments": true,
     "rewriteRelativeImportExtensions": true,
     "noEmitOnError": true,
     "rootDir": "src",

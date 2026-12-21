@@ -14,6 +14,7 @@ type Health =
   | "stale"
   | "error";
 interface Row {
+  url: string;
   office: Endpoint;
   state: Health;
   node: HTMLLIElement;
@@ -141,6 +142,12 @@ export function routePanel(t: Translate, locale = navigator.language) {
     current: Endpoint,
     backup: Endpoint,
     saved: readonly Office[],
+    computers: readonly {
+      url: string;
+      ready: boolean;
+      selected: boolean;
+      rtt?: number;
+    }[] = [],
   ) {
     bar.hidden = !peer;
     list.hidden = !binding;
@@ -150,15 +157,22 @@ export function routePanel(t: Translate, locale = navigator.language) {
     chat = peer;
     entries = new Map();
     if (!binding) return;
-    const gateway = binding.gateway;
-    function add(office: Endpoint, role: string, active = false) {
-      const key = id(office);
+    const gateway = computers.find((c) => c.selected)?.url ?? binding.gateway;
+    function add(
+      office: Endpoint,
+      role: string,
+      active = false,
+      standby?: string,
+    ) {
+      const key = standby ?? id(office);
       if (entries.has(key)) return;
-      const url = office?.url ?? gateway;
+      const url = office?.url ?? standby ?? gateway;
       const name = office
         ? t("Post office", "邮局")
         : t("Same-account PC", "同账号电脑");
-      const row: Row = old.get(key) ?? {
+      const previous = old.get(key);
+      const row: Row = (previous?.url === url ? previous : undefined) ?? {
+        url,
         office,
         state: "unknown",
         scope: scope[addressScope(url)],
@@ -182,6 +196,18 @@ export function routePanel(t: Translate, locale = navigator.language) {
       undefined,
       backup && current ? t("Preferred", "首选") : t("Paired", "已配对"),
     );
+    for (const computer of computers) {
+      const standby = computer.url !== gateway;
+      if (standby) add(undefined, t("Standby", "待命"), false, computer.url);
+      const row = entries.get(standby ? computer.url : id(undefined));
+      if (!row || !standby) continue;
+      row.connected = computer.ready;
+      row.rtt =
+        computer.rtt === undefined ? undefined : Math.round(computer.rtt);
+      row.state = computer.ready ? "reachable" : "unknown";
+      row.time = Date.now();
+      paint(row);
+    }
     if (peer && backup) add(backup, t("Backup", "备用"));
     for (const office of saved) add(office, t("Saved", "已保存"));
     list

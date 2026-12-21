@@ -15,6 +15,7 @@ type Endpoint = Office | undefined;
 type Hint =
   "changed" | "changed/1" | "changed/2" | "directory" | "ready" | "retry";
 interface Route {
+  desktopId?: string;
   scope: string;
   url: string;
   office?: Office;
@@ -71,7 +72,34 @@ export function officeListener(
   status: (office: Endpoint, ready: boolean, rtt?: number) => void,
 ) {
   const links = new Map<string, Link>();
-  const key = (office: Endpoint) => office?.key ?? "desktop";
+  const key = (office: Endpoint, desktopId?: string) =>
+    office?.key ?? "desktop/" + (desktopId ?? "");
+  let selected: Link | undefined;
+  const waiting = new Map<string, Route>();
+  function desktop() {
+    let best = selected?.ready ? selected : undefined;
+    const score = (link: Link) => link.rtt + (link.penalty ?? 0);
+    for (const link of links.values()) {
+      if (link.office || !link.ready) continue;
+      if (!best || score(link) + (best === selected ? 75 : 0) < score(best))
+        best = link;
+    }
+    selected = best;
+    return best;
+  }
+  function routeFor(office: Endpoint) {
+    return office
+      ? links.get(key(office))
+      : (desktop() ?? links.get(key(undefined)));
+  }
+  function publish(link: Link) {
+    const current = link.office ? link : desktop();
+    status(
+      link.office,
+      !!current?.ready,
+      current?.samples ? current.rtt : undefined,
+    );
+  }
   function stop(link: Link) {
     clearTimeout(link.timer);
     link.controller?.abort();
@@ -87,30 +115,49 @@ export function officeListener(
   function reset() {
     for (const link of links.values()) stop(link);
     links.clear();
+    waiting.clear();
+    selected = undefined;
   }
   function connect(link: Link) {
     stop(link);
     const controller = (link.controller = new AbortController());
     const current = () =>
-      !controller.signal.aborted && links.get(key(link.office)) === link;
+      !controller.signal.aborted &&
+      links.get(key(link.office, link.desktopId)) === link;
     const started = performance.now();
     const timeoutMs = 10000;
     function fail() {
       if (!current()) return;
       stop(link);
       link.timer = setTimeout(
-        () => connect(link),
+        () => {
+          const id = key(link.office, link.desktopId);
+          if (links.get(id) !== link) return;
+          const next = !link.office && waiting.entries().next().value;
+          if (!next) return connect(link);
+          // Rotate only a failed slot. Healthy computers and offices stay live.
+          const [nextId, route] = next;
+          waiting.delete(nextId);
+          links.delete(id);
+          waiting.set(id, {
+            scope: link.scope,
+            url: link.url,
+            desktopId: link.desktopId,
+            proof: link.proof,
+          });
+          start(nextId, route, link.failures);
+        },
         Math.min(60000, 1000 * 2 ** Math.min(6, link.failures++)) +
           Math.random() * 500,
       );
-      status(link.office, false);
+      publish(link);
     }
     function supersede() {
       if (!current()) return;
       // Replacement is intentional. A reconnect would evict the new owner.
-      links.delete(key(link.office));
+      links.delete(key(link.office, link.desktopId));
       stop(link);
-      status(link.office, false);
+      publish(link);
     }
     async function listen() {
       const proof = await link.proof(controller.signal, (enabled) => {
@@ -194,7 +241,7 @@ export function officeListener(
               : elapsed;
         if (ping !== undefined) link.samples = true;
         ping = undefined;
-        status(link.office, true, data === "pong" ? link.rtt : undefined);
+        publish(link);
         if (!current()) return;
         clearTimeout(link.timer);
         link.timer = setTimeout(() => {
@@ -223,8 +270,39 @@ export function officeListener(
     link.timer = setTimeout(fail, timeoutMs);
     void listen().catch(fail);
   }
+  function start(id: string, route: Route, failures = 0) {
+    const link: Link = {
+      ...route,
+      failures,
+      rtt: 0,
+      ready: false,
+      mailboxes: [],
+    };
+    links.set(id, link);
+    connect(link);
+  }
   function sync(routes: readonly Route[]) {
-    const desired = new Map(routes.slice(0, 6).map((r) => [key(r.office), r]));
+    const candidates = new Map<string, Route>();
+    const desired = new Map<string, Route>();
+    for (const route of routes) {
+      const id = key(route.office, route.desktopId);
+      if (route.office) {
+        if (desired.size < 6 && !desired.has(id)) desired.set(id, route);
+      } else if (candidates.size < 64 && !candidates.has(id))
+        candidates.set(id, route);
+    }
+    // Keep active slots across chat changes and preserve the retry order.
+    let slots = 4;
+    const order = new Set([
+      ...links.keys(),
+      ...waiting.keys(),
+      ...candidates.keys(),
+    ]);
+    waiting.clear();
+    for (const id of order) {
+      const route = candidates.get(id);
+      if (route) (slots-- > 0 ? desired : waiting).set(id, route);
+    }
     for (const [id, link] of links) {
       const route = desired.get(id);
       if (
@@ -242,29 +320,24 @@ export function officeListener(
       stop(link);
       links.delete(id);
     }
-    for (const [id, route] of desired) {
-      if (links.has(id)) continue;
-      const link: Link = {
-        ...route,
-        failures: 0,
-        rtt: 0,
-        ready: false,
-        mailboxes: [],
-      };
-      links.set(id, link);
-      connect(link);
-    }
+    for (const [id, route] of desired) if (!links.has(id)) start(id, route);
   }
   function ready(office: Endpoint) {
-    return !!links.get(key(office))?.ready;
+    return !!routeFor(office)?.ready;
   }
   function cost(office: Endpoint) {
-    const link = links.get(key(office));
+    const link = routeFor(office);
     if (!link?.ready) return link?.failures ? 10000 : 5000;
     return Math.min(3000, link.rtt) + (link.penalty ?? 0) + (link.bias ?? 0);
   }
-  function result(office: Endpoint, ok: boolean) {
-    const link = links.get(key(office));
+  function result(
+    office: Endpoint,
+    ok: boolean,
+    observed = desktop()?.desktopId,
+  ) {
+    const link = office
+      ? links.get(key(office))
+      : links.get(key(undefined, observed));
     if (link)
       link.penalty = ok
         ? (link.penalty ?? 0) / 2
@@ -273,19 +346,29 @@ export function officeListener(
   function rank<T extends Office>(routes: readonly T[]) {
     return [...routes].sort((a, b) => cost(a) - cost(b));
   }
+  function desktopStates() {
+    const best = desktop();
+    return [...links.values()]
+      .filter((link) => !link.office)
+      .map((link) => ({
+        url: link.url,
+        ready: link.ready,
+        selected: link === best,
+        rtt: link.samples ? link.rtt : undefined,
+      }));
+  }
   function report() {
     for (const link of links.values())
-      if (link.ready)
-        status(link.office, true, link.samples ? link.rtt : undefined);
+      if (link.ready && (link.office || link === desktop())) publish(link);
   }
   // Reuse the heartbeat deadline for failed HTTPS reads on live standbys.
   function retryRead(office: Office, mailbox: string) {
-    const link = links.get(key(office));
+    const link = routeFor(office);
     if (link?.ready && link.mailboxes.includes(mailbox))
       (link.retry ??= new Set()).add(mailbox);
   }
   function callSession(office: Office, mailbox: string) {
-    const link = links.get(key(office));
+    const link = routeFor(office);
     if (
       link?.ready &&
       link.live &&
@@ -295,6 +378,8 @@ export function officeListener(
       return link.controller?.signal;
   }
   return {
+    desktopId: () => desktop()?.desktopId,
+    desktopStates,
     sync,
     reset,
     ready,

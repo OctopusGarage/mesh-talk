@@ -1899,14 +1899,31 @@ unknown or malformed body gets a placeholder only after the browser verifies
 the event, opens the ratchet and checks the account route. This lets later
 replies arrive without exposing restricted content or fetching artwork.
 
-The paired desktop opens authenticated, sealed phone requests and uses its
+### One phone enrollment across same-account desktops
+
+Enroll a phone once. Each full desktop holds the account signing key and
+its own device keys. A browser keeps its own keys and receives only a
+device certificate. The account signs a separate messaging grant binding
+both phone keys. Replicate the grant, its withdrawal and each gateway's
+HTTPS origin in the mandatory private device directory. A desktop must
+enable its listener and verify both the certified device and the current
+grant. Offline replicas learn withdrawals on synchronization. Enabling a
+gateway confers no public mailbox, Drive or remote-control permission.
+
+The phone checks a nonce-bound directory signature and the selected
+computer's challenge before disclosure. Keep foreground sessions separate
+by desktop identity. A new operation may choose a healthier desktop.
+Persist the selected desktop with the encrypted submission before sending.
+An ambiguous submission must return to that same outbox. Independent
+desktop outboxes can assign different native IDs to one phone request.
+
+The selected desktop opens authenticated, sealed phone requests and uses its
 ordinary account outbox. Bind each request ID to the phone key and reuse it
 after response loss. The desktop delivery worker owns the first attempt even
 if the phone disconnects. Advance the desktop history revision once per new
 acceptance so the open conversation can refresh without a restart. Return only
 recent eligible text and delivery evidence.
-A recipient needs no browser RPC. Test with an independently built older node
-because two matching development builds can hide a protocol dependency.
+A recipient needs no browser RPC. Exercise an independently built current recipient with no phone grant.
 
 Keep contact presence, forwarding node reachability and delivery evidence
 separate. The route display uses existing foreground operations and a

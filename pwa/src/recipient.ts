@@ -1,5 +1,5 @@
 import { verifyCertificate } from "./envelope.js";
-import { contact, identityReply } from "./connection.js";
+import { contact, identityReply, ConnectionProblem } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
 import { bytes, utf8, join, hex, unhex, fingerprint, verify } from "./wire.js";
 
@@ -7,7 +7,24 @@ import type { Binding, PublicDevice } from "./device.js";
 import type { DeviceKeys, Peer } from "./message.js";
 import type { Bytes } from "./wire.js";
 
-type Gateway = Pick<Binding, "gateway" | "source">;
+export type Gateway = Pick<Binding, "gateway" | "source">;
+// The enrolled account stays fixed while the foreground socket owner selects
+// a reachable computer. Never use another tab's replacement enrollment.
+let selectDesktop: ((binding: Binding) => Gateway) | undefined;
+export function desktopSelector(select: (binding: Binding) => Gateway) {
+  selectDesktop = select;
+}
+export function activeDesktop(binding: Binding): Binding {
+  const source = selectDesktop?.(binding);
+  return source
+    ? { ...binding, gateway: source.gateway, source: source.source }
+    : binding;
+}
+interface ContactReply {
+  records: Announcement[];
+  gateways: [string, string, string][];
+  gatewayProof: string;
+}
 export interface Announcement extends PublicDevice {
   user_id: string;
   name: string;
@@ -27,6 +44,7 @@ export interface Contact extends Peer {
   avatar?: string | null;
 }
 interface Directory {
+  desktops: Gateway[];
   records: Announcement[];
   nonce: Bytes;
   gateway: Bytes;
@@ -187,7 +205,7 @@ function post(
   gateway: string,
   path: "/v1/contacts",
   body: unknown,
-): Promise<Announcement[]>;
+): Promise<ContactReply>;
 function post(
   gateway: string,
   path: "/v1/recipient",
@@ -244,10 +262,32 @@ export async function gatewayChallenge(binding: Gateway, timeout?: number) {
   };
 }
 
+// During cold restore a standby may authenticate while the original
+// computer is unreachable. Only a transport failure before disclosure
+// permits one fresh challenge on a newly selected connection.
+async function desktopChallenge(enrolled: Binding, timeout?: number) {
+  const binding = activeDesktop(enrolled);
+  try {
+    return { binding, ...(await gatewayChallenge(binding, timeout)) };
+  } catch (error) {
+    const next = activeDesktop(enrolled);
+    if (
+      !(error instanceof ConnectionProblem) ||
+      error.status ||
+      document.hidden ||
+      hex(next.source.ed25519_pub) === hex(binding.source.ed25519_pub)
+    )
+      throw error;
+    return { binding: next, ...(await gatewayChallenge(next, timeout)) };
+  }
+}
 async function authorized(domain: string, payload: Bytes, timeout?: number) {
-  const binding = await savedBinding();
-  if (!binding) throw new Error("Link this phone first");
-  const { nonce, gatewayKey } = await gatewayChallenge(binding, timeout);
+  const enrolled = await savedBinding();
+  if (!enrolled) throw new Error("Link this phone first");
+  const { binding, nonce, gatewayKey } = await desktopChallenge(
+    enrolled,
+    timeout,
+  );
   const device = await loadDevice();
   const signature = await crypto.subtle.sign(
     "Ed25519",
@@ -270,6 +310,7 @@ export async function findRecipient(target: string) {
 export async function listContacts(
   previous: Contact[] = [],
   online = new Set<string>(),
+  discovered?: (desktops: Gateway[]) => void,
 ) {
   const known = new Map(previous.map((p) => [p.account, p]));
   const avatars = Object.fromEntries(
@@ -277,7 +318,7 @@ export async function listContacts(
       .filter((p) => p.avatarRevision)
       .map((p) => [p.account, p.avatarRevision]),
   );
-  const { records, nonce, gateway } = await lookup(
+  const { records, nonce, gateway, desktops } = await lookup(
     undefined,
     Object.keys(avatars).length ? avatars : undefined,
   );
@@ -326,6 +367,7 @@ export async function listContacts(
     }
     peers.push(peer);
   }
+  discovered?.(desktops);
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -380,8 +422,43 @@ async function lookup(target?: string, avatars?: Avatars) {
     signature,
   };
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
+  const { records, gateways, gatewayProof } = await post(
+    binding.gateway,
+    "/v1/contacts",
+    request,
+  );
+  if (
+    !Array.isArray(gateways) ||
+    gateways.length > 64 ||
+    !(await verify(
+      bytes(binding.source.ed25519_pub, 32),
+      unhex(gatewayProof, 64),
+      utf8(
+        JSON.stringify(["mesh-talk-phone-gateways-v1", hex(nonce), gateways]),
+      ),
+    ))
+  )
+    throw Error("Invalid desktop directory");
+  const desktops = gateways.map(([gateway, ed, x]) => {
+    const url = new URL(gateway);
+    if (
+      url.protocol !== "https:" ||
+      url.origin !== gateway ||
+      gateway.length > 255
+    )
+      throw Error("Invalid desktop origin");
+    return {
+      gateway,
+      source: {
+        ed25519_pub: [...unhex(ed, 32)],
+        x25519_pub: [...unhex(x, 32)],
+      },
+    };
+  });
+  desktops.unshift({ gateway: binding.gateway, source: binding.source });
   return {
-    records: await post(binding.gateway, "/v1/contacts", request),
+    desktops,
+    records,
     nonce: Uint8Array.from(nonce),
     gateway: bytes(binding.source.ed25519_pub, 32),
   };
@@ -391,7 +468,7 @@ import { sealCommand, openCommand } from "./receipt.js";
 const accountDomain = utf8("mesh-talk-phone-account-v1");
 export async function accountChat(
   peer: Pick<Contact, "device" | "account">,
-  send?: SendText,
+  send?: SendText & { desktop: Gateway; beforeSubmit: () => Promise<void> },
   copies?: SentCopy[],
   expectedBinding?: Binding,
   version?: string,
@@ -405,19 +482,28 @@ export async function accountChat(
       throw new DOMException("Conversation suspended", "AbortError");
     guard?.();
   }
-  const binding = await savedBinding();
-  if (!binding) throw Error("Link this phone first");
+  const enrolled = await savedBinding();
+  if (!enrolled) throw Error("Link this phone first");
   if (
     expectedBinding &&
-    (hex(binding.certificate.account_ed25519_pub) !==
+    (hex(enrolled.certificate.account_ed25519_pub) !==
       hex(expectedBinding.certificate.account_ed25519_pub) ||
-      hex(binding.source.ed25519_pub) !==
+      hex(enrolled.source.ed25519_pub) !==
         hex(expectedBinding.source.ed25519_pub))
   )
     throw Error("Paired account changed");
+  const pinned = send
+    ? {
+        ...enrolled,
+        gateway: send.desktop.gateway,
+        source: send.desktop.source,
+      }
+    : undefined;
   const device = await loadDevice();
   beforeRequest();
-  const { nonce, gatewayKey } = await gatewayChallenge(binding);
+  const { binding, nonce, gatewayKey } = pinned
+    ? { binding: pinned, ...(await gatewayChallenge(pinned)) }
+    : await desktopChallenge(enrolled);
   // Only a sealed response for this version can authorize reuse.
   const knownHistory = !send && !copies ? version : undefined;
   const sealed = await sealCommand(
@@ -429,7 +515,7 @@ export async function accountChat(
         JSON.stringify({
           target: peer.device,
           account: peer.account,
-          send,
+          send: send && { id: send.id, text: send.text },
           copies,
           knownHistory,
           reuseRows: knownHistory && previous ? true : undefined,
@@ -455,7 +541,16 @@ export async function accountChat(
     signature: hex(new Uint8Array(signature)),
   };
   beforeRequest();
+  if (send) await send.beforeSubmit();
   const response = await post(binding.gateway, "/v1/account-chat", body);
+  if (!send && !copies) {
+    beforeRequest();
+    if (
+      hex(activeDesktop(enrolled).source.ed25519_pub) !==
+      hex(binding.source.ed25519_pub)
+    )
+      throw new DOMException("Desktop changed", "AbortError");
+  }
   try {
     if (typeof response !== "string" || response.length > 4 * 1024 * 1024)
       throw Error();

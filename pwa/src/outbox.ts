@@ -15,7 +15,12 @@ import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
 import { mailRequest } from "./office.js";
-import { GatewayError, accountChat } from "./recipient.js";
+import {
+  GatewayError,
+  accountChat,
+  activeDesktop,
+  type Gateway,
+} from "./recipient.js";
 import {
   profileKey,
   rememberProfile,
@@ -69,6 +74,7 @@ interface Row {
   created: number;
   sequence: number;
   route: "desktop" | "office";
+  desktop?: Sealed;
   officeKey?: string;
   fallbackKey?: string;
   alternates?: string[];
@@ -519,6 +525,7 @@ async function pinRoute(
   row: Row,
   office: Office | undefined,
   transfer: boolean,
+  desktop?: Sealed,
 ) {
   const tx = db.transaction("outbox", "readwrite"),
     done = committed(tx),
@@ -536,7 +543,10 @@ async function pinRoute(
   delete current.fallbackKey;
   delete current.alternates;
   if (office) current.officeKey = office.key;
-  else current.route = "desktop";
+  else {
+    current.route = "desktop";
+    if (!current.desktop && desktop) current.desktop = desktop;
+  }
   store.put(current);
   await done;
   return current;
@@ -665,7 +675,7 @@ export async function deliverPending(
             throw Error("Missing assigned message");
           row = converted;
           attempted = row.eventId;
-        } else if (office ? row.officeKey !== office.key : row.fallbackKey) {
+        } else if (office && row.officeKey !== office.key) {
           const pinned = await pinRoute(policy, db, row, office, transfer);
           if (!pinned) {
             attempted = undefined;
@@ -677,7 +687,52 @@ export async function deliverPending(
         // Never resubmit such a row through an independent delivery owner.
         if (!office) {
           const scope = owner + "/" + peer.device;
-          const answer = await accountChat(peer, { id: row.eventId, text });
+          const pin = "desktop/" + row.eventId;
+          const desktop = row.desktop
+            ? await unprotect<Gateway>(key, pin, row.desktop)
+            : activeDesktop(binding);
+          const answer = await accountChat(
+            peer,
+            {
+              id: row.eventId,
+              text,
+              desktop,
+              // A failed challenge cannot submit a message. Commit the exact
+              // outbox owner only after authentication, before the first POST.
+              beforeSubmit: async () => {
+                if (row.desktop) return;
+                const sealed = await protect(key, pin, {
+                  gateway: desktop.gateway,
+                  source: desktop.source,
+                });
+                const pinned = await pinRoute(
+                  policy,
+                  db,
+                  row,
+                  undefined,
+                  transfer,
+                  sealed,
+                );
+                if (!pinned?.desktop) throw Error("Desktop submission retired");
+                const winner = await unprotect<Gateway>(
+                  key,
+                  pin,
+                  pinned.desktop,
+                );
+                if (
+                  winner.gateway !== desktop.gateway ||
+                  hex(winner.source.ed25519_pub) !==
+                    hex(desktop.source.ed25519_pub) ||
+                  hex(winner.source.x25519_pub) !==
+                    hex(desktop.source.x25519_pub)
+                )
+                  throw Error("Desktop submission owner changed");
+                row = pinned;
+              },
+            },
+            undefined,
+            binding,
+          );
           await navigator.locks.request(
             "mesh-talk-pwa/dm/" + scope,
             async () => {
@@ -1060,7 +1115,12 @@ export async function replies(
           more = false;
         let wake = opening || foreground;
         if (refresh && !office) {
-          const owner = profileKey(binding) + "/" + scope + "/" + peer.account;
+          const owner =
+            profileKey(activeDesktop(binding)) +
+            "/" +
+            scope +
+            "/" +
+            peer.account;
           let iv = last && hex(last.iv);
           const base =
             iv && desktopRead?.owner === owner && desktopRead.iv === iv

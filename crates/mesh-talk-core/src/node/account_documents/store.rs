@@ -1454,6 +1454,9 @@ impl AccountDocumentStore {
                 AccountDocumentKey::GroupControl { .. } => {
                     super::group_control::valid_payload(&meta, payload)
                 }
+                AccountDocumentKey::PhoneGateway { .. } | AccountDocumentKey::PhoneGrant { .. } => {
+                    super::phone_gateways::valid_payload(&meta, payload)
+                }
                 AccountDocumentKey::DeviceHostname { .. } => {
                     super::device_hostname::valid_payload(&meta, payload)
                 }

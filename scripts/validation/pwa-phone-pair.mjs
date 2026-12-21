@@ -63,9 +63,15 @@ export async function phoneProfiles(browser, origin) {
           device_ed25519_pub: [...pub],
           signature: [...new Uint8Array(signature)],
         };
+        const gatewayKey = await crypto.subtle.generateKey("X25519", false, [
+          "deriveBits",
+        ]);
         await saveBinding({
           gateway: "https://offline.invalid",
-          source: { ed25519_pub: [...root] },
+          source: {
+            ed25519_pub: [...root],
+            x25519_pub: [...(await raw(gatewayKey))],
+          },
           certificate,
         });
         const announce = await phoneAnnouncement(device, certificate, 443);

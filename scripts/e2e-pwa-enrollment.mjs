@@ -1204,13 +1204,14 @@ try {
   await contact.waitFor();
   assert.equal(await page.locator("#device-id").textContent(), identity);
   assert.ok(await page.locator("#link").isHidden());
-  alteredReplies.set("/v1/contacts", () => []);
+  alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
   await capture("no-contacts");
-  alteredReplies.set("/v1/contacts", (records) => {
+  alteredReplies.set("/v1/contacts", (reply) => {
+    const {records} = reply;
     records[0].name += " forged";
-    return records;
+    return reply;
   });
   await page.locator("#reload-contacts").click();
   await page
@@ -1219,10 +1220,11 @@ try {
     .waitFor();
   assert.equal(await page.locator("#contacts button").count(), 0);
   await capture("forged-contact");
-  alteredReplies.set("/v1/contacts", (records) => {
+  alteredReplies.set("/v1/contacts", (reply) => {
+    const {records} = reply;
     records[0].avatarRevision = "999";
     records[0].avatar = "data:image/png;base64,AA==";
-    return records;
+    return reply;
   });
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
@@ -1232,13 +1234,14 @@ try {
     /signature verification failed/,
   );
   // Removing the entire profile must not downgrade a signed directory row.
-  alteredReplies.set("/v1/contacts", (records) => {
+  alteredReplies.set("/v1/contacts", (reply) => {
+    const {records} = reply;
     const row = records[0];
     delete row.profileProof;
     delete row.online;
     delete row.avatarRevision;
     delete row.avatar;
-    return records;
+    return reply;
   });
   await page.locator("#reload-contacts").click();
   await page.locator("#reload-contacts:enabled").waitFor();
@@ -1247,6 +1250,13 @@ try {
     await page.locator("#recipient-status").textContent(),
     /signature verification failed/,
   );
+  alteredReplies.set("/v1/contacts", (reply) => ({
+    ...reply, gateways: [["https://forged.local", "a".repeat(64), "b".repeat(64)]],
+  }));
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  assert.match(await page.locator("#recipient-status").textContent(), /Invalid desktop directory/);
   alteredReplies.delete("/v1/contacts");
   await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";
@@ -1385,7 +1395,7 @@ try {
   );
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
-  alteredReplies.set("/v1/contacts", () => []);
+  alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
   await page.locator("#recent").waitFor();

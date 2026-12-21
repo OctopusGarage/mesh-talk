@@ -153,6 +153,13 @@ STUN discovers mappings and TURN relays encrypted media when necessary.
 Use coturn or a compatible provider with short-lived credentials. WSS does
 not carry desktop video by default. Host consent remains authoritative.
 
+A [single phone enrollment](decisions.md#one-phone-enrollment-across-same-account-desktops)
+authorizes messaging through enabled, synchronized same-account desktops.
+Desktop account commands and direct mailbox events have different signers.
+The phone signs a sealed command for the selected computer, which sends
+through its native account outbox. A direct mailbox event carries the
+phone's own device signature.
+
 ### Which endpoint owns the connection?
 
 Use these boundaries when evaluating stages 4–7. A working route proves only

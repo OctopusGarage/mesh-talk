@@ -387,7 +387,7 @@ mod tests {
             Account::generate(),
             &proof,
         );
-        let access = BrowserAccess::open(node.clone(), dir.path(), "pw").unwrap();
+        let access = BrowserAccess::open(node.clone(), "https://pc.local").unwrap();
         let request = OutgoingMessageRequest {
             request_id: [42; 32],
             destination: MessageDestination::Account(peer.account_id()),

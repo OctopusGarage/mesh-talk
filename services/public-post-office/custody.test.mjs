@@ -3851,3 +3851,62 @@ test("foreground heartbeats require the negotiated protocol and an outstanding p
   assert.equal(socket.readyState, 3);
   assert.deepEqual(changes, ["ready", "ready"]);
 });
+
+test("foreground desktops compete by latency without evicting LAN and public mailbox sockets", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const computers = ["home", "near", "similar", "spare", "extra"].map(desktopId => ({
+    desktopId, scope: "account", url: "https://" + desktopId + ".local",
+    proof: async () => ({nonce: []}),
+  }));
+  const mail = ["lan1.local","lan2.local","public1.example","public2.example"].map(key => ({
+    office: { key }, scope:"account", url:"https://" + key,
+    mailbox:"a", proof:async () => ({mailbox:"a"}),
+  }));
+  pool.sync([...computers,...mail]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 8);
+  sockets.sort((a,b)=>Number(a.protocol === "mt-mail-v2")-Number(b.protocol === "mt-mail-v2"));
+  assert.ok(sockets.slice(0,4).every(s => s.protocol === "mt-wake-v1"));
+  assert.ok(sockets.slice(4).every(s => s.protocol === "mt-mail-v2"));
+  // The faster handshake arrives first. A close runner-up should not oscillate.
+  now = 15;
+  sockets[1].onmessage({data:"heartbeat-v1"});
+  now = 40;
+  sockets[2].onmessage({data:"heartbeat-v1"});
+  now = 300;
+  sockets[0].onmessage({data:"heartbeat-v1"});
+  for (const s of sockets.slice(4)) s.onmessage({data:"heartbeat-v1"});
+  assert.equal(pool.desktopId(), "near");
+  pool.result(undefined,false);
+  assert.equal(pool.desktopId(), "similar");
+  sockets[2].onclose();
+  assert.equal(pool.desktopId(), "home");
+  assert.ok(pool.ready(undefined));
+  t.mock.timers.tick(1600);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 9);
+  assert.equal(sockets[8].url.hostname,"extra.local");
+  pool.sync([...computers,...mail]);
+  assert.ok(!sockets[8].closed);
+  pool.sync(mail);
+  assert.equal(pool.desktopId(), undefined);
+  assert.ok(mail.every(m => pool.ready(m.office)));
+  assert.ok(sockets.slice(0,4).every(s => s.closed));
+  assert.ok(sockets.slice(4,8).every(s => !s.closed));
+});

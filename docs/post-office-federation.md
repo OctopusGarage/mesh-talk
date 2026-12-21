@@ -911,8 +911,12 @@ remains eligible for retry even if that upload fails.
 
 ### Foreground phone notifications
 
-The unlocked foreground application maintains up to six WSS connections,
-including the paired desktop and approved offices for the current chat.
+The unlocked foreground application uses independent limits of four desktop
+and six office WSS connections. LAN and public offices share the office
+limit. A failed desktop slot can rotate through the remaining certified
+computers at the existing reconnect deadline. Prefer the current desktop
+unless another ready connection improves its latency and failure score by
+more than 75 ms. See [phone enrollment](decisions.md#one-phone-enrollment-across-same-account-desktops).
 Changing the sending route does not tear down healthy listeners.
 Hide, account replacement and offline transitions retire them. The desktop
 signs its challenge. The enrolled phone signs `mesh-talk-browser-events-v1`

@@ -22,6 +22,7 @@
         "src-tauri/src/chat_commands/account/phone_certificate.rs",
         "src-tauri/src/runtime_bootstrap/phone_tls.rs",
         "crates/mesh-talk-core/src/node/browser_access.rs",
+        "crates/mesh-talk-core/src/node/account_documents/phone_gateways.rs",
         "crates/mesh-talk-core/src/node/browser_access/account.rs",
         "crates/mesh-talk-core/src/node/name_directory.rs",
         "crates/mesh-talk-core/src/node/privacy_routing.rs",
@@ -43,7 +44,7 @@
         {"package": "mesh-talk", "filters": ["phone_certificate::tests::"]},
         {
           "package": "mesh-talk-core",
-          "filters": ["invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
+          "filters": ["device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off", "invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]
         }
       ],
       "node": ["tools/help/discovery.test.mjs"],
@@ -52,6 +53,10 @@
         "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
         "guide": "docs/help/topics/link-devices.md",
         "invariants": [
+          {
+            "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
+            "reference": "docs/decisions.md#one-phone-enrollment-across-same-account-desktops"
+          },
           {
             "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent.",
             "reference": "docs/post-office-federation.md#phone-directory-replicas"

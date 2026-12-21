@@ -577,8 +577,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
         let access = Arc::new(mesh_talk_core::node::BrowserAccess::open(
             node.clone(),
-            data_dir,
-            password,
+            &args
+                .pwa_url
+                .as_ref()
+                .ok_or("missing phone gateway URL")?
+                .origin()
+                .ascii_serialization(),
         )?);
         browser_access = Some(access.clone());
         let router = browser_gateway::router(access, args.pwa_origin.clone());
