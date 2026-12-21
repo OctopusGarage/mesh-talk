@@ -309,6 +309,7 @@ pub struct Roster {
     #[cfg(test)]
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
+    channel_routes: HashSet<UserId>,
     online_notify: std::sync::Arc<Notify>,
     recovery: HashMap<UserId, Instant>,
     pending_routes: std::collections::BTreeSet<UserId>,
@@ -331,6 +332,7 @@ impl Default for Roster {
             #[cfg(test)]
             metadata_rebuilds: 0,
             changes: std::sync::Arc::new(Notify::new()),
+            channel_routes: HashSet::new(),
             online_notify: Default::default(),
             recovery: Default::default(),
             pending_routes: Default::default(),
@@ -387,6 +389,7 @@ impl Roster {
     }
 
     fn remove_live(&mut self, id: &str) {
+        self.channel_routes.remove(id);
         self.online_peers.remove(id);
         self.recovery.remove(id);
         self.opened_at.remove(id);
@@ -521,6 +524,15 @@ impl Roster {
     pub(crate) fn publish_observation(&self) {
         self.observations
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// One coalesced hint per retained device. The local channel owner drains
+    /// these independently of DM recovery and rechecks live routes at admission.
+    pub(crate) fn take_channel_routes(&mut self) -> Vec<PublicIdentity> {
+        self.channel_routes
+            .drain()
+            .filter_map(|id| self.peers.get(&id).map(|peer| peer.public.clone()))
+            .collect()
     }
 
     fn notify_changes(&self) {
@@ -914,6 +926,9 @@ impl Roster {
                 last_seen: now,
             },
         );
+        if route_changed {
+            self.channel_routes.insert(announce.user_id.clone());
+        }
         if route_changed || name_changed {
             self.notify_changes();
         }
@@ -1020,6 +1035,7 @@ impl Roster {
         if let Some(route) = preferred_route(&peer.routes) {
             peer.addr = route.addr;
             peer.last_seen = route.last_seen;
+            self.channel_routes.insert(undo.user_id.clone());
         } else {
             self.peers.remove(&undo.user_id);
             self.remove_live(&undo.user_id);
@@ -1145,6 +1161,7 @@ impl Roster {
             self.route_recovered(&announce.user_id, now);
         }
         if route_changed {
+            self.channel_routes.insert(announce.user_id.clone());
             self.changes.notify_one();
         }
         self.publish_observation();
@@ -1203,6 +1220,7 @@ impl Roster {
             self.route_recovered(&public.user_id(), now);
         }
         if new_route {
+            self.channel_routes.insert(public.user_id());
             self.notify_changes();
         }
     }
@@ -1259,7 +1277,8 @@ impl Roster {
     pub fn evict_stale(&mut self, ttl: Duration) {
         let before: usize = self.peers.values().map(|peer| peer.routes.len() + 1).sum();
         let now = Instant::now();
-        self.peers.retain(|_, r| {
+        self.peers.retain(|id, r| {
+            let old_len = r.routes.len();
             r.routes.retain(|route| {
                 let lifespan = match route.source {
                     RouteSource::Lan | RouteSource::Discovery => ttl,
@@ -1274,6 +1293,9 @@ impl Roster {
                             .public_presentation_deadline(false)
                             .is_some_and(|deadline| deadline > now))
             });
+            if r.routes.len() != old_len {
+                self.channel_routes.insert(id.clone());
+            }
             if let Some(last) = preferred_route(&r.routes) {
                 r.addr = last.addr;
                 r.last_seen = last.last_seen;
@@ -1282,6 +1304,7 @@ impl Roster {
                 now.saturating_duration_since(r.last_seen) < ttl
             }
         });
+        self.channel_routes.retain(|id| self.peers.contains_key(id));
         self.recovery.retain(|id, _| self.peers.contains_key(id));
         self.opened_at.retain(|id, _| self.peers.contains_key(id));
         self.pending_routes.retain(|id| self.peers.contains_key(id));
@@ -1315,8 +1338,12 @@ impl Roster {
         let Some(peer) = self.peers.get_mut(user_id) else {
             return;
         };
+        let old_len = peer.routes.len();
         peer.routes
             .retain(|route| route.source != RouteSource::PostOffice);
+        if peer.routes.len() != old_len {
+            self.channel_routes.insert(user_id.to_owned());
+        }
         if let Some(route) = preferred_route(&peer.routes) {
             peer.addr = route.addr;
             peer.last_seen = route.last_seen;
@@ -1936,8 +1963,10 @@ mod routed_tests {
         assert!(first.has_changed().unwrap());
         assert!(second.has_changed().unwrap());
         assert!(futures_util::FutureExt::now_or_never(roster.changes().notified()).is_some());
+        assert_eq!(roster.take_channel_routes(), vec![proof.public()]);
         first.borrow_and_update();
         roster.update(&proof, "127.0.0.1".parse().unwrap(), "self");
+        assert!(roster.take_channel_routes().is_empty());
         assert!(
             first.has_changed().unwrap(),
             "fresh public leases must reach presentation subscribers"
@@ -1947,7 +1976,13 @@ mod routed_tests {
             "lease renewals do not schedule expensive recovery"
         );
         first.borrow_and_update();
+        roster.update(&proof, "127.0.0.2".parse().unwrap(), "self");
+        roster.update(&proof, "127.0.0.3".parse().unwrap(), "self");
+        assert_eq!(roster.take_channel_routes(), vec![proof.public()]);
+        roster.update(&proof, "127.0.0.4".parse().unwrap(), "self");
+        first.borrow_and_update();
         roster.forget(&proof.public());
+        assert!(roster.take_channel_routes().is_empty());
         assert!(first.has_changed().unwrap());
     }
 

@@ -1503,6 +1503,10 @@ The recovery owner retains failed member identities for early retries within a
 group. A quiet member that just completed a clean exchange is eligible again on
 a fresh group wake, route change or periodic full repair. The
 [scheduled work guide](scheduled-work.md) owns the retry bounds.
+A roster notification carries changed devices into the existing targeted
+queue. Restrict route repair to matching accepted members of joined groups.
+An unrelated discovery must neither reset the broad backoff nor advance
+the full repair deadline. Network restoration still reconciles every group.
 
 A comparison-only continuation reuses the preceding local repair pass.
 Keep fresh wakes, periodic sweeps and failed-member retries eligible for

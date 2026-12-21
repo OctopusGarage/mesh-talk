@@ -1540,6 +1540,17 @@ Primary references: [WebView2 performance](https://learn.microsoft.com/en-us/mic
 
 ### Compatibility group recovery budget
 
+An unrelated roster edge must start zero joined-group pulls. A matching
+member route can schedule only its groups. Keep one hint per retained
+roster entry (at most 1,024), removing it on eviction or consumption.
+Retain at most 4,096 temporary matches per selection and reuse the existing
+4,096-group queue and eight-group turns. Beyond 256 narrow scopes or three
+members in a scope, widen to the affected group. Full repair remains the
+fallback for queue overflow. No timer or persistent state is added.
+`group_recovery_unrelated_routes_leave_quiet_groups_parked` exercises the
+real scheduler and loopback connection. `group_recovery_route_scope_coalesces_and_keeps_fresh_group_work`
+covers member selection and concurrent queue entries.
+
 Production `node::session::request_sync_turn_paged` negotiates bounded range turns.
 Only unsupported old peers use private `request_legacy_turn_paged`, capped at 200
 transferred events, 1 MiB encoded bodies and eight steps. Preparation yields after

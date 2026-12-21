@@ -42,6 +42,17 @@ Between full repairs, retry the admitted members whose exchanges failed. Recheck
 membership and routes at admission. A local repair failure retains group-wide
 work; a route change or five-minute full repair can select healthy members again.
 
+The local recovery owner drains the roster's changed device set independently
+of DM delivery. Resolve current identities against accepted group members on
+the existing blocking repair lane, releasing the roster before taking the
+channel book and releasing the book before queue admission. Coalesce matching
+members with protocol continuations. A route hint still requires local repair
+and control reconciliation. A fresh group wake in either order retains the
+whole group. Recheck current authority and routes before dialing. Leave the
+independent sibling invitation check eligible when the device is new.
+Network changes, lagged metadata, failed selection or queue overflow retain
+broad repair. A newly started full sweep consumes older roster hints.
+
 ## Desktop identity recovery
 
 [Chat](../frontend/src/store/chat.ts) retries a missed running identity observation

@@ -1240,6 +1240,10 @@ Apply the same scope to failures. In group recovery, a failed member keeps its
 own retry eligible while a quiet member waits for fresh work or full repair.
 The [mixed-member regression](../crates/mesh-talk-core/src/node/channels.rs)
 counts actual exchanges and fetches a fresh signed update after reconnect.
+Test the negative edge through the same production notification source.
+In `group_recovery_unrelated_routes_leave_quiet_groups_parked`, wait for
+the owner to consume a stranger's announcement and return to its idle wait,
+then prove that an actual member still reaches a loopback listener.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;

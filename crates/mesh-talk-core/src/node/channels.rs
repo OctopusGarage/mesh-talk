@@ -33,6 +33,7 @@ const CHANNEL_RECOVERY_PEER_TIMEOUT: Duration = Duration::from_secs(15);
 const CHANNEL_FANOUT_PEER_TURNS: usize = 4;
 const CHANNEL_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
 const CHANNEL_RECOVERY_WAKE_BATCH: usize = 8;
+const CHANNEL_RECOVERY_QUEUE_LIMIT: usize = 4096;
 pub(in crate::node) const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
 const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
@@ -269,17 +270,19 @@ where
     (checked, clean, applied_progress)
 }
 
-/// The queue coalesces by group. Only pure protocol continuations narrow
-/// the audience. A fresh group wake always wins, in either arrival order.
+/// The queue coalesces by group. Route repair and protocol continuations
+/// narrow the audience. A fresh group wake always wins in either order.
+/// A route wake also requires local repair and control reconciliation.
 #[derive(Default)]
 pub(super) struct PendingRecovery {
     groups: HashSet<ConversationId>,
     continuations: HashMap<ConversationId, ChannelRetry>,
+    route_repairs: HashSet<ConversationId>,
 }
 
 impl PendingRecovery {
     fn enqueue(&mut self, channel: ConversationId, member: Option<PublicIdentity>) {
-        if self.groups.len() >= 4096 && !self.groups.contains(&channel) {
+        if self.groups.len() >= CHANNEL_RECOVERY_QUEUE_LIMIT && !self.groups.contains(&channel) {
             return;
         }
         let fresh = self.groups.insert(channel);
@@ -298,10 +301,17 @@ impl PendingRecovery {
         }
     }
 
+    fn enqueue_route(&mut self, channel: ConversationId, member: PublicIdentity) {
+        self.enqueue(channel, Some(member));
+        if self.groups.contains(&channel) {
+            self.route_repairs.insert(channel);
+        }
+    }
+
     fn take(
         &mut self,
         last: &mut Option<(ConversationId, usize)>,
-    ) -> Vec<(ConversationId, usize, ChannelRetry)> {
+    ) -> Vec<(ConversationId, usize, ChannelRetry, bool)> {
         take_channel_recovery_targets(&mut self.groups, last)
             .into_iter()
             .map(|(group, cycle)| {
@@ -309,7 +319,7 @@ impl PendingRecovery {
                     .continuations
                     .remove(&group)
                     .unwrap_or(ChannelRetry::Group);
-                (group, cycle, scope)
+                (group, cycle, scope, self.route_repairs.remove(&group))
             })
             .collect()
     }
@@ -325,6 +335,7 @@ impl PendingRecovery {
 
     #[cfg(test)]
     pub(super) fn remove(&mut self, channel: &ConversationId) -> bool {
+        self.route_repairs.remove(channel);
         self.continuations.remove(channel);
         self.groups.remove(channel)
     }
@@ -1909,6 +1920,7 @@ impl Node {
         let mut membership_retry_at = None;
         loop {
             let mut discovered = false;
+            let mut roster_wake = false;
             let mut input = true;
             // Share the exact wait between production and the test observer.
             // A Pending poll certifies that retained inputs have been consumed;
@@ -1917,7 +1929,7 @@ impl Node {
                 () => {
                     async {
                         tokio::select! {
-                            _ = changes.notified() => { discovered = true; },
+                            _ = changes.notified() => { roster_wake = true; },
                             _ = network.changed() => { discovered = true; },
                             _ = self.channel_recovery_notify.notified() => {},
                             change = metadata.recv() => match change {
@@ -1978,6 +1990,27 @@ impl Node {
                         discovered = true
                     }
                     Err(_) => break,
+                }
+            }
+            if roster_wake && self.channel_recovery_periodic_enabled(periodic) {
+                let peers = self
+                    .roster
+                    .lock()
+                    .expect("roster mutex")
+                    .take_channel_routes();
+                // A fresh full sweep already admits all these members. A sweep
+                // in progress may have passed their group, so retain the hint.
+                if !peers.is_empty()
+                    && !discovered
+                    && (fallback_remaining != 0 || tokio::time::Instant::now() < full_repair_at)
+                {
+                    let scoped = self
+                        .run_channel_repair_turn(move |node| {
+                            Ok(node.queue_channel_route_repairs(peers))
+                        })
+                        .await;
+                    // Capacity overflow or a failed worker keeps full repair.
+                    discovered = !matches!(scoped, Ok(true));
                 }
             }
             if input {
@@ -2094,7 +2127,7 @@ impl Node {
                     pending.take(&mut last_target)
                 };
                 // Targeted queue activity does not make a failed broad repair
-                // healthy. Only a changed route or a clean sweep resets it.
+                // healthy. Only a broad invalidation or a clean sweep resets it.
                 if discovered {
                     backoff.reset();
                 }
@@ -2104,14 +2137,14 @@ impl Node {
                 });
                 let mut targeted: Option<RecoverySweep> = None;
                 let mut attempts = stream::iter(targets)
-                    .map(|(channel, cycle, scope)| async move {
+                    .map(|(channel, cycle, scope, reconcile)| async move {
                         (
                             channel,
                             DbOwner::Target
                                 .scope(node.pull_channel_from_members(
                                     channel,
                                     cycle,
-                                    false,
+                                    reconcile,
                                     scope.members(),
                                 ))
                                 .await,
@@ -2157,6 +2190,12 @@ impl Node {
                             sweep_groups.extend(failed_groups.keys().copied());
                             sweep_groups.sort_unstable_by_key(|id: &ConversationId| *id.as_bytes());
                         } else {
+                            // Startup may select the timer before a retained roster
+                            // permit. The new full cut subsumes those older hints.
+                            self.roster
+                                .lock()
+                                .expect("roster mutex")
+                                .take_channel_routes();
                             sweep_groups = self.joined_channels_for_recovery();
                             failed_groups.retain(|id, _| {
                                 sweep_groups
@@ -2293,6 +2332,49 @@ impl Node {
             // Yield so the other owned recovery futures can always be polled.
             tokio::task::yield_now().await;
         }
+    }
+
+    // Snapshot matching members under the channel book only. Never hold the
+    // roster or queue across membership lookup, blocking work or network I/O.
+    fn queue_channel_route_repairs(&self, peers: Vec<PublicIdentity>) -> bool {
+        let changed: HashSet<_> = peers
+            .into_iter()
+            .map(|peer| (peer.ed25519_pub, peer.x25519_pub))
+            .collect();
+        let me = self.user_id();
+        let mut targets = Vec::new();
+        {
+            let book = self.channels.lock().expect("channels mutex not poisoned");
+            for channel in book.channel_ids() {
+                let Some(state) = book.state(&channel) else {
+                    continue;
+                };
+                if state.is_dissolved() || !state.is_member(&me) {
+                    continue;
+                }
+                for member in state.members() {
+                    if changed.contains(&(member.ed25519_pub, member.x25519_pub))
+                        && state.is_accepted_member(&member.user_id())
+                    {
+                        if targets.len() >= CHANNEL_RECOVERY_QUEUE_LIMIT {
+                            return false;
+                        }
+                        targets.push((channel, member.clone()));
+                    }
+                }
+            }
+        }
+        let mut pending = self
+            .channel_recovery_pending
+            .lock()
+            .expect("recovery queue not poisoned");
+        for (channel, member) in targets {
+            pending.enqueue_route(channel, member);
+            if !pending.groups.contains(&channel) {
+                return false;
+            }
+        }
+        true
     }
 
     fn joined_channels_for_recovery(&self) -> Vec<ConversationId> {
@@ -9536,6 +9618,107 @@ mod fanout_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn group_recovery_unrelated_routes_leave_quiet_groups_parked() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let member = DeviceIdentity::generate();
+        let group = node
+            .create_channel("joined", vec![member.public()])
+            .await
+            .unwrap();
+        let unrelated = node
+            .create_channel("unrelated", vec![DeviceIdentity::generate().public()])
+            .await
+            .unwrap();
+        let changes = node.roster.lock().unwrap().changes();
+        let mut probe = control_retry_probe(&node);
+        let worker = tokio::spawn(node.clone().run_local_channel_recovery_loop(changes, true));
+        let startup = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&group)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
+        node.channel_recovery.lock().unwrap().clear();
+        while probe.local_idle.try_recv().is_ok() {}
+        let stranger = Announce::new(&DeviceIdentity::generate(), "stranger", 9);
+        node.roster.lock().unwrap().update(
+            &stranger,
+            "127.0.0.1".parse().unwrap(),
+            &node.user_id(),
+        );
+        let settled = await_owner_phase(Duration::from_secs(5), || {
+            probe.local_idle.try_recv().is_ok()
+        })
+        .await;
+        let quiet = node.channel_recovery.lock().unwrap().is_empty();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof = Announce::new(&member, "member", addr.port());
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &node.user_id());
+        let connected = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&group)
+        })
+        .await;
+        let attempted = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .is_ok_and(|r| r.is_ok());
+        let untouched = !node
+            .channel_recovery
+            .lock()
+            .unwrap()
+            .contains_key(&unrelated);
+        stop_control_retry_owner(&node, worker).await;
+        assert!(
+            startup && settled && quiet,
+            "a stranger must not trigger a joined-group sweep"
+        );
+        assert!(
+            connected && attempted && untouched,
+            "a member route must dial only the matching group"
+        );
+    }
+
+    #[tokio::test]
+    async fn group_recovery_route_scope_coalesces_and_keeps_fresh_group_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let a = DeviceIdentity::generate().public();
+        let b = DeviceIdentity::generate().public();
+        let id = node
+            .create_channel("pair", vec![a.clone(), b.clone()])
+            .await
+            .unwrap();
+        node.channel_recovery_pending.lock().unwrap().clear();
+        assert!(node.queue_channel_route_repairs(vec![a.clone(), a.clone()]));
+        let mut queue = node.channel_recovery_pending.lock().unwrap();
+        let mut last = None;
+        let batch = queue.take(&mut last);
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].2.members(), Some(std::slice::from_ref(&a)));
+        assert!(batch[0].3);
+        queue.enqueue(id, Some(b.clone()));
+        queue.enqueue_route(id, a.clone());
+        let batch = queue.take(&mut last);
+        assert_eq!(batch[0].2.members(), Some([b, a.clone()].as_slice()));
+        assert!(batch[0].3);
+        for fresh_first in [true, false] {
+            if fresh_first {
+                queue.enqueue(id, None);
+            }
+            queue.enqueue_route(id, a.clone());
+            if !fresh_first {
+                queue.enqueue(id, None);
+            }
+            let batch = queue.take(&mut last);
+            assert!(batch[0].2.members().is_none() && batch[0].3);
+            assert!(queue.is_empty() && queue.route_repairs.is_empty());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn group_recovery_reconnect_resets_idle_backoff_immediately() {
         let dir = tempfile::tempdir().unwrap();
         let (dm, _) = tokio::sync::mpsc::unbounded_channel();
@@ -10067,7 +10250,7 @@ mod fanout_tests {
             assert!(
                 batch
                     .iter()
-                    .all(|(_, _, scope)| scope.members() == Some(std::slice::from_ref(&peer)))
+                    .all(|(_, _, scope, _)| scope.members() == Some(std::slice::from_ref(&peer)))
             );
             let remote = std::future::ready(LocalRecoveryWork::default());
             tokio::pin!(remote);
@@ -10154,7 +10337,7 @@ mod fanout_tests {
                     .is_none()
             );
             assert_eq!(scans.load(Ordering::Relaxed), 1);
-            let (_, cycle, scope) = node
+            let (_, cycle, scope, _) = node
                 .channel_recovery_pending
                 .lock()
                 .unwrap()
@@ -10176,7 +10359,7 @@ mod fanout_tests {
         .unwrap();
         node.schedule_channel_recovery(group);
         *node.roster.lock().unwrap() = Default::default();
-        let (_, cycle, scope) = node
+        let (_, cycle, scope, _) = node
             .channel_recovery_pending
             .lock()
             .unwrap()
@@ -10215,7 +10398,7 @@ mod fanout_tests {
                 .update(&proof, addr.ip(), &node.user_id());
         }
         node.enqueue_channel_recovery(group, Some(second.public()));
-        let (id, cycle, scope) = node
+        let (id, cycle, scope, _) = node
             .channel_recovery_pending
             .lock()
             .unwrap()
@@ -10244,7 +10427,7 @@ mod fanout_tests {
                 .is_err()
         );
         node.schedule_channel_recovery(group);
-        let (_, _, scope) = node
+        let (_, _, scope, _) = node
             .channel_recovery_pending
             .lock()
             .unwrap()
