@@ -48,6 +48,11 @@ stores. Probe their composite key with a bounded set of [statement shapes](perfo
 Keep actual results local to each read so newly committed history protects
 a contact immediately and unavailable metadata still fails closed.
 
+For hidden-contact snapshots, overlay the authenticated personal account index
+on the owner's saved policy. Only personal controls can override a local row.
+The roster still enumerates durable routes for offline contacts and checks
+history for expiry. Neither read belongs in the visibility overlay.
+
 ## Coalesce account-channel invalidations before observing state
 
 The timed maintenance owner reconciles current state for all trigger types.

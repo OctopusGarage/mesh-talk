@@ -52,15 +52,10 @@ impl HiddenContactsState {
         node: &mesh_talk_core::node::Node,
     ) -> Result<HiddenContactsSnapshot, String> {
         let mut snapshot = self.load(owner)?;
-        let accounts: std::collections::BTreeSet<_> = node
-            .known_account_ids()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .chain(node.personal_account_ids())
-            .chain(snapshot.deleted.iter().cloned())
-            .chain(snapshot.contacts.iter().map(|row| row.account_id.clone()))
-            .collect();
-        for account in accounts {
+        // Only a personal delete control can override saved policy. The
+        // authenticated index also retains reopened and history-free contacts.
+        // Roster discovery and expiry own their separate durable history reads.
+        for account in node.personal_account_ids() {
             let personal = node.conversation_personal_state(
                 &mesh_talk_core::node::DocumentConversation::Account(account.clone()),
             );
@@ -151,4 +146,50 @@ pub async fn delete_contact(
     .map_err(|_| "Delete contact task failed")??;
     forget.await.map_err(|error| error.to_string())?;
     Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn personal_snapshot_follows_delete_and_reopen_without_history_enumeration() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = HiddenContactsState::new(dir.path().to_owned());
+        let runtime = tauri::async_runtime::block_on(mesh_talk_core::node::NodeRuntime::start(
+            dir.path(),
+            "alice",
+            "Alice",
+            "password",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        ))
+        .unwrap();
+        let node = runtime.handle();
+        let account = node.account_id();
+        let peer = "ab".repeat(16);
+        let before = node.test_history_enumerations();
+        node.known_account_ids().unwrap();
+        assert_eq!(node.test_history_enumerations(), before + 1);
+        let snapshot = || {
+            let reads = node.test_history_enumerations();
+            let result = policy.personal_snapshot("alice", &node).unwrap();
+            assert_eq!(node.test_history_enumerations(), reads);
+            result.deleted
+        };
+        assert!(snapshot().is_empty());
+        node.delete_account_contact_if(&account, &peer, false, |commit| commit())
+            .unwrap();
+        for _ in 0..3 {
+            assert_eq!(snapshot().as_slice(), std::slice::from_ref(&peer));
+        }
+        node.reopen_account_conversation_if(&account, &peer, |commit| commit())
+            .unwrap();
+        assert!(snapshot().is_empty());
+        tauri::async_runtime::block_on(runtime.stop());
+    }
 }

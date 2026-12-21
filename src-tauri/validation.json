@@ -1276,6 +1276,7 @@
         "src-tauri/src/chat_commands/presence.rs",
         "src-tauri/src/chat_commands/account.rs",
         "src-tauri/src/owner_commands/group_operations.rs",
+        "crates/mesh-talk-core/src/node/recovery.rs",
         "crates/mesh-talk-core/src/node/account_documents/personal.rs"
       ],
       "rust": [

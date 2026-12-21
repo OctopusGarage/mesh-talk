@@ -178,6 +178,11 @@ fn save_recovery_origins(
     Ok(())
 }
 
+#[cfg(feature = "fast-test-kdf")]
+thread_local! {
+    static HISTORY_ENUMERATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     /// Open an existing profile without starting discovery, transport, or sync.
     /// The host must stop the live runtime and serialize profile operations first.
@@ -871,9 +876,18 @@ impl Node {
         }
     }
 
+    /// Caller-thread observer for desktop contact policy regressions.
+    #[doc(hidden)]
+    #[cfg(feature = "fast-test-kdf")]
+    pub fn test_history_enumerations(&self) -> usize {
+        HISTORY_ENUMERATIONS.get()
+    }
+
     /// Account IDs represented in durable message or file history, even when no
     /// device is currently discoverable.
     pub fn known_account_ids(&self) -> Result<Vec<String>, super::NodeError> {
+        #[cfg(feature = "fast-test-kdf")]
+        HISTORY_ENUMERATIONS.set(HISTORY_ENUMERATIONS.get() + 1);
         let own = self.account.account_id();
         let mut ids: BTreeSet<String> = self.recovery_contacts.iter().cloned().collect();
         for received in [false, true] {

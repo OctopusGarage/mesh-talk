@@ -1076,8 +1076,13 @@ separately on a populated profile.
    and an open private chat receives fresh delivery status. Include pending
    page acknowledgement, installation and legacy notifications in coverage.
    Preserve invalidation domains through batching and acknowledgement; a roster
-   heartbeat must not reload unrelated settings or history. Empty pages do not
-   imply a global change. Presentation metadata does not renew user activity.
+   heartbeat must not reload unrelated settings or history.
+   A hidden-contact snapshot must perform zero history enumerations, including
+   after delete and reopen. Iterate personal account controls over saved policy
+   and leave durable route discovery to the roster. Check
+   `personal_snapshot_follows_delete_and_reopen_without_history_enumeration`.
+   Empty pages do not imply a global change. Presentation metadata does not
+   renew user activity.
    Repeated reception from an unmapped device is a scheduling hint, not proof
    that a new contact became eligible. Bound same-device rechecks with one
    trailing deadline while keeping first distinct devices prompt. A continuous
