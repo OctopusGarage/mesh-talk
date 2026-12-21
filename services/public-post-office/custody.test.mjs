@@ -2762,6 +2762,34 @@ test("custody survives process replacement, retries and account revocation", asy
         ({ device, pub } = phone);
       }
     }
+    // The native client presents its device certificate on every scope.
+    // Rejected origins and missing credentials cannot consume the good grant.
+    const nativeProof = {
+      account: owner,
+      device: pub,
+      mailbox,
+      ...(await signed("events", owner, { packet: '{"subscribe":true}', certificate })),
+    };
+    const desktop = (proof, headers = {}) =>
+      runtime.dispatchFetch("https://office.test/v1/device-events", {
+        headers: {
+          ...headers,
+          Upgrade: "websocket",
+          "Sec-WebSocket-Protocol":
+            "mt-mail-v2, " + Buffer.from(JSON.stringify(proof)).toString("base64url"),
+        },
+      });
+    assert.equal((await desktop(nativeProof, { Origin: "https://example.org" })).status, 403);
+    assert.equal((await desktop({ ...nativeProof, certificate: undefined })).status, 403);
+    const nativeSession = await desktop(nativeProof);
+    assert.equal(nativeSession.status, 101);
+    const nativeHello = once(nativeSession.webSocket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    nativeSession.webSocket.accept();
+    assert.equal((await nativeHello)[0].data, "heartbeat-v1");
+    assert.equal((await desktop(nativeProof)).status, 403);
+    nativeSession.webSocket.close();
     const combined = await (await subscribe(true, [extra]))();
     assert.equal(combined.status, 101);
     const combinedSocket = combined.webSocket;

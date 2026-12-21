@@ -6,10 +6,9 @@ mod socket;
 
 use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{SinkExt, StreamExt};
 use mesh_talk_core::postoffice::mailbox_http::{
-    IO_TIMEOUT, MAX_RESPONSE, MailPage, MailboxHttp, fixed_hex, reply_status,
+    IO_TIMEOUT, MailPage, MailboxHttp, Socket, fixed_hex, reply_status,
 };
 use mesh_talk_core::{
     eventlog::ConversationId,
@@ -31,21 +30,12 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    net::TcpStream,
     sync::watch,
     time::{Instant, sleep_until, timeout},
 };
-use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer};
-use tokio_tungstenite::{
-    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
-    tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
-};
-
-const PROTOCOL: &str = "mt-mail-v2";
+use tokio_tungstenite::tungstenite::Message;
 const DISCOVER: &str = r#"{"discover":true}"#;
 const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,7 +70,6 @@ struct Remote {
     account: String,
     account_id: [u8; 32],
     device: DeviceIdentity,
-    socket_tls: Connector,
     admission: Option<tokio::sync::Mutex<Instant>>,
     account_socket: AccountSocket,
 }
@@ -139,28 +128,12 @@ impl OfficeConnector {
             .map(|path| read_file(path, 16 * 1024))
             .transpose()?;
         let http = MailboxHttp::new(&settings.url, key, ca.as_deref())?;
-        let mut roots = RootCertStore::empty();
-        if let Some(bytes) = ca {
-            roots
-                .add(CertificateDer::from(bytes))
-                .map_err(io::Error::other)?;
-        } else {
-            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-        }
-        // The relay's HTTP stack can enable multiple rustls providers.
-        let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(io::Error::other)?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        let socket_tls = Connector::Rustls(Arc::new(config));
         let remote = Arc::new(Remote {
             http,
             key,
             account: settings.account,
             account_id: account,
             device,
-            socket_tls,
             account_socket: AccountSocket::default(),
             admission: settings
                 .discover
@@ -226,53 +199,7 @@ impl Remote {
         if directional {
             body["directional"] = json!(true);
         }
-        let mut url = self
-            .http
-            .origin()
-            .join("/v1/wake")
-            .map_err(io::Error::other)?;
-        url.set_scheme("wss")
-            .map_err(|_| invalid("invalid office socket origin"))?;
-        let mut request = url
-            .as_str()
-            .into_client_request()
-            .map_err(io::Error::other)?;
-        let protocols = format!("{PROTOCOL}, {}", URL_SAFE_NO_PAD.encode(body.to_string()));
-        request.headers_mut().insert(
-            "Sec-WebSocket-Protocol",
-            protocols.parse().map_err(io::Error::other)?,
-        );
-        let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_RESPONSE))
-            .max_frame_size(Some(MAX_RESPONSE));
-        let (socket, response) = timeout(
-            IO_TIMEOUT,
-            connect_async_tls_with_config(
-                request,
-                Some(config),
-                true,
-                Some(self.socket_tls.clone()),
-            ),
-        )
-        .await
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
-        .map_err(|error| match error {
-            tokio_tungstenite::tungstenite::Error::Http(response)
-                if response.status().as_u16() == 403 =>
-            {
-                io::Error::from(io::ErrorKind::PermissionDenied)
-            }
-            _ => io::Error::from(io::ErrorKind::ConnectionRefused),
-        })?;
-        if response
-            .headers()
-            .get("Sec-WebSocket-Protocol")
-            .and_then(|v| v.to_str().ok())
-            != Some(PROTOCOL)
-        {
-            return Err(invalid("office did not accept mailbox protocol"));
-        }
-        Ok(socket)
+        self.http.bridge_socket(&body).await
     }
 
     async fn signed_request(

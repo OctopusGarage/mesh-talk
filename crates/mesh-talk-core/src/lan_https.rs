@@ -190,7 +190,20 @@ pub async fn serve(
     tokio::pin!(stopped);
     let mut requests = JoinSet::new();
     let (_lifetime, shutdown) = tokio::sync::watch::channel(());
-    let router = router.layer(axum::Extension(SocketLifetime(shutdown)));
+    // Disabling keep-alive on the HTTP builder overwrites Connection on
+    // 101 responses too. Close ordinary requests without breaking upgrades.
+    async fn close_http(mut response: axum::response::Response) -> axum::response::Response {
+        use axum::http::{HeaderValue, StatusCode, header};
+        if response.status() != StatusCode::SWITCHING_PROTOCOLS {
+            response
+                .headers_mut()
+                .insert(header::CONNECTION, HeaderValue::from_static("close"));
+        }
+        response
+    }
+    let router = router
+        .layer(axum::Extension(SocketLifetime(shutdown)))
+        .layer(axum::middleware::map_response(close_http));
     loop {
         tokio::select! {
             biased;
@@ -203,7 +216,7 @@ pub async fn serve(
                 let service = TowerToHyperService::new(router.clone());
                 requests.spawn(async move {
                     let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(4), tls.accept(socket)).await else {return};
-                    let connection = hyper::server::conn::http1::Builder::new().keep_alive(false)
+                    let connection = hyper::server::conn::http1::Builder::new()
                         .serve_connection(TokioIo::new(stream),service).with_upgrades();
                     let _ = tokio::time::timeout(Duration::from_secs(30),connection).await;
                 });

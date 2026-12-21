@@ -552,12 +552,13 @@ pub(super) fn router(
     let router = Router::new()
         .route("/v1/{action}", post(handler))
         .route("/v1/wake", axum::routing::get(public_wake::wake))
-        .route("/v1/events", axum::routing::get(events))
+        .route("/v1/events", axum::routing::get(events::<false>))
+        .route("/v1/device-events", axum::routing::get(events::<true>))
         .layer(DefaultBodyLimit::max(128 * 1024))
         .with_state(office.clone());
     Ok((origins.protect(router), office))
 }
-async fn events(
+async fn events<const DESKTOP: bool>(
     State(office): State<Arc<Office>>,
     origin: Option<axum::Extension<HeaderValue>>,
     lifetime: Option<axum::Extension<mesh_talk_core::lan_https::SocketLifetime>>,
@@ -566,8 +567,11 @@ async fn events(
 ) -> Result<axum::response::Response, Error> {
     use mesh_talk_core::browser_gateway::{protocol_proof, serve_session};
     let protocol = "mt-mail-v2";
-    let mut proof: Value =
-        protocol_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0, protocol)?;
+    let mut proof: Value = if DESKTOP {
+        mesh_talk_core::browser_gateway::native_protocol_proof(&headers, protocol)?
+    } else {
+        protocol_proof(&headers, &origin.ok_or(StatusCode::FORBIDDEN)?.0, protocol)?
+    };
     let primary = request_scope(&proof)?;
     let more = proof
         .as_object_mut()
@@ -581,7 +585,8 @@ async fn events(
     for item in std::iter::once(&proof).chain(extra) {
         let scope = request_scope(item)?;
         let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
-        if scope.device != primary.device
+        if (DESKTOP && !valid_certificate(&scope, item["certificate"].as_str()))
+            || scope.device != primary.device
             || scope.account != primary.account
             || scopes.contains(&conversation)
         {
@@ -1683,7 +1688,20 @@ mod tests {
                 .unwrap(),
             (0, false)
         );
+        use futures_util::StreamExt;
+        use tokio_tungstenite::tungstenite::Message;
+        let listener = client
+            .device_mailbox(&reader, certify(&reader), &sender.public())
+            .unwrap();
+        let mut stream = listener.subscribe(&[]).await.unwrap();
         let expiry = writer.deposit(&message).await.unwrap();
+        let wake = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(wake, Message::Text("changed".into()));
+        drop(stream);
         assert_eq!(writer.deposit(&message).await.unwrap(), expiry);
         let open = || {
             client

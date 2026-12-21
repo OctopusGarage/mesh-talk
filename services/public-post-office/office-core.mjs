@@ -89,8 +89,10 @@ export const office = {
     const origin = request.headers.get("Origin");
     if (origin !== null && !checks.pwaOrigins(env.PWA_ORIGIN).includes(origin))
       return response({}, 403);
-    const phone = new URL(request.url).pathname === "/v1/events";
-    if (phone || new URL(request.url).pathname === "/v1/wake") {
+    const { pathname } = new URL(request.url);
+    const phone = pathname === "/v1/events";
+    const desktop = pathname === "/v1/device-events";
+    if (phone || desktop || pathname === "/v1/wake") {
       const proof = subscription(request);
       if (
         request.method !== "GET" ||
@@ -104,9 +106,9 @@ export const office = {
         return response({}, 403);
       return env.MAIL.getByName(proof.account).fetch(request);
     }
-    const action = new URL(request.url).pathname.slice(4);
+    const action = pathname.slice(4);
     if (
-      new URL(request.url).pathname !== "/v1/" + action ||
+      pathname !== "/v1/" + action ||
       !actions.includes(action)
     )
       return response({}, 404);
@@ -283,10 +285,13 @@ export function accountClass(Base, checks) {
     }
     async fetch(request) {
       if (this.config.OFFICE_MIGRATION_ACCOUNT) return response({}, 503);
-      const phone = new URL(request.url).pathname === "/v1/events";
+      const { pathname } = new URL(request.url);
+      const desktop = pathname === "/v1/device-events";
+      const phone = desktop || pathname === "/v1/events";
       const b = subscription(request);
       if (
         !b ||
+        (desktop && (request.headers.has("Origin") || !validId(b.device) || !(await certified(b)))) ||
         (await this.handle(phone ? "events" : "presence-bridge", b))[0] !==
           (phone ? 202 : 200)
       )
@@ -302,6 +307,7 @@ export function accountClass(Base, checks) {
               extra?.device !== b.device ||
               extra.account !== b.account ||
               extra.packet !== b.packet ||
+              (desktop && !(await certified(extra))) ||
               tags.includes("mail/" + extra.mailbox) ||
               (await this.handle("events", extra))[0] !== 202
             )

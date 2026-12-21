@@ -8,7 +8,17 @@ use crate::{
         device::{DeviceIdentity, PublicIdentity},
     },
 };
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use bincode::Options;
+use futures_util::StreamExt;
+use std::sync::Arc;
+use tokio::{net::TcpStream, time::timeout};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::ring, pki_types::CertificateDer};
+use tokio_tungstenite::{
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
+    tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
+};
+
 use mesh_talk_protocol::mailbox::{
     RelayMailbox,
     browser::{
@@ -21,6 +31,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{io, time::Duration};
+
+const PROTOCOL: &str = "mt-mail-v2";
+
+pub type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CURSOR: i64 = (1 << 53) - 1;
@@ -72,6 +86,7 @@ pub struct MailboxHttp {
     url: url::Url,
     key: [u8; 32],
     client: reqwest::Client,
+    socket_tls: Connector,
 }
 
 impl MailboxHttp {
@@ -85,15 +100,77 @@ impl MailboxHttp {
             client = client
                 .tls_certs_only([reqwest::Certificate::from_der(der).map_err(io::Error::other)?]);
         }
+        let mut roots = RootCertStore::empty();
+        if let Some(bytes) = ca_der {
+            roots
+                .add(CertificateDer::from(bytes.to_vec()))
+                .map_err(io::Error::other)?;
+        } else {
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        }
+        // The relay's HTTP stack can enable multiple rustls providers.
+        let config = ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(io::Error::other)?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let socket_tls = Connector::Rustls(Arc::new(config));
         Ok(Self {
+            socket_tls,
             url,
             key,
             client: client.build().map_err(io::Error::other)?,
         })
     }
 
-    pub fn origin(&self) -> &url::Url {
-        &self.url
+    pub async fn bridge_socket(&self, body: &Value) -> io::Result<Socket> {
+        self.upgrade("/v1/wake", body).await
+    }
+
+    async fn upgrade(&self, path: &str, body: &Value) -> io::Result<Socket> {
+        let mut url = self.url.join(path).map_err(io::Error::other)?;
+        url.set_scheme("wss")
+            .map_err(|_| invalid("invalid office socket origin"))?;
+        let mut request = url
+            .as_str()
+            .into_client_request()
+            .map_err(io::Error::other)?;
+        let protocols = format!("{PROTOCOL}, {}", URL_SAFE_NO_PAD.encode(body.to_string()));
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            protocols.parse().map_err(io::Error::other)?,
+        );
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_RESPONSE))
+            .max_frame_size(Some(MAX_RESPONSE));
+        let (socket, response) = timeout(
+            IO_TIMEOUT,
+            connect_async_tls_with_config(
+                request,
+                Some(config),
+                true,
+                Some(self.socket_tls.clone()),
+            ),
+        )
+        .await
+        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
+        .map_err(|error| match error {
+            tokio_tungstenite::tungstenite::Error::Http(response)
+                if response.status().as_u16() == 403 =>
+            {
+                io::Error::from(io::ErrorKind::PermissionDenied)
+            }
+            _ => io::Error::from(io::ErrorKind::ConnectionRefused),
+        })?;
+        if response
+            .headers()
+            .get("Sec-WebSocket-Protocol")
+            .and_then(|v| v.to_str().ok())
+            != Some(PROTOCOL)
+        {
+            return Err(invalid("office did not accept mailbox protocol"));
+        }
+        Ok(socket)
     }
 
     pub async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
@@ -349,6 +426,60 @@ impl<'a> DeviceMailbox<'a> {
         let reply = self.http.post(action, &body).await?;
         (self.authorize)()?;
         Ok(reply)
+    }
+
+    /// Each extra mailbox consumes an independent, single-use challenge.
+    pub async fn subscribe(&self, extra: &[DeviceMailbox<'_>]) -> io::Result<Socket> {
+        if extra.len() > 2
+            || extra.iter().any(|m| {
+                !std::ptr::eq(m.http, self.http)
+                    || m.certificate != self.certificate
+                    || m.id == self.id
+            })
+            || (extra.len() == 2 && extra[0].id == extra[1].id)
+        {
+            return Err(invalid("invalid desktop subscription"));
+        }
+        let mut proof = self.event_proof().await?;
+        let mut also = Vec::new();
+        for mailbox in extra {
+            also.push(mailbox.event_proof().await?);
+        }
+        if !also.is_empty() {
+            proof["also"] = Value::Array(also);
+        }
+        (self.authorize)()?;
+        for mailbox in extra {
+            (mailbox.authorize)()?;
+        }
+        let mut socket = self.http.upgrade("/v1/device-events", &proof).await?;
+        let ready = timeout(IO_TIMEOUT, socket.next())
+            .await
+            .map_err(|_| io::ErrorKind::TimedOut)?;
+        if !matches!(ready,Some(Ok(Message::Text(t))) if t=="heartbeat-v1") {
+            return Err(invalid("missing office heartbeat"));
+        }
+        Ok(socket)
+    }
+
+    async fn event_proof(&self) -> io::Result<Value> {
+        const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
+        let mut proof = self
+            .http
+            .proof(
+                Signer {
+                    device: self.device,
+                    account: &self.account,
+                    certificate: Some(&self.certificate),
+                    authorize: self.authorize,
+                },
+                &self.id,
+                "events",
+                &hex::encode(Sha256::digest(SUBSCRIBE.as_bytes())),
+            )
+            .await?;
+        proof["packet"] = json!(SUBSCRIBE);
+        Ok(proof)
     }
 
     /// Re-wrapping the same signed event produces the same custody identifier.

@@ -744,7 +744,7 @@ object before starting the desktop. Use `account` for the account root and
 `device` for the installation signing key. Both are lowercase hex Ed25519
 public keys. Supply
 a bare HTTPS origin in `url`, the approved office's public identity in
-`office` and one to sixteen known correspondent identities in `peers`.
+`office` and one to twelve known correspondent identities in `peers`.
 Each identity has `ed25519_pub` and `x25519_pub` arrays of 32 bytes.
 Set the boolean `send` and `receive` directions explicitly. Use only public
 information. The desktop checks the office signing key before presenting
@@ -763,9 +763,15 @@ at startup, on network recovery and when reception is enabled. A conversation
 repair requests only that correspondent. Further pages use the same owner.
 Session cursors advance after admission and restart from zero on a new login.
 The event log deduplicates replay. A failed page waits for the next wake.
-Continuous desktop WSS notifications and durable desktop source cursors
-remain separate work. The native office connector below owns its own
-checkpoints and bridge permissions.
+For live changes the desktop uses `/v1/device-events` with no browser
+Origin. Every subscribed mailbox needs an independent events proof and
+a valid device certificate. Browsers keep the origin-restricted
+`/v1/events` path. A desktop keeps up to four sockets with three mailbox
+scopes each. After the heartbeat handshake it reads from the last locally
+accepted position to cover changes during connection setup. Notifications
+coalesce by mailbox. HTTPS remains usable without a socket. Durable
+desktop cursors across logins remain open. The native office connector
+below owns its own checkpoints and bridge permissions.
 
 ### Connect a native office to an approved public mailbox
 

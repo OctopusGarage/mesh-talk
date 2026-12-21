@@ -224,6 +224,7 @@ impl Node {
             self.privacy.generation.fetch_add(1, Ordering::SeqCst);
             self.sessions.clear();
             self.clear_bridge_introductions();
+            self.public_mail_policy_changed();
             self.bridge_notify.notify_one();
             Ok(())
         };
@@ -399,6 +400,7 @@ impl Node {
         }
         if !invisible {
             visibility.set_public(true).await;
+            self.public_mail_policy_changed();
             self.bridge_notify.notify_one();
         }
         Ok(())
@@ -1097,6 +1099,7 @@ impl Node {
                 self.bridge_generation.fetch_add(1, Ordering::AcqRel);
                 drop(guard);
                 self.sessions.clear_directory();
+                self.public_mail_policy_changed();
                 self.bridge_notify.notify_one();
             }
         }
