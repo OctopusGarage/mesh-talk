@@ -3486,6 +3486,11 @@ under one validated guard. Check each rank and cutoff, reject holes, and stop
 at the first event requiring the membership reducer. Keep the cursor and any
 pending control header in the existing preparation progress. The repository
 never evaluates membership policy. See the [turn limits](performance-requirements.md).
+For ordinary message runs in selection, the repository returns persisted
+parent membership and the unresolved parent identity. The participant checks
+earlier accepted rows in the same turn before deciding each child. Release
+storage before evaluating live authority. No run crosses a preparation step,
+a receipt classification or a membership change.
 A standalone validation may reuse its own successful repository check on the
 same leased connection. Each repository retains the last conversation's
 scalar history binding, one published causal order and one set of network

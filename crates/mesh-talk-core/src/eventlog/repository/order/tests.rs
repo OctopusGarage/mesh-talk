@@ -238,7 +238,9 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
     assert!(!old.closed);
     let before = READ_GUARDS.get();
     let (header, parents) = repo
-        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| false)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false)
+        .unwrap()
+        .pop()
         .unwrap();
     assert_eq!(READ_GUARDS.get() - before, 1);
     assert_eq!(header.id, child.id);
@@ -259,18 +261,39 @@ fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
         receipt: false,
     };
     let (_, page) = repo
-        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[accepted], 1), |_| {
-            false
-        })
+        .selection_rank_and_parents(
+            &view,
+            job,
+            (1, true, 1),
+            &selection,
+            (&[accepted], 1),
+            |_| false,
+        )
+        .unwrap()
+        .pop()
         .unwrap();
     assert!(page.unwrap().closed);
     let (_, page) = repo
-        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| true)
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| true)
+        .unwrap()
+        .pop()
         .unwrap();
     assert!(page.is_none());
+    let prefix = repo
+        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h| {
+            h.id == child.id
+        })
+        .unwrap();
+    assert_eq!(prefix.len(), 1);
+    assert_eq!(prefix[0].0.id, root.id);
+    assert!(prefix[0].1.as_ref().unwrap().closed);
     repo.begin_retirement(&conv).unwrap();
     assert!(matches!(
-        repo.selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| false),
+        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_| false),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+    assert!(matches!(
+        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
 }

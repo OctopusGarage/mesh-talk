@@ -1877,6 +1877,11 @@ rank against both budgets. The repository validates the order before cache
 access and rejects gaps and cutoff crossings. Cover a warm-to-cold transition
 and a membership boundary in the [rank tests](../crates/mesh-talk-core/src/eventlog/repository/order/tests.rs).
 
+For dependent rows, resolve each parent against persisted membership and
+earlier accepted decisions. A prefetched parent may still fail policy. Test
+a missing root, excluded author, narrow edge budget and a full accepted run
+with `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
+
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated
 positive and negative lookups, replacement, and retirement with the

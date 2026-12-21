@@ -10,7 +10,7 @@ use crate::{
         repository::{
             EventHeader,
             order::{CausalOrder, OrderGeneration, OrderReadiness, OrderWorkBudget},
-            selection::{AncestryProgress, MAX_RANK_RUN, Selection, SelectionRow},
+            selection::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, Selection, SelectionRow},
         },
         sync::network::{NetworkSyncStore, PreparationBudget, PreparationStep, SyncMetadata},
     },
@@ -80,6 +80,27 @@ struct Active {
     ancestry_ready: bool,
     member: usize,
     departure_after: Option<EventId>,
+}
+impl Active {
+    fn new(header: EventHeader) -> Self {
+        Self {
+            header,
+            parent_after: None,
+            parents_done: false,
+            rejected: false,
+            receipt: false,
+            receipt_checked: false,
+            receipt_candidate: false,
+            body: None,
+            meta: None,
+            original_members: 0,
+            ancestry: None,
+            ancestry_started: false,
+            ancestry_ready: false,
+            member: 0,
+            departure_after: None,
+        }
+    }
 }
 pub(super) struct Preparation {
     pub(super) selection: Option<Selection>,
@@ -1089,15 +1110,23 @@ impl Preparation {
             } else {
                 1
             };
+            let mut batch = None;
             let (skipped, header) = {
                 let log = store.node.log.lock().expect("log lock");
                 let repo = log.repository()?;
                 let job = self.generation.expect("ranked source").job;
                 if !future && !matches!(self.principal, Some(Principal::Public)) {
-                    let (header, parents) = repo.selection_rank_and_parents(
+                    // Reserve one edge per message so the entire run can be
+                    // classified after releasing log and database guards.
+                    let rows = allowance
+                        .min((budget.bytes / (row_bytes + 64)).max(1))
+                        .min(budget.edges)
+                        .min(MAX_MESSAGE_RUN)
+                        .min((count - self.rank as u64) as usize);
+                    let mut page = repo.selection_rank_and_parents(
                         &view.repository,
                         job,
-                        (self.rank, self.history_only),
+                        (self.rank, self.history_only, rows),
                         self.selection.as_ref().expect("selection"),
                         (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
                         |header| {
@@ -1111,8 +1140,14 @@ impl Preparation {
                                     if legacy.skip(header.kind) || legacy_needs_body(header.kind))
                         },
                     )?;
-                    first_parents = parents;
-                    (0, Some(header))
+                    if page.len() > 1 {
+                        batch = Some(page);
+                        (0, None)
+                    } else {
+                        let (header, parents) = page.pop().ok_or(LogError::StaleCursor)?;
+                        first_parents = parents;
+                        (0, Some(header))
+                    }
                 } else {
                     repo.selection_rank_run(
                         &view.repository,
@@ -1124,27 +1159,32 @@ impl Preparation {
                     )?
                 }
             };
+            if let Some(batch) = batch {
+                let mut work = PreparationStep::default();
+                for (header, parents) in batch {
+                    let parents = parents.ok_or(LogError::StaleCursor)?;
+                    work.edges += parents.examined;
+                    work.bytes += parents.examined * 64;
+                    let accepted_parent = parents.closed
+                        || parents
+                            .after
+                            .is_some_and(|id| pending.iter().any(|row| row.header.id == id));
+                    let step = if accepted_parent {
+                        self.active = Some(Active::new(header));
+                        self.finish_row(store, pending, false)?
+                    } else {
+                        self.advance()
+                    };
+                    work.rows += step.rows;
+                    work.bytes += step.bytes;
+                }
+                return Ok(work);
+            }
             if header.is_none() && skipped != limit {
                 return Err(LogError::StaleCursor);
             }
             self.rank += skipped as i64;
-            self.active = header.map(|header| Active {
-                header,
-                parent_after: None,
-                parents_done: false,
-                rejected: false,
-                receipt: false,
-                receipt_checked: false,
-                receipt_candidate: false,
-                body: None,
-                meta: None,
-                original_members: 0,
-                ancestry: None,
-                ancestry_started: false,
-                ancestry_ready: false,
-                member: 0,
-                departure_after: None,
-            });
+            self.active = header.map(Active::new);
             if skipped > 0 {
                 return Ok(PreparationStep {
                     rows: skipped,
@@ -1364,6 +1404,17 @@ impl Preparation {
                 ..Default::default()
             });
         }
+        self.finish_row(store, pending, future)
+    }
+
+    fn finish_row(
+        &mut self,
+        store: &GuardedSyncStore<'_>,
+        pending: &mut Vec<SelectionRow>,
+        future: bool,
+    ) -> Result<PreparationStep, LogError> {
+        let active = self.active.as_mut().expect("active header");
+        let header = active.header;
         let accepted = match self.principal.as_mut().expect("principal") {
             Principal::Denied => false,
             Principal::Public => true,
@@ -1608,16 +1659,112 @@ mod parking_tests {
         };
         use crate::storage::database::observations::READ_GUARDS;
         let before = READ_GUARDS.get();
-        let root = direct
+        let charged = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 8,
+                    edges: 8,
+                    bytes: 8 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!(
+            (charged.rows, charged.edges, charged.bytes),
+            (8, 7, 8 * unit + 7 * 64)
+        );
+        assert_eq!(pending.len(), 8);
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            1,
+            "one read for eight dependent ranks"
+        );
+        pending.clear();
+        // A missing first parent must reject the whole chain, even though
+        // subsequent parents were read in the same call. Charge every edge.
+        let before = READ_GUARDS.get();
+        let rejected = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 64,
+                    edges: 4,
+                    bytes: 8 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(
+            (rejected.rows, rejected.edges, rejected.bytes),
+            (4, 4, 4 * (unit + 64))
+        );
+        assert!(pending.is_empty());
+        assert_eq!(direct.metadata.count, 8);
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        let short = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 64,
+                    edges: 64,
+                    bytes: 2 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!((short.rows, short.edges, pending.len()), (2, 1, 2));
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        pending.clear();
+        // A full run can depend on an accepted row from the preceding
+        // run. Stop before the departure even if the budget admits more.
+        let before = READ_GUARDS.get();
+        for rows in [16, 16, 8] {
+            let step = direct
+                .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+                .unwrap();
+            assert_eq!(step.rows, rows);
+        }
+        assert_eq!(READ_GUARDS.get() - before, 3);
+        assert_eq!((direct.rank, pending.len()), (40, 40));
+        assert!(direct.active.is_none());
+        // Excluding the author must suppress both root and dependent rows.
+        let allowed = direct.principal.take();
+        direct.principal = Some(Principal::Direct(
+            [Author::from_ed25519(peer.public().ed25519_pub); 2],
+        ));
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        pending.clear();
+        let rejected = direct
             .row_step(&store, &view, PreparationBudget::default(), &mut pending)
             .unwrap();
+        assert_eq!((rejected.rows, rejected.edges), (16, 15));
+        assert!(pending.is_empty());
+        assert_eq!(direct.metadata.count, 0);
+        direct.principal = allowed;
+        direct.rank = 0;
+        let single = PreparationBudget {
+            rows: 1,
+            ..Default::default()
+        };
+        let before = READ_GUARDS.get();
+        let root = direct
+            .row_step(&store, &view, single, &mut pending)
+            .unwrap();
         let next = direct
-            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .row_step(&store, &view, single, &mut pending)
             .unwrap();
         assert_eq!(READ_GUARDS.get() - before, 2);
         assert_eq!((root.rows, next.edges, pending.len()), (1, 1, 1));
         let child = direct
-            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .row_step(&store, &view, single, &mut pending)
             .unwrap();
         assert_eq!((child.rows, pending.len()), (1, 2));
         // The same ordinary row in the legacy authorization pass must still
@@ -1630,7 +1777,7 @@ mod parking_tests {
         ))));
         let before = READ_GUARDS.get();
         let legacy = direct
-            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .row_step(&store, &view, single, &mut pending)
             .unwrap();
         assert_eq!(READ_GUARDS.get() - before, 1);
         assert_eq!((legacy.edges, legacy.bytes), (1, 64));

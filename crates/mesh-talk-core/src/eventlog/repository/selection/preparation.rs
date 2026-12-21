@@ -36,6 +36,7 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
 });
 
 pub(crate) const MAX_RANK_RUN: usize = 32;
+pub(crate) const MAX_MESSAGE_RUN: usize = 16;
 
 pub(crate) struct SelectionRow {
     pub header: EventHeader,
@@ -229,38 +230,104 @@ impl EventRepository {
         require_finite_prefix: bool,
         skip: fn(EventKind) -> bool,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
-        self.database
-            .read(|c| self.rank_run_on(c, view, job, (start, limit), require_finite_prefix, skip))
+        self.database.read(|c| {
+            self.rank_run_on(
+                c,
+                view,
+                job,
+                (start, limit),
+                require_finite_prefix,
+                |header| skip(header.kind),
+            )
+        })
     }
 
-    /// One ranked row plus its first ordinary parent page. The caller must
-    /// consume both in this step. The predicate only inspects the header and
-    /// local scalar state. It must not acquire locks or reenter storage.
+    /// Read consecutive ordinary messages within one step. An unresolved
+    /// single parent can still be admitted by an earlier row in this run.
+    /// Body-dependent rows and wider DAGs keep the resumable scalar path.
+    /// The predicate is pure and may not acquire locks or reenter storage.
     pub(crate) fn selection_rank_and_parents(
         &self,
         view: &NetworkView,
         job: [u8; 16],
-        (rank, finite): (i64, bool),
+        (rank, finite, limit): (i64, bool, usize),
         selection: &Selection,
         (pending, edges): (&[SelectionRow], usize),
-        defer_parents: impl FnOnce(&EventHeader) -> bool,
-    ) -> Result<(EventHeader, Option<ParentStep>), LogError> {
+        defer_parents: impl Fn(&EventHeader) -> bool,
+    ) -> Result<Vec<(EventHeader, Option<ParentStep>)>, LogError> {
+        if !(1..=MAX_MESSAGE_RUN).contains(&limit) || limit > edges {
+            return Err(LogError::InvalidPageBudget);
+        }
         self.database.read(|c| {
-            let (_, header) = self.rank_run_on(c, view, job, (rank, 1), finite, |_| false)?;
-            let header = header.ok_or(LogError::StaleCursor)?;
-            if defer_parents(&header) {
-                return Ok((header, None));
+            let mut run = Vec::new();
+            let (_, boundary) =
+                self.rank_run_on(c, view, job, (rank, limit), finite, |header| {
+                    if limit == 1
+                        || header.kind != EventKind::Message
+                        || header.parent_count > 1
+                        || defer_parents(&header)
+                    {
+                        return false;
+                    }
+                    if run.is_empty() {
+                        run.reserve_exact(limit);
+                    }
+                    run.push((header, None));
+                    true
+                })?;
+            if run.len() < limit && boundary.is_none() {
+                return Err(LogError::StaleCursor);
             }
-            let limit = crate::eventlog::sync::network::scan_limit(edges)?;
-            let parents = self.selection_parents_on(
-                c,
-                selection,
-                header.id,
-                None,
-                (false, pending),
-                (edges, limit),
-            )?;
-            Ok((header, Some(parents)))
+            if run.is_empty() {
+                let header = boundary.ok_or(LogError::StaleCursor)?;
+                let parents = if defer_parents(&header) {
+                    None
+                } else {
+                    let limit = crate::eventlog::sync::network::scan_limit(edges)?;
+                    Some(self.selection_parents_on(
+                        c,
+                        selection,
+                        header.id,
+                        None,
+                        (false, pending),
+                        (edges, limit),
+                    )?)
+                };
+                return Ok(vec![(header, parents)]);
+            }
+            // Membership on disk is stable under this guard. Only the caller
+            // can decide whether a preceding message passes live policy.
+            self.require_selection_on(c, selection)?;
+            let mut stmt = c.prepare_cached(parents_sql(false))?;
+            for (header, parents) in &mut run {
+                let mut step = ParentStep {
+                    complete: true,
+                    closed: true,
+                    ..Default::default()
+                };
+                let mut rows = stmt.query(params![
+                    self.domain.0.as_slice(),
+                    header.id.as_bytes().as_slice(),
+                    selection.id.as_slice(),
+                    Option::<[u8; 32]>::None,
+                    2i64
+                ])?;
+                if let Some(row) = rows.next()? {
+                    let id = EventId::new(blob(row, 0)?);
+                    step.after = Some(id);
+                    step.examined = 1;
+                    step.closed =
+                        row.get::<_, bool>(1)? || pending.iter().any(|row| row.header.id == id);
+                    if rows.next()?.is_some() {
+                        return Err(LogError::StaleCursor);
+                    }
+                }
+                if header.parent_count != step.examined {
+                    return Err(LogError::StaleCursor);
+                }
+                *parents = Some(step);
+            }
+            Ok(run)
         })
     }
 
@@ -271,7 +338,7 @@ impl EventRepository {
         job: [u8; 16],
         (start, limit): (i64, usize),
         require_finite_prefix: bool,
-        skip: fn(EventKind) -> bool,
+        mut skip: impl FnMut(EventHeader) -> bool,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
         if start < 0 || !(1..=MAX_RANK_RUN).contains(&limit) {
             return Err(LogError::InvalidPageBudget);
@@ -288,11 +355,11 @@ impl EventRepository {
         // Reuse a contiguous warm prefix. At the first miss, scan the
         // remaining primary-key interval with one statement and no lookahead.
         let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
-        let skipped = |entry: RankedHeader| -> Result<bool, LogError> {
+        let mut skipped = |entry: RankedHeader| -> Result<bool, LogError> {
             if require_finite_prefix && entry.commit >= view.binding.cutoff {
                 return Err(LogError::StaleCursor);
             }
-            Ok(skip(entry.header.kind))
+            Ok(skip(entry.header))
         };
         let mut offset = 0;
         if let Ok(slots) = self.rank_headers.try_lock() {

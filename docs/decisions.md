@@ -331,6 +331,10 @@ logical order job. Plain view checks cannot establish order validity.
 Share that check across a bounded contiguous run in the legacy membership
 prepass. The participant selects which kinds require individual work. Stop
 before processing the first such event and preserve the later authorization pass.
+In the subsequent pass, group single-parent message lookups under one guard
+but resolve dependencies in rank order after release. Seeing a parent header
+does not establish that policy admitted it. Keep receipt classification and
+multi-parent continuation on their existing path.
 Within one participant validation, read the repository binding, captured
 history order and authority revisions under one connection guard. Keep
 runtime policy checks outside that guard and repeat them on every validation.

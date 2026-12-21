@@ -4122,6 +4122,7 @@
             "rank_header_run_charges_one_guard_and_stops_before_control_work",
             "rank_header_and_first_parent_page_share_one_guard_with_live_selection",
             "participant_network_future_run_obeys_bytes_rows_and_membership_boundary",
+            "participant_network_chained_preparation_amortizes_commits_across_reloaded_turns",
             "parent_pages_reuse_view_checks_but_observe_membership_and_retirement",
             "selection_lookup_plans_reuse_indexed_statements",
             "published_generation_observes_committed_source_and_retirement",

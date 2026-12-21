@@ -112,11 +112,16 @@ process it individually. Charge skipped headers to the turn. Keep per-event
 authorization in the subsequent selection pass. Exercise
 `rank_header_run_charges_one_guard_and_stops_before_control_work` and
 `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
-A non-public selection outside the membership prepass can read one ranked header
-and its first parent page under one guard. Keep the finite cutoff and job checks.
-Recheck pending rows and selection ownership on each page. Potential receipts
-must wait for classification. Defer skipped legacy rows and body-dependent controls. Do not prefetch across preparation steps.
-Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`.
+Outside the legacy prepass, non-public selection reads up to 16 consecutive
+ordinary messages with at most one parent each under one guard. Reserve one
+edge and its 64 bytes per row before admission. Charge actual edges and all
+examined rows, including rejections. Stop before potential receipts, skipped
+legacy rows, other kinds and wider graphs. A single row keeps the resumable
+first-parent page path. Apply order, cutoff and selection ownership checks on
+every run. Release the guard before applying policy in rank order. A child may
+depend only on a persisted or already accepted parent. Discard the run before
+returning. Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`
+and `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise
