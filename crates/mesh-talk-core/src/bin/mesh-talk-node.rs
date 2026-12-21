@@ -957,6 +957,7 @@ async fn run_post_office(
         None => endpoint,
     };
     let mut lan_listener = None;
+    let mut upstreams = args.office_upstream.clone();
     let local_office = if let (Some(port), Some(grants)) =
         (args.office_http_port, args.office_http_grants.as_ref())
     {
@@ -1009,7 +1010,8 @@ async fn run_post_office(
         )
         .await
         {
-            Ok(office) => office.map(|(office, listener)| {
+            Ok(office) => office.map(|(office, listener, configured)| {
+                upstreams.extend(configured);
                 lan_listener = Some(listener);
                 office
             }),
@@ -1020,14 +1022,9 @@ async fn run_post_office(
             }
         }
     };
-    if !args.office_upstream.is_empty() {
-        let connectors = office_upstream::OfficeConnector::open_all(
-            &args.office_upstream,
-            ed,
-            x,
-            &store,
-            local_office,
-        )?;
+    if !upstreams.is_empty() {
+        let connectors =
+            office_upstream::OfficeConnector::open_all(&upstreams, ed, x, &store, local_office)?;
         let (stop, rx) = tokio::sync::watch::channel(false);
         background.upstream_stop = Some(stop);
         for connector in connectors {

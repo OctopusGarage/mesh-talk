@@ -47,6 +47,7 @@ struct Settings {
     #[serde(default)]
     discover: bool,
     ca_der: Option<PathBuf>,
+    loopback_proxy_port: Option<std::num::NonZeroU16>,
     #[serde(default)]
     publish: bool,
     start_on_phone: Option<String>,
@@ -185,7 +186,12 @@ impl OfficeConnector {
             .as_deref()
             .map(|path| read_file(path, 16 * 1024))
             .transpose()?;
-        let http = MailboxHttp::new(&settings.url, key, ca.as_deref())?;
+        let http = MailboxHttp::with_loopback_proxy(
+            &settings.url,
+            key,
+            ca.as_deref(),
+            settings.loopback_proxy_port,
+        )?;
         let remote = Arc::new(Remote {
             http,
             key,

@@ -87,15 +87,69 @@ pub struct MailboxHttp {
     key: [u8; 32],
     client: reqwest::Client,
     socket_tls: Connector,
+    proxy: Option<std::net::SocketAddrV4>,
+}
+
+// Only the configured office authority is visible before the TLS handshake.
+// Bound the response and charge setup against the same deadline as the upgrade.
+async fn office_proxy_stream(
+    proxy: std::net::SocketAddrV4,
+    url: &url::Url,
+) -> io::Result<TcpStream> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let host = url
+        .host_str()
+        .ok_or_else(|| invalid("missing office host"))?;
+    let port = url
+        .port_or_known_default()
+        .ok_or_else(|| invalid("missing office port"))?;
+    let mut stream = TcpStream::connect(proxy).await?;
+    stream.set_nodelay(true)?;
+    let request = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut headers = [0u8; 4096];
+    let mut used = 0;
+    while used < headers.len() {
+        let n = stream.read(&mut headers[used..]).await?;
+        if n == 0 {
+            break;
+        }
+        used += n;
+        let reply = &headers[..used];
+        if reply.ends_with(b"\r\n\r\n") {
+            if matches!(reply.get(..12), Some(b"HTTP/1.1 200" | b"HTTP/1.0 200"))
+                && matches!(reply.get(12), Some(b' ' | b'\r'))
+            {
+                return Ok(stream);
+            }
+            break;
+        }
+    }
+    Err(invalid("office proxy refused connection"))
 }
 
 impl MailboxHttp {
     pub fn new(origin: &str, key: [u8; 32], ca_der: Option<&[u8]>) -> io::Result<Self> {
+        Self::with_loopback_proxy(origin, key, ca_der, None)
+    }
+
+    pub fn with_loopback_proxy(
+        origin: &str,
+        key: [u8; 32],
+        ca_der: Option<&[u8]>,
+        port: Option<std::num::NonZeroU16>,
+    ) -> io::Result<Self> {
+        let proxy =
+            port.map(|port| std::net::SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port.get()));
         let url = https_origin(origin).map_err(|_| invalid("expected bare office HTTPS origin"))?;
         let mut client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .timeout(IO_TIMEOUT);
+        if let Some(addr) = proxy {
+            client = client
+                .proxy(reqwest::Proxy::https(format!("http://{addr}")).map_err(io::Error::other)?);
+        }
         if let Some(der) = ca_der {
             client = client
                 .tls_certs_only([reqwest::Certificate::from_der(der).map_err(io::Error::other)?]);
@@ -117,6 +171,7 @@ impl MailboxHttp {
         let socket_tls = Connector::Rustls(Arc::new(config));
         Ok(Self {
             socket_tls,
+            proxy,
             url,
             key,
             client: client.build().map_err(io::Error::other)?,
@@ -143,15 +198,16 @@ impl MailboxHttp {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_RESPONSE))
             .max_frame_size(Some(MAX_RESPONSE));
-        let (socket, response) = timeout(
-            IO_TIMEOUT,
-            connect_async_tls_with_config(
-                request,
-                Some(config),
-                true,
-                Some(self.socket_tls.clone()),
-            ),
-        )
+        let (socket, response) = timeout(IO_TIMEOUT, async {
+            let tls = Some(self.socket_tls.clone());
+            if let Some(proxy) = self.proxy {
+                let stream = office_proxy_stream(proxy, &self.url).await?;
+                tokio_tungstenite::client_async_tls_with_config(request, stream, Some(config), tls)
+                    .await
+            } else {
+                connect_async_tls_with_config(request, Some(config), true, tls).await
+            }
+        })
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
         .map_err(|error| match error {

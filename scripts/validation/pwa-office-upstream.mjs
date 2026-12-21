@@ -6,7 +6,8 @@ import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
+import { createServer as httpServer } from "node:http";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -488,8 +489,10 @@ fixture: try {
   }
   if (discover) {
     const replica = await relayProfile("replica");
+    const third = await relayProfile("third");
     await stop(await start([], replica));
-    for (const relay of [local, replica]) {
+    await stop(await start([], third));
+    for (const relay of [local, replica, third]) {
       await writeFile(
         relay.grants,
         JSON.stringify([
@@ -518,9 +521,37 @@ fixture: try {
       ["--office-upstream", settings],
       replica,
     );
+    // Only the fixture proxy can reach this logical authority. A direct
+    // connection to its port cannot complete TLS.
+    const proxy = httpServer();
+    const proxyUrl = new URL(await listen(proxy));
+    let connections = 0;
+    proxy.on("connect", (request, downstream, head) => {
+      assert.equal(request.url, proxyUrl.host);
+      assert.equal(head.length, 0);
+      const remote = connect(Number(new URL(endpoint.office).port), "127.0.0.1");
+      downstream.on("error", () => remote.destroy());
+      downstream.on("close", () => remote.destroy());
+      remote.on("error", () => downstream.destroy());
+      remote.on("close", () => downstream.destroy());
+      remote.once("connect", () => {
+        connections++;
+        downstream.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        downstream.pipe(remote).pipe(downstream);
+      });
+    });
+    const thirdSettings = join(dir, "third.json");
+    await writeFile(thirdSettings, JSON.stringify({
+      ...config,
+      discover: true,
+      url: proxyUrl.origin,
+      loopback_proxy_port: Number(proxyUrl.port),
+    }));
+    const thirdConnector = await start(["--office-upstream", thirdSettings], third);
+    const thirdPost = relayPost(third);
     const secondPost = relayPost(replica);
     await awaitValue(
-      () => endpoint.subscribed && endpoint.inventoryReads >= 2,
+      () => endpoint.subscribed && endpoint.inventoryReads >= 3,
       "Empty account inventory",
     );
     const prior = await deposit(localPost);
@@ -536,9 +567,10 @@ fixture: try {
     await awaitValue(async () => {
       return (
         (await read()).items.some((item) => item.id === incoming) &&
-        (await read(secondPost)).items.some((item) => item.id === incoming)
+        (await read(secondPost)).items.some((item) => item.id === incoming) &&
+        (await read(thirdPost)).items.some((item) => item.id === incoming)
       );
-    }, "Both LAN profiles discover a mailbox after signed phone activity");
+    }, "Three LAN profiles discover a mailbox after signed phone activity");
     const beforeBridgeDeposit = endpoint.inventoryReads;
     const fromBridge = await deposit();
     await awaitValue(async () => {
@@ -558,9 +590,20 @@ fixture: try {
     await awaitValue(async () => {
       return (await read()).items.some((item) => item.id === reversed);
     }, "First LAN profile imports the second LAN profile's bridged envelope");
+    await awaitValue(async () => {
+      const ids = (await read(thirdPost)).items.map((item) => item.id);
+      return ids.includes(outgoing) && ids.includes(reversed);
+    }, "Third LAN office catches up from both other offices");
+    const fromThird = await deposit(thirdPost);
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === fromThird) &&
+        (await read(secondPost)).items.some((item) => item.id === fromThird);
+    }, "Third LAN office publishes to both other offices");
+    assert.ok(connections >= 2, "HTTPS and WSS used the local proxy");
+    await stop(thirdConnector);
     assert.deepEqual(
       (await read(call)).items.map((item) => item.id),
-      [incoming, fromBridge, outgoing, reversed],
+      [incoming, fromBridge, outgoing, reversed, fromThird],
     );
     assert.deepEqual((await read(call, 0, otherMailbox, phone)).items, []);
     assert.equal(endpoint.depositIds.includes(prior), false);

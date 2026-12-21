@@ -23,6 +23,8 @@ struct Settings {
     request_account: Option<String>,
     #[serde(default)]
     require_approval: bool,
+    #[serde(default)]
+    upstreams: Vec<String>,
 }
 
 pub(super) struct Inbox {
@@ -62,7 +64,15 @@ impl Inbox {
 impl Settings {
     fn validate(&self) -> io::Result<()> {
         let label = self.host.strip_suffix(".local").unwrap_or_default();
-        if !self.ip.is_private()
+        if self.upstreams.len() > 4
+            || self.upstreams.iter().any(|name| {
+                !name.ends_with(".json")
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    || !name.starts_with("upstream-")
+            })
+            || !self.ip.is_private()
             || self.port < 1024
             || label.is_empty()
             || label.len() > 63
@@ -86,6 +96,7 @@ impl Settings {
 type Attached = (
     std::sync::Arc<office_http::Office>,
     lan_https::OfficeListener,
+    Vec<PathBuf>,
 );
 
 pub(super) async fn attach(
@@ -155,6 +166,11 @@ pub(super) async fn attach(
     Ok(Some((
         office,
         lan_https::OfficeListener::new(config.ip, &config.host, config.port, &root),
+        config
+            .upstreams
+            .iter()
+            .map(|name| base.join(name))
+            .collect(),
     )))
 }
 
@@ -171,8 +187,21 @@ mod tests {
             origin: "https://chat.example".into(),
             request_account: None,
             require_approval: false,
+            upstreams: vec!["upstream-public.json".into()],
         };
         settings.validate().unwrap();
+        for bad in [
+            "../upstream-a.json",
+            "upstream-a/b.json",
+            "grants.json",
+            "upstream-a:1.json",
+        ] {
+            settings.upstreams = vec![bad.into()];
+            assert!(settings.validate().is_err());
+        }
+        settings.upstreams = vec!["upstream-a.json".into(); 5];
+        assert!(settings.validate().is_err());
+        settings.upstreams.clear();
         for bad in [
             "office.example",
             "../office.local",

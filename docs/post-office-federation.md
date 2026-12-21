@@ -826,6 +826,19 @@ origin uses a private CA. This scopes TLS trust for both HTTPS and WSS.
 The LAN office's signing public key requires a bridge grant for the selected
 account and mailbox on each upstream office.
 
+For managed LAN HTTPS installations, list the same settings files in
+`identity.lan-office/config.json` using
+`"upstreams": ["upstream-public.json"]`. Keep each file beside that config.
+Use names starting with `upstream-` and ending with `.json` without paths.
+The service loads these routes after attaching the LAN listener. Restart
+it after updating grants or routes. CLI and profile routes share one limit.
+
+For an office that requires an existing local HTTP proxy, set
+`loopback_proxy_port` to its nonzero port in that upstream file. HTTPS and
+WSS use CONNECT through 127.0.0.1 with the original office TLS identity
+and signing pin. There is no direct fallback on proxy failure. Other
+routes keep their own transport settings.
+
 Repeat `--office-upstream` with separate files for up to four public offices.
 Each requires a distinct pinned key and HTTPS origin. Fixed routes may
 publish the same local mailbox to several offices for one account. An import
@@ -913,7 +926,7 @@ route pauses transfers and retains its cursors through a relay retention
 window. The leased profile bounds active and absent membership at 512.
 Signed device denials use the same persistent owner as the LAN HTTP
 endpoint. Run the [native upstream acceptance](../scripts/validation/pwa-office-upstream.mjs)
-with `PWA_TEST_UPSTREAM_DISCOVER=1` to exercise two LAN profiles
+with `PWA_TEST_UPSTREAM_DISCOVER=1` to exercise three LAN profiles
 and a local Worker instance. Repeat with `PWA_TEST_NATIVE_PUBLIC=1` to
 serve the same traffic from a third native profile over the private TLS
 fixture. Add `PWA_TEST_UPSTREAM_PHONE=1` to gate initial publication on
