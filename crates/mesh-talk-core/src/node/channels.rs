@@ -1408,6 +1408,9 @@ impl Node {
 
     async fn run_account_channel_maintenance_loop(self: Arc<Self>, periodic: bool) {
         let mut work = super::channel_account_maintenance::ChannelAccountMaintenance::default();
+        // Reconcile the first wake immediately. Only a subsequent signal can
+        // start a wait, so an idle owner schedules no extra timer.
+        let mut followup_at = None;
         // These subscriptions do not consume the local recovery/roster Notify
         // permits. The existing maintenance state survives every local wake.
         let mut metadata = self.subscribe_channel_changes();
@@ -1439,6 +1442,16 @@ impl Node {
             }
             let timed = self.channel_recovery_periodic_enabled(periodic);
             if timed {
+                // Spaced notifications can otherwise each reopen storage just
+                // to discover the same revision. Keep the first pending wake
+                // in this future and never postpone an existing repair.
+                if !periodic_wake && let Some(at) = followup_at {
+                    let due = tokio::time::Instant::from_std(work.deadline());
+                    let until = due.min(at);
+                    if until > tokio::time::Instant::now() {
+                        tokio::time::sleep_until(until).await;
+                    }
+                }
                 // Each signal requests the same current-state observation.
                 // Only retire backlog before capturing inputs. Updates during
                 // storage or network waits remain queued for the next turn.
@@ -1463,6 +1476,8 @@ impl Node {
             });
             self.maintain_account_channels_after_wake(&mut work, timed)
                 .await;
+            followup_at = (timed && !periodic_wake)
+                .then(|| tokio::time::Instant::now() + Duration::from_millis(500));
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 "channel_recovery_maintenance_done".into()
@@ -5943,6 +5958,49 @@ mod fanout_tests {
             }
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_paces_followup_without_sliding_under_churn() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let (events, mut observed) = tokio::sync::mpsc::unbounded_channel();
+        *node.account_client_test_hook.lock().unwrap() =
+            Some(Arc::new(move |_, event| match event.as_str() {
+                "channel_recovery_maintenance_begin" => events.send(false).unwrap(),
+                "channel_recovery_maintenance_done" => events.send(true).unwrap(),
+                _ => {}
+            }));
+        let worker = node.clone().run_account_channel_maintenance_loop(true);
+        tokio::pin!(worker);
+        // Initial deadline and the first isolated wake both run immediately.
+        for early in [false, true] {
+            if early {
+                node.note_ui_change();
+            }
+            tokio::time::timeout(Duration::from_secs(15), async {
+                tokio::select! {
+                    () = &mut worker => panic!("maintenance owner stopped"),
+                    () = async {
+                        assert_eq!(observed.recv().await, Some(false));
+                        assert_eq!(observed.recv().await, Some(true));
+                    } => {}
+                }
+            })
+            .await
+            .unwrap();
+        }
+        tokio::time::pause();
+        for _ in 0..4 {
+            node.note_ui_change();
+            tokio::time::advance(Duration::from_millis(100)).await;
+            assert!(futures_util::poll!(&mut worker).is_pending());
+            assert!(observed.is_empty(), "each spaced update reopened storage");
+        }
+        // No new notification is needed to deliver the retained wake.
+        tokio::time::advance(Duration::from_millis(101)).await;
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert_eq!(observed.try_recv(), Ok(false));
     }
 
     #[tokio::test]

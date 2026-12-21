@@ -1185,6 +1185,11 @@ original repair deadline; exact peer observations are scheduling hints, not gran
 The deferred
 channel regression in [account maintenance](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs)
 counts entry into actual eligibility work, with due, changed-input and timer-disabled controls.
+Also count admission before that check. A queue can stay empty between
+expensive observations under sustained input. Exercise spaced notifications
+and eventual delivery without another wake, as in
+`account_maintenance_paces_followup_without_sliding_under_churn` in
+[the channel owner](../crates/mesh-talk-core/src/node/channels.rs).
 A domain-wide paging upper is not a mailbox revision. Unrelated mailbox appends
 must not invalidate settled work when its exact mailbox binding/revision and
 local source remain unchanged; retain rollback rejection and the original

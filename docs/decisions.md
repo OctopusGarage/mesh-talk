@@ -52,7 +52,10 @@ a contact immediately and unavailable metadata still fails closed.
 
 The timed maintenance owner reconciles current state for all trigger types.
 Use [one observation per queued burst](scheduled-work.md) and preserve
-notifications produced while it runs. This does not apply to consumers
+notifications produced while it runs. Bound repeated observations with a
+fixed 500 ms follow-up window capped by the existing repair deadline.
+An unchanged input still costs a storage read before the semantic check.
+This does not apply to consumers
 that need each channel identity or to event-only progress drivers.
 
 ## Share scope checks only inside a bounded database read

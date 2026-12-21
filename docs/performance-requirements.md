@@ -2041,6 +2041,13 @@ queue survives the turn in this owner. Verify broadcast lag, overlapping
 watch changes and an update during work with
 `account_maintenance_coalesces_backlog_and_retains_inflight_changes`.
 The independent control replay and custody subscribers retain their events.
+Pace consecutive notification turns even when each signal arrives after
+the prior read. The first wake after startup or a quiet interval is immediate.
+Four more signals spaced 100 ms apart must cause no new observation in
+those 400 ms and one by 501 ms in the paused-clock regression
+`account_maintenance_paces_followup_without_sliding_under_churn`.
+An earlier scheduled repair takes precedence. With no follow-up signal
+there is no extra timer or database read.
 
 ### Account contact reconciliation
 

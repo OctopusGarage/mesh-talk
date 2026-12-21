@@ -27,6 +27,10 @@ Timed account-channel maintenance treats roster, network, UI, document,
 availability and channel notifications as invalidations of the same input.
 Acknowledge the pending generations and resubscribe past any channel backlog
 before reading current state. Keep later changes pending through all waits.
+After a notification-driven turn, a new notification may wait until 500 ms
+after completion or the existing repair deadline, whichever comes first.
+Further notifications cannot extend that wait. The owner waits only on
+demand, holds no locks during the wait and drops it on cancellation.
 An early wake may reuse its fresh scheduling input for admission. Completion
 still checks current state independently. Event-only drivers keep their own
 progress behavior.
