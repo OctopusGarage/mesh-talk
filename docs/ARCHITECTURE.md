@@ -3159,7 +3159,11 @@ top three by each of pages, elapsed time and call count include a Rust
 basename and line number. The three rankings overlap. Each `frequent`
 entry gives the observed count as `n`. Its adjacent `by_task` field splits that site
 across the same fixed owners with saturating 32-bit counts. These are
-subsets of the totals. For comparison with older windows, sum custody,
+subsets of the totals. Up to three additional `mailbox_site` entries rank
+watched mailbox callbacks outside the global call leaders by mailbox count
+alone. Reuse the same bounded window and basename filter. Shared event scope
+reads and checkpoint writes propagate their static caller to distinguish
+the business operations behind a common storage helper. For comparison with older windows, sum custody,
 control, target, sweep, retry and recovery once to reconstruct the former
 recovery total. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.

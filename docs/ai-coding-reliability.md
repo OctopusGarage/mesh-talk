@@ -1853,6 +1853,10 @@ been checked, restrict the fallback to session progress. Verify repeated
 positive and negative lookups, replacement, and retirement with the
 [mailbox cache tests](../crates/mesh-talk-core/src/node/opaque_receive_cache/checkpoints.rs).
 Always validate the current storage barrier before reusing a sealed mapping.
+When the bucket owner maintains usage counters, compare the final charge
+after eviction with the original charge inside the write transaction. Skip
+only unchanged accounting. Test equal-size replacement, resizing, balanced
+FIFO eviction and rollback of a failed cross-bucket move in the same suite.
 
 Match cache persistence to its actual lifetime. Runtime-only hints should not
 pay durable WAL commits when restart deliberately invalidates their evidence.

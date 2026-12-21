@@ -172,6 +172,13 @@ history rows after losing the runtime cache. Exercise
 `publication_reserve_reopens_and_reclaims_only_its_own_fifo` and
 `publication_reserve_move_rolls_back_on_accounting_failure`. Compare first
 population writes, restart reads and settled writes independently.
+Use one connection guard for a primary lookup and any reserve fallback.
+A same-size replacement changes one payload row per bucket and an identical
+retry changes zero rows. Exercise
+`publication_lookup_uses_one_guard_for_both_buckets` and
+`same_size_replacements_touch_only_payloads_and_keep_usage_exact`.
+Count guard entries, SQL row changes and physical writes separately. A guard
+can execute several statements and a row change does not predict disk bytes.
 
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current

@@ -209,6 +209,7 @@ impl PersistentEventLog {
         }
     }
 
+    #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,

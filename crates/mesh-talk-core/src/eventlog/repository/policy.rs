@@ -14,6 +14,7 @@ pub(crate) struct RepositoryPolicyView {
     _lease: RepositoryOwner,
 }
 impl EventRepository {
+    #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,

@@ -462,11 +462,7 @@ impl fmt::Display for Summary {
                 )?;
             }
         }
-        let mut sites: Vec<_> = w
-            .sites
-            .iter()
-            .map(|(site, entry)| (site, &entry.cost))
-            .collect();
+        let mut sites: Vec<_> = w.sites.iter().collect();
         for label in ["writes", "time"] {
             let score = |cost: &Cost| {
                 if label == "writes" {
@@ -475,24 +471,48 @@ impl fmt::Display for Summary {
                     cost.us
                 }
             };
-            sites.sort_unstable_by_key(|(_, cost)| std::cmp::Reverse(score(cost)));
-            for (site, cost) in sites.iter().take(3).filter(|(_, cost)| score(cost) > 0) {
-                write!(f, " {label}=[{site} {cost}]")?;
+            sites.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(score(&entry.cost)));
+            for (site, entry) in sites
+                .iter()
+                .take(3)
+                .filter(|(_, entry)| score(&entry.cost) > 0)
+            {
+                write!(f, " {label}=[{site} {}]", entry.cost)?;
             }
         }
-        sites.sort_unstable_by_key(|(site, cost)| {
-            (std::cmp::Reverse(cost.calls), site.file, site.line)
+        sites.sort_unstable_by_key(|(site, entry)| {
+            (std::cmp::Reverse(entry.cost.calls), site.file, site.line)
         });
-        for (site, cost) in sites.iter().take(3) {
-            write!(f, " frequent=[{site} n={}] by_task=[", cost.calls)?;
+        for (site, entry) in sites.iter().take(3) {
+            write!(f, " frequent=[{site} n={}] by_task=[", entry.cost.calls)?;
             let mut separator = "";
-            for (name, count) in OWNER_NAMES.iter().zip(&w.sites[site].calls) {
+            for (name, count) in OWNER_NAMES.iter().zip(&entry.calls) {
                 if *count != 0 {
                     write!(f, "{separator}{name}={count}")?;
                     separator = " ";
                 }
             }
             write!(f, "]")?;
+        }
+        // Reuse the detached window. Busy account sync can otherwise hide
+        // every mailbox lookup from the global call ranking.
+        let mailbox = DbOwner::Mailbox as usize;
+        if sites.len() > 3 && w.owners[mailbox].cost.calls != 0 {
+            let rest = &mut sites[3..];
+            rest.sort_unstable_by_key(|(site, entry)| {
+                (
+                    std::cmp::Reverse(entry.calls[mailbox]),
+                    site.file,
+                    site.line,
+                )
+            });
+            for (site, entry) in rest.iter().take(3) {
+                let count = entry.calls[mailbox];
+                if count == 0 {
+                    break;
+                }
+                write!(f, " mailbox_site=[{site} n={count}]")?;
+            }
         }
         Ok(())
     }
@@ -738,6 +758,42 @@ mod tests {
         w.observe_hold(sample(5, 110_000, None, 4));
         let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn mailbox_sites_exclude_global_leaders_and_count_only_mailbox_calls() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for line in 1..=7 {
+            let site = Site {
+                file: "/private/lookup.rs",
+                line,
+            };
+            for _ in 0..(8 - line) {
+                DbOwner::Mailbox.run(|| w.record(site, 0, None, 1, 0));
+            }
+            DbOwner::Account.run(|| w.record(site, 0, None, 1, 0));
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert_eq!(text.matches(" mailbox_site=").count(), 3);
+        assert!(text.contains("mailbox_site=[lookup.rs:4 n=4] mailbox_site=[lookup.rs:5 n=3] mailbox_site=[lookup.rs:6 n=2]"));
+        assert!(!text.contains("private"));
+        w.record(
+            Site {
+                file: "lookup.rs",
+                line: 8,
+            },
+            0,
+            None,
+            1,
+            0,
+        );
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .to_string()
+                .contains("mailbox_site=")
+        );
     }
 
     #[test]

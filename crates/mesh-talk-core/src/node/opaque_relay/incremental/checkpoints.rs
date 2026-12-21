@@ -578,6 +578,7 @@ impl Node {
             repair: None,
         })
     }
+    #[track_caller]
     pub(super) fn save_mailbox_receipt(
         &self,
         p: &mut OpaqueMailboxProgress,

@@ -1792,6 +1792,11 @@ See [headless post-office nodes](performance-requirements.md#headless-post-offic
 
 ## Reuse confirmed mailbox dispatch across ordinary appends
 
+Read a completed publication from the primary and optional reserve under
+one profile guard. Only a primary miss permits fallback. Keep the payload,
+changed usage counters and reserve cleanup atomic. Attribute shared writes
+to their producers so a replacement can be distinguished from a lookup.
+
 Record the last contiguous dispatched rank under the repository's ordered
 generation and the authenticated mailbox checkpoint. Explicit custody requests
 still obtain a current answer. The calling layer can use the answer established
