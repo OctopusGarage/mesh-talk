@@ -1,3 +1,4 @@
+import { officeCandidateLimit } from "./office.js";
 import { ConnectionProblem, element } from "./connection.js";
 
 import type { Office } from "./office-request.js";
@@ -267,7 +268,7 @@ export function orderedOffices<T extends Office>(
   const unique = new Map<string, T>();
   for (const office of [preferred, ...choices]) {
     if (office && !unique.has(office.key)) unique.set(office.key, office);
-    if (unique.size === 8) break;
+    if (unique.size === officeCandidateLimit) break;
   }
   const rank = (o: T) =>
     o.key === preferred?.key

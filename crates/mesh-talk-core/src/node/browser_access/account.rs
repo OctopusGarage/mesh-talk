@@ -75,7 +75,7 @@ pub(super) fn office_hints(value: &str) -> Option<Vec<OfficeHint>> {
         return None;
     }
     let mut hints: Vec<OfficeHint> = serde_json::from_str(value).ok()?;
-    if hints.len() > 8 {
+    if hints.len() > super::CONFIGURED_OFFICE_LIMIT {
         return None;
     }
     let mut keys = std::collections::HashSet::new();
@@ -316,7 +316,7 @@ impl BrowserAccess {
             .lock()
             .expect("office directory")
             .clone();
-        super::merge_offices(&mut offices, discovered.current(&self.node));
+        super::append_lan_offices(&mut offices, discovered, &self.node);
         let reply = serde_json::json!({
             "historyVersion":version, "unchanged":unchanged,
             "nonce":hex::encode(nonce),"account":command.account, "online":online,

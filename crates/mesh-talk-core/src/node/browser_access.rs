@@ -27,12 +27,31 @@ impl GatewayOffer {
     }
 }
 
+const CONFIGURED_OFFICE_LIMIT: usize = 8;
+const LAN_OFFICE_LIMIT: usize = 8;
+
 pub(super) fn merge_offices(
     target: &mut Vec<OfficeHint>,
     additions: impl IntoIterator<Item = OfficeHint>,
 ) {
+    merge_unique(target, additions, CONFIGURED_OFFICE_LIMIT);
+}
+
+fn append_lan_offices(target: &mut Vec<OfficeHint>, discovered: lan::Batch, node: &Node) {
+    merge_unique(
+        target,
+        discovered.current(node),
+        CONFIGURED_OFFICE_LIMIT + LAN_OFFICE_LIMIT,
+    );
+}
+
+fn merge_unique(
+    target: &mut Vec<OfficeHint>,
+    additions: impl IntoIterator<Item = OfficeHint>,
+    limit: usize,
+) {
     for hint in additions {
-        if target.len() == 8 {
+        if target.len() >= limit {
             break;
         }
         if !target
@@ -393,7 +412,7 @@ impl BrowserAccess {
         let gateways = self.node.phone_gateways(&mut offices);
         *self.directory_offices.lock().expect("office directory") =
             (offices.clone(), discovered.clone());
-        merge_offices(&mut offices, discovered.current(&self.node));
+        append_lan_offices(&mut offices, discovered, &self.node);
         let offices = serde_json::to_value(offices).expect("office metadata");
         let projection = serde_json::json!([
             "mesh-talk-phone-gateways-v2",

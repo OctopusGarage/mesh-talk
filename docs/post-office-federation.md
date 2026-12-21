@@ -514,8 +514,8 @@ entry over Noise pinned to the announced keys. The office answers
 `MTLANHTTPS1` on its bound LAN interface with its HTTPS origin, a newline
 and the public root in DER. The desktop derives the signing key from the
 authenticated peer and checks the root against the advertised .local host.
-Routed introductions and stale routes are ineligible. Dynamic entries fill
-remaining slots after configured and synchronized recommendations. They
+Routed introductions and stale routes are ineligible. Up to eight live LAN entries have their own space alongside
+configured and synchronized recommendations. They
 stay local to this gateway and never update the account device directory.
 A listener announcement confers no trust or mailbox grant.
 
@@ -525,8 +525,10 @@ such as `[{"url":"https://office.example","key":"<64 hex digits>"}]`.
 Use the HTTPS origin and the office signing public key. Invalid optional
 suggestions are ignored. Explicit entries take priority over desktop routes.
 The account directory carries each enabled gateway's public LAN certificate
-and suggestions. The signed contact list includes up to eight distinct offices,
+and suggestions. The signed contact list includes up to eight configured offices,
 local entries first, followed by synchronized desktops in device order.
+Append up to eight live LAN listeners and deduplicate by key or origin
+across both sources.
 Only the public identity and installation information travel to the phone.
 The sealed chat reply reuses the most recent directory suggestions. New links and existing users who enable automatic routing check
 the signed suggestions on chat open, recommendation changes and foreground
@@ -991,7 +993,7 @@ and six office WSS connections. LAN and public offices share the office
 limit. A failed slot rotates through remaining approved offices or certified
 computers in its own pool at the existing reconnect deadline. An HTTPS-only
 node yields its socket slot immediately. Changing the active office can
-promote a waiting endpoint. Keep at most eight office candidates. Prefer the current desktop
+promote a waiting endpoint. Keep at most sixteen office candidates. Prefer the current desktop
 unless another ready connection improves its latency and failure score by
 more than 75 ms. See [phone enrollment](decisions.md#one-phone-enrollment-across-same-account-desktops).
 Changing the sending route does not tear down healthy listeners.

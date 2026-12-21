@@ -591,6 +591,20 @@ export async function verifyOffice(page, origin, tls, listen, native) {
       const { orderedOffices } = await import("./routes.js");
       const lan = { key: "lan", url: "https://desktop.local:8878" };
       const remote = { key: "public", url: "https://example.workers.dev" };
+      const full = Array.from({ length: 8 }, (_, i) => ({
+        key: "public-" + i,
+        url: "https://8.8.8." + (i + 1),
+      }));
+      const nearby = Array.from({ length: 8 }, (_, i) => ({
+        key: "local-" + i,
+        url: "https://office" + i + ".local",
+      }));
+      const combined = orderedOffices([...full, ...nearby, ...full]);
+      if (
+        combined.length !== 16 ||
+        combined[0] !== nearby[0] ||
+        orderedOffices(combined, full[7])[0] !== full[7]
+      ) throw Error("A full public list displaced the LAN directory");
       const offices = orderedOffices([remote, lan, lan]);
       const preferred = orderedOffices(offices, remote);
       const saved = JSON.parse(

@@ -1955,7 +1955,10 @@ its own device keys. A browser keeps its own keys and receives only a
 device certificate. The account signs a separate messaging grant binding
 both phone keys. Replicate the grant, its withdrawal and each gateway's
 HTTPS origin in the mandatory private device directory. Publish the gateway
-only after listener preparation. Its signed record includes the optional
+only after listener preparation. Reserve independent directory space for
+eight configured suggestions and eight live LAN listeners. A full configured
+list must still allow local discovery. Keep connection and lease limits
+independent of the number of candidates. The signed gateway record includes the optional
 public LAN root and bounded office suggestions. Keep private keys, peer
 lists and device grants out of the suggestions. Validate a private issuer
 against its advertised host and require user verification for system trust. A desktop must

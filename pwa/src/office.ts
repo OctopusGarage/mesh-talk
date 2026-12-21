@@ -5,6 +5,9 @@ import type { Office, SigningDevice, Subscription } from "./office-request.js";
 
 import type { PublicDevice } from "./device.js";
 
+// The signed gateway projection has independent configured and live LAN budgets.
+export const officeCandidateLimit = 8 + 8;
+
 interface DesktopProof {
   device: PublicDevice;
   nonce: number[];
@@ -303,7 +306,10 @@ export function officeListener(
     for (const route of routes) {
       const id = key(route.office, route.desktopId);
       const pool = route.office ? offices : computers;
-      if (pool.size < (route.office ? 8 : 64) && !pool.has(id))
+      if (
+        pool.size < (route.office ? officeCandidateLimit : 64) &&
+        !pool.has(id)
+      )
         pool.set(id, route);
     }
     for (const [id, prior] of unsupported) {

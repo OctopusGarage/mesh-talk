@@ -32,6 +32,7 @@ import {
   mailRequest,
   mailProof,
   leaseDelay,
+  officeCandidateLimit,
   officeListener,
   longPollListener,
 } from "./office.js";
@@ -1506,8 +1507,15 @@ function drawAvatar(element: HTMLElement, peer: Contact) {
   image.src = peer.avatar;
   element.append(image);
 }
-function directoryNodes() {
+function approvedDirectoryNodes() {
   return orderedOffices(backups, officeRoute).filter((o) => o.presence);
+}
+function directoryNodes() {
+  // Keep periodic presence and directory copies within the existing fanout.
+  const nodes = approvedDirectoryNodes();
+  if (nodes.length <= 8) return nodes;
+  const pinned = officeRoute?.presence ? nodes.splice(0, 1) : [];
+  return [...pinned, ...listener.rank(nodes)].slice(0, 8);
 }
 let leaseTimer: number | undefined,
   leaseGeneration = 0;
@@ -2781,7 +2789,7 @@ function showRoute() {
       : t("Using your computer", "正在使用你的电脑");
 }
 async function updateHints(offices: unknown) {
-  if (!Array.isArray(offices) || offices.length > 8)
+  if (!Array.isArray(offices) || offices.length > officeCandidateLimit)
     throw Error("Invalid office list");
   const hints = offices.flatMap((row) => {
     try {
@@ -3155,7 +3163,7 @@ async function maintainLinks(
     subscriptions.clear();
     subscriptionOwner = owner;
   }
-  const nodes = directoryNodes();
+  const nodes = approvedDirectoryNodes();
   activeMailbox = mailbox;
   showCall = () => {
     if (
@@ -3783,10 +3791,7 @@ const officePicker = $("offices");
 async function selectOffice(office: Office) {
   await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
     const list = (await localPreference<Office[]>("office-list")) ?? [];
-    const next = [office, ...list.filter((o) => o.key !== office.key)].slice(
-      0,
-      8,
-    );
+    const next = [office, ...list.filter((o) => o.key !== office.key)].slice(0);
     await localPreference("office-list", next);
     await localPreference("post-office", office);
     showOffices(next, office);

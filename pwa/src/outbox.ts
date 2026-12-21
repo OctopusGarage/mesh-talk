@@ -14,7 +14,7 @@ import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
 import { ConnectionProblem } from "./connection.js";
-import { mailRequest } from "./office.js";
+import { mailRequest, officeCandidateLimit } from "./office.js";
 import {
   GatewayError,
   accountChat,
@@ -348,7 +348,7 @@ export async function queueText(
           : fallbackKeys?.length
             ? {
                 fallbackKey: fallbackKeys[0],
-                alternates: fallbackKeys.slice(1, 8),
+                alternates: fallbackKeys.slice(1, officeCandidateLimit),
               }
             : {}),
         eventId: prepared.eventId,

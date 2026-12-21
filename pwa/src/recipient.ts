@@ -1,3 +1,4 @@
+import { officeCandidateLimit } from "./office.js";
 import { verifyCertificate } from "./envelope.js";
 import { contact, identityReply, ConnectionProblem } from "./connection.js";
 import { loadDevice, savedBinding } from "./device.js";
@@ -433,7 +434,7 @@ async function lookup(target?: string, avatars?: Avatars) {
     !Array.isArray(gateways) ||
     gateways.length > 64 ||
     !Array.isArray(offices) ||
-    offices.length > 8 ||
+    offices.length > officeCandidateLimit ||
     !(await verify(
       bytes(binding.source.ed25519_pub, 32),
       unhex(gatewayProof, 64),

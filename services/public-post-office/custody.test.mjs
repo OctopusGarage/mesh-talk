@@ -4009,7 +4009,7 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   const pool = officeListener(() => {}, () => {});
   t.after(() => pool.reset());
   let checks = 0;
-  const routes = Array.from({ length: 9 }, (_, i) => ({
+  const routes = Array.from({ length: 17 }, (_, i) => ({
     office: { key: "office" + i },
     url: "https://office" + i + ".example",
     scope: "account/chat", mailbox: "chat",
@@ -4024,20 +4024,20 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   assert.equal(sockets.length, 6);
   for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
   assert.ok(pool.ready(routes[6].office));
-  assert.ok(!pool.ready(routes[7].office));
-  pool.sync(routes, routes[7].office);
+  assert.ok(!pool.ready(routes[15].office));
+  pool.sync(routes, routes[15].office);
   await flush();
   assert.equal(checks, 1);
   assert.equal(sockets.length, 7);
   assert.equal(sockets.filter(s => !s.closed).length, 6);
-  assert.equal(sockets.at(-1).url.hostname, "office7.example");
+  assert.equal(sockets.at(-1).url.hostname, "office15.example");
   sockets.at(-1).onclose();
   t.mock.timers.tick(1600);
   await flush();
   assert.equal(sockets.length, 8);
   assert.equal(sockets.at(-1).url.hostname, "office6.example");
-  assert.ok(!sockets.some(s => s.url.hostname === "office8.example"));
-  pool.sync(routes, routes[7].office);
+  assert.ok(!sockets.some(s => s.url.hostname === "office16.example"));
+  pool.sync(routes, routes[15].office);
   assert.ok(!sockets.at(-1).closed);
   sockets.at(-1).onclose();
   pool.reset();

@@ -180,9 +180,9 @@ After enabling trust in system settings, tap **Verify connections**.
 The phone checks the listed identities. Only the operating system can
 grant certificate trust.
 
-When you open a chat, the phone checks up to eight suggested offices,
-including public offices configured on your synchronized computers.
-Nearby offices fill the remaining places after saved suggestions.
+When you open a chat, the phone checks up to eight offices configured on
+your synchronized computers and up to eight more discovered on the LAN.
+A full list of saved suggestions still leaves room for nearby offices.
 An office with account access can accept the phone automatically.
 A desktop-only permission does not transfer to the phone. Use **Post-office
 access** in the chat for a restricted office. No new phone pairing is needed.

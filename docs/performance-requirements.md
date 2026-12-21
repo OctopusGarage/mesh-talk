@@ -640,8 +640,9 @@ opening connection details and release the rows and downloads on close.
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
 at their existing backoff deadlines. Exercise four desktop sockets
-alongside six LAN and public office sockets from at most eight approved
-offices. Reuse a failed slot within its own pool. A private gateway record is
+alongside six LAN and public office sockets from at most sixteen approved
+offices. Limit presence renewal and directory exchange to eight hosts per
+pass, retaining the active route and ranking alternatives by observed cost. Reuse a failed slot within its own pool. A private gateway record is
 bounded to 16 KiB. Group verified roots by fingerprint in connection details,
 retire download URLs on close and check at most two hosts at once on demand.
 Release all foreground connection timers on hide. See [connection budgets](post-office-federation.md#foreground-phone-notifications).

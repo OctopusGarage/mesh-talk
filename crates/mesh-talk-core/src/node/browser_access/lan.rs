@@ -125,7 +125,7 @@ pub(super) struct Discovery {
 
 impl Discovery {
     pub(super) async fn lookup(&self, node: &Node, known: &[OfficeHint]) -> Batch {
-        if known.len() >= 8 || !node.post_office_enabled.load(Ordering::Acquire) {
+        if !node.post_office_enabled.load(Ordering::Acquire) {
             return Batch::default();
         }
         let mut cache = self.cache.lock().await;
@@ -141,7 +141,7 @@ impl Discovery {
                 !known.iter().any(|hint| hint.key == key)
             })
             .filter_map(Candidate::from_lan)
-            .take(8)
+            .take(super::LAN_OFFICE_LIMIT)
             .collect();
         peers.sort_by_key(|peer| peer.0.ed25519_pub);
         if let Some((at, prior, batch)) = &*cache
@@ -204,7 +204,16 @@ mod tests {
             })
             .unwrap();
         desktop.grant_phone(&phone.public()).unwrap();
-        let access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        let mut access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        // A full configured list must not crowd out nearby listeners.
+        access.offices = (0..8)
+            .map(|i| OfficeHint {
+                url: format!("https://office{i}.example"),
+                key: hex::encode([i; 32]),
+                root: None,
+            })
+            .collect();
+        let configured = serde_json::to_value(&access.offices).unwrap();
         let contacts = async || {
             let (nonce, _) = access.challenge(&[6; 32]).unwrap();
             let sig = phone.sign(
@@ -231,7 +240,7 @@ mod tests {
             .lock()
             .unwrap()
             .update_routed(&announce, addr.ip(), &desktop.user_id());
-        assert_eq!(contacts().await, serde_json::json!([]));
+        assert_eq!(contacts().await, configured);
         assert!(
             tokio::time::timeout(Duration::from_millis(10), listener.accept())
                 .await
@@ -266,16 +275,17 @@ mod tests {
                 .unwrap();
         });
         let first = contacts().await;
-        assert_eq!(
-            first,
-            serde_json::json!([{"url":"https://lan.local:8878","key":hex::encode(pin.ed25519_pub),"root":expected}])
+        let mut combined = configured.clone();
+        combined.as_array_mut().unwrap().push(
+            serde_json::json!({"url":"https://lan.local:8878","key":hex::encode(pin.ed25519_pub),"root":expected})
         );
+        assert_eq!(first, combined);
         serving.await.unwrap();
         assert_eq!(contacts().await, first);
         desktop.set_post_office_enabled(false);
-        assert_eq!(contacts().await, serde_json::json!([]));
+        assert_eq!(contacts().await, configured);
         desktop.set_post_office_enabled(true);
         desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
-        assert_eq!(contacts().await, serde_json::json!([]));
+        assert_eq!(contacts().await, configured);
     }
 }
