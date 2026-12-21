@@ -52,7 +52,12 @@ import { isVideo } from "@/lib/mediaTypes";
 import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
-import { useImageText, selectedImageText, transcript } from "./useImageText";
+import {
+  imageMenuSelection,
+  useImageText,
+  selectedImageText,
+  transcript,
+} from "./useImageText";
 import { ImageQrResult } from "./ImageQrResult";
 import { captureVideoPoster, useVideoPoster } from "./mediaFile";
 import { ProgressiveMedia } from "./ProgressiveMedia";
@@ -408,7 +413,8 @@ export function MediaPreview({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [selectedText, setSelectedText] = useState("");
+  const [menuSelection, setMenuSelection] =
+    useState<ReturnType<typeof imageMenuSelection>>();
   const shareFile = useImageShareFile(
     lightbox && !video ? fullUrl : null,
     displayName,
@@ -603,7 +609,7 @@ export function MediaPreview({
     playerRef.current?.pause();
     setFailedSource(null);
     setQrImage(null);
-    setSelectedText("");
+    setMenuSelection(undefined);
     close();
     triggerRef.current?.focus();
     return true;
@@ -1386,7 +1392,9 @@ export function MediaPreview({
               )}
               <ContextMenu
                 onOpenChange={(open) => {
-                  setSelectedText(open ? selectedImageText() : "");
+                  setMenuSelection(
+                    open ? imageMenuSelection(surfaceRef.current) : undefined,
+                  );
                 }}
               >
                 <ContextMenuTrigger
@@ -1445,6 +1453,7 @@ export function MediaPreview({
                         regions={regions}
                         current={textCurrent}
                         highlight={highlight}
+                        menuMarks={menuSelection?.marks}
                         onError={copyError}
                         onCopied={copiedSelection}
                         onCopyStart={beginCopy}
@@ -1470,9 +1479,9 @@ export function MediaPreview({
                 >
                   {nativeImageText && !!regions?.length && (
                     <>
-                      {selectedText && (
+                      {menuSelection && (
                         <ContextMenuItem
-                          onSelect={() => copyRecognized(selectedText)}
+                          onSelect={() => copyRecognized(menuSelection.text)}
                         >
                           <Copy className="h-4 w-4" />
                           {t("files.copySelected")}

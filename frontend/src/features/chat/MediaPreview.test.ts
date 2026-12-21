@@ -567,6 +567,38 @@ it("keeps native text selection while replacing the browser image menu", async (
   expect(ancestorMenu).not.toHaveBeenCalled();
 });
 
+it("keeps the partial OCR highlight and copy target while the menu owns focus", async () => {
+  await openSelectableImage();
+  const span = host.querySelector("[data-image-text] span")!;
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(span.firstChild!, 1, span.firstChild!, 4);
+  vi.spyOn(span.parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 50, 400, 200),
+  );
+  Object.defineProperty(selection.getRangeAt(0), "getClientRects", {
+    value: () => [new DOMRect(140, 70, 120, 40)],
+  });
+  await act(async () => {
+    span.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  selection.collapse(span.firstChild!, 0);
+  const mark = host.querySelector<HTMLElement>("[data-image-text] i")!;
+  expect([
+    mark.style.left,
+    mark.style.top,
+    mark.style.width,
+    mark.style.height,
+  ]).toEqual(["10%", "10%", "30%", "20%"]);
+  const copy = [
+    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  ].find((item) => item.textContent?.includes("files.copySelected"))!;
+  await act(async () => copy.click());
+  expect(state.writeText).toHaveBeenCalledWith("片里的");
+  expect(mark.isConnected).toBe(false);
+});
+
 it("selects only recognized lines and dismisses the selection before the preview", async () => {
   const image = await openSelectableImage();
   window.getSelection()?.removeAllRanges();

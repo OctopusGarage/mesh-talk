@@ -10,6 +10,7 @@ export const ImageTextResult = memo(function ImageTextResult({
   imageRef,
   regions,
   highlight,
+  menuMarks,
   onError,
   onCopied,
   onCopyStart,
@@ -18,6 +19,7 @@ export const ImageTextResult = memo(function ImageTextResult({
   imageRef: ImageRef;
   regions: ReadingRegion[];
   highlight: boolean;
+  menuMarks?: React.CSSProperties[];
   onError: () => void;
   onCopied: (all: boolean) => void;
   onCopyStart: () => () => boolean;
@@ -94,6 +96,14 @@ export const ImageTextResult = memo(function ImageTextResult({
       className="pointer-events-none absolute selectable"
       onDragStart={(event) => event.preventDefault()}
     >
+      {menuMarks?.map((style, i) => (
+        <i
+          key={i}
+          aria-hidden="true"
+          className="pointer-events-none absolute bg-sky-400/50"
+          style={style}
+        />
+      ))}
       {regions.map(({ text, cell, bounds: [left, top] }, i) => (
         <span
           key={i}
