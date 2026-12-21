@@ -4462,6 +4462,7 @@
             "healthy_relay_receive_",
             "receive_worker_",
             "node::opaque_relay::drain_budget_tests::",
+            "semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile",
             "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
             "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
             "modern_relay_receive_",
@@ -4530,7 +4531,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Account/mailbox/outer-bound signed semantic Profile and exact consent mappings share the existing bounded wrapper bucket and require the current repair epoch or continuous committed attachment cleanup through that epoch, account ownership and exact foreign processing facts before ordinary GET reuse. Own-device classification still checks the current account; consent requires its exact current received event or full local recipient exclusion, never supersession inference; dependency repair bypasses hints, real deletion invalidates them, optional failures fall back to GET, and no hint enters retained HAVE or custody.",
+            "name": "Ordinary incoming classification reads both optional hints under one guard and isolates unreadable siblings. Account/mailbox/outer-bound signed semantic Profile and exact consent mappings share the existing bounded wrapper bucket and require the current repair epoch or continuous committed attachment cleanup through that epoch, account ownership and exact foreign processing facts before ordinary GET reuse. Own-device classification still checks the current account; consent requires its exact current received event or full local recipient exclusion, never supersession inference; dependency repair bypasses hints, real deletion invalidates them, optional failures fall back to GET, and no hint enters retained HAVE or custody.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

@@ -230,6 +230,34 @@ fn receipt_valid(
 }
 
 impl Node {
+    /// Both optional classifications refer to this exact outer event. Read
+    /// them together, then drop the cache guard before opening either hint
+    /// or consulting the current profile and consent owners.
+    pub(super) fn semantic_transport_seen(
+        &self,
+        mailbox: ConversationId,
+        outer: EventId,
+    ) -> Result<bool, LogError> {
+        let account = self.account.public().ed25519_pub;
+        let keys = [
+            semantic_key(&account, mailbox, outer),
+            consent_hint_key(&account, mailbox, outer),
+        ];
+        let values = {
+            let cache = self.opaque_receive_cache.lock().expect("opaque cache");
+            cache.get_wrapper_hint_page(&keys).unwrap_or_else(|_| {
+                // One malformed optional blob must not hide a valid sibling.
+                keys.iter()
+                    .map(|key| cache.get_wrapper_hint(key).ok().flatten())
+                    .collect()
+            })
+        };
+        Ok(
+            self.current_semantic_profile(&keys[0], values[0].as_deref())?
+                || self.current_consent_transport(&keys[1], values[1].as_deref())?,
+        )
+    }
+
     pub(in crate::node::opaque_relay) fn consent_transport_seen(
         &self,
         mailbox: ConversationId,
@@ -243,10 +271,15 @@ impl Node {
             .get_wrapper_hint(&key)
             .ok()
             .flatten();
-        let Some(body) = bytes
-            .as_deref()
-            .and_then(|bytes| self.open_mailbox_hint(&key, bytes))
-        else {
+        self.current_consent_transport(&key, bytes.as_deref())
+    }
+
+    fn current_consent_transport(
+        &self,
+        key: &[u8],
+        bytes: Option<&[u8]>,
+    ) -> Result<bool, LogError> {
+        let Some(body) = bytes.and_then(|bytes| self.open_mailbox_hint(key, bytes)) else {
             return Ok(false);
         };
         let Some((manifest, inner, own, epoch)) = bounded::<([u8; 32], [u8; 32], bool, i64)>(&body)
@@ -322,6 +355,7 @@ impl Node {
 
     /// A signed classification hint is transport evidence only. Its exact
     /// presentation fact and account owner remain authoritative at every hit.
+    #[cfg(test)]
     pub(in crate::node::opaque_relay) fn semantic_profile_seen(
         &self,
         mailbox: ConversationId,
@@ -336,10 +370,11 @@ impl Node {
                 .ok()
                 .flatten()
         };
-        let Some(body) = bytes
-            .as_deref()
-            .and_then(|bytes| self.open_mailbox_hint(&key, bytes))
-        else {
+        self.current_semantic_profile(&key, bytes.as_deref())
+    }
+
+    fn current_semantic_profile(&self, key: &[u8], bytes: Option<&[u8]>) -> Result<bool, LogError> {
+        let Some(body) = bytes.and_then(|bytes| self.open_mailbox_hint(key, bytes)) else {
             return Ok(false);
         };
         let Some((inner, own, epoch)) = bounded::<([u8; 32], bool, i64)>(&body) else {
@@ -696,6 +731,66 @@ mod tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
     use crate::postoffice::IndexedPostOffice;
     use crate::storage::profile::ProfileStorageLease;
+
+    #[tokio::test]
+    async fn semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([23; 32]);
+        use crate::storage::database::observations::READ_GUARDS;
+        let outer = EventId::new([44; 32]);
+        let before = READ_GUARDS.get();
+        assert!(!node.semantic_profile_seen(mailbox, outer).unwrap());
+        assert!(!node.consent_transport_seen(mailbox, outer).unwrap());
+        assert_eq!(READ_GUARDS.get() - before, 2);
+        for id in [outer, EventId::new([45; 32])] {
+            let before = READ_GUARDS.get();
+            assert!(!node.semantic_transport_seen(mailbox, id).unwrap());
+            assert_eq!(READ_GUARDS.get() - before, 1);
+        }
+        node.remember_semantic_profile(mailbox, outer, EventId::new([46; 32]), true)
+            .unwrap();
+        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        let key = consent_hint_key(&node.account.public().ed25519_pub, mailbox, outer);
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .put_wrapper_hint(&key, b"broken")
+            .unwrap();
+        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        // A wrong SQLite storage class invalidates the entire page. Retry
+        // each key independently so a valid profile still qualifies.
+        node.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "UPDATE opaque_wrapper_ids SET value='invalid' WHERE key=?1",
+                        [key.as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            !node
+                .semantic_transport_seen(ConversationId::new([47; 32]), outer)
+                .unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping() {

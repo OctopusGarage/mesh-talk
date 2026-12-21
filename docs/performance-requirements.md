@@ -1319,6 +1319,11 @@ separately on a populated profile.
    per cleanup transaction and one fixed interval per repository. It adds no
    startup scan, background wake or durable write. Check zero additional relay
    body reads for already classified Profile and consent controls during cleanup.
+   For one ordinary incoming envelope, query the Profile and consent keys
+   under one read guard. Authenticate each candidate separately after release.
+   On an unreadable pair, allow one independent lookup per key. Check warm and
+   cold misses and a malformed sibling with
+   `semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile`.
    Measure process writes separately under load and after returning to idle.
    Replaying completed incoming media must leave the retained chunk count
    at zero after reclamation. Check both single and multi-chunk files, no
