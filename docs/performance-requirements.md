@@ -139,6 +139,13 @@ channel before compatibility fallback. Exercise
 `unavailable_profile_route_skips_retained_bodies` and
 `setting_an_avatar_propagates_to_a_peer_account_over_loopback`.
 
+When receive checkpoints prevent another outgoing checkpoint, repeat
+attempts on the same committed profile revision must not rescan all 512
+rows. Keep one count and byte total. Verify renewed admission after
+capacity changes with `publication_refusal_scans_once_until_capacity_changes`
+and compare [checkpoint counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+against measured desktop reads. A missing row alone does not prove pressure.
+
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current
 authority before publishing any replacement. Prepare consent scope evidence

@@ -3,7 +3,46 @@
 use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
 use crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS;
+use crate::storage::database::MainWriteStamp;
 use rusqlite::OptionalExtension;
+
+fn committed_revision(c: &Connection) -> Result<Option<MainWriteStamp>, LogError> {
+    if c.is_autocommit() && c.path().is_some_and(|path| !path.is_empty()) {
+        crate::storage::database::EncryptedDatabase::main_write_stamp_on(c)
+    } else {
+        Ok(None)
+    }
+}
+
+const PROTECTED_USAGE_SQL: &str = "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM opaque_checkpoints WHERE substr(key,-?1)<>?2";
+
+// One aggregate per open profile. The read-only preflight may decline an
+// optional publication. Only the guarded write transaction can admit it.
+#[derive(Default)]
+pub(super) struct ProtectedUsage {
+    snapshot: std::cell::Cell<Option<(MainWriteStamp, i64, i64)>>,
+}
+
+impl ProtectedUsage {
+    fn read(&self, c: &Connection) -> Result<(i64, i64), LogError> {
+        let revision = committed_revision(c)?;
+        if let Some((old, records, bytes)) = self.snapshot.get()
+            && revision.is_some_and(|now| old.unchanged_since(&now))
+        {
+            return Ok((records, bytes));
+        }
+        let (records, bytes) = c.prepare_cached(PROTECTED_USAGE_SQL)?.query_row(
+            params![
+                HISTORY_PUBLICATION_KEY_SUFFIX.len() as i64,
+                HISTORY_PUBLICATION_KEY_SUFFIX
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        self.snapshot
+            .set(revision.map(|stamp| (stamp, records, bytes)));
+        Ok((records, bytes))
+    }
+}
 
 // Runtime-only sealed hints, scoped to one profile connection. No authority
 // or decoded payload is cached. Both hits and misses expire on MAIN writes.
@@ -12,7 +51,7 @@ use rusqlite::OptionalExtension;
 const WRAPPER_READ_LIMIT: usize = 512;
 #[derive(Default)]
 pub(super) struct WrapperReads {
-    revision: Option<crate::storage::database::MainWriteStamp>,
+    revision: Option<MainWriteStamp>,
     entries: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
     previous: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
     #[cfg(test)]
@@ -25,11 +64,7 @@ impl WrapperReads {
         // participant scratch also advance total_changes. Neither can
         // change a sealed MAIN mapping. Never publish uncommitted hints.
         // A temporary MAIN can commit without flushing a page to disk.
-        let revision = if c.is_autocommit() && c.path().is_some_and(|path| !path.is_empty()) {
-            crate::storage::database::EncryptedDatabase::main_write_stamp_on(c)?
-        } else {
-            None
-        };
+        let revision = committed_revision(c)?;
         if !self
             .revision
             .zip(revision)
@@ -220,9 +255,13 @@ impl Bucket {
         }
         let profile = cache.checkpoint_profile()?;
         let preflight = profile.database().read(|c| {
-            let existing: Option<(i64, bool)> = c.prepare_cached(&format!(
-                "SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1", self.table
-            ))?.query_row(params![key, value], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            let existing: Option<(i64, bool)> = c
+                .prepare_cached(&format!(
+                    "SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",
+                    self.table
+                ))?
+                .query_row(params![key, value], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
             if matches!(existing, Some((_, true))) {
                 return Ok(Some(true));
             }
@@ -239,10 +278,9 @@ impl Bucket {
                     // At most 512 metadata rows; never fetch cached blobs. If all
                     // publication victims together cannot make room, installing
                     // a write authorizer would only expire unrelated SQL plans.
-                    let (protected_records, protected_bytes): (i64, i64) = c.prepare_cached(
-                        "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM opaque_checkpoints WHERE substr(key,-?1)<>?2"
-                    )?.query_row(params![HISTORY_PUBLICATION_KEY_SUFFIX.len() as i64, HISTORY_PUBLICATION_KEY_SUFFIX], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                    if protected_records + 1 > self.entries || protected_bytes + charge > self.bytes {
+                    let (protected_records, protected_bytes) = cache.protected_usage.read(c)?;
+                    if protected_records + 1 > self.entries || protected_bytes + charge > self.bytes
+                    {
                         return Ok(Some(false));
                     }
                 }
@@ -1106,6 +1144,48 @@ mod tests {
         assert_eq!(
             profile.database().read(|c| Ok(c.total_changes())).unwrap(),
             changes
+        );
+    }
+
+    #[test]
+    fn publication_refusal_scans_once_until_capacity_changes() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        for n in 0u64..512 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        let scans = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(PROTECTED_USAGE_SQL)?
+                        .reset_status(rusqlite::StatementStatus::FullscanStep))
+                })
+                .unwrap()
+        };
+        assert!(!cache.put_checkpoint(&publication_key(0), b"first").unwrap());
+        assert!(scans() > 0);
+        for n in 1..16 {
+            assert!(!cache.put_checkpoint(&publication_key(n), b"later").unwrap());
+        }
+        assert_eq!(scans(), 0);
+        // Free a slot and fill it with a publication. Count pressure returns
+        // but that slot is now reclaimable, unlike the original 512 rows.
+        cache.remove_checkpoint(&0u64.to_be_bytes()).unwrap();
+        assert!(cache.put_checkpoint(&publication_key(16), b"new").unwrap());
+        assert!(cache.put_checkpoint(&publication_key(17), b"next").unwrap());
+        assert!(
+            cache
+                .get_checkpoint(&publication_key(16))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            cache.get_checkpoint(&1u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            cache.get_checkpoint(&publication_key(17)).unwrap(),
+            Some(b"next".to_vec())
         );
     }
 

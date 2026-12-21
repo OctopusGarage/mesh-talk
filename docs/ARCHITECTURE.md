@@ -3124,6 +3124,11 @@ recipient delivery requires separate evidence.
 The desktop also admits Info on `mesh_talk::host_work` by default. The first
 observed activity after 30 seconds closes the current window. No timer runs.
 One background job at a time writes `host_work_v1` to the normal rotating sink.
+Sparse `publication_` counters cover outgoing history and file checkpoint
+operations. Cold reads distinguish absent rows (`missing`), invalid or stale
+evidence (`rejected`) and `read_error`. Optional writes distinguish `accepted`
+(including an identical row), capacity `refused` and `write_error`. They count
+local storage outcomes, never relay custody. They retain no key or identity.
 Sparse historical counters distinguish periodic device skips (`historical_skipped`)
 from endpoint admissions deferred beyond the shared floor (`historical_backoff`).
 Completed attempts contribute to `historical_spec_failed`,

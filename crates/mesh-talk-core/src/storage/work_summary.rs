@@ -383,6 +383,30 @@ impl fmt::Display for Summary {
                 "slow_retry_expired",
                 w.work[Activity::SlowRetryExpired as usize],
             ),
+            (
+                "publication_missing",
+                w.work[Activity::PublicationMissing as usize],
+            ),
+            (
+                "publication_rejected",
+                w.work[Activity::PublicationRejected as usize],
+            ),
+            (
+                "publication_read_error",
+                w.work[Activity::PublicationReadError as usize],
+            ),
+            (
+                "publication_accepted",
+                w.work[Activity::PublicationAccepted as usize],
+            ),
+            (
+                "publication_refused",
+                w.work[Activity::PublicationRefused as usize],
+            ),
+            (
+                "publication_write_error",
+                w.work[Activity::PublicationWriteError as usize],
+            ),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -552,8 +576,14 @@ pub(crate) enum Activity {
     GroupDialTimeout,
     GroupDialIo,
     GroupAttemptTimeout,
+    PublicationMissing,
+    PublicationRejected,
+    PublicationReadError,
+    PublicationAccepted,
+    PublicationRefused,
+    PublicationWriteError,
 }
-const ACTIVITY_COUNT: usize = Activity::GroupAttemptTimeout as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::PublicationWriteError as usize + 1;
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -744,9 +774,16 @@ mod tests {
         w.work[Activity::GroupCompleteZero as usize] = 7;
         w.work[Activity::HistoryMissing as usize] = 2;
         w.work[Activity::SlowHandshake as usize] = 1;
+        w.work[Activity::PublicationMissing as usize] = 1;
+        w.work[Activity::PublicationRejected as usize] = 2;
+        w.work[Activity::PublicationReadError as usize] = 3;
+        w.work[Activity::PublicationAccepted as usize] = 4;
+        w.work[Activity::PublicationRefused as usize] = 5;
+        w.work[Activity::PublicationWriteError as usize] = 6;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
         assert!(!text.contains("group_probe_retry="));
+        assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_write_error=6"));
         assert!(text.contains("history_missing=2 slow_handshake=1"));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));

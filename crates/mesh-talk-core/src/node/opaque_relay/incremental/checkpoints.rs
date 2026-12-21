@@ -1,5 +1,6 @@
 //! Optional signed transport hints on the existing encrypted profile.
 use super::*;
+use crate::storage::work_summary::{Activity, activity};
 use bincode::Options;
 
 #[cfg(test)]
@@ -546,6 +547,9 @@ impl Node {
                     return Ok(receipt);
                 }
             }
+            if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                activity(Activity::PublicationRejected);
+            }
             self.observe_mailbox_work(reason::RECEIPT_REJECTED, None);
             let _ = self
                 .opaque_receive_cache
@@ -553,6 +557,13 @@ impl Node {
                 .expect("opaque cache")
                 .remove_checkpoint(key);
         } else {
+            if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                activity(if bytes.is_err() {
+                    Activity::PublicationReadError
+                } else {
+                    Activity::PublicationMissing
+                });
+            }
             self.observe_mailbox_work(reason::RECEIPT_MISSING, None);
         }
         Ok(Receipt {
@@ -612,8 +623,19 @@ impl Node {
                 }
                 entry.receipt = Some(state(p).receipt.clone());
             }
-            let cache = self.opaque_receive_cache.lock().expect("opaque cache");
-            if let Err(error) = cache.put_checkpoint(&state(p).key, &sealed) {
+            let result = self
+                .opaque_receive_cache
+                .lock()
+                .expect("opaque cache")
+                .put_checkpoint(&state(p).key, &sealed);
+            if state(p).key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                activity(match &result {
+                    Ok(true) => Activity::PublicationAccepted,
+                    Ok(false) => Activity::PublicationRefused,
+                    Err(_) => Activity::PublicationWriteError,
+                });
+            }
+            if let Err(error) = result {
                 log::debug!("mailbox checkpoint unavailable: {error}");
             }
         }

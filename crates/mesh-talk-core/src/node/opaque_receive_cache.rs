@@ -60,6 +60,7 @@ pub(super) struct OpaqueReceiveCache {
     retained_preflights: usize,
     #[cfg(test)]
     retained_preflight_keys: usize,
+    protected_usage: checkpoints::ProtectedUsage,
     wrapper_reads: std::cell::RefCell<checkpoints::WrapperReads>,
 }
 
@@ -92,6 +93,7 @@ impl OpaqueReceiveCache {
             retained_preflights: 0,
             #[cfg(test)]
             retained_preflight_keys: 0,
+            protected_usage: Default::default(),
             wrapper_reads: Default::default(),
         };
         if let Err(error) = Self::initialize(&profile) {

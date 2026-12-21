@@ -3754,7 +3754,12 @@ admission declines if its own class cannot release enough count or bytes. Victim
 are planned before deletion so refusal preserves rows and accounting. An impossible
 publication admission returns from a read-only capacity preflight; actual mutation
 still rechecks under its guarded transaction. A concurrent capacity release permits
-a later optional retry without invalidating receive progress. Receiver-only
+a later optional retry without invalidating receive progress. Repeated
+pressure checks may reuse one protected count and byte total per open profile
+under the same committed MAIN stamp as wrapper reads. Keep the publication
+barrier and the transactional admission check. A changed stamp, a transaction
+or missing evidence requires a fresh aggregate. Exercise
+`publication_refusal_scans_once_until_capacity_changes`. Receiver-only
 pressure retains bounded FIFO fallback; these hints remain optional evidence.
 A successfully validated cold receipt warms its existing
 bounded upload or receive-only owner even when a new adapter changes no progress.
