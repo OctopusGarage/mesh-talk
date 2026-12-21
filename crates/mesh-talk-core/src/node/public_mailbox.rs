@@ -9,9 +9,10 @@ use serde::Deserialize;
 use std::{
     io,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, Semaphore};
 
@@ -29,7 +30,36 @@ struct Settings {
 
 const UNLOADED: i64 = -1;
 
+#[derive(Default)]
+struct Health {
+    sample: Option<super::route_timing::Sample>,
+    observed: Option<Instant>,
+    failed: Option<Instant>,
+}
+
+impl Health {
+    fn success(&mut self, start: Instant, sent: bool) {
+        super::route_timing::Sample::observe(&mut self.sample, start.elapsed());
+        self.observed = Some(Instant::now());
+        if sent {
+            self.failed = None;
+        }
+    }
+
+    // Keep failed writes behind untried offices even if the read grant works.
+    fn rank(&self, now: Instant) -> (bool, Duration) {
+        let recent = |at| now.saturating_duration_since(at) < Duration::from_secs(120);
+        let cost = self
+            .sample
+            .as_ref()
+            .filter(|_| self.observed.is_some_and(recent))
+            .map_or(Duration::MAX, super::route_timing::Sample::margin);
+        (self.failed.is_some_and(recent), cost)
+    }
+}
+
 struct Correspondent {
+    health: Mutex<Health>,
     checkpoint: [u8; 32],
     peer: PublicIdentity,
     after: AtomicI64,
@@ -49,6 +79,7 @@ impl Correspondent {
         }
         digest.update(settings.url.as_bytes());
         Self {
+            health: Mutex::default(),
             checkpoint: digest.finalize().into(),
             peer,
             after: AtomicI64::new(UNLOADED),
@@ -105,13 +136,17 @@ impl Correspondent {
     }
 }
 
-pub(super) struct PublicMailbox {
+pub(super) struct PublicMailboxes {
+    routes: Vec<Arc<PublicMailbox>>,
+    writer: Semaphore,
+}
+
+struct PublicMailbox {
     client: MailboxHttp,
     office: PublicIdentity,
     peers: Vec<Correspondent>,
     send: bool,
     receive: bool,
-    writer: Semaphore,
     refresh: Notify,
     policy: Notify,
 }
@@ -120,52 +155,82 @@ fn denied() -> io::Error {
     io::ErrorKind::PermissionDenied.into()
 }
 
+impl PublicMailbox {
+    fn wake(&self, source: &Correspondent) {
+        if !source.pending.swap(true, Ordering::AcqRel) {
+            self.refresh.notify_one();
+        }
+    }
+}
+
 impl Node {
-    /// The session owner supplies an explicit grant for this exact installation.
-    /// An unrelated profile must remain usable without contacting the endpoint.
-    pub fn configure_public_mailbox(
+    /// Publish the installation's routes together, before starting producers.
+    pub fn configure_public_mailboxes(
         &self,
         settings: &str,
         ca_der: Option<&[u8]>,
     ) -> io::Result<bool> {
-        if settings.len() > 16384 {
-            return Err(io::ErrorKind::InvalidInput.into());
+        let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+        if settings.len() > 65536 {
+            return Err(invalid());
         }
-        let config: Settings =
-            serde_json::from_str(settings).map_err(|_| io::ErrorKind::InvalidInput)?;
+        let configs: Vec<Settings> = serde_json::from_str(settings).map_err(|_| invalid())?;
+        if !(1..=4).contains(&configs.len()) {
+            return Err(invalid());
+        }
         let me = self.identity.public();
-        if fixed_hex::<32>(&config.device)? != me.ed25519_pub
-            || fixed_hex::<32>(&config.account)? != self.account.public().ed25519_pub
-        {
-            return Ok(false);
-        }
-        if !(1..=12).contains(&config.peers.len())
-            || !(config.send || config.receive)
-            || config.office.ed25519_pub == me.ed25519_pub
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let mut peers = Vec::<Correspondent>::new();
-        for peer in &config.peers {
-            if peer.ed25519_pub == me.ed25519_pub
-                || peer.ed25519_pub == config.office.ed25519_pub
-                || peers.iter().any(|p| p.peer.ed25519_pub == peer.ed25519_pub)
+        let mut routes = Vec::new();
+        let mut sockets = 0;
+        let mut keys = std::collections::HashSet::new();
+        let mut origins = std::collections::HashSet::new();
+        for config in configs {
+            if fixed_hex::<32>(&config.device)? != me.ed25519_pub
+                || fixed_hex::<32>(&config.account)? != self.account.public().ed25519_pub
             {
-                return Err(io::ErrorKind::InvalidInput.into());
+                continue;
             }
-            peers.push(Correspondent::new(&config, &me, peer.clone()));
-        }
-        let client = MailboxHttp::new(&config.url, config.office.ed25519_pub, ca_der)?;
-        self.public_mailbox
-            .set(PublicMailbox {
+            let origin =
+                crate::browser_gateway::https_origin(&config.url).map_err(|_| invalid())?;
+            if config.receive {
+                sockets += config.peers.len().div_ceil(3);
+            }
+            if !(1..=12).contains(&config.peers.len())
+                || sockets > 4
+                || !(config.send || config.receive)
+                || config.office.ed25519_pub == me.ed25519_pub
+                || !keys.insert(config.office.ed25519_pub)
+                || !origins.insert(origin.origin().ascii_serialization())
+            {
+                return Err(invalid());
+            }
+            let mut peers = Vec::<Correspondent>::new();
+            for peer in &config.peers {
+                if peer.ed25519_pub == me.ed25519_pub
+                    || peer.ed25519_pub == config.office.ed25519_pub
+                    || peers.iter().any(|p| p.peer.ed25519_pub == peer.ed25519_pub)
+                {
+                    return Err(invalid());
+                }
+                peers.push(Correspondent::new(&config, &me, peer.clone()));
+            }
+            let client = MailboxHttp::new(&config.url, config.office.ed25519_pub, ca_der)?;
+            routes.push(Arc::new(PublicMailbox {
                 client,
                 office: config.office,
                 peers,
                 send: config.send,
                 receive: config.receive,
-                writer: Semaphore::new(1),
                 refresh: Notify::new(),
                 policy: Notify::new(),
+            }));
+        }
+        if routes.is_empty() {
+            return Ok(false);
+        }
+        self.public_mailbox
+            .set(PublicMailboxes {
+                routes,
+                writer: Semaphore::new(1),
             })
             .map_err(|_| io::ErrorKind::AlreadyExists)?;
         Ok(true)
@@ -210,15 +275,58 @@ impl Node {
     }
 
     pub(super) async fn deposit_public_mail(&self, d: &DeliveryDestination) -> Option<i64> {
-        let route = self.public_mailbox.get()?;
-        if !route.send
-            || !route.peers.iter().any(|p| p.peer == d.device)
-            || !eligible(&d.event, &self.identity.public(), &d.device)
-        {
+        let offices = self.public_mailbox.get()?;
+        if !eligible(&d.event, &self.identity.public(), &d.device) {
             return None;
         }
-        let _permit = route.writer.try_acquire().ok()?;
+        let _permit = offices.writer.try_acquire().ok()?;
         let generation = self.privacy.generation.load(Ordering::Acquire);
+        let now = Instant::now();
+        let mut candidates = Vec::new();
+        for route in &offices.routes {
+            if route.send
+                && let Some(source) = route.peers.iter().find(|p| p.peer == d.device)
+                && self
+                    .authorize_public_mail(route, &d.device, true, generation)
+                    .is_ok()
+            {
+                let rank = source.health.lock().expect("mailbox health").rank(now);
+                candidates.push((rank, route, source));
+            }
+        }
+        candidates.sort_by_key(|entry| entry.0);
+        let mut remaining = candidates.len() as u32;
+        for (_, route, source) in candidates {
+            let start = Instant::now();
+            let budget =
+                super::route_timing::MAX_CONTROL_DEADLINE.saturating_sub(now.elapsed()) / remaining;
+            remaining -= 1;
+            let result =
+                tokio::time::timeout(budget, self.deposit_at_office(route, d, generation)).await;
+            if let Ok(Some(expires)) = result {
+                source
+                    .health
+                    .lock()
+                    .expect("mailbox health")
+                    .success(start, true);
+                return Some(expires);
+            }
+            if self.privacy.generation.load(Ordering::Acquire) != generation
+                || self.runtime_work.is_closed()
+            {
+                break;
+            }
+            source.health.lock().expect("mailbox health").failed = Some(Instant::now());
+        }
+        None
+    }
+
+    async fn deposit_at_office(
+        &self,
+        route: &PublicMailbox,
+        d: &DeliveryDestination,
+        generation: u64,
+    ) -> Option<i64> {
         let allowed = || {
             self.authorize_public_mail(route, &d.device, true, generation)?;
             if !self.delivery_destination_allowed(d)
@@ -248,18 +356,22 @@ impl Node {
     }
 
     pub(super) fn public_mailbox_send_enabled(&self) -> bool {
-        self.public_mailbox.get().is_some_and(|r| {
-            r.send && !self.physical_lan_only() && self.relay_send_allowed(&r.office)
+        self.public_mailbox.get().is_some_and(|offices| {
+            !self.physical_lan_only()
+                && offices
+                    .routes
+                    .iter()
+                    .any(|r| r.send && self.relay_send_allowed(&r.office))
         })
     }
 
     pub(super) fn request_public_mail(&self, device: Option<&str>) {
-        if let Some(route) = self.public_mailbox.get().filter(|r| r.receive) {
-            for source in &route.peers {
-                if device.is_none_or(|id| id == source.peer.user_id())
-                    && !source.pending.swap(true, Ordering::AcqRel)
-                {
-                    route.refresh.notify_one();
+        if let Some(offices) = self.public_mailbox.get() {
+            for route in offices.routes.iter().filter(|r| r.receive) {
+                for source in &route.peers {
+                    if device.is_none_or(|id| id == source.peer.user_id()) {
+                        route.wake(source);
+                    }
                 }
             }
         }
@@ -267,7 +379,7 @@ impl Node {
 
     async fn fetch_public_page(
         self: &Arc<Self>,
-        route: &PublicMailbox,
+        route: &Arc<PublicMailbox>,
         source: &Correspondent,
     ) -> io::Result<bool> {
         let generation = self.privacy.generation.load(Ordering::Acquire);
@@ -285,21 +397,27 @@ impl Node {
         let mut batch = Vec::new();
         let after = source.resume(self).await?;
         allowed()?;
+        let start = Instant::now();
         let (_, more) = mailbox
             .read(after, |event, previous, next| {
                 batch.push((event, previous, next));
                 Ok(())
             })
             .await?;
+        source
+            .health
+            .lock()
+            .expect("mailbox health")
+            .success(start, false);
         if batch.is_empty() {
             return Ok(false);
         }
         let node = self.clone();
+        let route = route.clone();
         let peer = source.peer.clone();
         let permit = self.runtime_work.admit().ok_or_else(denied)?;
         permit
             .spawn_blocking(move || {
-                let route = node.public_mailbox.get().ok_or_else(denied)?;
                 let source = route
                     .peers
                     .iter()
@@ -308,7 +426,7 @@ impl Node {
                 let store = node.sync_store(&route.office);
                 let mut committed = after;
                 for (event, previous, next) in batch {
-                    node.authorize_public_mail(route, &peer, false, generation)?;
+                    node.authorize_public_mail(&route, &peer, false, generation)?;
                     if previous != committed {
                         return Err(io::ErrorKind::Interrupted.into());
                     }
@@ -334,7 +452,7 @@ impl Node {
                     // Own echoes and other conversations never enter the DM projection.
                     committed = next;
                 }
-                node.authorize_public_mail(route, &peer, false, generation)?;
+                node.authorize_public_mail(&route, &peer, false, generation)?;
                 source.commit_page(&node, after, committed)?;
                 Ok(more)
             })
@@ -344,8 +462,10 @@ impl Node {
     }
 
     pub(super) fn public_mail_policy_changed(&self) {
-        if let Some(route) = self.public_mailbox.get() {
-            route.policy.notify_one();
+        if let Some(offices) = self.public_mailbox.get() {
+            for route in &offices.routes {
+                route.policy.notify_one();
+            }
             self.request_public_mail(None);
         }
     }
@@ -392,7 +512,7 @@ impl Node {
         // The server took its snapshot before heartbeat-v1. A read now
         // covers deposits between the previous cursor and socket admission.
         for source in &selected {
-            self.request_public_mail(Some(&source.peer.user_id()));
+            route.wake(source);
         }
         let mut deadline = Instant::now() + Duration::from_secs(25);
         let mut awaiting = false;
@@ -427,7 +547,7 @@ impl Node {
                         _ => return Err(io::ErrorKind::InvalidData.into()),
                     };
                     let source = selected.get(index).ok_or(io::ErrorKind::InvalidData)?;
-                    self.request_public_mail(Some(&source.peer.user_id()));
+                    route.wake(source);
                 }
             }
         }
@@ -463,15 +583,21 @@ impl Node {
     }
 
     pub(super) async fn run_public_mailbox(self: Arc<Self>) {
-        let Some(route) = self.public_mailbox.get().filter(|r| r.receive) else {
+        let Some(offices) = self.public_mailbox.get() else {
             return;
         };
-        tokio::select! {
-            _ = self.watch_public_mail(route) => {},
-            _ = self.drain_public_mail(route) => {},
-        }
+        let node = &self;
+        futures_util::future::join_all(offices.routes.iter().filter(|r| r.receive).map(
+            |route| async move {
+                tokio::select! {
+                    _ = node.watch_public_mail(route) => {},
+                    _ = node.drain_public_mail(route) => {},
+                }
+            },
+        ))
+        .await;
     }
-    async fn drain_public_mail(self: &Arc<Self>, route: &PublicMailbox) {
+    async fn drain_public_mail(self: &Arc<Self>, route: &Arc<PublicMailbox>) {
         let mut network = self.network_changes.subscribe();
         loop {
             if self.runtime_work.is_closed() {
@@ -491,7 +617,7 @@ impl Node {
                     if changed.is_err() {
                         return;
                     }
-                    self.request_public_mail(None);
+                    for source in &route.peers {route.wake(source);}
                 },
             }
         }
@@ -505,6 +631,77 @@ mod tests {
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[test]
+    fn public_office_ranking_expires_and_read_success_does_not_clear_write_failure() {
+        let now = Instant::now();
+        let mut slow = Health::default();
+        let mut fast = Health::default();
+        slow.success(now - Duration::from_secs(2), true);
+        fast.success(now, false);
+        assert!(fast.rank(now) < slow.rank(now));
+        fast.failed = Some(now);
+        fast.success(now, false);
+        assert!(fast.rank(now) > Health::default().rank(now));
+        fast.success(now, true);
+        assert!(fast.rank(now) < slow.rank(now));
+        assert_eq!(
+            fast.rank(Instant::now() + Duration::from_secs(121)),
+            Health::default().rank(now)
+        );
+    }
+
+    #[tokio::test]
+    async fn desktop_subscription_budget_and_mail_wakes_are_scoped_to_each_office() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 47475);
+        let office = |id| {
+            json!({
+                "account": hex::encode(account.public().ed25519_pub),
+                "device": hex::encode(device.public().ed25519_pub),
+                "url": format!("https://office{id}.example"),
+                "office": DeviceIdentity::generate().public(),
+                "peers": [peer.public()], "send": false, "receive": true
+            })
+        };
+        let mut routes = (0..4).map(office).collect::<Vec<_>>();
+        let node =
+            super::super::test_support::node_with_files(dir.path(), device, account, &proof).0;
+        let configure = |routes: &[serde_json::Value]| {
+            node.configure_public_mailboxes(&json!(routes).to_string(), None)
+        };
+        let mut too_many = routes.clone();
+        too_many.push(routes[0].clone());
+        assert!(configure(&too_many).is_err());
+        for _ in 0..3 {
+            routes[0]["peers"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(DeviceIdentity::generate().public()));
+        }
+        assert!(configure(&routes).is_err());
+        routes[0]["peers"] = json!([peer.public()]);
+        assert!(configure(&routes).unwrap());
+        let offices = &node.public_mailbox.get().unwrap().routes;
+        assert_eq!(offices.len(), 4);
+        for route in offices {
+            route.peers[0].pending.store(false, Ordering::Release);
+        }
+        offices[1].wake(&offices[1].peers[0]);
+        for (i, route) in offices.iter().enumerate() {
+            assert_eq!(route.peers[0].pending.load(Ordering::Acquire), i == 1);
+        }
+        node.request_public_mail(Some(&peer.user_id()));
+        assert!(
+            offices
+                .iter()
+                .all(|route| route.peers[0].pending.load(Ordering::Acquire))
+        );
+    }
 
     #[tokio::test]
     async fn desktop_mailbox_restarts_at_last_committed_page_and_isolates_sources() {

@@ -1768,17 +1768,45 @@ mod tests {
         .unwrap();
         let mut settings = json!({"account":hex::encode(account.public().ed25519_pub),"device":hex::encode(reader.public().ed25519_pub),
             "url":origin,"office":office_identity,"peers":[contact.public()],"send":true,"receive":true});
-        assert!(
-            !desktop
-                .configure_public_mailbox(&settings.to_string(), Some(&ca))
-                .unwrap()
-        );
+        let configure =
+            |routes: Value| desktop.configure_public_mailboxes(&routes.to_string(), Some(&ca));
+        assert!(!configure(json!([settings])).unwrap());
         settings["device"] = json!(hex::encode(sender.public().ed25519_pub));
-        assert!(
-            desktop
-                .configure_public_mailbox(&settings.to_string(), Some(&ca))
-                .unwrap()
+        // Fail before disclosure at the first office. The remaining route
+        // must accept the original outbox event within this same flush.
+        let fallback_tls = lan_https::identity(&root.path().join("cert"), "localhost")
+            .unwrap()
+            .0;
+        let offline = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut first = settings.clone();
+        first["url"] = json!(format!(
+            "https://localhost:{}",
+            offline.local_addr().unwrap().port()
+        ));
+        first["office"] = json!(DeviceIdentity::generate().public());
+        let mut duplicate = first.clone();
+        duplicate["url"] = json!(format!("{origin}/"));
+        assert!(configure(json!([settings, duplicate])).is_err());
+        duplicate = first.clone();
+        duplicate["office"] = json!(office_identity);
+        assert!(configure(json!([settings, duplicate])).is_err());
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = attempts.clone();
+        let unavailable = axum::Router::new().route(
+            "/v1/identity",
+            axum::routing::post(move || async move {
+                hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                StatusCode::SERVICE_UNAVAILABLE
+            }),
         );
+        let (halt, stopped) = tokio::sync::oneshot::channel::<()>();
+        let failed_service = tokio::spawn(lan_https::serve(
+            offline,
+            fallback_tls,
+            unavailable,
+            stopped,
+        ));
+        assert!(configure(json!([first, settings])).unwrap());
         desktop.set_post_office_enabled(true);
         desktop.set_post_office_permissions(true, true);
         let logical = desktop
@@ -1786,6 +1814,7 @@ mod tests {
             .await
             .unwrap();
         desktop.flush_delivery(logical).await;
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
         let mut deposited = 0;
         client
             .device_mailbox(&sender, certify(&sender), &contact.public())
@@ -1808,6 +1837,19 @@ mod tests {
                 .account_delivery_custody(&target.account_id(), &[logical])
                 .contains_key(&logical)
         );
+        let second = desktop
+            .enqueue_to_account(&target.account_id(), b"second message", None)
+            .await
+            .unwrap();
+        desktop.flush_delivery(second).await;
+        assert!(
+            desktop
+                .account_delivery_custody(&target.account_id(), &[second])
+                .contains_key(&second)
+        );
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::Relaxed), 1);
+        halt.send(()).unwrap();
+        failed_service.await.unwrap();
         stop.send(()).unwrap();
         service.await.unwrap();
     }

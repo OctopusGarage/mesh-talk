@@ -74,13 +74,13 @@ impl Estimate {
     }
 }
 
-struct Sample {
+pub(super) struct Sample {
     mean_ms: f64,
     variation_ms: f64,
 }
 
 impl Sample {
-    fn observe(slot: &mut Option<Self>, elapsed: Duration) {
+    pub(super) fn observe(slot: &mut Option<Self>, elapsed: Duration) {
         let sample = elapsed.as_secs_f64().max(0.001) * 1000.0;
         if let Some(e) = slot {
             e.variation_ms = 0.75 * e.variation_ms + 0.25 * (sample - e.mean_ms).abs();
@@ -93,7 +93,7 @@ impl Sample {
         }
     }
 
-    fn margin(&self) -> Duration {
+    pub(super) fn margin(&self) -> Duration {
         Duration::from_secs_f64((self.mean_ms + 4.0 * self.variation_ms) / 1000.0)
     }
 }

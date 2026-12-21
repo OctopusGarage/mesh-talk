@@ -362,7 +362,7 @@ pub struct Node {
         Mutex<Option<Arc<super::channel_account_maintenance::AccountChannelMaintenanceTestHook>>>,
     pub(in crate::node) privacy: Arc<super::privacy_runtime::PrivacyControl>,
     /// Host preference. Relay selection and every relay dial consult this live flag.
-    pub(in crate::node) public_mailbox: std::sync::OnceLock<super::public_mailbox::PublicMailbox>,
+    pub(in crate::node) public_mailbox: std::sync::OnceLock<super::public_mailbox::PublicMailboxes>,
     pub(in crate::node) peer_mailbox: tokio::sync::watch::Sender<super::PeerMailboxPolicy>,
     pub(in crate::node) post_office_enabled: std::sync::atomic::AtomicBool,
     pub(in crate::node) post_office_send_enabled: std::sync::atomic::AtomicBool,

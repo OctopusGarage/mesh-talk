@@ -1915,7 +1915,9 @@ replies arrive without exposing restricted content or fetching artwork.
 A [desktop route](post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox)
 uses the signed-in device's certificate, explicit peer list and current
 direction policy. Bind it to the installation and account before opening
-a connection. Reuse the native bridge's pinned HTTPS challenge, page and
+a connection. Install the approved set together. Share a single bounded
+outbox attempt across offices. Keep subscription wakes, read progress and
+latency evidence separate for each office and correspondent. Reuse the native bridge's pinned HTTPS challenge, page and
 custody checks. The desktop owns its outbox and receive position. Store progress in the
 encrypted participant receive cache, bound to the account, both endpoint
 devices, office identity and origin. A missing checkpoint permits replay

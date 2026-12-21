@@ -739,8 +739,9 @@ revocation. Removing an account rule does not revoke individual credentials.
 
 ### Connect a signed-in desktop to a public mailbox
 
-For an explicit desktop route, set `MESH_TALK_DESKTOP_OFFICE` to one JSON
-object before starting the desktop. Use `account` for the account root and
+Before starting the desktop, set `MESH_TALK_DESKTOP_OFFICES` to a JSON array
+of one to four routes, at most 64 KiB in total. Each route is an object.
+Use `account` for the account root and
 `device` for the installation signing key. Both are lowercase hex Ed25519
 public keys. Supply
 a bare HTTPS origin in `url`, the approved office's public identity in
@@ -749,7 +750,21 @@ Each identity has `ed25519_pub` and `x25519_pub` arrays of 32 bytes.
 Set the boolean `send` and `receive` directions explicitly. Use only public
 information. The desktop checks the office signing key before presenting
 its account certificate. A different account or installation ignores the
-route. LAN-only and invisible modes suppress this public path.
+route. LAN-only and invisible modes suppress these public paths.
+Each active route needs a distinct HTTPS origin and office signing key.
+Allocate one socket per group of up to three receive correspondents per office,
+up to four sockets across the installation. A route set exceeding this limit
+fails before any route is installed. Send-only offices use no sockets.
+
+One desktop writer tries approved offices sequentially for a signed event.
+Rank by recent successful HTTPS exchange time with a variation margin.
+Move a failed write behind untried offices even when the office still allows
+reads. Observations expire after two minutes. Configuration order breaks ties.
+Divide the remaining one-minute budget among remaining offices, rechecking
+permission for each attempt. Stop at the first verified custody receipt.
+If a response was lost, more than one office may retain the same opaque event.
+This never creates a second native message or transfers a phone command
+to a different desktop outbox.
 
 Grant the device access to each pairwise mailbox at the office. The
 desktop uses the existing delivery queue and checks signed custody before
@@ -758,7 +773,9 @@ to another account by itself. A separately authorized path must carry
 the envelope to that account. A phone gateway suggestion grants no desktop
 access.
 
-The desktop HTTPS reader checks one bounded page per pending correspondent
+Each office has an independent desktop HTTPS reader. A socket change wakes
+only the matching mailbox on its originating office. A reader checks one
+bounded page per pending correspondent
 at startup, on network recovery and when reception is enabled. A conversation
 repair requests only that correspondent. Further pages use the same owner.
 On the first authorized read per correspondent the desktop loads an eight-byte

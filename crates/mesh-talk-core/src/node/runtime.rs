@@ -1115,7 +1115,11 @@ impl NodeRuntime {
                     if let Some(hook) = PRIVACY_OPEN_HOOKS.lock().unwrap().remove(&directory) {
                         hook();
                     }
-                    node.configure_privacy(&directory, &password, &own, visibility)
+                    node.configure_privacy(&directory, &password, &own, visibility)?;
+                    if let Ok(settings) = std::env::var("MESH_TALK_DESKTOP_OFFICES") {
+                        node.configure_public_mailboxes(&settings, None)?;
+                    }
+                    Ok::<_, std::io::Error>(())
                 })
                 .await
                 .map_err(|_| {
@@ -1124,10 +1128,6 @@ impl NodeRuntime {
                 .into_inner()?;
         }
         observe_phase("privacy_configured");
-        if let Ok(settings) = std::env::var("MESH_TALK_DESKTOP_OFFICE") {
-            node.configure_public_mailbox(&settings, None)
-                .map_err(RuntimeError::Io)?;
-        }
         visibility
             .set_public(!node.privacy_snapshot().invisible)
             .await;
