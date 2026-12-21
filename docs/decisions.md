@@ -1325,6 +1325,12 @@ Keep Lockdown Mode enabled on devices testing the restricted-session behavior.
 
 ## Select phone routes per capability
 
+Keep account grants, inbox wakeups and outbox recovery independent of the
+visible conversation. An approved account route uses one directory slot
+per installation. Mailbox-only grants retain their original scope. A wakeup
+carries no read authority. Resolve it locally before authenticated retrieval.
+See [phone directory replicas](post-office-federation.md#phone-directory-replicas).
+
 Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).
 The paired computer, LAN offices and public offices should serve the same
 foreground workflows within their grants. Keep account authority on linked

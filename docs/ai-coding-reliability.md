@@ -3505,6 +3505,13 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+For asynchronous browser evidence, await each read and test its resolved
+value. A pending Promise can satisfy a synchronous polling predicate before
+a transaction commits. Keep alternate writers blocked until the expected
+state is visible. The [office history fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+uses [waitForCommit](../scripts/validation/pwa-phone-pair.mjs) to check the
+desktop copy before unlocking phone backfill.
+
 For browser subscriptions, recheck the selected provider and conversation
 after asynchronous lookup and before calling subscribe or unsubscribe.
 Distinguish an unavailable API from a confirmed empty subscription. The
