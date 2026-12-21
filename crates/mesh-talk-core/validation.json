@@ -1015,6 +1015,7 @@
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
             "node::channel_account_maintenance::tests::scheduling_input_waits_for_history_without_blocking_its_reactor",
+            "node::channels::fanout_tests::account_maintenance_coalesces_backlog_and_retains_inflight_changes",
             "node::channel_account_maintenance::tests::unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions",
             "node::channels::fanout_tests::channel_custody_startup_continues_beyond_one_bounded_page_before_parking",
             "node::channels::fanout_tests::channel_custody_input_change_requires_complete_sweep_from_retained_cursor",

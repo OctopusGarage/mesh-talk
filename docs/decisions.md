@@ -25,6 +25,13 @@ stores. Probe their composite key with a bounded set of [statement shapes](perfo
 Keep actual results local to each read so newly committed history protects
 a contact immediately and unavailable metadata still fails closed.
 
+## Coalesce account-channel invalidations before observing state
+
+The timed maintenance owner reconciles current state for all trigger types.
+Use [one observation per queued burst](scheduled-work.md) and preserve
+notifications produced while it runs. This does not apply to consumers
+that need each channel identity or to event-only progress drivers.
+
 ## Share scope checks only inside a bounded database read
 
 For account-group evidence, reuse an active scope only while the profile

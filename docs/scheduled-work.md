@@ -23,6 +23,14 @@ deadline. A recently measured fast direct route gets a short head start of at
 most 200 ms for profile publication. A direct failure starts the relay path
 immediately, and unknown or slow routes use the existing concurrent paths.
 
+Timed account-channel maintenance treats roster, network, UI, document,
+availability and channel notifications as invalidations of the same input.
+Acknowledge the pending generations and resubscribe past any channel backlog
+before reading current state. Keep later changes pending through all waits.
+An early wake may reuse its fresh scheduling input for admission. Completion
+still checks current state independently. Event-only drivers keep their own
+progress behavior.
+
 When a group-control fanout is already waiting for repair, the first changed
 member route can advance its existing retry. Further roster changes for the
 same outstanding work coalesce for up to 60 seconds. An earlier ordinary

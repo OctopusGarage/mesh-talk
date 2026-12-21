@@ -409,7 +409,14 @@ impl Node {
         // retained work, so their existing progress contract stays independent.
         if timed_recovery && Instant::now() < work.deadline() {
             let input = work.input(self).await.ok();
-            if input.is_some() && input == work.observed_input {
+            if let Some(selected) = input {
+                if Some(selected) == work.observed_input {
+                    return;
+                }
+                // No work or wait separates the early check from admission.
+                // The completion check below still takes a fresh observation.
+                self.maintain_selected_account_channels(work, Some(selected))
+                    .await;
                 return;
             }
         }
@@ -421,6 +428,15 @@ impl Node {
         work: &mut ChannelAccountMaintenance,
     ) {
         let selected_input = work.input(self).await.ok();
+        self.maintain_selected_account_channels(work, selected_input)
+            .await;
+    }
+
+    async fn maintain_selected_account_channels(
+        self: &Arc<Self>,
+        work: &mut ChannelAccountMaintenance,
+        selected_input: Option<[u8; 32]>,
+    ) {
         if selected_input.is_some()
             && work.input == selected_input
             && Instant::now() < work.deadline()

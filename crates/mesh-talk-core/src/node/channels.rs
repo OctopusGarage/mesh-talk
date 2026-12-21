@@ -1437,6 +1437,20 @@ impl Node {
             if periodic_wake && !self.channel_recovery_periodic_enabled(periodic) {
                 continue;
             }
+            let timed = self.channel_recovery_periodic_enabled(periodic);
+            if timed {
+                // Each signal requests the same current-state observation.
+                // Only retire backlog before capturing inputs. Updates during
+                // storage or network waits remain queued for the next turn.
+                availability.mark_unchanged();
+                ui.mark_unchanged();
+                documents.mark_unchanged();
+                roster.mark_unchanged();
+                network.mark_unchanged();
+                if !metadata.is_empty() {
+                    metadata = metadata.resubscribe();
+                }
+            }
             #[cfg(test)]
             if periodic_wake {
                 self.trace_account_client(&self.identity.public(), || {
@@ -1447,11 +1461,8 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 "channel_recovery_maintenance_begin".into()
             });
-            self.maintain_account_channels_after_wake(
-                &mut work,
-                self.channel_recovery_periodic_enabled(periodic),
-            )
-            .await;
+            self.maintain_account_channels_after_wake(&mut work, timed)
+                .await;
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 "channel_recovery_maintenance_done".into()
@@ -5912,6 +5923,64 @@ mod fanout_tests {
             }
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test]
+    async fn account_maintenance_coalesces_backlog_and_retains_inflight_changes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let channel = crate::channel::new_channel_id();
+        let begins = Arc::new(AtomicUsize::new(0));
+        let (done, mut completed) = tokio::sync::mpsc::unbounded_channel();
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let begins = begins.clone();
+            let updates = node.channel_changes.clone();
+            move |_, event| match event.as_str() {
+                "channel_recovery_maintenance_begin" => {
+                    if begins.fetch_add(1, Ordering::Relaxed) == 1 {
+                        // Already admitted work cannot consume this next generation.
+                        updates.send(channel).unwrap();
+                    }
+                }
+                "channel_recovery_maintenance_done" => {
+                    done.send(()).unwrap();
+                }
+                _ => {}
+            }
+        }));
+        let worker = node.clone().run_account_channel_maintenance_loop(true);
+        tokio::pin!(worker);
+        // Consume the initial deadline before building a burst.
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::select! {
+                biased;
+                phase = completed.recv() => phase.unwrap(),
+                () = &mut worker => panic!("maintenance owner stopped"),
+            }
+        })
+        .await
+        .unwrap();
+        for _ in 0..300 {
+            node.channel_changes.send(channel).unwrap();
+        }
+        node.note_ui_change();
+        node.account_document_updates
+            .send_modify(|r| *r = r.wrapping_add(1));
+        tokio::time::timeout(Duration::from_secs(15), async {
+            tokio::select! {
+                () = &mut worker => panic!("maintenance owner stopped"),
+                () = async {
+                    completed.recv().await.unwrap();
+                    completed.recv().await.unwrap();
+                } => {}
+            }
+        })
+        .await
+        .expect("pending and in-flight updates must each run");
+        // Drive through the owner's yield and poll its next receive directly.
+        assert!(futures_util::poll!(&mut worker).is_pending());
+        assert_eq!(begins.load(Ordering::Relaxed), 3);
     }
 
     #[tokio::test(start_paused = true)]

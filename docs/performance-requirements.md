@@ -1982,6 +1982,15 @@ and the local channel checkpoint together. A foreign profile fails closed.
 change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
+### Account channel invalidations
+
+Use one initial scheduling observation for a burst of already queued
+invalidations. Keep the retry deadline for incomplete work. No per-channel
+queue survives the turn in this owner. Verify broadcast lag, overlapping
+watch changes and an update during work with
+`account_maintenance_coalesces_backlog_and_retains_inflight_changes`.
+The independent control replay and custody subscribers retain their events.
+
 ### Account contact reconciliation
 
 Local maintenance advances at most one 16-item page per direction. Publication
