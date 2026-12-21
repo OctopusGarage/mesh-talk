@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Resume pending attachment pulls when a direct route recovers
+
+A participant can stay visible while a direct path fails and returns at the
+same address. Let the [receive worker](scheduled-work.md#choose-an-existing-owner)
+observe the roster's rate-limited recovery signal independently of DM delivery.
+Keep the existing permission checks and sparse repair for unchanged routes.
+
 ## Keep mailbox request preparation expiry local
 
 A background mailbox drain can spend its remaining idle allowance selecting

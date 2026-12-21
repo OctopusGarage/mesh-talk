@@ -1023,6 +1023,10 @@ without letting stale evidence authorize it.
 Compare the prior public deadline with current private evidence before
 installing a refreshed public lease. The sibling availability tests pair
 `refreshed_same_endpoint_after_public_expiry_pulls_without_tick` with
+When multiple workers depend on route repair, preserve independent wakeups.
+Exercise a failed transfer followed by recovery at the same address before
+the first retry timer. Verify the saved bytes as in
+`file_producer_retries_accepted_download_on_same_address_recovery`.
 `continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease`
 to cover recovery and steady-state work on the same address.
 

@@ -311,6 +311,7 @@ pub struct Roster {
     changes: std::sync::Arc<Notify>,
     channel_routes: HashSet<UserId>,
     online_notify: std::sync::Arc<Notify>,
+    direct_repairs: tokio::sync::watch::Sender<()>,
     recovery: HashMap<UserId, Instant>,
     pending_routes: std::collections::BTreeSet<UserId>,
     opened: Option<PublicIdentity>,
@@ -334,6 +335,7 @@ impl Default for Roster {
             changes: std::sync::Arc::new(Notify::new()),
             channel_routes: HashSet::new(),
             online_notify: Default::default(),
+            direct_repairs: tokio::sync::watch::channel(()).0,
             recovery: Default::default(),
             pending_routes: Default::default(),
             opened: None,
@@ -469,6 +471,13 @@ impl Roster {
         self.recovery.insert(id.to_owned(), now);
         self.pending_routes.insert(id.to_owned());
         self.online_notify.notify_one();
+        self.direct_repairs.send_replace(());
+    }
+
+    /// Independent of the DM worker's consumable queue. This is a scheduling
+    /// hint only, subject to the same per-device cooldown as direct repair.
+    pub(crate) fn subscribe_direct_repairs(&self) -> tokio::sync::watch::Receiver<()> {
+        self.direct_repairs.subscribe()
     }
 
     pub(crate) fn take_repairs(&mut self) -> (Vec<PublicIdentity>, Option<Announce>) {
@@ -1760,6 +1769,7 @@ mod routed_tests {
         let mut roster = Roster::default();
         let relay: SocketAddr = "127.0.0.1:47479".parse().unwrap();
         let id = &proof.user_id;
+        let mut repairs = roster.subscribe_direct_repairs();
         for origin in 1..=31 {
             roster.update_relayed(&proof, relay, "self");
             roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, origin);
@@ -1776,14 +1786,18 @@ mod routed_tests {
                     .is_empty()
             );
         }
+        assert!(!repairs.has_changed().unwrap());
         let ip = "100.64.0.1".parse().unwrap();
         roster.update_routed(&proof, ip, "self");
         assert!(roster.take_online_peers().is_empty());
         assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        assert!(repairs.has_changed().unwrap());
+        repairs.mark_unchanged();
         roster.peers.get_mut(id).unwrap().routes[1].last_seen -= Duration::from_secs(20);
         roster.update_routed(&proof, ip, "self");
         assert!(roster.take_online_peers().is_empty());
         assert!(roster.take_repairs().0.is_empty());
+        assert!(!repairs.has_changed().unwrap());
         // A fresh office must not mask recovery at the same direct address.
         roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 32);
         *roster.recovery.get_mut(id).unwrap() -= Duration::from_secs(61);
@@ -1791,6 +1805,7 @@ mod routed_tests {
         roster.update_routed(&proof, ip, "self");
         assert!(roster.take_online_peers().is_empty());
         assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        assert!(repairs.has_changed().unwrap());
         for route in &mut roster.peers.get_mut(id).unwrap().routes {
             route.last_seen -= CROSS_NETWORK_PRESENCE_TTL;
             route.presence_expires_at = Some(Instant::now() - CROSS_NETWORK_PRESENCE_TTL);

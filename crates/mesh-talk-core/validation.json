@@ -1314,6 +1314,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "file_producer_retries_accepted_download_on_same_address_recovery",
             "post_office_use_can_be_disabled_and_reenabled",
             "invisible_late_invitation_can_arrive_through_an_allowed_post_office",
             "account_dm_recovers_when_only_the_mailbox_returns",

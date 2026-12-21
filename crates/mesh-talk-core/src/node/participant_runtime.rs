@@ -140,10 +140,18 @@ impl Node {
         let mut channels = node.subscribe_channel_changes();
         let mut peers = node.file_pull_peers();
         let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+        let mut repairs = node
+            .roster
+            .lock()
+            .expect("roster lock")
+            .subscribe_direct_repairs();
         loop {
             let Some(permit) = node.runtime_work.admit() else {
                 break;
             };
+            // This pass sees prior routes. Retain any recovery that races the
+            // pull, even if presence and the endpoint set stay unchanged.
+            repairs.mark_unchanged();
             let receiving = Arc::clone(&node);
             // The blocking owner destroys captured Node references
             // before releasing retirement admission, including when
@@ -163,17 +171,18 @@ impl Node {
                 _ = node.pull_pending_files_in_runtime() => {},
                 _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
             }
-            let (wait, _pending) = node.file_pull_schedule(delay);
-            let changed = node
-                .wait_for_file_pull(
+            let (wait, pending) = node.file_pull_schedule(delay);
+            let changed = tokio::select! {
+                _ = repairs.changed(), if pending => true,
+                changed = node.wait_for_file_pull(
                     &mut network,
                     &mut roster,
                     &mut available,
                     &mut channels,
                     &mut peers,
                     wait,
-                )
-                .await;
+                ) => changed,
+            };
             delay = if changed {
                 Duration::from_secs(FILE_PULL_INTERVAL_SECS)
             } else {
