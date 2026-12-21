@@ -4292,8 +4292,11 @@ are advisory, exclude separate watch dials and cannot reconstruct a historical
 permit inventory. Recovery warnings distinguish stream origin, zero-based turn
 and request phase (probe, forward, finish, reverse or legacy). These local
 observations cannot identify a remote cause on their own.
-Local capacity failures leave relay health unchanged and the operation's
-existing retry schedule remains responsible for progress.
+Local capacity failures and host admission denials leave relay health
+unchanged. If a privacy change invalidates a channel, discard its reply and
+keep unconfirmed work pending. Each new attempt checks current authorization
+under the existing retry schedule. An unrelated message can use the same
+relay immediately.
 
 Authentication admission is separate from reusable sessions. Concurrent fresh
 handshakes for the same full peer identity, canonical candidate endpoint and

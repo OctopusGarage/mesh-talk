@@ -51,6 +51,14 @@ Read indexed legacy membership facts in guarded pages of at most eight
 lifetimes, releasing the profile connection between pages. See the
 [network contract](network-design-reference.md).
 
+## Keep local admission denial out of relay health
+
+A local privacy change can invalidate an in-flight relay exchange while
+another destination still needs that relay. Classify the obsolete channel
+as a stale local view. Keep remote failures on the existing cooldown and
+require fresh authorization before retrying. See the
+[delivery owner](../crates/mesh-talk-core/src/node/delivery_runtime.rs).
+
 ## Federation retries separate route and local pressure
 
 One failed address must not increase the delay of a later local retry on a

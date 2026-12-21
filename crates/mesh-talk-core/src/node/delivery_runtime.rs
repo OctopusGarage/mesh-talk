@@ -31,7 +31,12 @@ pub(super) enum LocalRelayPause {
 pub(super) fn local_relay_pause(error: &SessionError) -> Option<LocalRelayPause> {
     match error {
         SessionError::ResourceUnavailable => Some(LocalRelayPause::Resource),
-        SessionError::Store(LogError::StaleCursor) => Some(LocalRelayPause::StaleView),
+        // A local policy change can retire an in-flight exchange. Leave the
+        // relay eligible for other destinations without retrying the old frame.
+        SessionError::Store(LogError::StaleCursor)
+        | SessionError::Transport(crate::transport::TransportError::AdmissionDenied) => {
+            Some(LocalRelayPause::StaleView)
+        }
         SessionError::Transport(error) if super::session_pool::local_capacity_busy(error) => {
             Some(LocalRelayPause::Capacity)
         }
@@ -7040,7 +7045,8 @@ mod diagnostic_tests {
         node.replace_verified_dm_pull_peers(vec![peer.user_id.clone()]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let relay = Announce::new_post_office(&DeviceIdentity::generate(), "Relay", addr.port());
+        let identity = DeviceIdentity::generate();
+        let relay = Announce::new_post_office(&identity, "Relay", addr.port());
         node.roster
             .lock()
             .unwrap()
@@ -7082,6 +7088,35 @@ mod diagnostic_tests {
                 .contains_work_event(destination.event.id)
         );
         drop(permits);
+
+        // A change of local policy while the relay is replying retires the
+        // old channel. It must not penalize this relay for the next message.
+        let (held, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(node.replicate_delivery_destination(&destination), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = crate::transport::SecureChannel::accept(stream, &identity)
+                    .await
+                    .unwrap();
+                channel.recv().await.unwrap();
+                node.privacy
+                    .generation
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                channel.send(b"obsolete reply").await.unwrap();
+            })
+        })
+        .await
+        .unwrap();
+        assert!(!held);
+        assert!(
+            node.relay_retry_due(&public),
+            "local policy retired the channel"
+        );
+        assert!(
+            node.delivery
+                .lock()
+                .unwrap()
+                .contains_work_event(destination.event.id)
+        );
 
         // The next attempt reaches the real socket immediately. An EOF during
         // authentication, unlike local pressure, must cool down the relay.
@@ -7162,6 +7197,9 @@ mod diagnostic_tests {
         );
         for error in [
             crate::node::session::SessionError::ResourceUnavailable,
+            crate::node::session::SessionError::Transport(
+                crate::transport::TransportError::AdmissionDenied,
+            ),
             crate::node::session::SessionError::Store(crate::eventlog::LogError::StaleCursor),
             crate::node::session::SessionError::Transport(crate::transport::TransportError::Noise(
                 "TCP connection capacity busy".into(),

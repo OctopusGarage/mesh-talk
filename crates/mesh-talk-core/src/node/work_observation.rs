@@ -802,6 +802,10 @@ mod tests {
         for (error, expected) in [
             (SessionError::ResourceUnavailable, reason::DRAIN_RESOURCE),
             (
+                SessionError::Transport(TransportError::AdmissionDenied),
+                reason::DRAIN_STALE,
+            ),
+            (
                 SessionError::Store(LogError::StaleCursor),
                 reason::DRAIN_STALE,
             ),

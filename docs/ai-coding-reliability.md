@@ -942,15 +942,18 @@ errors. The mailbox-only DM recovery test starts with an oversized parent held o
 relay custody, recovery of the exact signed parent, and recipient confirmation
 for both messages.
 
-The participant relay owner distinguishes local resource deferral and a stale
-store cursor from relay failure. These outcomes preserve the relay's existing
-health and stay under the operation's retry pacing. Route failures still
-activate the relay cooldown. The [candidate ranking regression](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
-requires a measured healthy relay to stay eligible after either local deferral.
+The participant relay owner distinguishes local resource deferral, a stale
+store cursor and local channel admission denial from relay failure. These
+outcomes preserve relay health and stay under the operation's retry pacing.
+Route failures still activate the relay cooldown. The
+[candidate ranking regression](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
+requires a measured healthy relay to stay eligible after each local deferral.
 Preserve typed admission errors through the caller that records relay health.
 Exercise `delivery_pull_local_socket_pressure` through the actual pull
 and custody paths. Exhaust local peer sockets and check that work stays
-pending. Release the sockets and verify immediate retry.
+pending. Release the sockets and verify immediate retry. Change the privacy
+generation while a custody reply is in flight. Reject the obsolete reply,
+keep the message pending and allow a fresh operation on the same relay.
 A remote authentication failure must still trigger the cooldown.
 
 For a live direct send, occupy every socket for the exact device while
