@@ -170,11 +170,20 @@ After enabling trust in system settings, tap **Verify connections**.
 The phone checks the listed identities. Only the operating system can
 grant certificate trust.
 
-On opening a chat, the phone checks the offices recommended by synchronized
-computers. An office with account access can accept the phone automatically.
+When you open a chat, the phone checks up to eight suggested offices,
+including public offices configured on your synchronized computers.
+Nearby offices fill the remaining places after saved suggestions.
+An office with account access can accept the phone automatically.
 A desktop-only permission does not transfer to the phone. Use **Post-office
 access** in the chat for a restricted office. No new phone pairing is needed.
 
+While the app is open and unlocked, it can listen to four computers and
+six offices at once. LAN and public offices share those six places. Switching
+the sending route keeps other healthy listeners connected.
+
+For example, at home the phone can use a nearby computer. On mobile data,
+it can fall back to an approved public office. Back on Wi-Fi, the phone
+checks that it can read the chat through the computer before switching back.
 If a computer may already have accepted a message, the phone retries
 through that same computer. It can use another computer for new requests.
 
