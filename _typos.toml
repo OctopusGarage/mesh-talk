@@ -51,6 +51,11 @@ extend-glob = ["flags.svg", "country-flags.spec.ts"]
 BA = "BA"
 FO = "FO"
 
+[type.macos-titlebar]
+extend-glob = ["macos-titlebar.spec.ts"]
+# The Brazilian Portuguese compose label is asserted verbatim.
+extend-ignore-re = ['"Novo momento"']
+
 [type.permission-guide]
 extend-glob = ["PermissionGuide.m"]
 # Portuguese instructions for enabling Mesh Talk in macOS settings.
