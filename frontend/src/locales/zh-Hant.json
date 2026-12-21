@@ -96,6 +96,8 @@
     "outgoing": "僅送出的訊息",
     "history": "上下文訊息數",
     "historyNotice": "私聊時會向此 AI 服務傳送雙方的歷史訊息，即使只翻譯單一方向。可能產生額外費用。",
+    "groupHistoryNotice": "僅對本群組生效。即使只翻譯單一方向，也會向此 AI 服務傳送多位群組成員的歷史訊息，可能產生額外費用。",
+    "groupHistoryOnce": "傳送最近最多 5 則群組訊息給 AI 翻譯一次",
     "historyOnce": "參考雙方最近 5 則訊息翻譯一次",
     "historyUsed": "已參考 {{n}} 則歷史訊息",
     "inputMode": "輸入翻譯",

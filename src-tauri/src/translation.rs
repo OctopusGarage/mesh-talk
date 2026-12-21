@@ -215,7 +215,7 @@ fn update(
             next.preview = false;
             next.history_limit = None;
         }
-        if next.provider.relay_index().is_none() || peer.starts_with("group:") {
+        if next.provider.relay_index().is_none() {
             next.history_limit = None;
         }
         if !next.enabled || peer == "defaults" {
@@ -286,13 +286,19 @@ fn update(
         return Err(invalid());
     }
     let local = settings.overrides.get(&peer);
+    let mut device_defaults = settings.defaults.clone();
+    // Device-wide context consent covers direct chats only. A group must
+    // opt in locally, including after resetting its other preferences.
+    if peer.starts_with("group:") {
+        device_defaults.history_limit = None;
+    }
     Ok(Effective {
         selection_provider: settings.selection_provider.unwrap_or_default(),
         relay: settings.relay.clone(),
         relays: settings.relays.clone(),
-        policy: local.unwrap_or(&settings.defaults).clone(),
+        policy: local.unwrap_or(&device_defaults).clone(),
         native_available: native::available(),
-        device_defaults: settings.defaults.clone(),
+        device_defaults,
         inherited: peer != "defaults" && local.is_none(),
     })
 }
@@ -357,6 +363,8 @@ pub(crate) async fn conversation_translation(
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct HistoryLine {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker: Option<u8>,
     outgoing: bool,
     text: String,
 }
@@ -370,7 +378,7 @@ pub(super) struct TranslationHistory {
 }
 
 impl TranslationHistory {
-    fn allowed(&self, policy: &Policy, purpose: online::Purpose) -> bool {
+    fn allowed(&self, policy: &Policy, purpose: online::Purpose, group: bool) -> bool {
         use online::Purpose;
         let limit = match (self.once, purpose) {
             (true, Purpose::Manual) => 5,
@@ -382,7 +390,13 @@ impl TranslationHistory {
         !self.lines.is_empty()
             && self.lines.len() <= limit
             && self.lines.iter().all(|line| {
-                !line.text.trim().is_empty()
+                let valid_speaker = match (group, line.speaker) {
+                    (false, None) => true,
+                    (true, Some(id)) => id <= 21 && (id == 0) == line.outgoing,
+                    _ => false,
+                };
+                valid_speaker
+                    && !line.text.trim().is_empty()
                     && !line.text.contains('\0')
                     && line.text.chars().count() <= 500
             })
@@ -414,9 +428,9 @@ impl OnlineRequest {
 
     fn authorized(&self, policy: &Policy, provider: Provider, code: &str) -> bool {
         if let Some(history) = &self.history
-            && (!valid_account(&self.peer)
+            && (!valid_peer(&self.peer)
                 || provider.relay_index().is_none()
-                || !history.allowed(policy, self.purpose))
+                || !history.allowed(policy, self.purpose, self.peer.starts_with("group:")))
         {
             return false;
         }
@@ -681,6 +695,51 @@ mod tests {
         request.history.as_mut().unwrap().lines[0].text = "ok".into();
         request.peer = format!("group:{}", "a".repeat(64));
         assert!(!allowed(&request, &policy));
+    }
+
+    #[test]
+    fn group_history_is_per_group_and_never_inherited() {
+        let group = format!("group:{}", "a".repeat(64));
+        let mut prefs: Preferences = serde_json::from_value(serde_json::json!({
+            "relay":{"endpoint":"https://example.org/v1/chat/completions","model":"demo","revision":"a".repeat(32)},
+            "defaults":{"provider":"relay","enabled":true,"target":"en","direction":"both","preview":false,"history_limit":10}
+        })).unwrap();
+        let inherited = update(&mut prefs, group.clone(), None, false).unwrap();
+        assert_eq!(inherited.device_defaults.history_limit, None);
+        assert_eq!(inherited.policy.history_limit, None);
+        let mut request: OnlineRequest = serde_json::from_value(serde_json::json!({
+            "peer":group, "purpose":"incoming", "relay_revision":"a".repeat(32),
+            "history":{"once":false,"outgoing":false,"lines":[{"outgoing":false,"speaker":2,"text":"Ready?"}]}
+        })).unwrap();
+        let allowed = |r: &OnlineRequest, p: &Policy| r.authorized(p, Provider::Relay, "en");
+        assert!(!allowed(&request, &inherited.policy));
+        let mut policy = inherited.policy;
+        policy.history_limit = Some(3);
+        let local = update(&mut prefs, group.clone(), Some(policy), false).unwrap();
+        assert!(allowed(&request, &local.policy));
+        let mut prefs: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(allowed(
+            &request,
+            &update(&mut prefs, group.clone(), None, false)
+                .unwrap()
+                .policy
+        ));
+        assert_eq!(
+            update(&mut prefs, format!("group:{}", "b".repeat(64)), None, false)
+                .unwrap()
+                .policy
+                .history_limit,
+            None
+        );
+        let reset = update(&mut prefs, group, None, true).unwrap();
+        assert!(!allowed(&request, &reset.policy));
+        assert_eq!(prefs.defaults.history_limit, Some(10));
+        request.history.as_mut().unwrap().once = true;
+        request.purpose = online::Purpose::Manual;
+        assert!(allowed(&request, &reset.policy));
+        request.history.as_mut().unwrap().lines[0].speaker = Some(0);
+        assert!(!allowed(&request, &reset.policy));
     }
 
     #[test]

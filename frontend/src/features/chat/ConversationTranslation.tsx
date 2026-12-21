@@ -157,6 +157,7 @@ function Options({
       );
   }, [languages, state.pickingDraft]);
   const { scope, target, update } = state;
+  const group = !defaults && JSON.parse(scope).peer.startsWith("group:");
   const relay = isRelay(state.provider);
   const config = profile(state, state.provider);
   const relayLabel = isRelay(state.provider)
@@ -640,39 +641,40 @@ function Options({
               </Choice>
             </label>
           )}
-          {relay &&
-            config &&
-            (defaults ||
-              !JSON.parse(state.scope).peer.startsWith("group:")) && (
-              <div className="space-y-1">
-                <label className={row}>
-                  {t("translation.history")}
-                  <Choice
-                    display={
-                      state.history_limit
-                        ? String(state.history_limit)
-                        : t("translation.off")
-                    }
-                    value={String(state.history_limit ?? 0)}
-                    onChange={(e) =>
-                      void update({
-                        history_limit: Number(e.target.value) || null,
-                      })
-                    }
-                  >
-                    <option value="0">{t("translation.off")}</option>
-                    {[3, 5, 10, 20].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </Choice>
-                </label>
-                <p className="text-xs text-muted-foreground">
-                  {t("translation.historyNotice")}
-                </p>
-              </div>
-            )}
+          {relay && config && (
+            <div className="space-y-1">
+              <label className={row}>
+                {t("translation.history")}
+                <Choice
+                  display={
+                    state.history_limit
+                      ? String(state.history_limit)
+                      : t("translation.off")
+                  }
+                  value={String(state.history_limit ?? 0)}
+                  onChange={(e) =>
+                    void update({
+                      history_limit: Number(e.target.value) || null,
+                    })
+                  }
+                >
+                  <option value="0">{t("translation.off")}</option>
+                  {[3, 5, 10, 20].map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                </Choice>
+              </label>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  group
+                    ? "translation.groupHistoryNotice"
+                    : "translation.historyNotice",
+                )}
+              </p>
+            </div>
+          )}
           {!defaults && state.enabled && <ComparisonSettings state={state} />}
           <label className={row + " border-t pt-3"}>
             {t("translation.inputMode")}
@@ -885,6 +887,12 @@ function DefaultSummary({
             </>
           )}
           {t("translation.inputMode")} {t("translation." + draftMode(policy))}
+        </p>
+      )}
+      {relay && (
+        <p>
+          {t("translation.history")} ·{" "}
+          {policy.history_limit ?? t("translation.off")}
         </p>
       )}
       {google && current !== "google" && <p>{t("translation.onlineNotice")}</p>}

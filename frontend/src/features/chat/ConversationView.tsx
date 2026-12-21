@@ -1158,7 +1158,15 @@ export function ConversationView() {
                     )}
                     <ArrivalBubble
                       readHistory={
-                        active.kind === "account" &&
+                        (active.kind === "account" ||
+                          (currentGroup &&
+                            activeChannel &&
+                            !activeChannel.temporary &&
+                            !pendingInvite)) &&
+                        !readOnly &&
+                        !exactContext &&
+                        !m.announcement &&
+                        !m.metadataPending &&
                         !isPersonal &&
                         owner &&
                         m.id &&
@@ -1166,8 +1174,20 @@ export function ConversationView() {
                         !m.failed &&
                         !m.call
                           ? (limit) =>
-                              precedingText(messages, i, limit, (id) =>
-                                isConcealed(concealmentKey(owner, key, id)),
+                              precedingText(
+                                messages,
+                                i,
+                                limit,
+                                (id) =>
+                                  isConcealed(concealmentKey(owner, key, id)),
+                                isChannel
+                                  ? (device) =>
+                                      roster.accountForMember(
+                                        memberByDevice.get(device) ?? {
+                                          user_id: device,
+                                        },
+                                      ) || device
+                                  : undefined,
                               )
                           : undefined
                       }

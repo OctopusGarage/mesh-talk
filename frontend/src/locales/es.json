@@ -96,6 +96,8 @@
     "outgoing": "Solo enviados",
     "history": "Mensajes anteriores",
     "historyNotice": "En chats privados se envían mensajes anteriores de ambos participantes a esta IA, incluso al traducir en un solo sentido. Puede tener un coste adicional.",
+    "groupHistoryNotice": "Solo para este grupo. Se envían mensajes anteriores de varios miembros a esta IA incluso al traducir en un solo sentido. Puede tener un coste adicional.",
+    "groupHistoryOnce": "Traducir una vez enviando a la IA hasta 5 mensajes anteriores del grupo",
     "historyOnce": "Traducir una vez con hasta 5 mensajes anteriores de ambos",
     "historyUsed": "Se usaron {{n}} mensajes anteriores",
     "inputMode": "Traducción del borrador",

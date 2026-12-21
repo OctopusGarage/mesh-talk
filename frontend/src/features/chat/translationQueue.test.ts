@@ -183,3 +183,25 @@ it("stops at a gap over 30 minutes but retains a continuous conversation", () =>
   ).toEqual(["today", "later"]);
   expect(precedingText(rows, 1, 5, () => false)).toEqual([]);
 });
+
+it("uses request-local group speakers across linked devices without exposing identifiers", () => {
+  const rows = ["a-phone", "b", "c", "self", "b", "hidden", "a-desktop"].map(
+    (who, i) => ({ ...chatLine("line" + i, i), who, fromMe: who === "self" }),
+  );
+  const account = (device: string) =>
+    device.startsWith("a-") ? "account-a" : device;
+  const select = (index: number) =>
+    precedingText(rows, index, 10, (id) => id === "line5", account);
+  expect(select(6)).toEqual([
+    { outgoing: false, text: "line0", speaker: 1 },
+    { outgoing: false, text: "line1", speaker: 2 },
+    { outgoing: false, text: "line2", speaker: 3 },
+    { outgoing: true, text: "line3", speaker: 0 },
+    { outgoing: false, text: "line4", speaker: 2 },
+  ]);
+  expect(select(3).map((x) => x.speaker)).toEqual([4, 3, 2]);
+  rows[6].replyTo = "line1";
+  expect(select(6)).toEqual([{ outgoing: false, text: "line1", speaker: 2 }]);
+  rows[6].replyTo = "line5";
+  expect(select(6)).toEqual([]);
+});

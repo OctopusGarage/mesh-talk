@@ -824,12 +824,17 @@ host with the Bearer key and the model when specified. The same direction and dr
 as Google apply. There is no automatic fallback.
 
 In **Chat translation → Previous messages**, choose Off (the default), 3, 5,
-10 or 20 for the primary AI service. This applies to direct chats and can be
-overridden per chat. Even with one-way translation, the service receives
-earlier text from **both sides**. Overlapping requests may send the same
-text again and cost more. Switching services or replacing the profile clears
-the grant. With this option off, right-click a direct message to translate
-once with up to five previous messages. This does not enable automatic sharing.
+10 or 20 for the primary AI service. Device defaults apply to direct chats.
+For a regular group, open **More → Chat translation → Previous messages**
+in that group. Each group starts with context off. Using device defaults again
+turns group context off. Switching services or replacing the profile clears
+the grant. With context off, right-click a message to translate once with up
+to five previous messages. This does not enable automatic sharing.
+
+Even with one-way translation, the service can receive earlier text from
+both sides or multiple group members, including loaded messages above the
+viewport. Names and mentions in message bodies remain visible to the service.
+Overlapping requests may send the same text again and cost more.
 
 Only the preceding positions already loaded before the visible target are
 considered. For a reply, only the referenced message is used, even after a long
@@ -838,8 +843,9 @@ alone. For ordinary messages, selection stops at the first gap of
 more than 30 minutes between adjacent messages. Skipping ineligible rows never
 expands the window. No older page is fetched. Each excerpt is limited to 500 Unicode characters and the
 total to 3,000, prioritizing recent messages. The request distinguishes the
-speakers by direction and omits their account IDs. With no eligible history,
-only the target is sent. Group chats, drafts, expiring targets, comparison
+speakers by direction in direct chats and by temporary numbers in groups.
+It omits member names and account or device IDs from the speaker fields. With no eligible history,
+only the target is sent. Temporary groups, drafts, expiring targets, comparison
 alternatives and external selections never include history.
 
 Requests time out after 30 seconds with a 256 KiB response limit. After an

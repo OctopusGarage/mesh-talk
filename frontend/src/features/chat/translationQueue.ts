@@ -3,7 +3,7 @@ import { decodeCodeBlock } from "@/lib/codeBlock";
 
 export type HistoryReader = (
   limit: number,
-) => { outgoing: boolean; text: string }[];
+) => { outgoing: boolean; text: string; speaker?: number }[];
 
 const TOPIC_GAP_MS = 30 * 60_000;
 
@@ -12,10 +12,16 @@ export function precedingText(
   index: number,
   limit: number,
   concealed: (id: string) => boolean,
+  groupAuthor?: (device: string) => string,
 ) {
   const lines: ReturnType<HistoryReader> = [];
   const target = messages[index];
   if (!target) return lines;
+  // The host labels the target 0 (self) or 1 (incoming). No stable
+  // member identifier leaves this per-request map.
+  const speakers = groupAuthor ? new Map<string, number>() : undefined;
+  if (groupAuthor && !target.fromMe) speakers?.set(groupAuthor(target.who), 1);
+  let nextSpeaker = 2;
   let remaining = 3000;
   // Bound inspected positions even when most rows are ineligible.
   for (
@@ -53,7 +59,20 @@ export function precedingText(
     const chars = Array.from(m.text).slice(0, Math.min(remaining, 500));
     const text = chars.join("");
     if (!text.trim()) continue;
-    lines.push({ outgoing: m.fromMe, text });
+    let speaker: number | undefined;
+    if (groupAuthor && speakers) {
+      if (m.fromMe) speaker = 0;
+      else {
+        const author = groupAuthor(m.who);
+        speaker = speakers.get(author) ?? nextSpeaker++;
+        speakers.set(author, speaker);
+      }
+    }
+    lines.push({
+      outgoing: m.fromMe,
+      text,
+      ...(speaker !== undefined && { speaker }),
+    });
     if (target.replyTo) break;
     remaining -= chars.length;
   }

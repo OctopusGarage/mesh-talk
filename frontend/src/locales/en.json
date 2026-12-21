@@ -96,6 +96,8 @@
     "outgoing": "Sent only",
     "history": "Previous messages",
     "historyNotice": "In direct chats, send earlier messages from both sides to this AI service, even when translating one direction. Extra charges may apply.",
+    "groupHistoryNotice": "Only for this group. This AI service receives earlier messages from multiple members, even if you translate only one direction. Extra charges may apply.",
+    "groupHistoryOnce": "Translate once by sharing up to 5 earlier group messages with AI",
     "historyOnce": "Translate once with up to 5 prior messages from both sides",
     "historyUsed": "Used {{n}} previous messages",
     "inputMode": "Draft translation",

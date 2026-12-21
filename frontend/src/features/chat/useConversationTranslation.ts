@@ -467,7 +467,7 @@ export function useMessageTranslation(
     };
   }, [observe, row, anchorVisible]);
   const [single, setSingle] = useState<string>();
-  const direct = !!(
+  const canReadHistory = !!(
     context &&
     relay &&
     relayRevision &&
@@ -477,9 +477,9 @@ export function useMessageTranslation(
     text &&
     id
   );
-  const limit = direct ? context?.history_limit : undefined;
+  const limit = canReadHistory ? context?.history_limit : undefined;
   const candidates =
-    visible && direct && (limit || single) && eligibleText(text)
+    visible && canReadHistory && (limit || single) && eligibleText(text)
       ? readHistory(limit || 5)
       : [];
   const singleKey = (lines: ReturnType<NonNullable<typeof readHistory>>) =>
@@ -752,7 +752,7 @@ export function useMessageTranslation(
     result: key && wanted ? current : restored,
     historyCount: lines.length,
     withHistory:
-      direct && !limit && !singleActive && visible
+      canReadHistory && !limit && !singleActive && visible
         ? () => {
             const selected = readHistory(5);
             if (!selected.length) {

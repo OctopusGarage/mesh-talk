@@ -2450,8 +2450,10 @@ Comparison is opt-in for one message or one conversation. All selected
 services follow the primary service's visibility and direction rules, including
 when scrolling through earlier messages. Stored service selection times remain
 compatible with older profiles and do not filter messages. Never scan history in the background. Only the primary
-AI service may receive earlier direct-chat text with explicit permission for
-both speakers. Use a bounded window of already loaded rows preceding the
+AI service may receive earlier messages with explicit permission. Device defaults
+cover direct chats only. Require separate consent per regular group or per
+manual request. Resetting a group clears its context grant. Assign speaker
+numbers within each request and omit stable member identifiers. Use a bounded window of already loaded rows preceding the
 visible target. For replies, use only the eligible parent within that window.
 For other messages, stop at a gap over 30 minutes. Bind one-time consent and cached results to the exact context.
 Changing the service or replacing its profile clears the grant. Keep drafts on the primary

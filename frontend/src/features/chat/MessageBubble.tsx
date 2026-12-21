@@ -1681,7 +1681,11 @@ export function MessageBubble({
                     <>
                       {translation.withHistory && (
                         <ContextMenuItem onSelect={translation.withHistory}>
-                          {t("translation.historyOnce")}
+                          {t(
+                            isChannel
+                              ? "translation.groupHistoryOnce"
+                              : "translation.historyOnce",
+                          )}
                         </ContextMenuItem>
                       )}
                       {translated?.text && (
