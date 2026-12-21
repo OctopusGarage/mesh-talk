@@ -761,17 +761,22 @@ access.
 The desktop HTTPS reader checks one bounded page per pending correspondent
 at startup, on network recovery and when reception is enabled. A conversation
 repair requests only that correspondent. Further pages use the same owner.
-Session cursors advance after admission and restart from zero on a new login.
-The event log deduplicates replay. A failed page waits for the next wake.
+On the first authorized read per correspondent the desktop loads an eight-byte
+position from the encrypted profile's bounded receive checkpoint store.
+The key binds account, device, correspondent, office keys and origin. Only a
+fully verified page with all eligible events admitted advances the position.
+A failed page or checkpoint write waits for the next wake. Missing, evicted
+or malformed checkpoints restart from zero. The event log deduplicates replay.
 For live changes the desktop uses `/v1/device-events` with no browser
 Origin. Every subscribed mailbox needs an independent events proof and
 a valid device certificate. Browsers keep the origin-restricted
 `/v1/events` path. A desktop keeps up to four sockets with three mailbox
 scopes each. After the heartbeat handshake it reads from the last locally
 accepted position to cover changes during connection setup. Notifications
-coalesce by mailbox. HTTPS remains usable without a socket. Durable
-desktop cursors across logins remain open. The native office connector
-below owns its own checkpoints and bridge permissions.
+coalesce by mailbox. A denied challenge drops only that mailbox from the
+subscription. Notifications use the remaining proofs in wire order. HTTPS
+remains usable without a socket. The native office connector below owns
+its own checkpoints and bridge permissions.
 
 ### Connect a native office to an approved public mailbox
 

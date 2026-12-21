@@ -27,10 +27,82 @@ struct Settings {
     receive: bool,
 }
 
+const UNLOADED: i64 = -1;
+
 struct Correspondent {
+    checkpoint: [u8; 32],
     peer: PublicIdentity,
     after: AtomicI64,
     pending: AtomicBool,
+}
+
+impl Correspondent {
+    fn new(settings: &Settings, me: &PublicIdentity, peer: PublicIdentity) -> Self {
+        use sha2::{Digest, Sha256};
+        // A different authority or endpoint may have a different cursor space.
+        let mut digest = Sha256::new();
+        digest.update(b"mesh-talk/desktop-mailbox/page-v1/");
+        digest.update(settings.account.as_bytes());
+        for identity in [me, &settings.office, &peer] {
+            digest.update(identity.ed25519_pub);
+            digest.update(identity.x25519_pub);
+        }
+        digest.update(settings.url.as_bytes());
+        Self {
+            checkpoint: digest.finalize().into(),
+            peer,
+            after: AtomicI64::new(UNLOADED),
+            pending: AtomicBool::new(true),
+        }
+    }
+
+    async fn resume(&self, node: &Arc<Node>) -> io::Result<i64> {
+        let cached = self.after.load(Ordering::Acquire);
+        if cached != UNLOADED {
+            return Ok(cached);
+        }
+        let permit = node.runtime_work.admit().ok_or_else(denied)?;
+        let node = node.clone();
+        let key = self.checkpoint;
+        let saved = permit
+            .spawn_blocking(move || {
+                node.opaque_receive_cache
+                    .lock()
+                    .expect("receive cache")
+                    .get_checkpoint(&key)
+            })
+            .await
+            .map_err(io::Error::other)?
+            .into_inner()
+            .map_err(io::Error::other)?;
+        // Eviction or malformed progress can only cause a replay.
+        let after = saved
+            .and_then(|bytes| bytes.try_into().ok())
+            .map(i64::from_be_bytes)
+            .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+            .unwrap_or(0);
+        self.after.store(after, Ordering::Release);
+        Ok(after)
+    }
+
+    // Only the single page consumer writes this position. A failed database
+    // write leaves both positions unchanged so the committed prefix replays.
+    fn commit_page(&self, node: &Node, previous: i64, next: i64) -> io::Result<()> {
+        if previous != self.after.load(Ordering::Acquire) || previous < 0 || next <= previous {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let saved = node
+            .opaque_receive_cache
+            .lock()
+            .expect("receive cache")
+            .put_checkpoint(&self.checkpoint, &next.to_be_bytes())
+            .map_err(io::Error::other)?;
+        if !saved {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        self.after.store(next, Ordering::Release);
+        Ok(())
+    }
 }
 
 pub(super) struct PublicMailbox {
@@ -74,18 +146,14 @@ impl Node {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut peers = Vec::<Correspondent>::new();
-        for peer in config.peers {
+        for peer in &config.peers {
             if peer.ed25519_pub == me.ed25519_pub
                 || peer.ed25519_pub == config.office.ed25519_pub
                 || peers.iter().any(|p| p.peer.ed25519_pub == peer.ed25519_pub)
             {
                 return Err(io::ErrorKind::InvalidInput.into());
             }
-            peers.push(Correspondent {
-                peer,
-                after: AtomicI64::new(0),
-                pending: AtomicBool::new(true),
-            });
+            peers.push(Correspondent::new(&config, &me, peer.clone()));
         }
         let client = MailboxHttp::new(&config.url, config.office.ed25519_pub, ca_der)?;
         self.public_mailbox
@@ -215,7 +283,8 @@ impl Node {
             )?
             .authorized_by(&allowed);
         let mut batch = Vec::new();
-        let after = source.after.load(Ordering::Acquire);
+        let after = source.resume(self).await?;
+        allowed()?;
         let (_, more) = mailbox
             .read(after, |event, previous, next| {
                 batch.push((event, previous, next));
@@ -237,9 +306,10 @@ impl Node {
                     .find(|p| p.peer == peer)
                     .ok_or_else(denied)?;
                 let store = node.sync_store(&route.office);
+                let mut committed = after;
                 for (event, previous, next) in batch {
                     node.authorize_public_mail(route, &peer, false, generation)?;
-                    if previous != source.after.load(Ordering::Acquire) {
+                    if previous != committed {
                         return Err(io::ErrorKind::Interrupted.into());
                     }
                     if eligible(&event, &peer, &me) {
@@ -262,8 +332,10 @@ impl Node {
                         node.emit_new_messages(conv);
                     }
                     // Own echoes and other conversations never enter the DM projection.
-                    source.after.store(next, Ordering::Release);
+                    committed = next;
                 }
+                node.authorize_public_mail(route, &peer, false, generation)?;
+                source.commit_page(&node, after, committed)?;
                 Ok(more)
             })
             .await
@@ -312,7 +384,10 @@ impl Node {
                     .map(|m| m.authorized_by(&allowed))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let mut socket = subscriptions[0].subscribe(&subscriptions[1..]).await?;
+        let (mut socket, slots) = subscriptions[0]
+            .subscribe_available(&subscriptions[1..])
+            .await?;
+        let selected: Vec<_> = slots.into_iter().map(|slot| selected[slot]).collect();
         allowed()?;
         // The server took its snapshot before heartbeat-v1. A read now
         // covers deposits between the previous cursor and socket admission.
@@ -362,7 +437,7 @@ impl Node {
         let mut network = self.network_changes.subscribe();
         loop {
             let sessions = route.peers.chunks(3).map(|group| async move {
-                let mut retry = 5;
+                let mut retry = 5u64;
                 loop {
                     let start = tokio::time::Instant::now();
                     let failure = self.listen_public_group(route, group).await;
@@ -372,7 +447,10 @@ impl Node {
                     if start.elapsed().as_secs() > 60 {
                         retry = 5;
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(retry)).await;
+                    // Dephase reconnects after a shared office outage.
+                    let delay = retry * 1000
+                        - u64::from(rand_core::RngCore::next_u32(&mut rand_core::OsRng)) % 1000;
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     retry = (2 * retry).min(60);
                 }
             });
@@ -417,5 +495,102 @@ impl Node {
                 },
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        discovery::Announce,
+        identity::{account::Account, device::DeviceIdentity},
+    };
+
+    #[tokio::test]
+    async fn desktop_mailbox_restarts_at_last_committed_page_and_isolates_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let keys = device.secret_bytes();
+        let account = Account::generate();
+        let secret = account.secret_bytes();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 47475);
+        let open = || {
+            super::super::test_support::node_with_files(
+                dir.path(),
+                DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+                Account::from_secret_bytes(secret),
+                &proof,
+            )
+            .0
+        };
+        let mut settings = Settings {
+            account: hex::encode(account.public().ed25519_pub),
+            device: hex::encode(device.public().ed25519_pub),
+            url: "https://office.example".into(),
+            office: DeviceIdentity::generate().public(),
+            peers: vec![peer.public()],
+            send: false,
+            receive: true,
+        };
+        let source = |s: &Settings| Correspondent::new(s, &device.public(), peer.public());
+        let node = open();
+        let first = source(&settings);
+        assert_eq!(first.resume(&node).await.unwrap(), 0);
+        first.commit_page(&node, 0, 12).unwrap();
+        assert!(first.commit_page(&node, 0, 16).is_err());
+        assert!(first.commit_page(&node, 12, 11).is_err());
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TRIGGER fail_public_checkpoint BEFORE UPDATE ON opaque_checkpoints
+                 BEGIN SELECT RAISE(ABORT,'checkpoint interrupted'); END;
+                 CREATE TEMP TRIGGER fail_public_insert BEFORE INSERT ON opaque_checkpoints
+                 BEGIN SELECT RAISE(ABORT,'checkpoint interrupted'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(first.commit_page(&node, 12, 19).is_err());
+        assert_eq!(first.resume(&node).await.unwrap(), 12);
+        drop(node);
+        let node = open();
+        let resumed = source(&settings);
+        assert_eq!(resumed.resume(&node).await.unwrap(), 12);
+        resumed.commit_page(&node, 12, 19).unwrap();
+        assert_eq!(source(&settings).resume(&node).await.unwrap(), 19);
+        for bad in [
+            vec![1],
+            (-1i64).to_be_bytes().to_vec(),
+            i64::MAX.to_be_bytes().to_vec(),
+        ] {
+            assert!(
+                node.opaque_receive_cache
+                    .lock()
+                    .unwrap()
+                    .put_checkpoint(&resumed.checkpoint, &bad)
+                    .unwrap()
+            );
+            assert_eq!(source(&settings).resume(&node).await.unwrap(), 0);
+        }
+        resumed.commit_page(&node, 19, 20).unwrap();
+        assert_eq!(source(&settings).resume(&node).await.unwrap(), 20);
+        let other = DeviceIdentity::generate().public();
+        for row in [
+            Correspondent::new(&settings, &other, peer.public()),
+            Correspondent::new(&settings, &device.public(), other.clone()),
+        ] {
+            assert_eq!(row.resume(&node).await.unwrap(), 0);
+        }
+        let original = settings.account.clone();
+        settings.account = hex::encode(Account::generate().public().ed25519_pub);
+        assert_eq!(source(&settings).resume(&node).await.unwrap(), 0);
+        settings.account = original;
+        settings.url.push_str(":8443");
+        assert_eq!(source(&settings).resume(&node).await.unwrap(), 0);
+        settings.url = "https://office.example".into();
+        settings.office = other;
+        assert_eq!(source(&settings).resume(&node).await.unwrap(), 0);
     }
 }

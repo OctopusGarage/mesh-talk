@@ -1912,7 +1912,10 @@ A [desktop route](post-office-federation.md#connect-a-signed-in-desktop-to-a-pub
 uses the signed-in device's certificate, explicit peer list and current
 direction policy. Bind it to the installation and account before opening
 a connection. Reuse the native bridge's pinned HTTPS challenge, page and
-custody checks. The desktop owns its outbox and receive position. A bridge
+custody checks. The desktop owns its outbox and receive position. Store progress in the
+encrypted participant receive cache, bound to the account, both endpoint
+devices, office identity and origin. A missing checkpoint permits replay
+through event admission. A cursor never proves custody or delivery. A bridge
 owns relay ingress. Never infer a bridge grant or cross-account read
 permission from a device grant.
 

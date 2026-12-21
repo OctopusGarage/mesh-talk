@@ -429,7 +429,13 @@ impl<'a> DeviceMailbox<'a> {
     }
 
     /// Each extra mailbox consumes an independent, single-use challenge.
-    pub async fn subscribe(&self, extra: &[DeviceMailbox<'_>]) -> io::Result<Socket> {
+    /// Return original indices in wire order so a denied mailbox cannot
+    /// displace a sibling's change notification. Never retry a failed upgrade
+    /// using the same proofs.
+    pub async fn subscribe_available(
+        &self,
+        extra: &[DeviceMailbox<'_>],
+    ) -> io::Result<(Socket, Vec<usize>)> {
         if extra.len() > 2
             || extra.iter().any(|m| {
                 !std::ptr::eq(m.http, self.http)
@@ -440,13 +446,22 @@ impl<'a> DeviceMailbox<'a> {
         {
             return Err(invalid("invalid desktop subscription"));
         }
-        let mut proof = self.event_proof().await?;
-        let mut also = Vec::new();
-        for mailbox in extra {
-            also.push(mailbox.event_proof().await?);
+        let mut slots = Vec::new();
+        let mut proofs = Vec::new();
+        for (index, mailbox) in std::iter::once(self).chain(extra).enumerate() {
+            match mailbox.event_proof().await {
+                Ok(proof) => {
+                    slots.push(index);
+                    proofs.push(proof);
+                }
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => continue,
+                Err(error) => return Err(error),
+            }
         }
-        if !also.is_empty() {
-            proof["also"] = Value::Array(also);
+        let mut proofs = proofs.into_iter();
+        let mut proof = proofs.next().ok_or(io::ErrorKind::PermissionDenied)?;
+        if proofs.len() > 0 {
+            proof["also"] = Value::Array(proofs.collect());
         }
         (self.authorize)()?;
         for mailbox in extra {
@@ -459,7 +474,7 @@ impl<'a> DeviceMailbox<'a> {
         if !matches!(ready,Some(Ok(Message::Text(t))) if t=="heartbeat-v1") {
             return Err(invalid("missing office heartbeat"));
         }
-        Ok(socket)
+        Ok((socket, slots))
     }
 
     async fn event_proof(&self) -> io::Result<Value> {

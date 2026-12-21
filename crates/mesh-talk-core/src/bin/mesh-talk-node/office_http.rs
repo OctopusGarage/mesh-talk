@@ -1693,7 +1693,13 @@ mod tests {
         let listener = client
             .device_mailbox(&reader, certify(&reader), &sender.public())
             .unwrap();
-        let mut stream = listener.subscribe(&[]).await.unwrap();
+        let ungranted = client
+            .device_mailbox(&reader, certify(&reader), &contact.public())
+            .unwrap();
+        assert!(matches!(ungranted.subscribe_available(&[]).await,
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied));
+        let (mut stream, slots) = ungranted.subscribe_available(&[listener]).await.unwrap();
+        assert_eq!(slots, [1]);
         let expiry = writer.deposit(&message).await.unwrap();
         let wake = tokio::time::timeout(Duration::from_secs(5), stream.next())
             .await
