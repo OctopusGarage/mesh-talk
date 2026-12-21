@@ -93,6 +93,8 @@ pub(in crate::node) enum Reconciliation {
     /// Source policy/capacity blocks progress; retain pending state for sparse repair.
     Limited,
     Deferred,
+    /// No payload bytes were sent because this device's local sockets were full.
+    PeerBusy,
     /// A retained destination has no usable route or a full exchange timed out.
     Unreachable,
 }
@@ -115,6 +117,7 @@ impl Reconciliation {
         now: std::time::Instant,
     ) {
         match self {
+            Self::PeerBusy => retries.settled(key, routes, std::time::Duration::from_secs(1), now),
             Self::More => retries.settled(key, routes, std::time::Duration::ZERO, now),
             Self::Limited => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
             Self::Quiet => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
@@ -146,7 +149,7 @@ impl Reconciliation {
             Self::Advanced
         } else {
             match continuation {
-                TransferContinuation::None => Self::Deferred,
+                TransferContinuation::None | TransferContinuation::PeerBusy => Self::Deferred,
                 TransferContinuation::More => Self::More,
                 TransferContinuation::Limited => Self::Limited,
             }
@@ -156,6 +159,7 @@ impl Reconciliation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferOutcome {
+    PeerBusy,
     DialTimedOut,
     Held,
     More,
@@ -165,6 +169,7 @@ enum TransferOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferContinuation {
+    PeerBusy,
     None,
     More,
     Limited,
@@ -2730,6 +2735,8 @@ impl Node {
                     });
                     let outcome = if super::session_pool::remote_dial_timed_out(&error) {
                         TransferOutcome::DialTimedOut
+                    } else if !fresh && super::session_pool::DialFailure::peer_busy(&error) {
+                        TransferOutcome::PeerBusy
                     } else {
                         TransferOutcome::Failed
                     };
@@ -3315,6 +3322,7 @@ impl Node {
                             Reconciliation::Quiet => reason::PULL_QUIET,
                             Reconciliation::Limited
                             | Reconciliation::More
+                            | Reconciliation::PeerBusy
                             | Reconciliation::Unreachable
                             | Reconciliation::Deferred => reason::PULL_DEFERRED,
                         };
@@ -3333,16 +3341,21 @@ impl Node {
                     if let Some((token, reason)) = observation {
                         self.finish_delivery_observation_with_reason(token, reason);
                     }
-                    if progress == Reconciliation::More {
+                    if matches!(progress, Reconciliation::More | Reconciliation::PeerBusy) {
                         // Claiming a destination consumed its ready entry. A wake alone
                         // cannot resume it. Only this task's live, unchanged route may
                         // continue, once per phase, through normal capacity admission.
                         if let ControlWork::Destination(event) = key
                             && routes.same_endpoints(&current_routes)
                             && routes.policy_generation == current_routes.policy_generation
-                            && let Some(next) = active
-                                .trigger
-                                .and_then(|trigger| trigger.continuation(fresh_hold))
+                            && let Some(next) = active.trigger.and_then(|trigger| {
+                                if progress == Reconciliation::PeerBusy {
+                                    (trigger == SendTrigger::Accepted)
+                                        .then_some(SendTrigger::RetryPayload)
+                                } else {
+                                    trigger.continuation(fresh_hold)
+                                }
+                            })
                         {
                             self.delivery
                                 .lock()
@@ -3697,6 +3710,12 @@ impl Node {
                     .count()
                     < 2
                     && !control_owners.current.contains_key(&key)
+                    && (trigger != SendTrigger::RetryPayload
+                        || retries.peers.ready(
+                            &key.retry_key(&destination.device),
+                            &input,
+                            std::time::Instant::now(),
+                        ))
                     && !control_owners.current.iter().any(|(key, current)| {
                         matches!(key, ControlWork::Destination(_))
                             && current.routes.peer == destination.device
@@ -3851,6 +3870,8 @@ impl Node {
                                 Reconciliation::Deferred
                             } else if advanced {
                                 Reconciliation::Advanced
+                            } else if continuation == TransferContinuation::PeerBusy {
+                                Reconciliation::PeerBusy
                             } else if continuation == TransferContinuation::More {
                                 Reconciliation::More
                             } else if continuation == TransferContinuation::Limited {
@@ -4423,6 +4444,7 @@ impl Node {
         let direct = async {
             let mut held = false;
             let mut timed_out = false;
+            let mut peer_busy = false;
             if let Some(peer) = direct_peer {
                 let control = super::delivery_receipt::delivery_conversation_id(
                     &self.identity.public(),
@@ -4510,6 +4532,8 @@ impl Node {
                 .await;
                 timed_out = matches!(outcome, None | Some(TransferOutcome::DialTimedOut));
                 held = outcome == Some(TransferOutcome::Held);
+                // Only the payload result qualifies, never a speculative receipt dial.
+                peer_busy = outcome == Some(TransferOutcome::PeerBusy);
             }
             (
                 held,
@@ -4517,6 +4541,7 @@ impl Node {
                 timed_out,
                 direct_more.load(Ordering::Acquire),
                 direct_limited.load(Ordering::Acquire),
+                peer_busy,
             )
         };
         let relay = async {
@@ -4584,8 +4609,8 @@ impl Node {
         }
         // Dropping an unfinished alternative releases its socket and peer lane.
         // Custody or another destination's receipt leaves this event pending.
-        let (held, direct_elapsed, direct_timeout, more, limited) =
-            direct_result.unwrap_or((false, started.elapsed(), false, false, false));
+        let (held, direct_elapsed, direct_timeout, more, limited, peer_busy) =
+            direct_result.unwrap_or((false, started.elapsed(), false, false, false, false));
         let (relay_held, relay_elapsed, relay_timeout) =
             relay_result.unwrap_or((false, started.elapsed(), false));
         if started.elapsed() >= std::time::Duration::from_secs(10) {
@@ -4621,6 +4646,8 @@ impl Node {
                 TransferContinuation::More
             } else if limited {
                 TransferContinuation::Limited
+            } else if peer_busy && !relay_held && !relay_timeout {
+                TransferContinuation::PeerBusy
             } else {
                 TransferContinuation::None
             },
@@ -6691,12 +6718,30 @@ mod diagnostic_tests {
         let mut jobs = tokio::task::JoinSet::new();
         let mut retries = super::ControlRetries::default();
         let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
-        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt};
-        for (trigger, fresh_hold, expected) in [
-            (Accepted, false, Some(ContinuePayload)),
-            (ContinuePayload, true, Some(ContinueReceipt)),
-            (ContinueReceipt, false, None),
+        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt, RetryPayload};
+        for (trigger, progress, fresh_hold, expected) in [
+            (
+                Accepted,
+                Reconciliation::PeerBusy,
+                false,
+                Some(RetryPayload),
+            ),
+            (RetryPayload, Reconciliation::PeerBusy, false, None),
+            (Accepted, Reconciliation::More, false, Some(ContinuePayload)),
+            (
+                ContinuePayload,
+                Reconciliation::More,
+                true,
+                Some(ContinueReceipt),
+            ),
+            (ContinueReceipt, Reconciliation::More, false, None),
         ] {
+            if trigger == Accepted && progress == Reconciliation::More {
+                node.delivery
+                    .lock()
+                    .unwrap()
+                    .restore_interrupted_destination(event, Accepted);
+            }
             assert!(
                 node.delivery
                     .lock()
@@ -6706,7 +6751,7 @@ mod diagnostic_tests {
             let key = ControlWork::Destination(event);
             let owner = key.clone();
             let task = jobs.spawn(async move {
-                let mut result = ControlCompletion::exchange(owner, Reconciliation::More);
+                let mut result = ControlCompletion::exchange(owner, progress);
                 result.fresh_hold = fresh_hold;
                 result
             });

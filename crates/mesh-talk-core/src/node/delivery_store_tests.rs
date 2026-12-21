@@ -659,6 +659,11 @@ fn accepted_destination_precedes_repair_and_interruption_restores_exact_trigger(
         store.next_ready_destination(None, now).unwrap().2,
         SendTrigger::RelayRecovery
     );
+    store.restore_interrupted_destination(event, SendTrigger::RetryPayload);
+    assert!(store.claim_destination(event, SendTrigger::RetryPayload));
+    store.restore_interrupted_destination(event, SendTrigger::ContinueReceipt);
+    store.restore_interrupted_destination(event, SendTrigger::RetryPayload);
+    assert!(store.claim_destination(event, SendTrigger::ContinueReceipt));
     assert!(store.first_attempts.is_empty());
 }
 

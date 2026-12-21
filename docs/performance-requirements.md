@@ -25,6 +25,10 @@ For a live direct payload under same-device pressure, check that waiting
 uses no global TCP permits. Exercise cancellation, unrelated device activity,
 the two-second limit and one matching release with four sockets occupied.
 The wait ends with its caller and adds no periodic work at startup or idle.
+After expiry, park one exact retry in the existing ready map. Reuse the
+active delivery cadence without holding a worker, a socket or a materialized
+payload during backoff. Exercise sustained saturation, a competing relay
+wake and the return to ordinary repair after the single retry.
 
 Test both direct and relayed group messages with common capacity occupied.
 Hold an authenticated member after its first sync frame. Require exact relay

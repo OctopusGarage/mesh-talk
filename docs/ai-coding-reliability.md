@@ -946,6 +946,11 @@ leaving global capacity available. Release one after the first local
 admission failure. Require the original send to reach the peer without
 another discovery event. The `live_payload_resumes_after_same_peer_capacity_returns`
 loopback test separates remote storage from recipient confirmation.
+Also hold the sockets beyond the bounded wait. Clear queued presence
+events and release capacity after both dial scopes have failed. Require
+the claimed original to arrive without a new send or discovery edge in
+`claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence`.
+A wake cannot restore a consumed queue entry by itself.
 
 Distinct direct receipt and message-history scopes need independent polling
 inside their existing delivery owner; shared opaque-mailbox pulls remain serial. Serial receipt-first ordering merely

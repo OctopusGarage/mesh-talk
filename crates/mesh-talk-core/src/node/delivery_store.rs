@@ -677,6 +677,8 @@ enum OutboxRecord {
 pub(crate) enum SendTrigger {
     Accepted,
     PeerOnline,
+    // One ordinary admission after a live payload exhausted its local socket wait.
+    RetryPayload,
     // One additional bounded batch per admitted direct attempt. Neither
     // continuation rearms itself or acquires interactive priority.
     ContinuePayload,
@@ -687,10 +689,13 @@ pub(crate) enum SendTrigger {
 impl SendTrigger {
     pub(super) fn continuation(self, fresh_hold: bool) -> Option<Self> {
         match (self, fresh_hold) {
-            (Self::Accepted | Self::PeerOnline | Self::ContinuePayload, true) => {
-                Some(Self::ContinueReceipt)
+            (
+                Self::Accepted | Self::PeerOnline | Self::RetryPayload | Self::ContinuePayload,
+                true,
+            ) => Some(Self::ContinueReceipt),
+            (Self::Accepted | Self::PeerOnline | Self::RetryPayload, false) => {
+                Some(Self::ContinuePayload)
             }
-            (Self::Accepted | Self::PeerOnline, false) => Some(Self::ContinuePayload),
             _ => None,
         }
     }
@@ -2916,7 +2921,12 @@ impl DeliveryStore {
                 self.first_attempts.insert(event);
                 self.ready_destinations.insert(event, trigger);
             } else {
-                self.ready_destinations.entry(event).or_insert(trigger);
+                let pending = self.ready_destinations.entry(event).or_insert(trigger);
+                // A direct retry already includes the relay pass. A mailbox timer
+                // firing during the claimed attempt must not suppress that dial.
+                if trigger == SendTrigger::RetryPayload && *pending == SendTrigger::RelayRecovery {
+                    *pending = trigger;
+                }
             }
         }
     }

@@ -698,6 +698,13 @@ When a changed endpoint interrupts an active destination, the delivery worker re
 its claimed send trigger if that exact event is still pending. A roster refresh
 with unchanged endpoints leaves the active attempt in place.
 
+If the live payload exhausts its same-device socket wait before sending
+bytes and no relay confirms custody or times out, restore one ordinary
+payload retry for that event. Use the existing peer schedule with a
+one-second delay on unchanged inputs. A queued relay-only pass yields to
+this combined attempt. A speculative receipt failure cannot request a
+payload retry. The retry cannot rearm itself or regain first-send priority.
+
 Retained original-message retries back off on an unchanged route when no
 eligible route exists, an admitted TCP/Noise dial times out, or the complete
 exchange reaches its deadline. Local admission failures retain their short

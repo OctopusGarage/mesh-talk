@@ -1976,7 +1976,10 @@ desktop outboxes can assign different native IDs to one phone request.
 The selected desktop opens authenticated, sealed phone requests and uses its
 ordinary account outbox. Bind each request ID to the phone key and reuse it
 after response loss. The desktop delivery worker owns the first attempt even
-if the phone disconnects. Advance the desktop history revision once per new
+if the phone disconnects. When local socket pressure outlasts the live
+wait, the desktop restores one ordinary retry for the exact untransmitted
+payload. Do not depend on a phone resubmission or a new presence event.
+Advance the desktop history revision once per new
 acceptance so the open conversation can refresh without a restart. Return only
 recent eligible text and delivery evidence.
 A recipient needs no browser RPC. Exercise an independently built current recipient with no phone grant.
