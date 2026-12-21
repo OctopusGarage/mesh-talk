@@ -395,6 +395,15 @@ impl fmt::Display for Summary {
         for (label, count) in [
             ("commit_max_us", w.longest_commit_us),
             ("release_max_us", w.longest_release_us),
+            ("profile_no_hint", w.work[Activity::ProfileNoHint as usize]),
+            (
+                "profile_original_missing",
+                w.work[Activity::ProfileOriginalMissing as usize],
+            ),
+            (
+                "profile_mismatch",
+                w.work[Activity::ProfileMismatch as usize],
+            ),
             ("profile_reused", w.work[Activity::ProfileReused as usize]),
             (
                 "profile_appended",
@@ -664,6 +673,9 @@ pub(crate) enum Activity {
     HistoricalSuccess,
     ProfileReused,
     ProfileAppended,
+    ProfileNoHint,
+    ProfileOriginalMissing,
+    ProfileMismatch,
     GroupDialBusy,
     RejectionPaused,
     RejectionRepeated,
@@ -949,6 +961,21 @@ mod tests {
         assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
         assert!(!text.contains("group_dial_timeout="));
         assert!(!text.contains("group_attempt_timeout="));
+    }
+
+    #[test]
+    fn profile_append_causes_are_sparse_and_distinct_from_relay_misses() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::ProfileNoHint as usize] = 2;
+        w.work[Activity::ProfileOriginalMissing as usize] = 3;
+        w.work[Activity::ProfileMismatch as usize] = 4;
+        w.work[Activity::ProfileAppended as usize] = 9;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("profile_no_hint=2 profile_original_missing=3 profile_mismatch=4"));
+        assert!(text.contains("profile_appended=9"));
+        assert!(!text.contains("publication_missing="));
+        assert!(text.len() < 1536);
     }
 
     #[test]

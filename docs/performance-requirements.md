@@ -158,6 +158,15 @@ under large history loads remains a native measurement.
 
 ### Participant mailbox and DM recovery
 
+When preparing a local profile for delivery, reuse the avatar owner's
+signed projection for the same account, revision and avatar bytes. Preserve
+a newer projection and sign the card's avatar during repair of an older
+or conflicting projection. Repeated publications must perform zero extra
+avatar signatures on a hit, including after reopen. Exercise
+`publication_avatar_reuses_exact_projection_and_repairs_conflicts` and
+`unchanged_profile_publication_reuses_retained_events_across_retries_and_reopen`.
+This saves preparation work independently of retained event lookup.
+
 Direct profile delivery must establish the authenticated route before
 loading the signed card and avatar projection for transmission. Each failed
 dial must fetch and decode zero retained bodies during the direct attempt.

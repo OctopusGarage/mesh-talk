@@ -3208,7 +3208,15 @@ times belong to that same operation. Commit is included in hold. An absent
 commit means there was no separately timed commit. Wall time includes
 scheduling delays and does not by itself identify disk latency.
 `profile_reused` and `profile_appended` count successful local publication
-lookups and new appends per device and payload. `group_dial_busy` counts
+lookups and new appends per device and payload. Each successful new
+append also records one cause. `profile_no_hint` means no matching sender
+record, including first contact, changed payload or eviction.
+`profile_original_missing` means the referenced event was absent.
+`profile_mismatch` means its kind, conversation, author or dependencies
+did not qualify. Read errors propagate without counting an append. These
+aggregate counts can land in adjacent windows or drop under contention.
+The separate `publication_missing` counter concerns relay checkpoints.
+`group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
 dial deferrals without a remote timeout or I/O failure. Both are separate
 from `group_transport_failed`, which counts remote dial timeouts, dial I/O

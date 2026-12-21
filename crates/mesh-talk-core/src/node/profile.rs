@@ -112,6 +112,11 @@ struct LegacyProfile {
     signature: [u8; 64],
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static AVATAR_SIGNATURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ProfilePayload {
     /// Build and sign a profile for `account`. `avatar` is the data-URL bytes (or `None`
     /// to clear). The caller is responsible for the size bound on a SET (see
@@ -119,6 +124,8 @@ impl ProfilePayload {
     pub fn new(account: &Account, avatar: Option<Vec<u8>>, updated_at: u64) -> Self {
         let account_ed25519_pub = account.public().ed25519_pub;
         let avatar_bytes = avatar.as_deref().unwrap_or(&[]);
+        #[cfg(test)]
+        AVATAR_SIGNATURES.set(AVATAR_SIGNATURES.get() + 1);
         let signature = account.sign(&signing_input(
             &account_ed25519_pub,
             updated_at,

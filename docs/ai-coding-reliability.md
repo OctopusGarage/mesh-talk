@@ -1825,6 +1825,8 @@ Keep any bounded sender fingerprint and canonical event in the same transaction;
 recheck the retained original, full identities and required dependency on reuse.
 The [profile publication regression](../crates/mesh-talk-core/src/node/account_profile_io_tests.rs)
 compares actual retained IDs and source revisions across retries and reopen.
+Count avatar signing on the retry path as well. Test matching and conflicting
+bytes at the same revision before reusing a signed projection.
 Measure repeated cryptographic work separately from writes: stable event IDs and
 zero SQL mutations do not prove quiet CPU. A positive intrinsic verification memo
 must bind the complete verification input, including every signature, and be bounded

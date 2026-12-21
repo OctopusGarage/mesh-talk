@@ -111,18 +111,28 @@ impl Node {
             .get(account_id)
     }
 
+    fn publication_avatar(&self, profile: &AccountProfile) -> ProfilePayload {
+        // The avatar owner reconstructs a signed, avatar-only payload on load
+        // and projection. Equal revisions can disagree during repair.
+        self.account_profiles
+            .current()
+            .filter(|value| {
+                value.updated_at > profile.revision
+                    || (value.updated_at == profile.revision
+                        && value.account_ed25519_pub == profile.account_ed25519_pub
+                        && value.avatar == profile.avatar)
+            })
+            .unwrap_or_else(|| {
+                ProfilePayload::new(&self.account, profile.avatar.clone(), profile.revision)
+            })
+    }
+
     pub(super) fn prepare_account_profile_delivery(
         &self,
         peer: &PeerRecord,
         profile: &AccountProfile,
     ) -> Option<crate::eventlog::event::ConversationId> {
-        let legacy = self
-            .account_profiles
-            .current()
-            .filter(|value| value.updated_at > profile.revision)
-            .unwrap_or_else(|| {
-                ProfilePayload::new(&self.account, profile.avatar.clone(), profile.revision)
-            });
+        let legacy = self.publication_avatar(profile);
         let (conversation, parent) =
             self.prepare_profile_delivery_with_parent(peer, &profile.encode(), None)?;
         self.prepare_profile_delivery_with_parent(peer, &legacy.encode(), Some(parent))?;

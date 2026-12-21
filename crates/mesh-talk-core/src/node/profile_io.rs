@@ -14,6 +14,13 @@ use crate::node::profile::ProfilePayload;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(super) enum ProfilePublicationLookup {
+    Retained(u64, EventId),
+    NoHint,
+    OriginalMissing,
+    Mismatch,
+}
+
 /// Each pass reclaims at most one conversation; the persistent log also applies a cooldown.
 const PROFILE_COMPACTION_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -119,9 +126,12 @@ impl Node {
         conversation: ConversationId,
         required_parent: Option<EventId>,
         independent: bool,
-    ) -> Result<Option<(u64, EventId)>, NodeError> {
-        let Some(event) = log.retained_profile_publication(key)? else {
-            return Ok(None);
+    ) -> Result<ProfilePublicationLookup, NodeError> {
+        let Some(id) = log.profile_publication_id(key)? else {
+            return Ok(ProfilePublicationLookup::NoHint);
+        };
+        let Some(event) = log.get(&id)? else {
+            return Ok(ProfilePublicationLookup::OriginalMissing);
         };
         if event.kind != EventKind::Profile
             || event.conversation_id != conversation
@@ -133,9 +143,9 @@ impl Node {
                     .iter()
                     .any(|parent| Some(*parent) != required_parent))
         {
-            return Ok(None);
+            return Ok(ProfilePublicationLookup::Mismatch);
         }
-        Ok(Some((event.seq, event.id)))
+        Ok(ProfilePublicationLookup::Retained(event.seq, event.id))
     }
 
     /// Set (or clear) this user's OWN avatar and PROPAGATE it to peers. `avatar` is the

@@ -1024,6 +1024,8 @@
             "node::account_profile_io::tests::group_inventory_releases_channels_before_profile_lookup",
             "node::account_profile_io::tests::profile_publication_releases_store_before_channel_delivery",
             "node::account_profile_io::tests::unchanged_profile_publication_reuses_retained_events_across_retries_and_reopen",
+            "node::account_profile_io::tests::publication_avatar_reuses_exact_projection_and_repairs_conflicts",
+            "node::account_profile_io::tests::profile_publication_reuse_rejects_message_parents_when_independent_is_required",
             "discovery::roster::",
             "node::account_devices::tests::"
           ]
@@ -1042,7 +1044,7 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
-            "name": "Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation",
+            "name": "Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
             "reference": "docs/module-boundaries.md#account-profiles-and-private-trust"
           },
           {

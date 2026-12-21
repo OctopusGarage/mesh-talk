@@ -18,6 +18,13 @@ consent and probes the first page. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
 session. Local publication remains independent.
 
+## Reuse the signed avatar during publication preparation
+
+The avatar owner already reconstructs the signed projection on reopen
+and update. Compare its revision and bytes before signing again. Keep
+[per-recipient event checks](performance-requirements.md#participant-mailbox-and-dm-recovery)
+independent because a matching projection alone cannot authorize redelivery.
+
 ## Reuse contact history query plans
 
 Contact expiry needs only existence across the sent, received and file-card

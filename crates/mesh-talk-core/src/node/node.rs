@@ -2217,21 +2217,29 @@ impl Node {
                     wire,
                 )
             });
-        if let Some((key, _, _)) = &publication
-            && let Some(existing) = self.retained_profile_publication(
+        let miss = if let Some((key, _, _)) = &publication {
+            use super::profile_io::ProfilePublicationLookup as Lookup;
+            use crate::storage::work_summary::{Activity, activity};
+            match self.retained_profile_publication(
                 &log,
                 key,
                 channel,
                 required_profile_parent,
                 independent_profile,
-            )?
-        {
-            drop(log);
-            drop(delivery);
-            use crate::storage::work_summary::{Activity, activity};
-            activity(Activity::ProfileReused);
-            return Ok(existing);
-        }
+            )? {
+                Lookup::Retained(seq, id) => {
+                    drop(log);
+                    drop(delivery);
+                    activity(Activity::ProfileReused);
+                    return Ok((seq, id));
+                }
+                Lookup::NoHint => Some(Activity::ProfileNoHint),
+                Lookup::OriginalMissing => Some(Activity::ProfileOriginalMissing),
+                Lookup::Mismatch => Some(Activity::ProfileMismatch),
+            }
+        } else {
+            None
+        };
         // Sealing is new-publication work, after exact retained provenance misses.
         let ciphertext = if let Some((_, peer, wire)) = &publication {
             crate::dm::seal(&self.identity, &peer.x25519_pub, wire)
@@ -2290,6 +2298,9 @@ impl Node {
             drop(delivery);
             use crate::storage::work_summary::{Activity, activity};
             activity(Activity::ProfileAppended);
+            if let Some(reason) = miss {
+                activity(reason);
+            }
         } else if is_file_chunk {
             log.append_file_chunk(event)?;
         } else {

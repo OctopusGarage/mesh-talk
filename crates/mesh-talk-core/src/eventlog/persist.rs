@@ -125,12 +125,21 @@ impl PersistentEventLog {
         &self,
         key: &[u8; 32],
     ) -> Result<Option<Event>, LogError> {
+        self.profile_publication_id(key)?
+            .map(|id| self.get(&id))
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    pub(crate) fn profile_publication_id(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<Option<EventId>, LogError> {
         self.check_read(None)?;
-        let id = match &self.backend {
-            Backend::Legacy(_) => None,
-            Backend::Indexed(repository) => repository.profile_publication_id(key)?,
-        };
-        id.map(|id| self.get(&id)).transpose().map(Option::flatten)
+        match &self.backend {
+            Backend::Legacy(_) => Ok(None),
+            Backend::Indexed(repository) => repository.profile_publication_id(key),
+        }
     }
     pub(crate) fn append_profile_publication(
         &mut self,
