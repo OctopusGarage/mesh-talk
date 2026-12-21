@@ -5,6 +5,8 @@ export type HistoryReader = (
   limit: number,
 ) => { outgoing: boolean; text: string }[];
 
+const TOPIC_GAP_MS = 30 * 60_000;
+
 export function precedingText(
   messages: readonly ChatMessage[],
   index: number,
@@ -12,6 +14,8 @@ export function precedingText(
   concealed: (id: string) => boolean,
 ) {
   const lines: ReturnType<HistoryReader> = [];
+  const target = messages[index];
+  if (!target) return lines;
   let remaining = 3000;
   // Bound inspected positions even when most rows are ineligible.
   for (
@@ -20,6 +24,15 @@ export function precedingText(
     i--
   ) {
     const m = messages[i];
+    // An explicit reply identifies the topic even across a long pause.
+    // Never substitute intervening chat when the parent is unavailable.
+    if (target.replyTo) {
+      if (m.id !== target.replyTo) continue;
+    } else if (
+      Math.abs(messages[i + 1].wallClock - m.wallClock) > TOPIC_GAP_MS
+    ) {
+      break;
+    }
     if (
       !m.id ||
       m.pending ||
@@ -41,6 +54,7 @@ export function precedingText(
     const text = chars.join("");
     if (!text.trim()) continue;
     lines.push({ outgoing: m.fromMe, text });
+    if (target.replyTo) break;
     remaining -= chars.length;
   }
   return lines.reverse();

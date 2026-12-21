@@ -2416,7 +2416,8 @@ when scrolling through earlier messages. Stored service selection times remain
 compatible with older profiles and do not filter messages. Never scan history in the background. Only the primary
 AI service may receive earlier direct-chat text with explicit permission for
 both speakers. Use a bounded window of already loaded rows preceding the
-visible target. Bind one-time consent and cached results to the exact context.
+visible target. For replies, use only the eligible parent within that window.
+For other messages, stop at a gap over 30 minutes. Bind one-time consent and cached results to the exact context.
 Changing the service or replacing its profile clears the grant. Keep drafts on the primary
 service and keep one independent queue per service under the shared cache budget.
 Keep translation defaults next to the interface language in Appearance & language.

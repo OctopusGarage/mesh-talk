@@ -832,8 +832,11 @@ the grant. With this option off, right-click a direct message to translate
 once with up to five previous messages. This does not enable automatic sharing.
 
 Only the preceding positions already loaded before the visible target are
-considered. Ineligible rows are skipped without looking farther back. No older
-page is fetched. Each excerpt is limited to 500 Unicode characters and the
+considered. For a reply, only the referenced message is used, even after a long
+pause. If it is outside the selected window or ineligible, the reply is translated
+alone. For ordinary messages, selection stops at the first gap of
+more than 30 minutes between adjacent messages. Skipping ineligible rows never
+expands the window. No older page is fetched. Each excerpt is limited to 500 Unicode characters and the
 total to 3,000, prioritizing recent messages. The request distinguishes the
 speakers by direction and omits their account IDs. With no eligible history,
 only the target is sent. Group chats, drafts, expiring targets, comparison

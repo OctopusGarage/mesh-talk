@@ -133,7 +133,53 @@ it("selects only eligible preceding direct messages in chronological order", () 
     ...base,
     text: String.fromCodePoint(0x20000 + i).repeat(501),
   }));
-  const lines = precedingText(long, 20, 20, () => false);
+  const lines = precedingText([...long, base], 20, 20, () => false);
   expect(lines).toHaveLength(6);
   expect(lines[0].text).toBe(String.fromCodePoint(0x20000 + 14).repeat(500));
+});
+
+const minute = 60_000;
+function chatLine(id: string, time: number, replyTo: string | null = null) {
+  return {
+    id,
+    text: id,
+    wallClock: time * minute,
+    fromMe: false,
+    who: "Alice",
+    replyTo,
+  };
+}
+
+it("uses just the replied-to text across a pause and never widens the allowed window", () => {
+  const rows = [
+    { ...chatLine("deploy?", 0), fromMe: true },
+    chatLine("lunch?", 90),
+    chatLine("yes", 91, "deploy?"),
+  ];
+  expect(precedingText(rows, 2, 3, () => false)).toEqual([
+    { outgoing: true, text: "deploy?" },
+  ]);
+  expect(precedingText(rows, 2, 1, () => false)).toEqual([]);
+  expect(precedingText(rows, 2, 3, () => true)).toEqual([]);
+  expect(
+    precedingText(
+      [{ ...rows[0], recalled: true }, ...rows.slice(1)],
+      2,
+      3,
+      () => false,
+    ),
+  ).toEqual([]);
+});
+
+it("stops at a gap over 30 minutes but retains a continuous conversation", () => {
+  const rows = [
+    chatLine("yesterday", 0),
+    chatLine("today", 31),
+    chatLine("later", 61),
+    chatLine("now", 65),
+  ];
+  expect(
+    precedingText(rows, 3, 5, () => false).map((line) => line.text),
+  ).toEqual(["today", "later"]);
+  expect(precedingText(rows, 1, 5, () => false)).toEqual([]);
 });
