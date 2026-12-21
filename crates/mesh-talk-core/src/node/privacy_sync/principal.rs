@@ -1061,6 +1061,19 @@ impl Preparation {
             let permitted = !matches!(self.principal.as_ref(),Some(Principal::Legacy(legacy)) if !legacy.permitted());
             return Ok(self.stage(if permitted { Phase::Hash } else { Phase::Erase }));
         }
+        // Release privacy before log -> database. The preparation owner
+        // rechecks the policy generation before publishing this step.
+        let private = store
+            .node
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock")
+            .as_ref()
+            .is_some_and(|s| s.policy.snapshot().invisible);
+        let receipt_filter =
+            !future && (private || matches!(self.principal, Some(Principal::Public)));
+        let mut first_parents = None;
         if self.active.is_none() {
             let limit = if future {
                 allowance
@@ -1069,20 +1082,45 @@ impl Preparation {
             } else {
                 1
             };
-            let (skipped, header) = store
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selection_rank_run(
-                    &view.repository,
-                    self.generation.expect("ranked source").job,
-                    self.rank,
-                    limit,
-                    self.history_only,
-                    if future { skip_future_kind } else { |_| false },
-                )?;
+            let (skipped, header) = {
+                let log = store.node.log.lock().expect("log lock");
+                let repo = log.repository()?;
+                let job = self.generation.expect("ranked source").job;
+                if !future
+                    && matches!(
+                        self.principal,
+                        Some(
+                            Principal::Direct(_)
+                                | Principal::Modern { .. }
+                                | Principal::Files { .. }
+                        )
+                    )
+                {
+                    let (header, parents) = repo.selection_rank_and_parents(
+                        &view.repository,
+                        job,
+                        (self.rank, self.history_only),
+                        self.selection.as_ref().expect("selection"),
+                        (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
+                        if receipt_filter {
+                            super::super::delivery_receipt::possible_sealed_wire_length
+                        } else {
+                            |_| false
+                        },
+                    )?;
+                    first_parents = parents;
+                    (0, Some(header))
+                } else {
+                    repo.selection_rank_run(
+                        &view.repository,
+                        job,
+                        self.rank,
+                        limit,
+                        self.history_only,
+                        if future { skip_future_kind } else { |_| false },
+                    )?
+                }
+            };
             if header.is_none() && skipped != limit {
                 return Err(LogError::StaleCursor);
             }
@@ -1123,16 +1161,6 @@ impl Preparation {
             return Ok(self.advance());
         }
         let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
-        let private = store
-            .node
-            .privacy
-            .state
-            .read()
-            .expect("privacy lock")
-            .as_ref()
-            .is_some_and(|s| s.policy.snapshot().invisible);
-        let receipt_filter =
-            !future && (private || matches!(self.principal, Some(Principal::Public)));
         let legacy_body = is_legacy
             && matches!(
                 header.kind,
@@ -1211,20 +1239,25 @@ impl Preparation {
         let closed_required =
             !future && (!matches!(self.principal, Some(Principal::Public)) || active.receipt);
         if closed_required && !active.parents_done {
-            let step = store
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selection_parents_step(
-                    self.selection.as_ref().expect("selection"),
-                    &view.repository,
-                    header.id,
-                    active.parent_after,
-                    (active.receipt, pending),
-                    budget.edges.min(budget.rows_for_bytes(64)?),
-                )?;
+            let step = if let Some(step) = first_parents {
+                debug_assert!(!active.receipt && active.parent_after.is_none());
+                step
+            } else {
+                store
+                    .node
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .repository()?
+                    .selection_parents_step(
+                        self.selection.as_ref().expect("selection"),
+                        &view.repository,
+                        header.id,
+                        active.parent_after,
+                        (active.receipt, pending),
+                        budget.edges.min(budget.rows_for_bytes(64)?),
+                    )?
+            };
             if !step.closed {
                 active.rejected = true;
                 return Ok(PreparationStep {
@@ -1553,6 +1586,42 @@ mod parking_tests {
         }
         assert_eq!(prep.rank, 40);
         assert_eq!(Some(prep.active.unwrap().header.id), parent);
+        // The ordinary pass must use the combined read even when a 128-byte
+        // message could be a receipt on a different privacy path.
+        let selection = node
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .begin_selection(&view.repository, 4, 128)
+            .unwrap()
+            .unwrap();
+        let mut direct = Preparation {
+            generation: Some(generation),
+            selection: Some(selection),
+            phase: Phase::Rows,
+            principal: Some(Principal::Direct([
+                Author::from_ed25519(node.identity.public().ed25519_pub),
+                Author::from_ed25519(peer.public().ed25519_pub),
+            ])),
+            ..Default::default()
+        };
+        use crate::storage::database::observations::READ_GUARDS;
+        let before = READ_GUARDS.get();
+        let root = direct
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        let next = direct
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 2);
+        assert_eq!((root.rows, next.edges, pending.len()), (1, 1, 1));
+        let child = direct
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((child.rows, pending.len()), (1, 2));
+
         for kind in [
             EventKind::MembershipChange,
             EventKind::ChannelOwnerTransfer,

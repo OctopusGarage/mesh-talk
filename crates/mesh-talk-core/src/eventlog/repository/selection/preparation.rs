@@ -122,44 +122,61 @@ impl EventRepository {
     ) -> Result<ParentStep, LogError> {
         let limit = crate::eventlog::sync::network::scan_limit(edges)?;
         self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            // Only the source validation is shared with the rank read.
-            // The selection and pending parents may change without a source commit.
             self.validate_committed_view_on(c, view, None)?;
-            // Cache only the two statement shapes. Each execution checks
-            // this view and the current transaction's selected parents.
-            let mut stmt = c.prepare_cached(parents_sql(receipts_only))?;
-            let mut rows = stmt.query(params![
-                self.domain.0.as_slice(),
-                event.as_bytes().as_slice(),
-                selection.id.as_slice(),
-                after.map(|id| *id.as_bytes()),
-                limit
-            ])?;
-            let mut result = ParentStep {
-                closed: true,
-                ..Default::default()
-            };
-            while let Some(row) = rows.next()? {
-                if result.examined == edges {
-                    return Ok(result);
-                }
-                result.after = Some(EventId::new(blob(row, 0)?));
-                result.examined += 1;
-                if !row.get::<_, bool>(1)?
-                    && !pending.iter().any(|accepted| {
-                        accepted.header.id == result.after.expect("examined parent")
-                            && (!receipts_only || accepted.receipt)
-                    })
-                {
-                    result.closed = false;
-                    result.complete = true;
-                    return Ok(result);
-                }
-            }
-            result.complete = true;
-            Ok(result)
+            self.selection_parents_on(
+                c,
+                selection,
+                event,
+                after,
+                (receipts_only, pending),
+                (edges, limit),
+            )
         })
+    }
+
+    fn selection_parents_on(
+        &self,
+        c: &Connection,
+        selection: &Selection,
+        event: EventId,
+        after: Option<EventId>,
+        (receipts_only, pending): (bool, &[SelectionRow]),
+        (edges, limit): (usize, i64),
+    ) -> Result<ParentStep, LogError> {
+        self.require_selection_on(c, selection)?;
+        // Cache only the two statement shapes. Each execution checks
+        // this view and the current transaction's selected parents.
+        let mut stmt = c.prepare_cached(parents_sql(receipts_only))?;
+        let mut rows = stmt.query(params![
+            self.domain.0.as_slice(),
+            event.as_bytes().as_slice(),
+            selection.id.as_slice(),
+            after.map(|id| *id.as_bytes()),
+            limit
+        ])?;
+        let mut result = ParentStep {
+            closed: true,
+            ..Default::default()
+        };
+        while let Some(row) = rows.next()? {
+            if result.examined == edges {
+                return Ok(result);
+            }
+            result.after = Some(EventId::new(blob(row, 0)?));
+            result.examined += 1;
+            if !row.get::<_, bool>(1)?
+                && !pending.iter().any(|accepted| {
+                    accepted.header.id == result.after.expect("examined parent")
+                        && (!receipts_only || accepted.receipt)
+                })
+            {
+                result.closed = false;
+                result.complete = true;
+                return Ok(result);
+            }
+        }
+        result.complete = true;
+        Ok(result)
     }
     pub(crate) fn selected_ids_page(
         &self,
@@ -212,84 +229,126 @@ impl EventRepository {
         require_finite_prefix: bool,
         skip: fn(EventKind) -> bool,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
+        self.database
+            .read(|c| self.rank_run_on(c, view, job, (start, limit), require_finite_prefix, skip))
+    }
+
+    /// One ranked row plus its first ordinary parent page. The caller must
+    /// consume both in this step. Potential receipts take the separate path
+    /// because their parent membership depends on body classification.
+    pub(crate) fn selection_rank_and_parents(
+        &self,
+        view: &NetworkView,
+        job: [u8; 16],
+        (rank, finite): (i64, bool),
+        selection: &Selection,
+        (pending, edges): (&[SelectionRow], usize),
+        possible_receipt: fn(usize) -> bool,
+    ) -> Result<(EventHeader, Option<ParentStep>), LogError> {
+        self.database.read(|c| {
+            let (_, header) = self.rank_run_on(c, view, job, (rank, 1), finite, |_| false)?;
+            let header = header.ok_or(LogError::StaleCursor)?;
+            if possible_receipt(header.ciphertext_bytes) {
+                return Ok((header, None));
+            }
+            let limit = crate::eventlog::sync::network::scan_limit(edges)?;
+            let parents = self.selection_parents_on(
+                c,
+                selection,
+                header.id,
+                None,
+                (false, pending),
+                (edges, limit),
+            )?;
+            Ok((header, Some(parents)))
+        })
+    }
+
+    fn rank_run_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        job: [u8; 16],
+        (start, limit): (i64, usize),
+        require_finite_prefix: bool,
+        skip: fn(EventKind) -> bool,
+    ) -> Result<(usize, Option<EventHeader>), LogError> {
         if start < 0 || !(1..=MAX_RANK_RUN).contains(&limit) {
             return Err(LogError::InvalidPageBudget);
         }
         let end = start
             .checked_add(limit as i64 - 1)
             .ok_or(LogError::InvalidPageBudget)?;
-        self.database.read(|c| {
-            #[cfg(test)]
-            self.rank_header_reads
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            self.validate_committed_view_on(c, view, Some(job))?;
-            const SLOTS: usize = 256;
-            let epoch = self.database.source_epoch();
-            // Reuse a contiguous warm prefix. At the first miss, scan the
-            // remaining primary-key interval with one statement and no lookahead.
-            let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
-            let skipped = |entry: RankedHeader| -> Result<bool, LogError> {
-                if require_finite_prefix && entry.commit >= view.binding.cutoff {
-                    return Err(LogError::StaleCursor);
-                }
-                Ok(skip(entry.header.kind))
-            };
-            let mut offset = 0;
-            if let Ok(slots) = self.rank_headers.try_lock() {
-                while offset < limit {
-                    let rank = start + offset as i64;
-                    let Some(entry) = slots.get(slot(rank)).copied().flatten().filter(|entry| {
-                        entry.job == job && entry.rank == rank && entry.source_epoch == epoch
-                    }) else {
-                        break;
-                    };
-                    if !skipped(entry)? {
-                        return Ok((offset, Some(entry.header)));
-                    }
-                    offset += 1;
-                }
+        #[cfg(test)]
+        self.rank_header_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.validate_committed_view_on(c, view, Some(job))?;
+        const SLOTS: usize = 256;
+        let epoch = self.database.source_epoch();
+        // Reuse a contiguous warm prefix. At the first miss, scan the
+        // remaining primary-key interval with one statement and no lookahead.
+        let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
+        let skipped = |entry: RankedHeader| -> Result<bool, LogError> {
+            if require_finite_prefix && entry.commit >= view.binding.cutoff {
+                return Err(LogError::StaleCursor);
             }
-            if offset == limit {
-                return Ok((limit, None));
-            }
-            let mut statement = c.prepare_cached(&RANK_HEADER_SQL)?;
-            let mut rows = statement.query(params![
-                self.domain.0.as_slice(),
-                job.as_slice(),
-                start + offset as i64,
-                end
-            ])?;
+            Ok(skip(entry.header.kind))
+        };
+        let mut offset = 0;
+        if let Ok(slots) = self.rank_headers.try_lock() {
             while offset < limit {
-                let Some(row) = rows.next()? else {
-                    return Ok((offset, None));
-                };
                 let rank = start + offset as i64;
-                if row.get::<_, i64>(13)? != rank {
-                    return Err(LogError::StaleCursor);
-                }
-                #[cfg(test)]
-                self.network_header_fetches
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let entry = RankedHeader {
-                    job,
-                    rank,
-                    source_epoch: epoch,
-                    commit: nonnegative(row.get(12)?)?,
-                    header: read_header(row)?,
+                let Some(entry) = slots.get(slot(rank)).copied().flatten().filter(|entry| {
+                    entry.job == job && entry.rank == rank && entry.source_epoch == epoch
+                }) else {
+                    break;
                 };
-                if let Ok(mut slots) = self.rank_headers.try_lock() {
-                    if slots.is_empty() {
-                        slots.resize(SLOTS, None);
-                    }
-                    slots[slot(rank)] = Some(entry);
-                }
                 if !skipped(entry)? {
                     return Ok((offset, Some(entry.header)));
                 }
                 offset += 1;
             }
-            Ok((limit, None))
-        })
+        }
+        if offset == limit {
+            return Ok((limit, None));
+        }
+        let mut statement = c.prepare_cached(&RANK_HEADER_SQL)?;
+        let mut rows = statement.query(params![
+            self.domain.0.as_slice(),
+            job.as_slice(),
+            start + offset as i64,
+            end
+        ])?;
+        while offset < limit {
+            let Some(row) = rows.next()? else {
+                return Ok((offset, None));
+            };
+            let rank = start + offset as i64;
+            if row.get::<_, i64>(13)? != rank {
+                return Err(LogError::StaleCursor);
+            }
+            #[cfg(test)]
+            self.network_header_fetches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let entry = RankedHeader {
+                job,
+                rank,
+                source_epoch: epoch,
+                commit: nonnegative(row.get(12)?)?,
+                header: read_header(row)?,
+            };
+            if let Ok(mut slots) = self.rank_headers.try_lock() {
+                if slots.is_empty() {
+                    slots.resize(SLOTS, None);
+                }
+                slots[slot(rank)] = Some(entry);
+            }
+            if !skipped(entry)? {
+                return Ok((offset, Some(entry.header)));
+            }
+            offset += 1;
+        }
+        Ok((limit, None))
     }
     pub(in crate::eventlog::repository) fn require_selection_order_on(
         &self,

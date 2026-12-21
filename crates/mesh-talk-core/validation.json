@@ -2249,6 +2249,7 @@
             "node::node::tests::participant_event_",
             "participant_ciphertext_prefix_",
             "participant_kind_metadata_",
+            "participant_history_sync_stamp_",
             "ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress",
             "idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance"
           ]
@@ -3241,6 +3242,7 @@
             "participant_event_growth_reads_owned_bodies_and_preserves_finite_network_view",
             "participant_network_",
             "rank_header_run_charges_one_guard_and_stops_before_control_work",
+            "rank_header_and_first_parent_page_share_one_guard_with_live_selection",
             "selection_lookup_plans_reuse_indexed_statements",
             "paged_preparation_yields_unlocked_and_observes_concurrent_revocation",
             "node::privacy_sync::causal_export_tests::",
@@ -4107,6 +4109,7 @@
             "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
             "rank_header_run_charges_one_guard_and_stops_before_control_work",
+            "rank_header_and_first_parent_page_share_one_guard_with_live_selection",
             "participant_network_future_run_obeys_bytes_rows_and_membership_boundary",
             "parent_pages_reuse_view_checks_but_observe_membership_and_retirement",
             "selection_lookup_plans_reuse_indexed_statements",

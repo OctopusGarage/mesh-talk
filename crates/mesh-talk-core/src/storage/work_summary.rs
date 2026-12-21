@@ -224,6 +224,7 @@ impl Window {
             return None;
         }
         Some(Summary {
+            detail: false,
             window: std::mem::replace(self, Self::new(now)),
             elapsed,
             dropped: 0,
@@ -233,9 +234,17 @@ impl Window {
 
 /// Displayed only in local operational logs. Counts describe completed work.
 pub struct Summary {
+    detail: bool,
     window: Window,
     elapsed: Duration,
     dropped: u64,
+}
+impl Summary {
+    /// Opt in on a detached window only. No work is added to database callbacks.
+    pub fn with_site_details(mut self) -> Self {
+        self.detail = true;
+        self
+    }
 }
 impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -495,6 +504,35 @@ impl fmt::Display for Summary {
                 }
             }
             write!(f, "]")?;
+        }
+        if self.detail {
+            // Compact local breakdown. Rankings above overlap this list.
+            // Keep the hottest sites and account explicitly for any tail.
+            const MAX_DETAIL: usize = 12 * 1024;
+            let mut remaining = MAX_DETAIL;
+            let mut omitted = w.total.calls;
+            let mut row = String::new();
+            write!(f, " site_calls=[")?;
+            for (site, entry) in &sites {
+                use std::fmt::Write;
+                row.clear();
+                write!(row, "{site}")?;
+                let mut represented = 0u64;
+                for (name, &count) in OWNER_NAMES.iter().zip(&entry.calls) {
+                    if count > 0 {
+                        write!(row, ",{name}={count}")?;
+                        represented += u64::from(count);
+                    }
+                }
+                row.push(';');
+                if row.len() > remaining {
+                    break;
+                }
+                f.write_str(&row)?;
+                remaining -= row.len();
+                omitted = omitted.saturating_sub(represented);
+            }
+            write!(f, "] site_unlisted={omitted}")?;
         }
         // Reuse the detached window. Busy account sync can otherwise hide
         // every mailbox lookup from the global call ranking.
@@ -762,6 +800,46 @@ mod tests {
         w.observe_hold(sample(5, 110_000, None, 4));
         let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn detailed_sites_reconcile_owners_and_bound_unlisted_calls() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let site = Site {
+            file: "/private/lookup.rs",
+            line: 7,
+        };
+        w.record(site, 0, None, 1, 0);
+        DbOwner::Inbound.run(|| w.record(site, 0, None, 1, 0));
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        assert!(!summary.to_string().contains("site_calls="));
+        let text = summary.with_site_details().to_string();
+        assert!(text.contains("site_calls=[lookup.rs:7,other=1,inbound=1;] site_unlisted=0"));
+        assert!(!text.contains("private"));
+        for line in 0..1100 {
+            w.record(Site { line, ..site }, 0, None, 1, 0);
+        }
+        let text = w
+            .take_due(now + 2 * INTERVAL)
+            .unwrap()
+            .with_site_details()
+            .to_string();
+        let (rows, remaining) = text
+            .split_once("site_calls=[")
+            .unwrap()
+            .1
+            .split_once("] site_unlisted=")
+            .unwrap();
+        assert!(rows.len() <= 12 * 1024);
+        let tail = remaining
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(tail > 1100 - LIMIT);
+        assert_eq!(rows.matches(';').count() + tail, 1100);
     }
 
     #[test]

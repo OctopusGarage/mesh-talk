@@ -917,6 +917,8 @@ fn participant_history_sync_stamp_is_metadata_only_and_exact() {
         let owner = node.sync_store(&peer.public());
         let store = owner.lock().unwrap();
         let reads = counts();
+        use crate::storage::database::observations::READ_GUARDS;
+        let guards = READ_GUARDS.get();
         let initial = store
             .history_sync_stamp(&conversation)
             .unwrap()
@@ -924,6 +926,11 @@ fn participant_history_sync_stamp_is_metadata_only_and_exact() {
         assert_eq!(
             store.history_sync_stamp(&conversation).unwrap(),
             Some(initial.clone())
+        );
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            4,
+            "cold and warm stamps each need two independent authority and binding observations"
         );
         let bytes = bincode::serialize(&initial).unwrap();
         assert_eq!(

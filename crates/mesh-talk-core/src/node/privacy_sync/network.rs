@@ -6,7 +6,9 @@ mod recent_history;
 use super::prepared_views::Purpose;
 use super::*;
 use crate::eventlog::{
-    repository::network::{ExportCursor, HaveCursor, NetworkView},
+    repository::network::{
+        AuthorityRead, ExportCursor, HaveCursor, HistorySyncBinding, NetworkView,
+    },
     repository::order::OrderGeneration,
     sync::{
         FileConsentStatus,
@@ -1185,32 +1187,24 @@ impl GuardedSyncStore<'_> {
         #[cfg(test)]
         HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
         let policy = self.network_policy(conversation)?;
-        let mut observation = self.network_observation(conversation)?;
-        if observation.controls.is_none() {
-            // Backfill belongs to bounded session preparation; a cold index
-            // never supplies evidence that policy history is unchanged.
+        let (mut observation, Some(binding)) =
+            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+        else {
+            // A cold control index cannot certify unchanged history.
             return Ok(None);
-        }
-        let binding = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .history_sync_binding(conversation)?;
+        };
         // Ordinary appends in another conversation do not affect this source.
         // Global raw controls and unclassified destructive dependencies remain
         // exact fences; this scope's binding retains every physical rewrite.
         observation.source = 0;
-        let mut after = self.network_observation(conversation)?;
+        // Reacquire all owners independently. Only facts from the same
+        // observation share a connection guard, never the two observations.
+        let (mut after, Some(current_binding)) =
+            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+        else {
+            return Ok(None);
+        };
         after.source = 0;
-        let current_binding = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .history_sync_binding(conversation)?;
         if observation != after
             || binding != current_binding
             || !self.policy_unchanged(conversation, &policy)
@@ -1297,8 +1291,11 @@ impl GuardedSyncStore<'_> {
     ) -> Result<(), LogError> {
         #[cfg(test)]
         VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
-        let current = self
-            .observe_network_state(&view.conversation, Some((&view.repository, generation)))
+        let (current, _) = self
+            .observe_network_state(
+                &view.conversation,
+                AuthorityRead::View(&view.repository, generation),
+            )
             .inspect_err(|_error| {
                 self.node
                     .observe_mailbox_work(query_reason::VIEW_REJECT_REPOSITORY, None);
@@ -1368,14 +1365,15 @@ impl GuardedSyncStore<'_> {
     }
 
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
-        self.observe_network_state(conversation, None)
+        self.observe_network_state(conversation, AuthorityRead::Current)
+            .map(|(observation, _)| observation)
     }
 
     fn observe_network_state(
         &self,
         conversation: &ConversationId,
-        validation: Option<(&NetworkView, Option<OrderGeneration>)>,
-    ) -> Result<Observation, LogError> {
+        read: AuthorityRead<'_>,
+    ) -> Result<(Observation, Option<HistorySyncBinding>), LogError> {
         let established = self
             .node
             .channels
@@ -1399,13 +1397,13 @@ impl GuardedSyncStore<'_> {
         // No file lock is acquired inside the shared revision read.
         let book = self.node.files.lock().expect("files lock").clone();
         let projection = self.node.privacy.projection_revision.load(Ordering::SeqCst);
-        let ((source, destructive_policy, controls), scopes) = self
+        let ((source, destructive_policy, controls), scopes, binding) = self
             .node
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .network_authority_revisions_with(validation, |database, c, committed| {
+            .network_authority_revisions_with(read, |database, c, committed| {
                 self.node
                     .manifest_scopes
                     .revisions_with_offers_on(&book, database, c, committed)
@@ -1454,16 +1452,19 @@ impl GuardedSyncStore<'_> {
             }
             revisions
         });
-        Ok(Observation {
-            source,
-            destructive_policy,
-            roster,
-            proofs,
-            delivery_controls,
-            file_scopes,
-            controls,
-            established,
-        })
+        Ok((
+            Observation {
+                source,
+                destructive_policy,
+                roster,
+                proofs,
+                delivery_controls,
+                file_scopes,
+                controls,
+                established,
+            },
+            binding,
+        ))
     }
 
     fn pull_comparison_scope(

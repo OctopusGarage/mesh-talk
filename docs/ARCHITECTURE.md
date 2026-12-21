@@ -3168,6 +3168,14 @@ control, target, sweep, retry and recovery once to reconstruct the former
 recovery total. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
 
+For local diagnosis, launch the desktop with `MESH_TALK_DB_SITES=1` to add
+`site_calls` to the first 30 emitted windows. The detached summary lists up to
+12 KiB of basename, line and owner counts in descending frequency. Add
+`site_unlisted` to those counts to reconcile recorded calls, including site
+overflow and saturated owner counters. Contention losses remain separate.
+Do not add the overlapping rankings. No paths, query text or user data enter
+the breakdown. Default launches retain the ordinary summary.
+
 Each observed guard contributes once to a fixed `db_*` owner bucket.
 `inbound` covers accepted sessions, `mailbox` watched post-office drains,
 `delivery` the delivery loop, `maintenance` account channel maintenance,

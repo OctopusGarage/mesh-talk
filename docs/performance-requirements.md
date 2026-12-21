@@ -93,6 +93,11 @@ for the view, published order, network authority and file scope revisions.
 Do not carry a guard or assume unchanged authority across a network wait.
 Exercise
 `ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
+For a history sync stamp, take two independent observations of the conversation
+binding, authority and file revisions. Share one guard within each observation.
+Keep runtime checks outside the guard and reject a cold control index.
+Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
+and warm bindings, unrelated appends, local changes and retirement.
 During ranked history preparation, a stable committed source and logical
 order job should cost one scope validation across repeated reads of a view.
 Keep only the last successful check on the leased view. Revalidate on a
@@ -107,6 +112,11 @@ process it individually. Charge skipped headers to the turn. Keep per-event
 authorization in the subsequent selection pass. Exercise
 `rank_header_run_charges_one_guard_and_stops_before_control_work` and
 `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
+A direct, modern group or file selection can read one ordinary ranked header
+and its first parent page under one guard. Keep the finite cutoff and job checks.
+Recheck pending rows and selection ownership on each page. Potential receipts
+must wait for classification. Do not prefetch across preparation steps.
+Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise

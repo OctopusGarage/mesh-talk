@@ -205,6 +205,77 @@ fn published_generation_observes_committed_source_and_retirement() {
 }
 
 #[test]
+fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
+    let author = DeviceIdentity::generate();
+    let root = event(&author, 1, vec![], 1, EventKind::Message);
+    let child = event(&author, 2, vec![root.id], 2, EventKind::Message);
+    repo.append(&root).unwrap();
+    repo.append(&child).unwrap();
+    let conv = root.conversation_id;
+    repo.ensure_order(&conv, CausalOrder::Logical).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    let job = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap()
+        .job;
+    let view = repo.open_view(&conv).unwrap();
+    let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+    let before = READ_GUARDS.get();
+    let header = repo
+        .selection_rank_header(&view, job, 1, true)
+        .unwrap()
+        .unwrap();
+    let old = repo
+        .selection_parents_step(&selection, &view, header.id, None, (false, &[]), 1)
+        .unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 2);
+    assert!(!old.closed);
+    let before = READ_GUARDS.get();
+    let (header, parents) = repo
+        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| false)
+        .unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 1);
+    assert_eq!(header.id, child.id);
+    let page = parents.unwrap();
+    assert_eq!(
+        (page.closed, page.examined, page.after),
+        (old.closed, old.examined, old.after)
+    );
+    let accepted = super::super::selection::SelectionRow {
+        header: repo
+            .selection_rank_header(&view, job, 0, true)
+            .unwrap()
+            .unwrap(),
+        rank: 0,
+        candidate: true,
+        selected: true,
+        own: true,
+        receipt: false,
+    };
+    let (_, page) = repo
+        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[accepted], 1), |_| {
+            false
+        })
+        .unwrap();
+    assert!(page.unwrap().closed);
+    let (_, page) = repo
+        .selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| true)
+        .unwrap();
+    assert!(page.is_none());
+    repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(
+        repo.selection_rank_and_parents(&view, job, (1, true), &selection, (&[], 1), |_| false),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+}
+
+#[test]
 fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use std::sync::atomic::Ordering;

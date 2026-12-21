@@ -22,6 +22,14 @@ struct ViewValidation {
     logical_job: Option<[u8; 16]>,
 }
 
+/// Only history stamps need a conversation binding alongside authority.
+/// Ordinary observations and existing view validation do no extra scope work.
+pub(crate) enum AuthorityRead<'a> {
+    Current,
+    History(&'a ConversationId),
+    View(&'a NetworkView, Option<order::OrderGeneration>),
+}
+
 /// Retains the profile lease even while the owning store is unlocked/dropped.
 pub(crate) struct NetworkView {
     pub(super) binding: Binding,
@@ -109,26 +117,32 @@ impl EventRepository {
         &self,
         conversation: &ConversationId,
     ) -> Result<HistorySyncBinding, LogError> {
-        self.database.read(|c| {
-            // A history stamp observes this scope before and after the runtime
-            // policy. Keep only the last committed scalar binding in this owner.
-            let source = self.committed_source_on(c)?;
-            if let Some(source) = source
-                && let Ok(last) = self.history_binding.try_lock()
-                && let Some((recorded, binding)) = last.as_ref()
-                && *recorded == source
-                && binding.conversation == *conversation
-            {
-                return Ok(binding.clone());
-            }
-            let binding = self.history_sync_binding_on(c, conversation)?;
-            if let Some(source) = source
-                && let Ok(mut last) = self.history_binding.try_lock()
-            {
-                *last = Some((source, binding.clone()));
-            }
-            Ok(binding)
-        })
+        self.database
+            .read(|c| self.cached_history_binding_on(c, conversation, self.committed_source_on(c)?))
+    }
+
+    // The caller supplies the committed source from this same read guard.
+    pub(super) fn cached_history_binding_on(
+        &self,
+        c: &Connection,
+        conversation: &ConversationId,
+        source: Option<CommittedSource>,
+    ) -> Result<HistorySyncBinding, LogError> {
+        if let Some(source) = source
+            && let Ok(last) = self.history_binding.try_lock()
+            && let Some((recorded, binding)) = last.as_ref()
+            && *recorded == source
+            && binding.conversation == *conversation
+        {
+            return Ok(binding.clone());
+        }
+        let binding = self.history_sync_binding_on(c, conversation)?;
+        if let Some(source) = source
+            && let Ok(mut last) = self.history_binding.try_lock()
+        {
+            *last = Some((source, binding.clone()));
+        }
+        Ok(binding)
     }
 
     fn history_sync_binding_on(

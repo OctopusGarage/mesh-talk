@@ -11,6 +11,7 @@ use std::{
 pub(super) const TARGET: &str = "mesh_talk::host_work";
 static LAST: Mutex<Option<Sample>> = Mutex::new(None);
 static BUSY: AtomicBool = AtomicBool::new(false);
+static DETAIL_WINDOWS: AtomicU64 = AtomicU64::new(0);
 static SKIPPED: AtomicU64 = AtomicU64::new(0);
 
 struct Sample {
@@ -34,6 +35,9 @@ impl Sample {
 
 pub(super) fn install() {
     *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sample::now());
+    if std::env::var("MESH_TALK_DB_SITES").as_deref() == Ok("1") {
+        DETAIL_WINDOWS.store(30, Ordering::Relaxed);
+    }
     work_summary::install(schedule);
 }
 
@@ -72,6 +76,14 @@ fn schedule(summary: Summary) {
             .target(TARGET)
             .build();
         if logger.enabled(&metadata) {
+            let summary = if DETAIL_WINDOWS
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                .is_ok()
+            {
+                summary.with_site_details()
+            } else {
+                summary
+            };
             logger.log(&log::Record::builder().metadata(metadata).args(format_args!("host_work_v1 host_window_ms={elapsed} cpu_ms={} cpu_pct={pct} disk_write_bytes={} io_write_bytes={} skipped_windows={skipped} {summary}",show(cpu),show(disk),show(io))).build());
         }
     });
