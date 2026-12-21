@@ -474,6 +474,7 @@ pub struct Node {
     pub(in crate::node) channel_senders: Mutex<ChannelSenderStore>,
     pub(in crate::node) channel_checkpoints: super::channel::checkpoint::ChannelCheckpointStore,
     /// Last confirmed durable holders of our own channel events.
+    pub(in crate::node) public_profile_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
     #[cfg(test)]
@@ -1557,6 +1558,7 @@ impl Node {
             channel_migration: Mutex::new(channel_migration),
             channel_senders: Mutex::new(channel_senders),
             channel_checkpoints,
+            public_profile_document_revision: Default::default(),
             channel_custody_document_revision: Default::default(),
             channel_custody: Mutex::new(channel_custody),
             prepared_sync_views: Mutex::new(Default::default()),

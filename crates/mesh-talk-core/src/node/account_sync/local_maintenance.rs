@@ -14,8 +14,8 @@ pub(super) struct LocalMaintenance {
     custody_retry: Option<(Option<CustodyInput>, std::time::Instant)>,
     inventory: Option<ConversationId>,
     inventory_cycle_pending: bool,
-    profile: Option<String>,
-    profile_projection: Option<AccountDocumentKey>,
+    profile: ProfileScan<String>,
+    profile_projection: ProfileScan<AccountDocumentKey>,
     personal: Option<DocumentConversation>,
     personal_retry_at: Option<std::time::Instant>,
     access: Option<ConversationId>,
@@ -61,6 +61,82 @@ impl CustodyInput {
 const PUBLICATION_REPAIR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const PUBLICATION_FAILURE_RETRY: Duration = Duration::from_secs(5);
 
+// Independent bounded scans. An unrelated inventory continuation must not
+// rewind a finished direction while the other direction is still paging.
+struct ProfileScan<K> {
+    after: Option<K>,
+    partial: bool,
+    selected: Option<(u64, u64)>,
+    complete: Option<(u64, u64)>,
+    repair: Option<std::time::Instant>,
+    retry: Option<(Option<(u64, u64)>, std::time::Instant)>,
+}
+
+impl<K> Default for ProfileScan<K> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            partial: false,
+            selected: None,
+            complete: None,
+            repair: None,
+            retry: None,
+        }
+    }
+}
+
+impl<K> ProfileScan<K> {
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.retry.map(|(_, at)| at).or(self.repair)
+    }
+
+    fn advance(
+        &mut self,
+        input: Option<(u64, u64)>,
+        page: impl FnOnce(&mut Option<K>) -> Result<(), NodeError>,
+    ) -> bool {
+        let now = std::time::Instant::now();
+        if self
+            .retry
+            .is_some_and(|(last, at)| last == input && now < at)
+        {
+            return false;
+        }
+        if self.retry.is_none()
+            && self.selected.is_none()
+            && input.is_some()
+            && self.complete == input
+            && self.repair.is_some_and(|at| now < at)
+        {
+            return false;
+        }
+        self.repair = None;
+        self.retry = None;
+        if self.selected.is_none() {
+            self.selected = input;
+        }
+        if input.is_none() || page(&mut self.after).is_err() {
+            // A page can advance past a failed head. Keep rotating for fairness,
+            // but never acknowledge the partial pass as a complete observation.
+            self.partial = self.after.is_some();
+            self.selected = None;
+            self.complete = None;
+            self.retry = Some((input, std::time::Instant::now() + PUBLICATION_FAILURE_RETRY));
+            return false;
+        }
+        if self.after.is_some() {
+            return true;
+        }
+        if std::mem::take(&mut self.partial) {
+            self.selected = None;
+            return true;
+        }
+        self.complete = self.selected.take();
+        self.repair = Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
+        self.complete != input
+    }
+}
+
 pub(super) struct LocalMaintenanceTurn {
     pub state: LocalMaintenance,
     pub more_inventory: bool,
@@ -81,6 +157,8 @@ impl LocalMaintenance {
                     .map(|(_, at)| at)
                     .or(self.custody_repair_at),
             )
+            .chain(self.profile.deadline())
+            .chain(self.profile_projection.deadline())
             .chain(self.data_retry)
             .min()
     }
@@ -141,6 +219,36 @@ impl LocalMaintenance {
                 (false, false)
             }
         }
+    }
+
+    fn maintain_profiles(&mut self, node: &Node) -> bool {
+        // Release the profile owner before either page or the sync commit lock.
+        let revision = node
+            .profiles
+            .lock()
+            .expect("profiles mutex")
+            .revision()
+            .ok();
+        let publish = self.profile.advance(revision.map(|r| (r, 0)), |after| {
+            node.publish_public_profile_documents_page(after)
+                .inspect_err(|error| {
+                    log::debug!("contact profile publication deferred: {error}");
+                })
+        });
+        let documents = node
+            .public_profile_document_revision
+            .load(std::sync::atomic::Ordering::Acquire);
+        let policy = node.device_sync_policy_snapshot().1;
+        let project = self
+            .profile_projection
+            .advance(Some((documents, policy)), |after| {
+                let _commit = node.account_sync_commit.lock().expect("sync commit mutex");
+                node.project_public_profile_documents_page(after)
+                    .inspect_err(|error| {
+                        log::debug!("contact profile projection deferred: {error}");
+                    })
+            });
+        publish || project
     }
 
     pub(super) fn run(
@@ -225,17 +333,7 @@ impl LocalMaintenance {
                 self.inventory_cycle_pending = false;
             }
         }
-        if let Err(error) = node.publish_public_profile_documents_page(&mut self.profile) {
-            log::debug!("contact profile publication deferred: {error}");
-        }
-        {
-            let _commit = node.account_sync_commit.lock().expect("sync commit mutex");
-            if let Err(error) =
-                node.project_public_profile_documents_page(&mut self.profile_projection)
-            {
-                log::debug!("contact profile projection deferred: {error}");
-            }
-        }
+        more_inventory |= self.maintain_profiles(&node);
         // A due operation wakes one journal scan even with optional history off.
         // If no slot remains, actual worker retirement requests the next turn.
         self.consume_data_retry(std::time::Instant::now());
@@ -941,6 +1039,90 @@ mod tests {
         let state = settle_publication(&node, state).await;
         assert!(state.custody_retry.is_none());
         assert!(state.custody_input.is_some());
+    }
+
+    #[tokio::test]
+    async fn inventory_turns_skip_settled_profile_pages_and_reopen_on_changes() {
+        use crate::identity::account::Account;
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_dir, node, _peer) = super::super::selection_tests::sibling_nodes();
+        let mut state = LocalMaintenance::default();
+        let insert = || {
+            let profile = crate::node::AccountProfile::new(
+                &Account::generate(),
+                1,
+                "Contact".into(),
+                String::new(),
+                None,
+            );
+            node.profiles.lock().unwrap().record(profile).unwrap();
+        };
+        for _ in 0..18 {
+            insert();
+        }
+        assert!(state.maintain_profiles(&node));
+        for _ in 0..8 {
+            if !state.maintain_profiles(&node) {
+                break;
+            }
+        }
+        assert!(state.profile.complete.is_some());
+        assert!(state.profile_projection.complete.is_some());
+        let before = READ_GUARDS.get();
+        for _ in 0..32 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            assert!(!state.maintain_profiles(&node));
+        }
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            32,
+            "only the scalar profile revision per turn"
+        );
+        let previous = state.profile.complete;
+        insert();
+        assert!(state.maintain_profiles(&node));
+        insert();
+        for _ in 0..10 {
+            if !state.maintain_profiles(&node) {
+                break;
+            }
+        }
+        assert_ne!(state.profile.complete, previous);
+        assert_eq!(
+            state.profile.complete.unwrap().0,
+            node.profiles.lock().unwrap().revision().unwrap()
+        );
+        node.documents_changed_domain(Some(AccountDocumentDomain::PublicProfile));
+        assert!(state.maintain_profiles(&node));
+        state.profile.repair = Some(std::time::Instant::now());
+        assert!(state.maintain_profiles(&node));
+        assert!(state.profile.after.is_some());
+    }
+
+    #[test]
+    fn failed_profile_page_cannot_acknowledge_a_partial_pass() {
+        let mut scan = ProfileScan::<u32>::default();
+        let input = Some((1, 0));
+        assert!(!scan.advance(input, |after| {
+            *after = Some(12);
+            Err(NodeError::InvalidInput("test".into()))
+        }));
+        assert!(!scan.advance(input, |_| panic!("retry backoff")));
+        scan.retry.as_mut().unwrap().1 = std::time::Instant::now();
+        assert!(scan.advance(input, |after| {
+            assert_eq!(after.take(), Some(12));
+            Ok(())
+        }));
+        assert!(scan.complete.is_none());
+        assert!(!scan.advance(input, |after| {
+            assert!(after.is_none());
+            Ok(())
+        }));
+        assert_eq!(scan.complete, input);
+        assert!(!scan.advance(None, |_| panic!("missing observation")));
+        assert!(scan.complete.is_none());
+        assert!(!scan.advance(Some((2, 0)), |_| Ok(())));
+        assert_eq!(scan.complete, Some((2, 0)));
     }
 
     #[tokio::test]

@@ -597,6 +597,10 @@ impl Node {
                 status_changed = true;
             }
         }
+        if matches!(domain, None | Some(AccountDocumentDomain::PublicProfile)) {
+            self.public_profile_document_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         // Both custody owners depend on membership and unknown documents.
         // Only message custody consumes holder reports.
         if !matches!(

@@ -1971,6 +1971,19 @@ and the local channel checkpoint together. A foreign profile fails closed.
 change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
+### Account contact reconciliation
+
+Local maintenance advances at most one 16-item page per direction. Publication
+uses the accepted profile revision. Projection uses the public document update
+counter and device policy revision. Unknown document scope invalidates projection.
+An unrelated inventory continuation after settlement costs one scalar profile
+read and no contact pages. Keep receipts authoritative, rescan on restart and
+use the existing maintenance deadline for five-minute repair and five-second
+failure retry. A failed cursor must wrap before it can certify a complete pass.
+Exercise 32 custody changes in
+`inventory_turns_skip_settled_profile_pages_and_reopen_on_changes` and partial
+failure in `failed_profile_page_cannot_acknowledge_a_partial_pass`.
+
 ### Current channel membership reads
 
 Read a published job with its account and source checks. Load the projection

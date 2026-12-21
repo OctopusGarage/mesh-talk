@@ -725,6 +725,7 @@
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",
+            "node::account_documents::public_profile::tests::",
             "node::account_sync::local_maintenance::",
             "node::runtime_work::",
             "control_task_lifetime_scope_restores_outer_witness_after_panic",

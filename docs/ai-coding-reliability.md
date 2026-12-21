@@ -1025,6 +1025,14 @@ Keep record custody distinct from complete file-byte availability in UI details.
 For mixed-kind indexed pages, bound each covering range before merging so a
 small status page cannot sort the whole retained history.
 
+### Independent cursors on a shared worker
+
+When one cursor requests another turn, check whether each sibling cursor still
+has work. Measure the reads of a settled sibling across multiple pages.
+A worker that continues past a failed head must revisit the skipped prefix
+before marking the scan complete. Account maintenance covers this with
+`failed_profile_page_cannot_acknowledge_a_partial_pass`.
+
 ### Missed wakes and incomplete observations
 
 Separate participant continuity from current route evidence. Exercise short

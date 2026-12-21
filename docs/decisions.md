@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate contact work from inventory pagination
+
+Account maintenance owns two independent [contact scans](performance-requirements.md#account-contact-reconciliation).
+Only changed inputs, outstanding pages, retries and periodic repair require
+contact work. Keep these observations in the worker and retain durable receipts
+for recovery across restarts.
+
 ## Reuse complete linked receipt scans
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The
