@@ -9,6 +9,7 @@
 mod browser_access;
 pub use browser_access::BrowserAccess;
 mod peer_mailbox;
+mod public_mailbox;
 pub use mesh_talk_protocol::forum::{
     MAX_IMAGE_BYTES as FORUM_MAX_IMAGE_BYTES, MAX_IMAGES as FORUM_MAX_IMAGES,
 };

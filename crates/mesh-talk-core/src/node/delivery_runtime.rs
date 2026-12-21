@@ -1182,6 +1182,7 @@ impl Node {
                 .lock()
                 .expect("roster lock")
                 .request_open_repair(account, device);
+            self.request_public_mail(Some(device));
         }
     }
 
@@ -2967,6 +2968,16 @@ impl Node {
                 return true;
             }
         }
+        if self.public_mailbox.get().is_some()
+            && let Ok(Some(_expiry)) = tokio::time::timeout(
+                super::route_timing::MAX_CONTROL_DEADLINE,
+                self.deposit_public_mail(destination),
+            )
+            .await
+        {
+            // A public custody deadline never retires recipient delivery.
+            return true;
+        }
         // Ordinary offices take priority. A volunteer cannot retire a queued
         // proof or confer recipient delivery, even after durable custody.
         if self.peer_mailbox.borrow().send {
@@ -3364,6 +3375,7 @@ impl Node {
             .iter()
             .any(|office| self.relay_send_allowed(&office.public))
             && !self.peer_mailbox_helper_available()
+            && !self.public_mailbox_send_enabled()
         {
             return None;
         }

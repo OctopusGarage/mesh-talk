@@ -737,6 +737,36 @@ An offline office can continue to accept an old credential until the notice
 arrives. Desktop gateway access and independent offices require separate
 revocation. Removing an account rule does not revoke individual credentials.
 
+### Connect a signed-in desktop to a public mailbox
+
+For an explicit desktop route, set `MESH_TALK_DESKTOP_OFFICE` to one JSON
+object before starting the desktop. Use `account` for the account root and
+`device` for the installation signing key. Both are lowercase hex Ed25519
+public keys. Supply
+a bare HTTPS origin in `url`, the approved office's public identity in
+`office` and one to sixteen known correspondent identities in `peers`.
+Each identity has `ed25519_pub` and `x25519_pub` arrays of 32 bytes.
+Set the boolean `send` and `receive` directions explicitly. Use only public
+information. The desktop checks the office signing key before presenting
+its account certificate. A different account or installation ignores the
+route. LAN-only and invisible modes suppress this public path.
+
+Grant the device access to each pairwise mailbox at the office. The
+desktop uses the existing delivery queue and checks signed custody before
+reporting a hold. A mailbox scoped to one account cannot transfer custody
+to another account by itself. A separately authorized path must carry
+the envelope to that account. A phone gateway suggestion grants no desktop
+access.
+
+The desktop HTTPS reader checks one bounded page per pending correspondent
+at startup, on network recovery and when reception is enabled. A conversation
+repair requests only that correspondent. Further pages use the same owner.
+Session cursors advance after admission and restart from zero on a new login.
+The event log deduplicates replay. A failed page waits for the next wake.
+Continuous desktop WSS notifications and durable desktop source cursors
+remain separate work. The native office connector below owns its own
+checkpoints and bridge permissions.
+
 ### Connect a native office to an approved public mailbox
 
 A dedicated LAN office can own public mailbox import in its native process.

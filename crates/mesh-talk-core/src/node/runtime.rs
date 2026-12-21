@@ -1124,6 +1124,10 @@ impl NodeRuntime {
                 .into_inner()?;
         }
         observe_phase("privacy_configured");
+        if let Ok(settings) = std::env::var("MESH_TALK_DESKTOP_OFFICE") {
+            node.configure_public_mailbox(&settings, None)
+                .map_err(RuntimeError::Io)?;
+        }
         visibility
             .set_public(!node.privacy_snapshot().invisible)
             .await;

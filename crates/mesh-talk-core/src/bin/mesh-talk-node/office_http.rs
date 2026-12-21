@@ -1560,6 +1560,235 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn public_device_mailbox_uses_only_device_grants_and_replays_after_failed_commit() {
+        use mesh_talk_core::{
+            eventlog::EventKind,
+            identity::account::Account,
+            lan_https,
+            postoffice::{mailbox_http::MailboxHttp, opaque::RelayMailbox},
+            storage::profile::ProfileStorageLease,
+        };
+        use std::io;
+        let root = tempfile::tempdir().unwrap();
+        let office = DeviceIdentity::generate();
+        let office_identity = office.public();
+        let pin = office_identity.ed25519_pub;
+        let (ed, x) = office.secret_bytes();
+        let sender = DeviceIdentity::generate();
+        let reader = DeviceIdentity::generate();
+        let account = Account::generate();
+        let mailbox = RelayMailbox::federated(&sender, &reader.public()).unwrap();
+        let mailbox_id = hex::encode(mailbox.id().as_bytes());
+        let certify = |d: &DeviceIdentity| account.certify(&d.public().ed25519_pub);
+        let grant = |d: &DeviceIdentity| {
+            let cert = certify(d);
+            json!({"role":"device","account":hex::encode(cert.account_ed25519_pub),
+                "device":hex::encode(cert.device_ed25519_pub),"certificate":hex::encode(cert.signature),"mailbox":mailbox_id})
+        };
+        let grants = root.path().join("grants.json");
+        let contact = DeviceIdentity::generate();
+        let mut desktop_grant = grant(&sender);
+        let contact_box = RelayMailbox::federated(&sender, &contact.public()).unwrap();
+        desktop_grant["mailbox"] = json!(hex::encode(contact_box.id().as_bytes()));
+        std::fs::write(
+            &grants,
+            json!([grant(&sender), grant(&reader), desktop_grant]).to_string(),
+        )
+        .unwrap();
+        let mut storage = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            office,
+        )
+        .unwrap();
+        let public = storage.enable_public_custody().unwrap();
+        let (endpoint, _) = router(
+            storage,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            &grants,
+            None,
+            "https://example.org".parse().unwrap(),
+            None,
+            Some(public),
+        )
+        .unwrap();
+        let (tls, ca) = lan_https::identity(&root.path().join("cert"), "localhost").unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!(
+            "https://localhost:{}",
+            listener.local_addr().unwrap().port()
+        );
+        let (stop, done) = tokio::sync::oneshot::channel::<()>();
+        let service = tokio::spawn(lan_https::serve(listener, tls, endpoint, done));
+        let client = MailboxHttp::new(&origin, pin, Some(&ca)).unwrap();
+        let wrong = MailboxHttp::new(&origin, [7; 32], Some(&ca)).unwrap();
+        let peer = reader.public();
+        assert!(
+            client
+                .device_mailbox(&sender, certify(&reader), &peer)
+                .is_err()
+        );
+        let message = Event::new(
+            &sender,
+            ConversationId::new([9; 32]),
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::Message,
+            vec![3; 128],
+        );
+        let wrong_pin = wrong
+            .device_mailbox(&sender, certify(&sender), &peer)
+            .unwrap();
+        assert_eq!(
+            wrong_pin.deposit(&message).await.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let unauthorized = Account::generate().certify(&sender.public().ed25519_pub);
+        let denied = client.device_mailbox(&sender, unauthorized, &peer).unwrap();
+        assert_eq!(
+            denied.deposit(&message).await.unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let writer = client
+            .device_mailbox(&sender, certify(&sender), &peer)
+            .unwrap();
+        // Withdrawing permission between challenge and submission must not
+        // disclose the event or produce a successful hold.
+        let checks = std::sync::atomic::AtomicUsize::new(0);
+        let revoke = || {
+            if checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 2 {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        };
+        assert_eq!(
+            client
+                .device_mailbox(&sender, certify(&sender), &peer)
+                .unwrap()
+                .authorized_by(&revoke)
+                .deposit(&message)
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            writer
+                .read(0, |_, _, _| panic!("retired submission"))
+                .await
+                .unwrap(),
+            (0, false)
+        );
+        let expiry = writer.deposit(&message).await.unwrap();
+        assert_eq!(writer.deposit(&message).await.unwrap(), expiry);
+        let open = || {
+            client
+                .device_mailbox(&reader, certify(&reader), &sender.public())
+                .unwrap()
+        };
+        assert_eq!(
+            open()
+                .read(0, |_, _, _| Err(io::ErrorKind::StorageFull.into()))
+                .await
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        let mut committed = Vec::new();
+        let (cursor, more) = open()
+            .read(0, |event, prev, next| {
+                assert_eq!(prev, 0);
+                committed.push((event.id, next));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(!more && cursor > 0);
+        assert_eq!(committed, [(message.id, cursor)]);
+        assert_eq!(
+            open()
+                .read(cursor, |_, _, _| panic!("duplicate"))
+                .await
+                .unwrap(),
+            (cursor, false)
+        );
+
+        // A signed-in participant has its ordinary outbox and a device grant.
+        // It has neither an office store nor a Noise route to an office.
+        use mesh_talk_core::{
+            discovery::{Announce, Roster},
+            node::Node,
+        };
+        use tokio::sync::mpsc;
+        let dir = tempfile::tempdir().unwrap();
+        let target = Account::generate();
+        let proof = Announce::new_with_account(&contact, &target, "Offline", 1);
+        let mut roster = Roster::default();
+        roster.update(&proof, "127.0.0.1".parse().unwrap(), &sender.user_id());
+        let (sign, exchange) = sender.secret_bytes();
+        let desktop = Node::open_with_account(
+            DeviceIdentity::from_secret_bytes(sign, exchange),
+            Account::from_secret_bytes(account.secret_bytes()),
+            Arc::new(std::sync::Mutex::new(roster)),
+            mpsc::unbounded_channel().0,
+            mpsc::unbounded_channel().0,
+            mpsc::unbounded_channel().0,
+            &dir.path().join("events.log"),
+            &dir.path().join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        let mut settings = json!({"account":hex::encode(account.public().ed25519_pub),"device":hex::encode(reader.public().ed25519_pub),
+            "url":origin,"office":office_identity,"peers":[contact.public()],"send":true,"receive":true});
+        assert!(
+            !desktop
+                .configure_public_mailbox(&settings.to_string(), Some(&ca))
+                .unwrap()
+        );
+        settings["device"] = json!(hex::encode(sender.public().ed25519_pub));
+        assert!(
+            desktop
+                .configure_public_mailbox(&settings.to_string(), Some(&ca))
+                .unwrap()
+        );
+        desktop.set_post_office_enabled(true);
+        desktop.set_post_office_permissions(true, true);
+        let logical = desktop
+            .enqueue_to_account(&target.account_id(), b"desktop HTTPS", None)
+            .await
+            .unwrap();
+        desktop.flush_delivery(logical).await;
+        let mut deposited = 0;
+        client
+            .device_mailbox(&sender, certify(&sender), &contact.public())
+            .unwrap()
+            .read(0, |event, _, _| {
+                assert_eq!(event.author.ed25519_pub(), &sender.public().ed25519_pub);
+                assert!(event.verify_signature());
+                deposited += 1;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(deposited, 1);
+        assert_eq!(
+            desktop.delivery_status(logical),
+            Some(mesh_talk_core::node::DeliveryStatus::Awaiting)
+        );
+        assert!(
+            desktop
+                .account_delivery_custody(&target.account_id(), &[logical])
+                .contains_key(&logical)
+        );
+        stop.send(()).unwrap();
+        service.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn public_custody_http_scopes_the_same_event_to_its_granted_account() {
         custody_round_trip(false).await;
     }

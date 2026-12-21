@@ -39,6 +39,7 @@ pub mod browser_mail_page;
 pub mod election;
 pub mod federation;
 pub mod gateway;
+pub mod mailbox_http;
 pub mod network;
 pub mod office_ingress;
 pub mod opaque;

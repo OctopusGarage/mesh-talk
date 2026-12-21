@@ -1902,6 +1902,16 @@ unknown or malformed body gets a placeholder only after the browser verifies
 the event, opens the ratchet and checks the account route. This lets later
 replies arrive without exposing restricted content or fetching artwork.
 
+### Separate public mailbox device and bridge authority
+
+A [desktop route](post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox)
+uses the signed-in device's certificate, explicit peer list and current
+direction policy. Bind it to the installation and account before opening
+a connection. Reuse the native bridge's pinned HTTPS challenge, page and
+custody checks. The desktop owns its outbox and receive position. A bridge
+owns relay ingress. Never infer a bridge grant or cross-account read
+permission from a device grant.
+
 ### One phone enrollment across same-account desktops
 
 Enroll a phone once. Each full desktop holds the account signing key and

@@ -475,6 +475,9 @@ impl PreparedParticipant {
         {
             let node = Arc::clone(&node);
             tasks.push(tokio::spawn(Arc::clone(&node).run_peer_mailbox()));
+            if node.public_mailbox.get().is_some() {
+                tasks.push(tokio::spawn(Arc::clone(&node).run_public_mailbox()));
+            }
             tasks.push(tokio::spawn(node.run_post_office_drains()));
         }
         {

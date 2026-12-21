@@ -7,21 +7,18 @@ mod socket;
 use self::socket::{AccountSocket, MailSocket};
 use super::office_http::Office;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use bincode::Options;
 use futures_util::{SinkExt, StreamExt};
+use mesh_talk_core::postoffice::mailbox_http::{
+    IO_TIMEOUT, MAX_RESPONSE, MailPage, MailboxHttp, fixed_hex, reply_status,
+};
 use mesh_talk_core::{
-    browser_gateway::https_origin,
-    eventlog::{ConversationId, Event},
+    eventlog::ConversationId,
     identity::device::DeviceIdentity,
     postoffice::{IndexedPostOffice, office_ingress::OfficeIngress},
 };
-use mesh_talk_protocol::mailbox::{
-    RelayMailbox,
-    browser::{
-        browser_mail_page_allows, browser_mail_page_max_rows, office_request_text,
-        reuse_public_receipt, verify_custody_signature, verify_envelope,
-    },
-};
+#[cfg(test)]
+use mesh_talk_core::{eventlog::Event, postoffice::mailbox_http::MailItem};
+use mesh_talk_protocol::mailbox::RelayMailbox;
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,9 +42,6 @@ use tokio_tungstenite::{
 };
 
 const PROTOCOL: &str = "mt-mail-v2";
-const IO_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_CURSOR: i64 = (1 << 53) - 1;
-const MAX_RESPONSE: usize = 144 * 1024;
 const DISCOVER: &str = r#"{"discover":true}"#;
 const SUBSCRIBE: &str = r#"{"subscribe":true}"#;
 
@@ -81,13 +75,11 @@ pub(super) enum OfficeConnector {
 }
 
 struct Remote {
-    url: url::Url,
+    http: MailboxHttp,
     key: [u8; 32],
     account: String,
     account_id: [u8; 32],
     device: DeviceIdentity,
-    device_key: String,
-    client: reqwest::Client,
     socket_tls: Connector,
     admission: Option<tokio::sync::Mutex<Instant>>,
     account_socket: AccountSocket,
@@ -104,42 +96,12 @@ pub(super) struct OfficeUpstream {
     account_office: Option<Arc<Office>>,
 }
 
-#[derive(Deserialize)]
-struct MailPage {
-    items: Vec<MailItem>,
-    more: bool,
-}
-
-#[derive(Deserialize)]
-struct MailItem {
-    id: String,
-    cursor: i64,
-    event: String,
-}
-
 async fn stopped(receiver: &mut watch::Receiver<bool>) {
     let _ = receiver.wait_for(|stop| *stop).await;
 }
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
-}
-
-fn reply_status(status: u16) -> io::Result<()> {
-    match status {
-        200..=299 => Ok(()),
-        403 => Err(io::ErrorKind::PermissionDenied.into()),
-        _ => Err(io::ErrorKind::ConnectionRefused.into()),
-    }
-}
-
-fn fixed_hex<const N: usize>(value: &str) -> io::Result<[u8; N]> {
-    let mut result = [0; N];
-    if value.bytes().any(|byte| byte.is_ascii_uppercase()) {
-        return Err(invalid("expected a lowercase office identifier"));
-    }
-    hex::decode_to_slice(value, &mut result).map_err(|_| invalid("invalid office identifier"))?;
-    Ok(result)
 }
 
 fn read_file(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
@@ -166,23 +128,19 @@ impl OfficeConnector {
         let data = read_file(path, 4096)?;
         let settings: Settings = serde_json::from_slice(&data)
             .map_err(|_| invalid("invalid office upstream settings"))?;
-        let url =
-            https_origin(&settings.url).map_err(|_| invalid("invalid office upstream origin"))?;
         let key = fixed_hex(&settings.key)?;
         let account = fixed_hex(&settings.account)?;
         if settings.discover == settings.mailbox.is_some() {
             return Err(invalid("select discovery or an exact upstream mailbox"));
         }
-        let device_key = hex::encode(device.public().ed25519_pub);
-        let mut client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .timeout(IO_TIMEOUT);
+        let ca = settings
+            .ca_der
+            .as_deref()
+            .map(|path| read_file(path, 16 * 1024))
+            .transpose()?;
+        let http = MailboxHttp::new(&settings.url, key, ca.as_deref())?;
         let mut roots = RootCertStore::empty();
-        if let Some(path) = settings.ca_der {
-            let bytes = read_file(&path, 16 * 1024)?;
-            let certificate = reqwest::Certificate::from_der(&bytes).map_err(io::Error::other)?;
-            client = client.tls_certs_only([certificate]);
+        if let Some(bytes) = ca {
             roots
                 .add(CertificateDer::from(bytes))
                 .map_err(io::Error::other)?;
@@ -196,15 +154,12 @@ impl OfficeConnector {
             .with_root_certificates(roots)
             .with_no_client_auth();
         let socket_tls = Connector::Rustls(Arc::new(config));
-        let client = client.build().map_err(io::Error::other)?;
         let remote = Arc::new(Remote {
-            url,
+            http,
             key,
             account: settings.account,
             account_id: account,
             device,
-            device_key,
-            client,
             socket_tls,
             account_socket: AccountSocket::default(),
             admission: settings
@@ -253,69 +208,15 @@ impl OfficeConnector {
 }
 
 impl Remote {
-    async fn post(&self, action: &'static str, body: &Value) -> io::Result<Value> {
-        let target = self
-            .url
-            .join(&format!("/v1/{action}"))
-            .map_err(io::Error::other)?;
-        let mut response = self
-            .client
-            .post(target)
-            .header("Content-Type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await
-            .map_err(io::Error::other)?;
-        reply_status(response.status().as_u16())?;
-        let mut data = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(io::Error::other)? {
-            if chunk.len() > MAX_RESPONSE - data.len() {
-                return Err(invalid("office reply exceeds limit"));
-            }
-            data.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&data).map_err(|_| invalid("invalid office reply"))
-    }
-
-    async fn verify_identity(&self) -> io::Result<()> {
-        let mut challenge = [0u8; 32];
-        OsRng.fill_bytes(&mut challenge);
-        let challenge = hex::encode(challenge);
-        let identity = self.post("identity", &json!({"client":challenge})).await?;
-        let signature = identity["signature"]
-            .as_str()
-            .ok_or(invalid("missing office identity proof"))?;
-        let text = format!("mesh-talk-public-office-identity-v1\n{challenge}");
-        if !DeviceIdentity::verify(&self.key, text.as_bytes(), &fixed_hex(signature)?) {
-            return Err(io::ErrorKind::PermissionDenied.into());
-        }
-        Ok(())
-    }
-
     async fn proof(&self, mailbox: &str, action: &str, payload: &str) -> io::Result<Value> {
         if let Some(next) = &self.admission {
             let mut next = next.lock().await;
             sleep_until(*next).await;
             *next = Instant::now() + Duration::from_millis(1100);
         }
-        self.verify_identity().await?;
-        let mut body = json!({"account":self.account,"device":self.device_key,"mailbox":mailbox});
-        let challenge = self.post("challenge", &body).await?;
-        let nonce = challenge["nonce"]
-            .as_str()
-            .ok_or(invalid("missing office nonce"))?;
-        fixed_hex::<32>(nonce)?;
-        body["nonce"] = json!(nonce);
-        let signed = office_request_text(
-            action,
-            &self.account,
-            &self.device_key,
-            mailbox,
-            nonce,
-            payload,
-        );
-        body["signature"] = json!(hex::encode(self.device.sign(signed.as_bytes())));
-        Ok(body)
+        self.http
+            .bridge_proof(&self.device, &self.account, mailbox, action, payload)
+            .await
     }
 
     async fn subscribe(&self, mailbox: &str, directional: bool) -> io::Result<Socket> {
@@ -325,7 +226,11 @@ impl Remote {
         if directional {
             body["directional"] = json!(true);
         }
-        let mut url = self.url.join("/v1/wake").map_err(io::Error::other)?;
+        let mut url = self
+            .http
+            .origin()
+            .join("/v1/wake")
+            .map_err(io::Error::other)?;
         url.set_scheme("wss")
             .map_err(|_| invalid("invalid office socket origin"))?;
         let mut request = url
@@ -411,14 +316,14 @@ impl Remote {
             }
         }
         authorize()?;
-        self.post(action, &body).await
+        self.http.post(action, &body).await
     }
 
     async fn bridge_presence(&self, mailbox: &str, packet: &str) -> io::Result<Value> {
         let payload = hex::encode(Sha256::digest(packet.as_bytes()));
         let mut body = self.proof(mailbox, "presence-bridge", &payload).await?;
         body["packet"] = json!(packet);
-        self.post("presence-bridge", &body).await
+        self.http.post("presence-bridge", &body).await
     }
 }
 
@@ -559,7 +464,7 @@ impl OfficeUpstream {
     }
 
     async fn page(&self, cursor: i64, socket: &mut Option<MailSocket>) -> io::Result<MailPage> {
-        let page: MailPage = serde_json::from_value(
+        MailPage::decode(
             self.remote
                 .signed_request(
                     &self.mailbox,
@@ -571,51 +476,20 @@ impl OfficeUpstream {
                 )
                 .await?,
         )
-        .map_err(|_| invalid("invalid upstream page"))?;
-        if page.items.len() > browser_mail_page_max_rows() as usize
-            || (page.items.is_empty() && page.more)
-        {
-            return Err(invalid("invalid upstream page bounds"));
-        }
-        Ok(page)
     }
 
-    fn import(
-        &self,
-        mut cursor: i64,
-        page: MailPage,
-        stop: watch::Receiver<bool>,
-    ) -> io::Result<i64> {
-        let mut bytes = 0;
-        for (index, item) in page.items.into_iter().enumerate() {
+    fn import(&self, cursor: i64, page: MailPage, stop: watch::Receiver<bool>) -> io::Result<i64> {
+        page.visit(&self.mailbox_id, cursor, |event, previous, next| {
             if *stop.borrow() {
-                break;
+                return Ok(false);
             }
-            if item.cursor <= cursor || item.cursor > MAX_CURSOR || item.event.len() > 131_038 {
-                return Err(invalid("invalid upstream mailbox item"));
-            }
-            let wire = hex::decode(item.event).map_err(|_| invalid("invalid upstream envelope"))?;
-            let size = wire.len() as u32;
-            if !browser_mail_page_allows(index as u32, bytes, size)
-                || wire.get(..32) != Some(fixed_hex::<32>(&item.id)?.as_slice())
-                || !verify_envelope(&wire, &self.mailbox_id)
-            {
-                return Err(invalid("invalid upstream mailbox envelope"));
-            }
-            let event: Event = bincode::DefaultOptions::new()
-                .with_fixint_encoding()
-                .reject_trailing_bytes()
-                .deserialize(&wire)
-                .map_err(|_| invalid("invalid upstream event"))?;
             self.with_mail_authority(|| {
                 self.store
-                    .import_office_mail(&self.progress, &event, cursor, item.cursor)
+                    .import_office_mail(&self.progress, event, previous, next)
                     .map_err(io::Error::other)
             })?;
-            cursor = item.cursor;
-            bytes += size;
-        }
-        Ok(cursor)
+            Ok(true)
+        })
     }
 
     async fn import_page(
@@ -669,38 +543,9 @@ impl OfficeUpstream {
                 || self.check_mail_authority(),
             )
             .await?;
-        let receipt_id = receipt["id"]
-            .as_str()
-            .ok_or(invalid("missing custody id"))?;
-        let cursor = receipt["cursor"]
-            .as_i64()
-            .ok_or(invalid("invalid custody cursor"))?;
-        let expires = receipt["expires"]
-            .as_i64()
-            .ok_or(invalid("invalid custody expiry"))?;
-        let signature = receipt["signature"]
-            .as_str()
-            .ok_or(invalid("missing custody signature"))?;
-        if &fixed_hex::<32>(receipt_id)? != id
-            || !verify_custody_signature(
-                &self.remote.key,
-                &fixed_hex::<64>(signature)?,
-                &self.remote.account,
-                &self.mailbox,
-                receipt_id,
-                cursor,
-                expires,
-            )
-        {
-            return Err(invalid("invalid upstream custody receipt"));
-        }
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_millis();
-        if !reuse_public_receipt(i64::try_from(now).map_err(io::Error::other)?, expires) {
-            return Err(invalid("invalid custody expiry"));
-        }
+        self.remote
+            .http
+            .verify_receipt(&self.remote.account, &self.mailbox, id, &receipt)?;
         Ok(())
     }
 
