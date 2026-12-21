@@ -33,6 +33,10 @@ attachment offers, check both sources of group evidence on the same profile
 connection. Neither shortcut authorizes a transfer. See the
 [scope read limits](performance-requirements.md#group-evidence-and-direct-offer-reads).
 
+Custody migration uses the same page limit for mixed groups. Treat a page as
+selection only. A migration write still checks the event scope live and
+reconsiders a concurrent change to the stored observation.
+
 ## Resume pending attachment pulls when a direct route recovers
 
 A participant can stay visible while a direct path fails and returns at the

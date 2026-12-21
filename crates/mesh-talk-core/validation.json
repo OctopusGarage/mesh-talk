@@ -1082,6 +1082,8 @@
         "crates/mesh-talk-core/src/node/account_group/operations.rs",
         "crates/mesh-talk-core/src/node/account_group/operations/execution.rs",
         "crates/mesh-talk-core/src/node/account_group/operations/journal.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/policy.rs",
+        "crates/mesh-talk-core/src/eventlog/persist.rs",
         "crates/mesh-talk-core/src/node/channel_custody.rs",
         "crates/mesh-talk-core/src/node/channel_custody/**",
         "crates/mesh-talk-core/src/node/channels.rs",

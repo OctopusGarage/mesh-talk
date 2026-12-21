@@ -32,6 +32,29 @@ impl EventRepository {
         })
     }
 
+    /// Select scope metadata only. Any later publication must reacquire its
+    /// own live evidence after releasing this connection.
+    #[track_caller]
+    pub(in crate::eventlog) fn event_conversation_page(
+        &self,
+        ids: &[EventId],
+    ) -> Result<Vec<Option<ConversationId>>, LogError> {
+        self.database.read(|c| {
+            let mut active = std::collections::HashSet::with_capacity(ids.len());
+            let mut page = Vec::with_capacity(ids.len());
+            for id in ids {
+                let scope = self.event_conversation_on(c, id)?;
+                if let Some(channel) = scope
+                    && active.insert(channel)
+                {
+                    self.require_active_on(c, &channel)?;
+                }
+                page.push(scope);
+            }
+            Ok(page)
+        })
+    }
+
     #[track_caller]
     pub(in crate::eventlog) fn page_in_conversation(
         &self,

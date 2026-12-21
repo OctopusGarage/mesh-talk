@@ -220,6 +220,31 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.event_conversation(id),
         }
     }
+    /// Keep missing IDs and repeated holders in their original positions.
+    #[track_caller]
+    pub(crate) fn event_conversation_page(
+        &self,
+        ids: &[EventId],
+    ) -> Result<Vec<Option<ConversationId>>, LogError> {
+        if ids.len() > 32 {
+            return Err(LogError::AdmissionRejected(
+                "event scope page exceeds 32".into(),
+            ));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        match &self.backend {
+            Backend::Legacy(_) => ids.iter().map(|id| self.event_conversation(id)).collect(),
+            Backend::Indexed(repository) => {
+                for id in ids {
+                    self.check_read(Some(id))?;
+                }
+                repository.event_conversation_page(ids)
+            }
+        }
+    }
+
     /// Collect only a bounded page before locking the connection. Advancing
     /// the caller's iterator under the database guard could reenter storage.
     #[track_caller]

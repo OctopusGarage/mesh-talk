@@ -279,6 +279,11 @@ order for missing, foreign and retiring records. Exercise the page boundary
 and injected read failures as in
 `group_presence_batches_scope_checks_without_skipping_failures`.
 
+A mixed-scope selection page must keep a slot for each missing or repeated
+ID. A writer consuming it after the guard ends must check live scope again
+before merging. Exercise retirement between selection and publication in
+`custody_scope_page_preserves_positions_and_rechecks_before_publish`.
+
 ## R02: Thread and scheduler progress
 
 **Failure pattern:** an `async` function performs blocking disk, crypto, OS-provider

@@ -95,7 +95,8 @@ impl Node {
         } else {
             Vec::new()
         };
-        let changed = {
+        let mut recheck_scope = migration;
+        let changed = loop {
             let mut store = self.account_documents.lock().expect("documents mutex");
             let previous = store.meta(&key);
             let identical = previous.as_ref().is_some_and(|meta| {
@@ -110,6 +111,22 @@ impl Node {
             // Check the actual stored bytes so a lost blob still takes the repair path.
             if identical && held && store.has_readable_custody_payload(&key, &payload) {
                 return Ok(());
+            }
+            if recheck_scope {
+                // Selection is only a hint. Never nest documents -> log, and
+                // reconsider a concurrent replacement after reacquiring documents.
+                drop(store);
+                if self
+                    .log
+                    .lock()
+                    .expect("log mutex")
+                    .event_conversation(&event)?
+                    != Some(channel)
+                {
+                    return Err(crate::eventlog::LogError::StaleCursor.into());
+                }
+                recheck_scope = false;
+                continue;
             }
             let meta = if identical {
                 previous.expect("identical observation exists")
@@ -128,12 +145,12 @@ impl Node {
                     !held,
                 )
             };
-            store.merge(meta, &payload).map_err(|error| {
+            break store.merge(meta, &payload).map_err(|error| {
                 // The bounded custody retry/migration owners retry this write;
                 // no journal confirmation is fabricated after a failed commit.
                 log::debug!(target: "mesh_talk::channel", "custody observation persistence failed: {error}");
                 NodeError::Log(error)
-            })?
+            })?;
         };
         if changed {
             self.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
@@ -157,14 +174,13 @@ impl Node {
             *after = None;
             return Ok(true);
         }
-        for ((event, holder), held) in rows {
-            // This existing scalar lookup retains owned read failures and the
-            // repository's exact visible/retirement fence without a body read.
-            let channel = self
-                .log
-                .lock()
-                .expect("log mutex")
-                .event_conversation(&event)?;
+        let ids: Vec<_> = rows.iter().map(|((event, _), _)| *event).collect();
+        let scopes = self
+            .log
+            .lock()
+            .expect("log mutex")
+            .event_conversation_page(&ids)?;
+        for (((event, holder), held), channel) in rows.into_iter().zip(scopes) {
             if let Some(channel) = channel {
                 let current = self
                     .channels

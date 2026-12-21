@@ -1964,6 +1964,17 @@ retirement check. Keep no permission memo across guards. The indexed test
 65 scalar guards with three page guards and checks that no bodies are read.
 Each ID still needs a scope lookup.
 
+During account custody migration, select scopes for at most 32 journal rows
+under one read guard. Preserve missing IDs and repeated holders in position.
+Check retirement once per distinct scope under that guard. A failed selection
+leaves the page cursor unchanged. Release storage before checking membership
+or signing. Before a migration write, release the document lock, read live
+event scope and retirement again, then compare the latest document head
+under its own lock. An unchanged readable positive observation needs no
+second scope read. This keeps cold selection and the existing sparse repair
+bounded without retaining evidence between turns. See
+`custody_scope_page_preserves_positions_and_rechecks_before_publish`.
+
 When preparing consent for a direct attachment, inspect membership events
 and the local channel checkpoint together. A foreign profile fails closed.
 `direct_offer_metadata_uses_one_guard_and_rechecks_membership` compares

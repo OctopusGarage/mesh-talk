@@ -940,6 +940,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn custody_scope_page_preserves_positions_and_rechecks_before_publish() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, channel, event) = custody_fixture().await;
+        let other = node.create_channel("Second", vec![]).await.unwrap();
+        node.send_channel_message(other, b"scope").await.unwrap();
+        let second = node
+            .channel_history(other, 20)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.text == b"scope")
+            .unwrap()
+            .id;
+        let missing = EventId::new([91; 32]);
+        {
+            let mut log = node.log.lock().unwrap();
+            let ids = [event, missing, second, event].repeat(8);
+            let before = READ_GUARDS.get();
+            let bodies = log.repository().unwrap().body_read_counts();
+            assert_eq!(
+                log.event_conversation_page(&ids).unwrap(),
+                [Some(channel), None, Some(other), Some(channel)].repeat(8)
+            );
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(log.repository().unwrap().body_read_counts(), bodies);
+            assert!(log.event_conversation_page(&[event; 33]).is_err());
+            log.fail_read_for(Some(second));
+            assert!(log.event_conversation_page(&ids).is_err());
+            log.fail_read_for(None);
+            log.repository().unwrap().begin_retirement(&other).unwrap();
+            assert!(matches!(
+                log.event_conversation_page(&ids),
+                Err(crate::eventlog::LogError::ConversationRetiring)
+            ));
+        }
+        assert!(matches!(
+            node.publish_channel_custody(other, second, &node.identity.public(), true, true, false),
+            Err(NodeError::Log(
+                crate::eventlog::LogError::ConversationRetiring
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor() {
         let (_directory, node, channel, _event) = custody_fixture().await;
         for _ in 0..64 {
