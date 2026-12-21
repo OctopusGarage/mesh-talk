@@ -42,6 +42,27 @@ impl ChannelCheckpointStore {
         })
     }
 
+    /// A DM identifier can also name a group. Only classify a direct offer
+    /// after both negative observations on the same participant connection.
+    /// This is a routing hint, never a grant of receive permission.
+    pub(in crate::node) fn direct_offer_only(
+        &self,
+        repository: &crate::eventlog::repository::EventRepository,
+        scope: ConversationId,
+    ) -> Result<bool, LogError> {
+        let database = self.profile.database();
+        if !repository.uses_database(database) {
+            return Err(LogError::StaleCursor);
+        }
+        database.read(|c| {
+            if repository.has_kind_on(c, &scope, crate::eventlog::EventKind::MembershipChange)? {
+                return Ok(false);
+            }
+            self.check_account_on(c)?;
+            Ok(!self.has_local_channel_checkpoint_on(c, scope)?)
+        })
+    }
+
     pub(super) fn has_local_channel_checkpoint_on(
         &self,
         c: &Connection,

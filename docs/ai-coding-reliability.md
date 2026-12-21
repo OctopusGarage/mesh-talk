@@ -273,6 +273,12 @@ and queued notification tests in [runtime state](../src-tauri/src/chat_commands/
 
 Account security mutations follow the same boundary: hold namespace serialization through preparation and publication, but acquire session and app-lock authority only around the prepared atomic replacement. Never retain the enrollment pending mutex while acquiring namespace or session authority. Same-seed imports retain local recovery consumption; verification metadata must not mutate shared configuration. Regression owners are identity account-security persisted tests and runtime-admission security publication tests.
 
+Collect a bounded page before taking a database guard when a caller supplies
+an iterator. Advancing that iterator can reenter storage. Keep short-circuit
+order for missing, foreign and retiring records. Exercise the page boundary
+and injected read failures as in
+`group_presence_batches_scope_checks_without_skipping_failures`.
+
 ## R02: Thread and scheduler progress
 
 **Failure pattern:** an `async` function performs blocking disk, crypto, OS-provider

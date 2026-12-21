@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share scope checks only inside a bounded database read
+
+For account-group evidence, reuse an active scope only while the profile
+connection excludes retirement. Recheck it on the next page. For direct
+attachment offers, check both sources of group evidence on the same profile
+connection. Neither shortcut authorizes a transfer. See the
+[scope read limits](performance-requirements.md#group-evidence-and-direct-offer-reads).
+
 ## Resume pending attachment pulls when a direct route recovers
 
 A participant can stay visible while a direct path fails and returns at the

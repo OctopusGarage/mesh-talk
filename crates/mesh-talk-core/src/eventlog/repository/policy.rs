@@ -14,6 +14,10 @@ pub(crate) struct RepositoryPolicyView {
     _lease: RepositoryOwner,
 }
 impl EventRepository {
+    pub(crate) fn uses_database(&self, database: &EncryptedDatabase) -> bool {
+        std::ptr::eq(&*self.database, database)
+    }
+
     #[track_caller]
     pub(crate) fn event_conversation(
         &self,
@@ -25,6 +29,34 @@ impl EventRepository {
                 self.require_active_on(c, &conv)?;
             }
             Ok(conversation)
+        })
+    }
+
+    #[track_caller]
+    pub(in crate::eventlog) fn page_in_conversation(
+        &self,
+        expected: ConversationId,
+        ids: &[EventId],
+        #[cfg(test)] check_read: impl Fn(&EventId) -> Result<(), LogError>,
+    ) -> Result<bool, LogError> {
+        self.database.read(|c| {
+            for (index, id) in ids.iter().enumerate() {
+                #[cfg(test)]
+                check_read(id)?;
+                let Some(actual) = self.event_conversation_on(c, id)? else {
+                    return Ok(false);
+                };
+                // The connection excludes retirement throughout this page.
+                // A foreign scope can itself be retiring: propagate that
+                // error before returning a mismatch, as the scalar read does.
+                if index == 0 || actual != expected {
+                    self.require_active_on(c, &actual)?;
+                }
+                if actual != expected {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })
     }
 

@@ -281,11 +281,8 @@ impl Node {
                 // receive scheduler's conservative metadata classification;
                 // mixed scopes retain full group authorization/completion.
                 let log = self.log.lock().expect("log lock");
-                !log.repository()?
-                    .has_kind(&scope, EventKind::MembershipChange)?
-                    && !self
-                        .channel_checkpoints
-                        .has_local_channel_checkpoint(scope)?
+                self.channel_checkpoints
+                    .direct_offer_only(log.repository()?, scope)?
             } else {
                 false
             };

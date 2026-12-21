@@ -1925,6 +1925,33 @@ leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
 
+### Group evidence and direct offer reads
+
+When comparing a group frontier, receipt or source proof, collect up to 32
+IDs outside the connection lock. Check them in order under one read guard
+per page. A missing ID stops the check. A foreign ID still requires its own
+retirement check. Keep no permission memo across guards. The indexed test
+`group_presence_batches_scope_checks_without_skipping_failures` compares
+65 scalar guards with three page guards and checks that no bodies are read.
+Each ID still needs a scope lookup.
+
+When preparing consent for a direct attachment, inspect membership events
+and the local channel checkpoint together. A foreign profile fails closed.
+`direct_offer_metadata_uses_one_guard_and_rechecks_membership` compares
+16 guards with eight for eight direct offers and exercises a later membership
+change. These counts exclude manifest lookup and all subsequent receive
+policy checks. Neither path schedules work at startup or after demand ends.
+
+### Channel decision replacement
+
+During projection replay the same job and channel can advance to another
+event. Retire any ancestry selection and remove old answers in bounded
+steps. Once the last answers fit, reset the existing decision in place in
+that transaction. A lost update must roll the step back. For one old answer
+expect two changed rows, including the reset. This is a logical work budget,
+not a disk byte estimate. Exercise
+`channel_decision_replacement_rejects_old_predicate_publication`.
+
 ### Retained Favorite attachments
 
 Open the encrypted volume setting with the existing profile. Do not hash the

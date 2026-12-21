@@ -159,8 +159,16 @@ impl<'a> PreparingGraph<'a> {
                     let n=c.execute("DELETE FROM channel_decision_answers WHERE job=?1 AND channel=?2 AND key IN(SELECT key FROM channel_decision_answers WHERE job=?1 AND channel=?2 LIMIT ?3)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),i64::try_from(limit).map_err(|_|LogError::InvalidPageBudget)?])?;
                     let replaced=n<limit;
                     if replaced {
-                        c.execute("DELETE FROM channel_decision_work WHERE job=?1 AND channel=?2",params![self.job.as_slice(),self.channel.as_bytes().as_slice()])?;
-                        c.execute("INSERT INTO channel_decision_work VALUES(?1,?2,?3,?4,?5,NULL,NULL,NULL,0)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),self.event.as_bytes().as_slice(),self.source_job.as_slice(),self.revision])?;
+                        // The exact old row was checked under this transaction.
+                        // Reset every decision field without replacing the job key.
+                        let changed = c.execute(
+                            "UPDATE channel_decision_work SET event=?3,source_job=?4,revision=?5,
+                             selection=NULL,child=NULL,ancestor=NULL,retired=0 WHERE job=?1 AND channel=?2",
+                            params![self.job.as_slice(),self.channel.as_bytes().as_slice(),self.event.as_bytes().as_slice(),self.source_job.as_slice(),self.revision],
+                        )?;
+                        if changed != 1 {
+                            return Err(LogError::StaleCursor);
+                        }
                     }
                     Ok((n+usize::from(replaced),replaced))
                 })?;

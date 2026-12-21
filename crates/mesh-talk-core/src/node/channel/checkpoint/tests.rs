@@ -2717,7 +2717,26 @@ fn channel_decision_replacement_rejects_old_predicate_publication() {
         PreparationBudget::default(),
     )
     .unwrap();
-    while !next.prepare().unwrap() {}
+    let db = fixture.store.profile.database();
+    db.transaction(|c| {
+        c.execute_batch("CREATE TEMP TRIGGER skip_decision_replacement BEFORE UPDATE OF event ON channel_decision_work BEGIN SELECT RAISE(IGNORE); END;")?;
+        Ok(())
+    }).unwrap();
+    assert!(matches!(next.prepare(), Err(LogError::StaleCursor)));
+    assert!(matches!(
+        first.predicate(b"predicate").unwrap(),
+        crate::node::channel::graph::PredicateProgress::Complete(true)
+    ));
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER skip_decision_replacement")?;
+        Ok(())
+    })
+    .unwrap();
+    let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+    let before = changes();
+    assert!(next.prepare().unwrap());
+    // One retired answer and a single in-place reset of the same job key.
+    assert_eq!(changes() - before, 2);
     assert!(
         matches!(
             first.save_predicate(b"predicate", None, Some(true)),

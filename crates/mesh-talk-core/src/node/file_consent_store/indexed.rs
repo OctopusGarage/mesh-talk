@@ -1066,6 +1066,66 @@ mod tests {
     }
 
     #[test]
+    fn direct_offer_metadata_uses_one_guard_and_rechecks_membership() {
+        use crate::{eventlog::EventKind, storage::database::observations::READ_GUARDS};
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let (_foreign_directory, foreign, _) = consent_offer_fixture(1);
+        let scope = crate::node::conversation::dm_conversation_id(
+            &sender.public(),
+            &node.identity.public(),
+        );
+        let mut log = node.log.lock().unwrap();
+        let repo = log.repository().unwrap();
+        assert!(matches!(
+            foreign.channel_checkpoints.direct_offer_only(repo, scope),
+            Err(crate::eventlog::LogError::StaleCursor)
+        ));
+        let before = READ_GUARDS.get();
+        for _ in 0..8 {
+            assert!(!repo.has_kind(&scope, EventKind::MembershipChange).unwrap());
+            assert!(
+                !node
+                    .channel_checkpoints
+                    .has_local_channel_checkpoint(scope)
+                    .unwrap()
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+        let before = READ_GUARDS.get();
+        for _ in 0..8 {
+            assert!(
+                node.channel_checkpoints
+                    .direct_offer_only(repo, scope)
+                    .unwrap()
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 8);
+        log.append(crate::eventlog::Event::new(
+            &sender,
+            scope,
+            9,
+            vec![],
+            9,
+            9,
+            EventKind::MembershipChange,
+            vec![1],
+        ))
+        .unwrap();
+        let repo = log.repository().unwrap();
+        assert!(
+            !node
+                .channel_checkpoints
+                .direct_offer_only(repo, scope)
+                .unwrap()
+        );
+        repo.begin_retirement(&scope).unwrap();
+        assert!(matches!(
+            node.channel_checkpoints.direct_offer_only(repo, scope),
+            Err(crate::eventlog::LogError::ConversationRetiring)
+        ));
+    }
+
+    #[test]
     fn consent_publication_reads_each_offer_once_and_rejects_missing_action() {
         let (_directory, node, sender) = consent_offer_fixture(8);
         let offers = node.file_consent_offers(&sender.public()).unwrap();

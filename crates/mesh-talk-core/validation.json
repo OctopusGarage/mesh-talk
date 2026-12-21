@@ -1804,6 +1804,10 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
+            "name": "Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
+            "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
+          },
+          {
             "name": "Automatic initial migration preserves exact legacy departure lifetimes, remaining original siblings, fresh invitation incarnations and monotonic key epochs; effective permissions exclude closed initial grants while structural descendant controls and complete bounded negative proofs remain valid.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
@@ -2038,7 +2042,7 @@
             "channel_projection_control_does_not_drain_historical_ancestry_in_one_turn",
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_completed_causal_cut_",
-            "channel_decision_replacement_rejects_old_predicate_publication",
+            "channel_decision_",
             "participant_network_canonical_authority_respects_each_preparation_budget",
             "channel_canonical_readiness_does_not_publish_history_before_recall_attempt",
             "ancestor_preparation_obeys_caller_work_budget_across_wide_parents",
@@ -2061,6 +2065,10 @@
         "summary": "Keep current channel metadata and exact receiver progress on encrypted disk, with bounded pending work and atomic transcript/reception installation.",
         "guide": "docs/ARCHITECTURE.md",
         "invariants": [
+          {
+            "name": "A same-job decision replacement resets the existing row once and rolls back answer cleanup if the update is lost.",
+            "reference": "docs/performance-requirements.md#channel-decision-replacement"
+          },
           {
             "name": "Text and file manifests share the authenticated-author and epoch-bound receiver chain; bad AEAD and abandoned preparation leave live state unchanged.",
             "reference": "docs/ARCHITECTURE.md"
@@ -3732,6 +3740,10 @@
         "summary": "Stage ordinary private and group attachment ciphertext in recipient-encrypted post-office custody before receiver approval, preserving exact recipient consent and verified completion.",
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
+          {
+            "name": "Direct file offer classification checks membership events and local channel evidence on the same profile connection and preserves live authorization checks.",
+            "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
+          },
           {
             "name": "Accepted group-file dispatch is persisted against an exact retained offer/full recipient/request before active retirement. Historical scans and remote buffer eviction do not perpetually replenish settled data; new per-file receiver actions reactivate bounded work, stale completions cannot consume newer requests, and offer deletion cascades scheduling metadata. Unrelated account preferences do not regenerate unchanged Accepted demand. Direct missing-file recovery remains independent; bounded custody does not promise equivalent offline availability after eviction.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"

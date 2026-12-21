@@ -220,6 +220,42 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.event_conversation(id),
         }
     }
+    /// Collect only a bounded page before locking the connection. Advancing
+    /// the caller's iterator under the database guard could reenter storage.
+    #[track_caller]
+    pub(crate) fn all_in_conversation(
+        &self,
+        group: ConversationId,
+        ids: impl IntoIterator<Item = EventId>,
+    ) -> Result<bool, LogError> {
+        let Backend::Indexed(repository) = &self.backend else {
+            for id in ids {
+                if self.event_conversation(&id)? != Some(group) {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        };
+        let mut ids = ids.into_iter();
+        while let Some(first) = ids.next() {
+            let mut page = [first; 32];
+            let mut len = 1;
+            for id in ids.by_ref().take(page.len() - 1) {
+                page[len] = id;
+                len += 1;
+            }
+            if !repository.page_in_conversation(
+                group,
+                &page[..len],
+                #[cfg(test)]
+                |id| self.check_read(Some(id)),
+            )? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.check_read(Some(id))?;
         match &self.backend {
