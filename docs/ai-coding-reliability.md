@@ -2606,6 +2606,12 @@ loopback regression covers the real serving path; the participant incremental
 active preparation, idle release, stale checkout and abandoned-view cleanup.
 Privacy and destructive authority changes must still reject an active view.
 
+For a candidate selected by scope, separate the captured source cutoff from
+the live checkout decision. Avoid computing a fresh stamp on release when
+checkout discards it. Keep the release validation and test that the next
+checkout observes live authority even on a hit. See the participant range
+regression `range_partial_preparation_survives_reconnection`.
+
 Version the private hash domain when a persisted derived fingerprint changes
 meaning, even if its serialized fields and wire layout remain identical. Changing
 from a full destructive counter to a classified counter can otherwise let an old

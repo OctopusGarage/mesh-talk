@@ -17,6 +17,14 @@ is waiting. Use a smaller [background scan budget](performance-requirements.md)
 and resume the persisted selection on the existing maintenance turn.
 Keep the final verified deletion atomic.
 
+## Check parked range progress on checkout
+
+Ordinary range repair checks out a candidate by scope. Keep the captured
+metadata on the view and omit the unused second history stamp at parking.
+Checkout reacquires the compaction lease and rechecks live authority.
+Legacy preparation still requires an exact stamp at admission. See the
+[participant preparation budget](performance-requirements.md).
+
 ## Keep repeated consent scans within the existing budget
 
 Use dispersed eviction ranks when confirmed offers fill the quiet consent

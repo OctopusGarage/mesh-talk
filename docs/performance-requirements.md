@@ -1858,6 +1858,15 @@ unpinned genesis needs a current owner policy decision. Check ordinary rows,
 pinned genesis, denial and later acceptance in
 `legacy_owner_proof_is_requested_only_for_unpinned_genesis`.
 
+When an ordinary range turn ends, validate the view and charge the retained
+selection to the existing idle limits. Parking must perform zero additional
+history stamp computations. Checkout takes the candidate by scope and
+observes current history under a newly acquired compaction lease before
+reuse. Preserve the captured cutoff and the existing append, revocation and
+retirement checks. A candidate without a cache stamp cannot satisfy an exact
+stamp lookup. Exercise both sides of the handoff in
+`range_partial_preparation_survives_reconnection`.
+
 Preparing an already committed Ready selection is read-only. Parking may release
 its in-memory reducers, but a subsequent no-op preparation must not serialize that
 compact shell over the persisted classified/legacy resume capsule. Restoring a

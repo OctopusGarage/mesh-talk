@@ -257,14 +257,19 @@ impl GuardedSyncStore<'_> {
             // retained it and silently restart preparation every turn.
             return Ok(Some(view));
         }
-        let stamp = match self.history_sync_stamp(&view.conversation)? {
-            Some(stamp)
-                if purpose == Purpose::Ordinary || Some(&stamp) == view.metadata_stamp.as_ref() =>
-            {
-                stamp
+        // Ordinary ranges are checked out by scope only. Their captured
+        // metadata stays on the view and checkout observes live authority
+        // under a new compaction lease before it can reuse any progress.
+        let stamp = if purpose == Purpose::Ordinary {
+            None
+        } else {
+            let Some(stamp) = self.history_sync_stamp(&view.conversation)? else {
+                return Ok(Some(view));
+            };
+            if Some(&stamp) != view.metadata_stamp.as_ref() {
+                return Ok(Some(view));
             }
-            None if purpose == Purpose::Ordinary => self.range_live_stamp(&view.conversation)?,
-            _ => return Ok(Some(view)),
+            Some(stamp)
         };
         drop(view.compaction_lease.take());
         preparation
@@ -1177,6 +1182,8 @@ impl GuardedSyncStore<'_> {
         conversation: &ConversationId,
     ) -> Result<Option<HistorySyncStamp>, LogError> {
         use sha2::{Digest, Sha256};
+        #[cfg(test)]
+        HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
         let policy = self.network_policy(conversation)?;
         let mut observation = self.network_observation(conversation)?;
         if observation.controls.is_none() {
@@ -1510,6 +1517,7 @@ impl GuardedSyncStore<'_> {
 }
 #[cfg(test)]
 thread_local! {
+    static HISTORY_STAMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -2942,15 +2950,26 @@ mod tests {
             let owner = node.sync_store(&peer.public());
             let mut store = owner.lock().unwrap();
             store.bind_session_peer(&peer.public());
+            HISTORY_STAMPS.set(0);
             let view = match store.take_custody_view(&channel).unwrap() {
                 Some(view) => {
+                    assert!(
+                        HISTORY_STAMPS.get() > 0,
+                        "checkout must observe fresh authority"
+                    );
                     resumed = true;
                     view
                 }
                 None => store.open_view(&channel).unwrap(),
             };
             let result = store.range_prepare(&view).unwrap();
+            HISTORY_STAMPS.set(0);
             store.retain_range_view(view).unwrap();
+            assert_eq!(
+                HISTORY_STAMPS.get(),
+                0,
+                "parking must not read a discarded history stamp"
+            );
             if matches!(result, RangeProgress::Ready { .. }) {
                 ready = true;
                 break;
