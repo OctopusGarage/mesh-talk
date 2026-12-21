@@ -570,16 +570,17 @@ fn inbox_scopes(packet: &str, primary: &Scope) -> Result<Vec<ConversationId>, Er
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
-    if raw.len() > 63 * 28 || !raw.len().is_multiple_of(28) {
+    let (suffixes, remainder) = raw.as_chunks::<28>();
+    if suffixes.len() > 63 || !remainder.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut extra = Vec::new();
-    for suffix in raw.chunks_exact(28) {
+    for suffix in suffixes {
         let mut id = [0; 32];
         id[..4].copy_from_slice(b"MTF3");
         id[4..].copy_from_slice(suffix);
         let conversation = ConversationId::new(id);
-        if hex::encode(id) == primary.mailbox || extra.contains(&conversation) || suffix == [0; 28]
+        if hex::encode(id) == primary.mailbox || extra.contains(&conversation) || *suffix == [0; 28]
         {
             return Err(StatusCode::BAD_REQUEST);
         }
@@ -2312,6 +2313,7 @@ mod tests {
         assert!(watch(&[0; 28]).is_err());
         assert!(watch(&[1; 28]).is_err());
         assert!(watch(&[2; 27]).is_err());
+        assert!(watch(&[2; 29]).is_err());
         assert!(watch(&[2; 56]).is_err());
         let ids = (2..=65).flat_map(|id| [id; 28]).collect::<Vec<u8>>();
         assert_eq!(watch(&ids[..63 * 28]).unwrap().len(), 63);
