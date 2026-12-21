@@ -1,3 +1,51 @@
+import type { ChatMessage } from "@/store/conversationModel";
+import { decodeCodeBlock } from "@/lib/codeBlock";
+
+export type HistoryReader = (
+  limit: number,
+) => { outgoing: boolean; text: string }[];
+
+export function precedingText(
+  messages: readonly ChatMessage[],
+  index: number,
+  limit: number,
+  concealed: (id: string) => boolean,
+) {
+  const lines: ReturnType<HistoryReader> = [];
+  let remaining = 3000;
+  // Bound inspected positions even when most rows are ineligible.
+  for (
+    let i = index - 1;
+    i >= Math.max(0, index - Math.min(limit, 20)) && remaining;
+    i--
+  ) {
+    const m = messages[i];
+    if (
+      !m.id ||
+      m.pending ||
+      m.failed ||
+      m.call ||
+      m.announcement ||
+      m.recalled ||
+      m.protection ||
+      m.expiresAtMs != null ||
+      m.file ||
+      m.sticker ||
+      m.metadataPending ||
+      concealed(m.id) ||
+      !eligibleText(m.text) ||
+      decodeCodeBlock(m.text)
+    )
+      continue;
+    const chars = Array.from(m.text).slice(0, Math.min(remaining, 500));
+    const text = chars.join("");
+    if (!text.trim()) continue;
+    lines.push({ outgoing: m.fromMe, text });
+    remaining -= chars.length;
+  }
+  return lines.reverse();
+}
+
 export function eligibleText(text: string) {
   return (
     text.length <= 8000 &&

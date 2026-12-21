@@ -2413,7 +2413,11 @@ profile revokes its automatic and draft permissions across affected chats.
 Comparison is opt-in for one message or one conversation. All selected
 services follow the primary service's visibility and direction rules, including
 when scrolling through earlier messages. Stored service selection times remain
-compatible with older profiles and do not filter messages. Never scan history. Keep drafts on the primary
+compatible with older profiles and do not filter messages. Never scan history in the background. Only the primary
+AI service may receive earlier direct-chat text with explicit permission for
+both speakers. Use a bounded window of already loaded rows preceding the
+visible target. Bind one-time consent and cached results to the exact context.
+Changing the service or replacing its profile clears the grant. Keep drafts on the primary
 service and keep one independent queue per service under the shared cache budget.
 Keep translation defaults next to the interface language in Appearance & language.
 Keep conversation overrides in More. A blank model delegates selection to the relay.

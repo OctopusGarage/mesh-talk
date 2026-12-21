@@ -25,6 +25,7 @@ export type Policy = {
   target: string;
   draft_target?: string | null;
   direction: "both" | "incoming" | "outgoing";
+  history_limit?: number | null;
   manual_draft?: boolean;
   preview: boolean;
 };

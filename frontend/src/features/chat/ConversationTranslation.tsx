@@ -359,6 +359,12 @@ function Options({
             ? "translation.apple"
             : "translation.off",
       );
+    if (attempted.history_limit !== undefined)
+      return (
+        t("translation.history") +
+        " · " +
+        (attempted.history_limit ?? t("translation.off"))
+      );
     if (attempted.compare) {
       const compare = attempted.compare;
       const changed = services.filter(
@@ -634,6 +640,39 @@ function Options({
               </Choice>
             </label>
           )}
+          {relay &&
+            config &&
+            (defaults ||
+              !JSON.parse(state.scope).peer.startsWith("group:")) && (
+              <div className="space-y-1">
+                <label className={row}>
+                  {t("translation.history")}
+                  <Choice
+                    display={
+                      state.history_limit
+                        ? String(state.history_limit)
+                        : t("translation.off")
+                    }
+                    value={String(state.history_limit ?? 0)}
+                    onChange={(e) =>
+                      void update({
+                        history_limit: Number(e.target.value) || null,
+                      })
+                    }
+                  >
+                    <option value="0">{t("translation.off")}</option>
+                    {[3, 5, 10, 20].map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </Choice>
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  {t("translation.historyNotice")}
+                </p>
+              </div>
+            )}
           {!defaults && state.enabled && <ComparisonSettings state={state} />}
           <label className={row + " border-t pt-3"}>
             {t("translation.inputMode")}

@@ -1,3 +1,4 @@
+import { precedingText } from "./translationQueue";
 import { ScreenPermissionDialog } from "./DevicePermissions";
 import { Close as CloseMore } from "@radix-ui/react-popover";
 import { ConversationMain, ConversationMore } from "./ConversationTranslation";
@@ -1156,6 +1157,20 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      readHistory={
+                        active.kind === "account" &&
+                        !isPersonal &&
+                        owner &&
+                        m.id &&
+                        !m.pending &&
+                        !m.failed &&
+                        !m.call
+                          ? (limit) =>
+                              precedingText(messages, i, limit, (id) =>
+                                isConcealed(concealmentKey(owner, key, id)),
+                              )
+                          : undefined
+                      }
                       layout={layout}
                       onForward={
                         canForward(m)

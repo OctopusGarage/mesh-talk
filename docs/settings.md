@@ -819,9 +819,26 @@ disables automatic translation and draft previews for all chats using it.
 Previous revisions cannot supply cached translations or start queued requests.
 
 Select a saved profile for the chats you want or as the device default.
-Each request sends one text and a translation instruction to the configured
+By default each request sends one text and a translation instruction to the configured
 host with the Bearer key and the model when specified. The same direction and draft controls
-as Google apply. There is no conversation history or automatic fallback.
+as Google apply. There is no automatic fallback.
+
+In **Chat translation → Previous messages**, choose Off (the default), 3, 5,
+10 or 20 for the primary AI service. This applies to direct chats and can be
+overridden per chat. Even with one-way translation, the service receives
+earlier text from **both sides**. Overlapping requests may send the same
+text again and cost more. Switching services or replacing the profile clears
+the grant. With this option off, right-click a direct message to translate
+once with up to five previous messages. This does not enable automatic sharing.
+
+Only the preceding positions already loaded before the visible target are
+considered. Ineligible rows are skipped without looking farther back. No older
+page is fetched. Each excerpt is limited to 500 Unicode characters and the
+total to 3,000, prioritizing recent messages. The request distinguishes the
+speakers by direction and omits their account IDs. With no eligible history,
+only the target is sent. Group chats, drafts, expiring targets, comparison
+alternatives and external selections never include history.
+
 Requests time out after 30 seconds with a 256 KiB response limit. After an
 authentication, access or rate-limit error, retry the draft or a message manually to
 resume automatic requests for that configuration.
@@ -883,7 +900,7 @@ completed translations or unchanged results across eligible conversations.
 Keys (including original text), row lookup hints and output together are limited to 1,048,576
 UTF-16 code units, evicting the oldest entries first. Reuse requires matching
 user, account, session generation, conversation, message ID, text, direction,
-automatic eligibility, service and target. Drafts, expiring messages and errors
+automatic eligibility, service, target and any supplied context. Drafts, expiring messages and errors
 are never cached. Personal storage, empty views and read-only history cannot
 use translations but preserve other conversations' results. This also applies
 when navigation unmounts the entire chat page. Locking, signing

@@ -1457,3 +1457,123 @@ it("runs comparisons independently, reuses each result and includes visible hist
     vi.unstubAllGlobals();
   }
 });
+
+it("binds a one-time history grant to the exact visible dialogue and keeps automatic requests isolated", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private callback: (rows: { isIntersecting: boolean }[]) => void,
+      ) {}
+      observe() {
+        this.callback([{ isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  let automatic = false;
+  const ipc = vi.mocked(invoke);
+  ipc.mockReset().mockImplementation(async (command) =>
+    command === "conversation_translation"
+      ? {
+          target: "en",
+          direction: "both",
+          preview: false,
+          enabled: automatic,
+          history_limit: automatic ? 3 : undefined,
+          provider: "relay",
+          relay: { revision: "1" },
+        }
+      : [0, "Done"],
+  );
+  const root = createRoot(document.createElement("div"));
+  let tx!: ReturnType<typeof useMessageTranslation>;
+  function Item({ previous }: { previous: string }) {
+    tx = useMessageTranslation(
+      "id",
+      "收到",
+      false,
+      "message",
+      undefined,
+      () => [{ outgoing: true, text: previous }],
+    );
+    return createElement("span", { ref: tx.ref }, tx.result?.text);
+  }
+  function Direct({ previous }: { previous: string }) {
+    const value = useConversationTranslation({
+      owner: "local",
+      account: "account",
+      generation: 1,
+      peer: automatic ? "b" : "a",
+    });
+    return createElement(
+      TranslationContext.Provider,
+      { value },
+      createElement(Item, { previous }),
+    );
+  }
+  try {
+    await act(async () =>
+      root.render(createElement(Direct, { previous: "ready?" })),
+    );
+    expect(ipc).toHaveBeenCalledTimes(1);
+    await act(async () => tx.withHistory!());
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        online: expect.objectContaining({
+          purpose: "manual",
+          history: {
+            once: true,
+            outgoing: false,
+            lines: [{ outgoing: true, text: "ready?" }],
+          },
+        }),
+      }),
+    );
+    await act(async () =>
+      root.render(createElement(Direct, { previous: "different" })),
+    );
+    expect(tx.result).toBeUndefined();
+    expect(ipc).toHaveBeenCalledTimes(2);
+    await act(async () => tx.request(true));
+    expect(ipc.mock.calls[ipc.mock.calls.length - 1][1]).not.toHaveProperty(
+      "online.history",
+    );
+    automatic = true;
+    await act(async () =>
+      root.render(createElement(Direct, { previous: "new" })),
+    );
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        online: expect.objectContaining({
+          purpose: "incoming",
+          history: {
+            once: false,
+            outgoing: false,
+            lines: [{ outgoing: true, text: "new" }],
+          },
+        }),
+      }),
+    );
+    await act(async () =>
+      root.render(createElement(Direct, { previous: "edited" })),
+    );
+    expect(ipc).toHaveBeenLastCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        online: expect.objectContaining({
+          history: expect.objectContaining({
+            lines: [{ outgoing: true, text: "edited" }],
+          }),
+        }),
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+    ipc.mockReset();
+  }
+});

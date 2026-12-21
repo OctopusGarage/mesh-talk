@@ -1,6 +1,10 @@
 import { TranslationCache } from "./translationSession";
 import { expect, it } from "vitest";
-import { TranslationQueue, eligibleText } from "./translationQueue";
+import {
+  TranslationQueue,
+  precedingText,
+  eligibleText,
+} from "./translationQueue";
 it("filters non-text, oversized and invalid input but keeps short and mixed messages", () => {
   for (const value of [
     "",
@@ -91,4 +95,45 @@ it("keeps only the exact row revision until eviction or clear", () => {
   cache.remember("relay", 0, "ok", "row", "edited");
   cache.clear();
   expect(cache.keyFor("row", "edited")).toBeUndefined();
+});
+
+it("selects only eligible preceding direct messages in chronological order", () => {
+  const base = {
+    fromMe: false,
+    id: "ok",
+    who: "Alice",
+    text: "ok",
+    wallClock: 0,
+    replyTo: null,
+  };
+  const rows = [
+    { ...base, text: "outside" },
+    base,
+    ...[
+      { id: "hidden" },
+      { pending: true },
+      { failed: true },
+      { recalled: true },
+      { expiresAtMs: 100 },
+      { sticker: "s" },
+      { id: null },
+      { text: "https://example.org" },
+    ].map((change) => ({ ...base, ...change })),
+    { ...base, fromMe: true, text: "yes" },
+    { ...base, text: "target" },
+    { ...base, text: "future" },
+  ];
+  expect(
+    precedingText(rows, rows.length - 2, 10, (id) => id === "hidden"),
+  ).toEqual([
+    { outgoing: false, text: "ok" },
+    { outgoing: true, text: "yes" },
+  ]);
+  const long = Array.from({ length: 20 }, (_, i) => ({
+    ...base,
+    text: String.fromCodePoint(0x20000 + i).repeat(501),
+  }));
+  const lines = precedingText(long, 20, 20, () => false);
+  expect(lines).toHaveLength(6);
+  expect(lines[0].text).toBe(String.fromCodePoint(0x20000 + 14).repeat(500));
 });

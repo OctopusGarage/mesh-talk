@@ -184,6 +184,7 @@ export function useConversationTranslation(scope: Scope | null) {
                 target,
                 draft_target: setting.draft_target,
                 manual_draft: setting.manual_draft,
+                history_limit: setting.history_limit,
                 direction,
                 preview,
                 provider,
@@ -339,6 +340,7 @@ export function nativeRequest(
   reuse?: { cache: TranslationCache; key: string; row?: string },
   relayRevision?: string,
   slot: RelaySlot = "relay",
+  history?: string,
 ) {
   let live = true;
   const epoch = reuse?.cache.epoch;
@@ -366,6 +368,7 @@ export function nativeRequest(
               online: {
                 peer: args.peer,
                 purpose,
+                ...(history && { history: JSON.parse(history) }),
                 ...(relayRevision && {
                   relay_revision: relayRevision,
                   ...(slot !== "relay" && { relay_slot: slot }),
@@ -402,6 +405,7 @@ export function useMessageTranslation(
     once: boolean;
     visible: boolean;
   },
+  readHistory?: import("./translationQueue").HistoryReader,
 ) {
   const explicitDraft = kind === "draft_once";
   const draft = kind === "draft" || explicitDraft;
@@ -462,11 +466,51 @@ export function useMessageTranslation(
       show(null);
     };
   }, [observe, row, anchorVisible]);
+  const [single, setSingle] = useState<string>();
+  const direct = !!(
+    context &&
+    relay &&
+    relayRevision &&
+    !comparison &&
+    kind === "message" &&
+    readHistory &&
+    text &&
+    id
+  );
+  const limit = direct ? context?.history_limit : undefined;
+  const candidates =
+    visible && direct && (limit || single) && eligibleText(text)
+      ? readHistory(limit || 5)
+      : [];
+  const singleKey = (lines: ReturnType<NonNullable<typeof readHistory>>) =>
+    JSON.stringify([scope, service, target, id, text, mine, lines]);
+  // A click cannot authorize a different snapshot after an edit, recall or scroll.
+  const singleActive =
+    !!single &&
+    !limit &&
+    candidates.length > 0 &&
+    single === singleKey(candidates);
+  useEffect(() => {
+    if (single && !singleActive) setSingle(undefined);
+  }, [single, singleActive]);
+  const lines = limit || singleActive ? candidates : [];
+  const history = lines.length
+    ? JSON.stringify({ once: singleActive, outgoing: mine, lines })
+    : undefined;
   const identity =
     source &&
     (relay ? !!relayRevision : online || context?.native_available !== false) &&
     !context?.retryLoad
-      ? JSON.stringify([scope, service, target, enabled, mine, kind, id])
+      ? JSON.stringify([
+          scope,
+          service,
+          target,
+          enabled,
+          mine,
+          kind,
+          id,
+          ...(limit || singleActive ? [limit, history] : []),
+        ])
       : "";
   const savedKey =
     kind === "message" && identity
@@ -537,10 +581,11 @@ export function useMessageTranslation(
       choose({ key, show: true });
     }
   }, [context?.picking, key, scope, service, id, text, target]);
-  const manual = choice?.key === key && choice.show;
-  const download = manual && !online ? choice.download : undefined;
+  const manual = singleActive || (choice?.key === key && choice.show);
+  const download = manual && !online ? choice?.download : undefined;
   const consumed = useRef<symbol | undefined>(undefined);
-  const wanted = choice?.key === key ? choice.show : enabled && !hidden;
+  const wanted =
+    singleActive || (choice?.key === key ? choice.show : enabled && !hidden);
   const cache =
     kind === "message" && id && key && wanted ? context?.cache : undefined;
   const cached = cache?.get(key);
@@ -627,6 +672,7 @@ export function useMessageTranslation(
         cache ? { cache, key, row: identity } : undefined,
         relayRevision,
         relay ? provider : undefined,
+        history,
       );
     };
     if (!draft || explicitDraft) return run();
@@ -642,6 +688,7 @@ export function useMessageTranslation(
     };
   }, [
     key,
+    history,
     cache,
     identity,
     visible,
@@ -703,7 +750,21 @@ export function useMessageTranslation(
     target,
     manual,
     result: key && wanted ? current : restored,
+    historyCount: lines.length,
+    withHistory:
+      direct && !limit && !singleActive && visible
+        ? () => {
+            const selected = readHistory(5);
+            if (!selected.length) {
+              choose({ key, show: true });
+              return;
+            }
+            context.cache?.setHidden(context.scope, id, false);
+            setSingle(singleKey(selected));
+          }
+        : undefined,
     request: (show: boolean) => {
+      if (!show) setSingle(undefined);
       if (!draft && id && context)
         context.cache?.setHidden(context.scope, id, !show);
       choose({

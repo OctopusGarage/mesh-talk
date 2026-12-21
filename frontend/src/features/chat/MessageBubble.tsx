@@ -863,6 +863,7 @@ function FileBubble({
 }
 
 export function MessageBubble({
+  readHistory,
   layout = DEFAULT_CHAT_LAYOUT,
   m,
   parent,
@@ -902,6 +903,7 @@ export function MessageBubble({
   onForward?: (m: ChatMessage) => void;
   onSelectMessages?: (m: ChatMessage) => void;
   collected?: boolean;
+  readHistory?: import("./translationQueue").HistoryReader;
   m: ChatMessage;
   parent: ChatMessage | null;
   onNavigateToParent?: (id: string) => void;
@@ -1027,6 +1029,8 @@ export function MessageBubble({
     translationText,
     mine,
     m.expiresAtMs == null ? "message" : "expiring",
+    undefined,
+    readHistory,
   );
   const comparison = useComparison(
     translation,
@@ -1609,6 +1613,14 @@ export function MessageBubble({
                                     : translated.status === 4
                                       ? t("translation.unsupported")
                                       : t("translation.failed")}
+                            {translated?.status === 0 &&
+                              translation.historyCount > 0 && (
+                                <span className="block text-xs opacity-75">
+                                  {t("translation.historyUsed", {
+                                    n: translation.historyCount,
+                                  })}
+                                </span>
+                              )}
                           </span>
                         )}
                         {translated?.status === 4 && (
@@ -1667,6 +1679,11 @@ export function MessageBubble({
                   )}
                   {translation.available && !comparison.active && (
                     <>
+                      {translation.withHistory && (
+                        <ContextMenuItem onSelect={translation.withHistory}>
+                          {t("translation.historyOnce")}
+                        </ContextMenuItem>
+                      )}
                       {translated?.text && (
                         <ContextMenuItem
                           onSelect={() => void copyText(translated.text)}

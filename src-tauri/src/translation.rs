@@ -77,11 +77,14 @@ pub(crate) struct Policy {
     // authorizes background requests to an online service.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     manual_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    history_limit: Option<usize>,
     preview: bool,
 }
 impl Policy {
     fn valid_policy(&self) -> bool {
         !(self.preview && self.manual_draft)
+            && matches!(self.history_limit, None | Some(3 | 5 | 10 | 20))
             && valid_target(&self.target)
             && self.draft_target.as_deref().is_none_or(valid_target)
     }
@@ -95,6 +98,7 @@ impl Default for Policy {
             target: "en".into(),
             draft_target: None,
             direction: Direction::Both,
+            history_limit: None,
             manual_draft: false,
             preview: false,
         }
@@ -209,6 +213,10 @@ fn update(
             // Consent to local processing never carries over to network requests.
             next.enabled = false;
             next.preview = false;
+            next.history_limit = None;
+        }
+        if next.provider.relay_index().is_none() || peer.starts_with("group:") {
+            next.history_limit = None;
         }
         if !next.enabled || peer == "defaults" {
             next.compare.clear();
@@ -235,7 +243,7 @@ fn update(
         }
         if next.provider.relay_index().is_some()
             && settings.config(next.provider).is_none()
-            && (next.enabled || next.preview)
+            && (next.enabled || next.preview || next.history_limit.is_some())
         {
             return Err(invalid());
         }
@@ -346,12 +354,54 @@ pub(crate) async fn conversation_translation(
     .map_err(|_| CommandError::Internal("Translation settings worker stopped".into()))?
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HistoryLine {
+    outgoing: bool,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TranslationHistory {
+    once: bool,
+    outgoing: bool,
+    lines: Vec<HistoryLine>,
+}
+
+impl TranslationHistory {
+    fn allowed(&self, policy: &Policy, purpose: online::Purpose) -> bool {
+        use online::Purpose;
+        let limit = match (self.once, purpose) {
+            (true, Purpose::Manual) => 5,
+            (false, Purpose::Manual | Purpose::Incoming | Purpose::Outgoing) => {
+                policy.history_limit.unwrap_or(0)
+            }
+            _ => return false,
+        };
+        !self.lines.is_empty()
+            && self.lines.len() <= limit
+            && self.lines.iter().all(|line| {
+                !line.text.trim().is_empty()
+                    && !line.text.contains('\0')
+                    && line.text.chars().count() <= 500
+            })
+            && self
+                .lines
+                .iter()
+                .map(|line| line.text.chars().count())
+                .sum::<usize>()
+                <= 3000
+    }
+}
+
 #[derive(serde::Deserialize)]
 pub(crate) struct OnlineRequest {
     peer: String,
     purpose: online::Purpose,
     relay_revision: Option<String>,
     relay_slot: Option<Provider>,
+    history: Option<TranslationHistory>,
 }
 
 impl OnlineRequest {
@@ -363,6 +413,13 @@ impl OnlineRequest {
     }
 
     fn authorized(&self, policy: &Policy, provider: Provider, code: &str) -> bool {
+        if let Some(history) = &self.history
+            && (!valid_account(&self.peer)
+                || provider.relay_index().is_none()
+                || !history.allowed(policy, self.purpose))
+        {
+            return false;
+        }
         // A one-shot selection never inherits or modifies chat automation.
         match self.purpose {
             online::Purpose::Selection {
@@ -425,7 +482,7 @@ pub(crate) async fn translate_message(
             return Ok((3, String::new()));
         };
         // Re-read the effective permission at dispatch, including after queue waits.
-        let (profile, target, credentials) = tokio::task::spawn_blocking(move || {
+        let (profile, target, credentials, history) = tokio::task::spawn_blocking(move || {
             let check = || {
                 let _writer = WRITER.lock().map_err(|_| {
                     CommandError::Internal("Translation settings unavailable".into())
@@ -463,13 +520,17 @@ pub(crate) async fn translate_message(
             } else {
                 None
             };
-            Ok((profile, target, credentials))
+            Ok((profile, target, credentials, request.history))
         })
         .await
         .map_err(|_| CommandError::Internal("Translation worker stopped".into()))??;
         profile.with_current(|| Ok(()))?;
         let result = match credentials {
-            Some((config, key)) => config.message(provider, &key, &text, &target).await,
+            Some((config, key)) => {
+                config
+                    .message(provider, &key, &text, &target, history.as_ref())
+                    .await
+            }
             None => google::translate(&text, &target).await,
         };
         return profile.with_current(|| Ok(result));
@@ -590,6 +651,38 @@ mod tests {
     fn linked_bridge_matches_system_availability() {
         assert_eq!(native::available(), objc2::available!(macos = 15.0));
     }
+    #[test]
+    fn history_requires_direct_primary_relay_permission_and_bounded_text() {
+        let mut request: OnlineRequest = serde_json::from_value(serde_json::json!({
+            "peer":"a".repeat(32), "purpose":"incoming", "relay_revision":"v1",
+            "history":{"once":false,"outgoing":false,"lines":[{"outgoing":true,"text":"Ready?"}]}
+        }))
+        .unwrap();
+        let mut policy = Policy {
+            provider: Provider::Relay,
+            enabled: true,
+            ..Policy::default()
+        };
+        let allowed = |r: &OnlineRequest, p: &Policy| r.authorized(p, p.provider, &p.target);
+        assert!(!allowed(&request, &policy));
+        policy.history_limit = Some(5);
+        assert!(allowed(&request, &policy));
+        request.purpose = online::Purpose::DraftOnce;
+        assert!(!allowed(&request, &policy));
+        policy.history_limit = None;
+        request.purpose = online::Purpose::Manual;
+        request.history.as_mut().unwrap().once = true;
+        assert!(allowed(&request, &policy));
+        policy.provider = Provider::Google;
+        assert!(!allowed(&request, &policy));
+        policy.provider = Provider::Relay;
+        request.history.as_mut().unwrap().lines[0].text = "x".repeat(501);
+        assert!(!allowed(&request, &policy));
+        request.history.as_mut().unwrap().lines[0].text = "ok".into();
+        request.peer = format!("group:{}", "a".repeat(64));
+        assert!(!allowed(&request, &policy));
+    }
+
     #[test]
     fn selection_is_one_shot_and_bound_to_the_displayed_provider() {
         let mut request: OnlineRequest = serde_json::from_str(
