@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reuse complete linked receipt scans
+
+Broad recovery wakes can repeat a full read of unchanged receipts. The
+[receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
+consent and probes the first page. It can skip further pages only after
+observing the same complete domain digest throughout a prior scan in this
+session. Local publication remains independent.
+
 ## Reuse contact history query plans
 
 Contact expiry needs only existence across the sent, received and file-card

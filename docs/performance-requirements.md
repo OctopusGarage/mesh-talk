@@ -588,6 +588,13 @@ and count exact custody requests on the wire. Previously dispatched contiguous
 ranks should add zero requests while the new message reaches each mailbox.
 Repeat with a reordered event and verify that it arrives.
 
+Linked receipt recovery reads at most eight pages per turn. Keep only the
+current and last completed scan digests for this owner. In the
+[24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
+repeat wake with unchanged content needs one page. Changed or incomplete
+domains still require traversal. This bounds IPC calls on a hit. Measure
+physical reads independently on the installed app.
+
 Contact history eligibility uses up to 128 conversation keys per profile
 read. Reuse at most eight statement shapes in the existing connection cache.
 For each supplied key, stop at the first matching transcript kind and avoid

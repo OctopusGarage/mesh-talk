@@ -2842,6 +2842,12 @@ a complete miss cycle. Check useful reuse alongside invalidation and expiry,
 as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
 in the incremental mailbox control owner.
 
+When reusing a paginated observation, require one valid domain revision
+from the first through the terminal page. A resumed suffix alone cannot
+establish coverage. Test mixed revisions, incomplete markers, failed pages
+and consent changes as in the
+[linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
+
 Validate at the owning trust boundary before allocation and side effects, using
 existing frame, file, count, depth and byte limits. Preserve exact account/device
 bindings and path/consent checks. Display metadata and frontend validation are

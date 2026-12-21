@@ -391,3 +391,98 @@ it("ignores roster and delivery pulses but refreshes receipt documents on state"
     vi.useRealTimers();
   }
 });
+
+function receiptPages() {
+  const { ports, sync } = fixture();
+  const next = {
+    kind: "read_receipt" as const,
+    conversation: { kind: "account" as const, id: accountId },
+    message_id: "cursor",
+  };
+  const page = (byte: number, more = false) => ({
+    items: [],
+    next: more ? next : null,
+    digest: Array<number>(32).fill(byte),
+  });
+  const batch = (first: number, last = first) => {
+    ports.list
+      .mockResolvedValueOnce(page(first, true))
+      .mockResolvedValueOnce(page(last));
+  };
+  return { ports, sync, batch, page };
+}
+
+it("probes only the first page of an unchanged completed receipt scan and still flushes local reads", async () => {
+  const { ports, sync, batch, page } = receiptPages();
+  batch(1);
+  await sync.poll();
+  Object.assign(ports.ledger()[key], { newLocal: { seen: true, late: false } });
+  ports.list.mockResolvedValueOnce(page(1, true));
+  await sync.poll();
+  expect(ports.list).toHaveBeenCalledTimes(3);
+  expect(ports.mark).toHaveBeenCalledWith(expect.anything(), "newLocal");
+  batch(2);
+  await sync.poll();
+  expect(ports.list).toHaveBeenCalledTimes(5);
+  sync.stop();
+});
+
+it("never certifies mixed or incomplete receipt scans or carries a hit through opt-out", async () => {
+  const { ports, sync, batch } = receiptPages();
+  for (const [first, last] of [
+    [1, 2],
+    [2, 1],
+    [0, 0],
+    [0, 0],
+    [3, 3],
+  ]) {
+    batch(first, last);
+    await sync.poll();
+  }
+  expect(ports.list).toHaveBeenCalledTimes(10);
+  ports.policy.mockResolvedValueOnce({ history: false });
+  await sync.poll();
+  batch(3);
+  await sync.poll();
+  expect(ports.list).toHaveBeenCalledTimes(12);
+  sync.stop();
+});
+
+it("does not certify a receipt scan resumed after a failed page", async () => {
+  const { ports, sync, batch, page } = receiptPages();
+  ports.list
+    .mockResolvedValueOnce(page(1, true))
+    .mockRejectedValueOnce(new Error("read failed"))
+    .mockResolvedValueOnce(page(1));
+  await sync.poll();
+  await sync.poll();
+  batch(1);
+  await sync.poll();
+  expect(ports.list).toHaveBeenCalledTimes(5);
+  sync.stop();
+});
+
+it("keeps one digest across bounded continuations and probes once after 24 stable pages", async () => {
+  vi.useFakeTimers();
+  const { ports, sync, page } = receiptPages();
+  try {
+    for (let i = 0; i < 23; i++) {
+      const next = page(1, true).next!;
+      ports.list.mockResolvedValueOnce({
+        ...page(1),
+        next: { ...next, message_id: String(i) },
+      });
+    }
+    ports.list.mockResolvedValueOnce(page(1));
+    await sync.poll();
+    await vi.runAllTimersAsync();
+    expect(ports.list).toHaveBeenCalledTimes(24);
+    ports.list.mockResolvedValueOnce(page(1, true));
+    await sync.poll();
+    expect(ports.list).toHaveBeenCalledTimes(25);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    sync.stop();
+    vi.useRealTimers();
+  }
+});
