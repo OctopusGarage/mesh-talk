@@ -762,6 +762,12 @@ desktop to translate online. Switching services turns off automatic translation
 and draft previews. Turn each back on separately if desired. Check the target
 after switching. Unsupported Apple targets switch to English on Google.
 
+**Online translation can expose chat content.** Google and remote AI services
+receive the text you translate, including drafts you translate or preview.
+With AI context enabled, earlier messages may also be sent. Avoid online
+translation for sensitive content. A local endpoint can also forward requests,
+so check its configuration before trusting it with private messages.
+
 To compare one message, right-click it and choose **Compare translations**.
 Select up to two additional sources and confirm. The three-source limit includes
 the primary service. Apple, Google and each AI profile count separately. Select **Hide sources** before confirming

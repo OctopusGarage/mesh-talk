@@ -55,6 +55,18 @@ export function profile(source: Profiles | undefined, slot?: Service) {
       ? source?.relays?.[slot]
       : undefined;
 }
+export function isLoopbackEndpoint(url: URL) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+}
+
+export function remoteTranslation(source: Profiles, service?: Service) {
+  const config = profile(source, service);
+  return (
+    service === "google" ||
+    (!!config && !isLoopbackEndpoint(new URL(config.endpoint)))
+  );
+}
+
 export function translationAvailable(
   source: Profiles & { provider?: Service; native_available?: boolean },
 ) {

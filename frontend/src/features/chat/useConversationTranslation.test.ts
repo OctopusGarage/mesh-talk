@@ -1645,6 +1645,10 @@ it("offers opt-in group context in More even when automatic translation is off",
           .click(),
       );
     }
+    const notice = document.querySelector('[role="note"]');
+    expect(notice?.textContent).toContain("translation.privacyTitle");
+    expect(notice?.textContent).toContain("translation.privacyAdvice");
+    expect(notice?.textContent).toContain("translation.privacyContext");
     expect(document.body.textContent).toContain(
       "translation.groupHistoryNotice",
     );
@@ -1671,3 +1675,60 @@ it("offers opt-in group context in More even when automatic translation is off",
     ipc.mockReset();
   }
 });
+
+it.each([
+  ["google", "", true],
+  ["system", "", false],
+  ["relay", "https://api.example.org/v1", true],
+  ["relay", "http://localhost:11434/v1", false],
+  ["relay", "http://127.0.0.1:11434/v1", false],
+  ["relay", "http://[::1]:11434/v1", false],
+])(
+  "describes the privacy risk for %s %s before automation is enabled",
+  async (provider, endpoint, warns) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const { TranslationDefaults } = await import("./ConversationTranslation");
+    const ipc = vi.mocked(invoke).mockReset();
+    ipc.mockImplementation(async (command) =>
+      command === "translate_message"
+        ? [0, JSON.stringify({ en: true })]
+        : {
+            enabled: false,
+            preview: false,
+            target: "en",
+            direction: "both",
+            provider,
+            native_available: true,
+            relay: endpoint
+              ? { endpoint, model: "model", revision: "1" }
+              : null,
+          },
+    );
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(TranslationDefaults)));
+      const control = host.querySelector(
+        '[data-testid="translation-provider"]',
+      )!;
+      const description = document.getElementById(
+        control.getAttribute("aria-describedby")!,
+      )!;
+      const notice = description.querySelector('[role="note"]');
+      expect(!!notice).toBe(warns);
+      if (warns) {
+        expect(notice?.textContent).toContain("translation.privacyTitle");
+        expect(notice?.textContent).toContain("translation.privacyAdvice");
+        expect(notice?.textContent).toContain(
+          endpoint ? "translation.relayNotice" : "translation.onlineNotice",
+        );
+      }
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      ipc.mockReset();
+      vi.unstubAllGlobals();
+    }
+  },
+);

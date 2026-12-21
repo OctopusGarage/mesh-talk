@@ -1,8 +1,10 @@
 import { useLayoutEffect, useEffect, useId, useRef, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  isLoopbackEndpoint,
   type RelayInfo,
   type RelayChange,
   type Profiles,
@@ -12,10 +14,39 @@ import {
   profileLabel,
 } from "./translationSession";
 
-function recipient(value: string) {
+export function TranslationPrivacyNotice({
+  children,
+  id,
+}: {
+  children?: React.ReactNode;
+  id?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      id={id}
+      role="note"
+      className="my-2 flex min-w-0 items-start gap-2 rounded-md border border-amber-500/60 bg-amber-50 p-2.5 text-left text-xs leading-relaxed text-amber-950 dark:bg-amber-950/50 dark:text-amber-100"
+    >
+      <TriangleAlert
+        aria-hidden="true"
+        className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"
+      />
+      <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
+        <strong className="block text-sm">
+          {t("translation.privacyTitle")}
+        </strong>
+        {children && <p>{children}</p>}
+        <p className="font-medium">{t("translation.privacyAdvice")}</p>
+      </div>
+    </div>
+  );
+}
+
+function recipient(value: string): URL | undefined {
   try {
     const url = new URL(value);
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    const local = isLoopbackEndpoint(url);
     if (
       url.username ||
       url.password ||
@@ -23,10 +54,10 @@ function recipient(value: string) {
       url.hash ||
       (url.protocol !== "https:" && !(local && url.protocol === "http:"))
     )
-      return "";
-    return url.host;
+      return;
+    return url;
   } catch {
-    return "";
+    return;
   }
 }
 
@@ -136,7 +167,10 @@ function RelaySettings({
     }
   }, [removing]);
   const errorId = useId();
-  const [host, showHost] = useState(() => recipient(config?.endpoint ?? ""));
+  const warningId = useId();
+  const [destination, showDestination] = useState(() =>
+    recipient(config?.endpoint ?? ""),
+  );
   const addressError = error === "endpoint";
   const keyError = error === "denied" || error === "missingKey";
   const modelError = error === "model" || error === "rejectedModel";
@@ -273,7 +307,7 @@ function RelaySettings({
             defaultValue={config?.endpoint}
             placeholder="https://api.openai.com/v1"
             onChange={(event) => {
-              showHost(recipient(event.currentTarget.value.trim()));
+              showDestination(recipient(event.currentTarget.value.trim()));
               fail("");
               if (secret.current?.value) {
                 secret.current.value = "";
@@ -328,12 +362,17 @@ function RelaySettings({
         {keyCleared && !error && !testing && (
           <p role="status">{t("translation.reenterKey")}</p>
         )}
-        {host && !removing && (
+        {destination && !removing && !isLoopbackEndpoint(destination) && (
+          <TranslationPrivacyNotice id={warningId}>
+            {t("translation.privacyContext")}
+          </TranslationPrivacyNotice>
+        )}
+        {destination && !removing && (
           <p
             className="font-medium [overflow-wrap:anywhere]"
             aria-live="polite"
           >
-            {t("translation.relayProbe", { host })}
+            {t("translation.relayProbe", { host: destination.host })}
           </p>
         )}
         {error && (
@@ -384,6 +423,11 @@ function RelaySettings({
                 type="button"
                 className="h-auto min-h-8 max-w-full py-1.5 whitespace-normal"
                 size="sm"
+                aria-describedby={
+                  destination && !isLoopbackEndpoint(destination)
+                    ? warningId
+                    : undefined
+                }
                 onClick={() => void submit(false)}
               >
                 {t(testing ? "common.loading" : "translation.relaySave")}

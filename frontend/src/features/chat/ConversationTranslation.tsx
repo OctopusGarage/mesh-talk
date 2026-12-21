@@ -2,8 +2,9 @@ import { AppSelect } from "@/components/ui/app-select";
 import { ComparisonSettings, ServiceName } from "./TranslationComparison";
 import { isTauri } from "@/lib/platform";
 import { SettingsDialog } from "./SettingsDialog";
-import { RelayProfiles } from "./RelaySettings";
+import { RelayProfiles, TranslationPrivacyNotice } from "./RelaySettings";
 import {
+  remoteTranslation,
   draftMode,
   translationAvailable,
   services,
@@ -304,6 +305,9 @@ function Options({
         <p className="text-xs text-muted-foreground">
           {t("translation.switchHint")}
         </p>
+        {state.preferred.some((service) =>
+          remoteTranslation(state, service),
+        ) && <TranslationPrivacyNotice />}
         {state.preferred.map((service) => {
           const active = service === (state.provider ?? "system");
           return (
@@ -472,21 +476,31 @@ function Options({
           )}
         </Choice>
       </label>
-      <p
+      <div
         id={visibilityId}
-        className="[overflow-wrap:anywhere] mb-2 text-xs text-muted-foreground"
+        className="mb-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
       >
-        {available && t("translation.local") + " "}
-        {relay
-          ? config
-            ? t("translation.relayNotice", {
+        {remoteTranslation(state, state.provider) ? (
+          <TranslationPrivacyNotice>
+            {config
+              ? t("translation.relayNotice", {
+                  host: new URL(config.endpoint).host,
+                }) +
+                " " +
+                t("translation.privacyContext")
+              : t("translation.onlineNotice")}
+          </TranslationPrivacyNotice>
+        ) : (
+          config && (
+            <p>
+              {t("translation.relayNotice", {
                 host: new URL(config.endpoint).host,
-              })
-            : null
-          : online
-            ? t("translation.onlineNotice")
-            : null}
-      </p>
+              })}
+            </p>
+          )
+        )}
+        {available && <p>{t("translation.local")}</p>}
+      </div>
       {relay && !config && !defaults && onSetup && (
         <Button
           type="button"
@@ -895,8 +909,16 @@ function DefaultSummary({
           {policy.history_limit ?? t("translation.off")}
         </p>
       )}
-      {google && current !== "google" && <p>{t("translation.onlineNotice")}</p>}
-      {relay && host && <p>{t("translation.relayNotice", { host })}</p>}
+      {remoteTranslation(profiles, policy.provider) &&
+      current !== policy.provider ? (
+        <TranslationPrivacyNotice>
+          {google
+            ? t("translation.onlineNotice")
+            : t("translation.relayNotice", { host })}
+        </TranslationPrivacyNotice>
+      ) : (
+        relay && host && <p>{t("translation.relayNotice", { host })}</p>
+      )}
     </div>
   );
 }

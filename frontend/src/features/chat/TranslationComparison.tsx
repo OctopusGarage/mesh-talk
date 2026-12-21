@@ -21,6 +21,7 @@ import {
   useMessageTranslation,
 } from "./useConversationTranslation";
 import {
+  remoteTranslation,
   profile,
   profileLabel,
   isRelay,
@@ -30,6 +31,7 @@ import {
   type Service,
   type Display,
 } from "./translationSession";
+import { TranslationPrivacyNotice } from "./RelaySettings";
 import { languageName } from "./translationQueue";
 
 type State = NonNullable<React.ContextType<typeof TranslationContext>>;
@@ -128,8 +130,19 @@ export function ComparisonSettings({ state }: { state: State }) {
         {selected.length > 0 && " · " + (selected.length + 1)}
       </DisclosureSummary>
       <p className="text-xs text-muted-foreground">
-        {t("translation.compareVisible")} {t("translation.compareNotice")}
+        {t("translation.compareVisible")}
       </p>
+      {alternatives(state).some((service) =>
+        remoteTranslation(state, service),
+      ) ? (
+        <TranslationPrivacyNotice>
+          {t("translation.compareNotice")}
+        </TranslationPrivacyNotice>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {t("translation.compareNotice")}
+        </p>
+      )}
       <Choices
         state={state}
         selected={selected}
@@ -195,10 +208,11 @@ export function CompareDialog({
             {t("translation.compare")} ·{" "}
             {languageName(state.target, i18n.language)}
           </DialogTitle>
-          <DialogDescription>
-            {t("translation.compareOnce")} {t("translation.compareNotice")}
-          </DialogDescription>
+          <DialogDescription>{t("translation.compareOnce")}</DialogDescription>
         </DialogHeader>
+        <TranslationPrivacyNotice>
+          {t("translation.compareNotice")}
+        </TranslationPrivacyNotice>
         <div>
           <label className="flex min-h-9 items-center gap-2 text-sm [overflow-wrap:anywhere]">
             <input
