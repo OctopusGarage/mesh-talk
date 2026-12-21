@@ -3491,6 +3491,10 @@ parent membership and the unresolved parent identity. The participant checks
 earlier accepted rows in the same turn before deciding each child. Release
 storage before evaluating live authority. No run crosses a preparation step,
 a receipt classification or a membership change.
+Requested exports and receiver range preparation validate the view on entry
+before checking readiness. A nested preparation step in that same synchronous
+turn compares the validated observation with the resulting state and checks
+live policy. Ordered repair still revalidates after fetching the selected page.
 A standalone validation may reuse its own successful repository check on the
 same leased connection. Each repository retains the last conversation's
 scalar history binding, one published causal order and one set of network

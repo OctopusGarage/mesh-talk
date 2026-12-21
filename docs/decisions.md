@@ -338,6 +338,9 @@ multi-parent continuation on their existing path.
 Within one participant validation, read the repository binding, captured
 history order and authority revisions under one connection guard. Keep
 runtime policy checks outside that guard and repeat them on every validation.
+Range preparation shares its entry check with the nested synchronous
+preparation call. Keep the observation after work and both checks around
+ordered page reads. A later query or resumed turn always validates again.
 Parent traversal uses the same source check and reads current selection
 membership on every page. One scheduling hint per repository can retain
 the last scoped custody maxima for the exact group list on that source.

@@ -1882,6 +1882,11 @@ earlier accepted decisions. A prefetched parent may still fail policy. Test
 a missing root, excluded author, narrow edge budget and a full accepted run
 with `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
 
+Count view checks at the public operation boundary. Nested preparation can
+reuse an entry check within one synchronous turn only. Preserve observations
+after work and fresh validation after a yield, as covered by
+`range_preparation_reuses_entry_check_and_revalidates_after_work`.
+
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated
 positive and negative lookups, replacement, and retirement with the

@@ -353,7 +353,9 @@ impl GuardedSyncStore<'_> {
             .expect("view preparation lock")
             .ready()
         {
-            work = self.prepare_view_step(view, budget)?;
+            // The entry check covers this synchronous turn. The preparation
+            // helper still compares the observation and live policy after work.
+            work = self.prepare_validated_view_step(view, budget)?;
             if !work.ready {
                 return Ok((true, work));
             }
@@ -973,8 +975,8 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
-    // Both entry points validate the view before reaching this synchronous
-    // step. Keep the post-step observation and policy check here for both.
+    // Every caller validates this view in the same synchronous turn.
+    // Keep the post-step observation and live policy check here.
     fn prepare_validated_view_step(
         &self,
         view: &ParticipantView,
@@ -2211,7 +2213,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         anchors: &[EventId],
         budget: ExportPageBudget,
     ) -> Result<Option<(Vec<Event>, i64, bool)>, LogError> {
-        self.validate_view(view)?;
+        // requested_prepare validates even a fully prepared selection.
         let (supported, work) = self.requested_prepare(view, PreparationBudget::default())?;
         if !supported || !work.ready {
             return Ok(None);
@@ -2423,7 +2425,8 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             .expect("view preparation lock")
             .ready()
         {
-            let step = self.prepare_view_step(view, PreparationBudget::default())?;
+            // The receiver already validated before checking its snapshot.
+            let step = self.prepare_validated_view_step(view, PreparationBudget::default())?;
             charged = step.rows != 0 || step.edges != 0 || step.bytes != 0;
             if !step.ready {
                 return Ok(RangeReceiverProgress::More);

@@ -93,6 +93,11 @@ for the view, published order, network authority and file scope revisions.
 Do not carry a guard or assume unchanged authority across a network wait.
 Exercise
 `ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress`.
+A partial range preparation on either side validates its view once on entry
+and checks the resulting observation and policy again after preparation.
+An ordered repair page on a completed export validates before and after
+reading. Exercise `range_preparation_reuses_entry_check_and_revalidates_after_work`
+including retirement after a successful read.
 For a history sync stamp, take two independent observations of the conversation
 binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.

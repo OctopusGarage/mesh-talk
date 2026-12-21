@@ -52,6 +52,85 @@ fn absent_prepared_selection_does_not_observe_storage_authority() {
 }
 
 #[test]
+fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation = ConversationId::new([211; 32]);
+    for seq in 1..=96 {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            vec![],
+            seq,
+            0,
+            EventKind::Message,
+            vec![1; 32],
+        );
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let upload = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+    let receiver = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+    let before = VIEW_CHECKS.get();
+    let (_, step) = store
+        .requested_prepare(
+            &upload,
+            PreparationBudget {
+                rows: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!step.ready);
+    let sending = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    assert!(matches!(
+        store.range_receiver_prepare(&receiver).unwrap(),
+        crate::eventlog::sync::range::RangeReceiverProgress::More
+    ));
+    let receiving = VIEW_CHECKS.get() - before;
+    store.prepare_range_selection_for_test(&upload).unwrap();
+    let before = VIEW_CHECKS.get();
+    let (events, _, _) = store
+        .ordered_repair_page(&upload, -1, &[], upload_page_budget())
+        .unwrap()
+        .unwrap();
+    assert!(!events.is_empty());
+    let ordered = VIEW_CHECKS.get() - before;
+    assert_eq!(
+        (sending, receiving, ordered),
+        (1, 1, 2),
+        "partial preparation also checks the post-step observation; ordered reads bracket the page"
+    );
+    node.log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .begin_retirement(&conversation)
+        .unwrap();
+    assert!(matches!(
+        store.ordered_repair_page(&upload, -1, &[], upload_page_budget()),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+    assert!(store.range_receiver_prepare(&receiver).is_err());
+    assert!(
+        store
+            .requested_prepare(&upload, PreparationBudget::default())
+            .is_err()
+    );
+}
+
+#[test]
 fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let directory = tempfile::tempdir().unwrap();
     let peer = DeviceIdentity::generate();
