@@ -359,7 +359,8 @@ export async function liveRequest(
   if (!session) throw Error("No live office session");
   unhex(peer, 32);
   unhex(visit, 32);
-  const expires = Date.now() + 20000;
+  // Reserve one second for clock skew inside the office and peer 20 s limit.
+  const expires = Date.now() + 19000;
   const turn = operation === "turn";
   const listen = typeof operation === "function";
   if (role !== undefined && (!listen || !["offer", "answer"].includes(role)))

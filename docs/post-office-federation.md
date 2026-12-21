@@ -1064,7 +1064,7 @@ on failure. A late result cannot deliver to a retired receiver or close a
 new session.
 
 For PWA audio, each device generates its own 32-byte receive visit. The
-recipient selects **Allow a call for 20 seconds** and signs a `listen: "offer"`
+recipient selects **Allow a call for up to 20 seconds** and signs a `listen: "offer"`
 permit. When the exact peer registers `listen: "answer"` on the same account
 and mailbox, return the recipient's signed offer permit in the reply. Reject
 unmatched requests. Generic receive permits remain private. Verify the
@@ -1105,7 +1105,9 @@ Both mailbox approval and TURN enrollment are required. Revocation prevents
 new grants. Existing coturn credentials expire in 30 to 60 minutes. Closing
 the dialog releases the connection and resets the next call to direct mode.
 
-Each socket retains at most one permit for up to 20 seconds. Office hibernation,
+Each socket retains at most one permit for up to 20 seconds.
+The browser requests 19 seconds to allow one second of clock skew without
+extending the receiver’s limit. Office hibernation,
 disconnection or revocation requires fresh authorization. No office polling,
 durable signal queue, HTTPS submission or automatic retry is involved.
 A forwarding response only confirms handoff to the target socket.
@@ -1523,6 +1525,29 @@ set `PWA_TEST_TURN=1` and run against each host. Use `PWA_TEST_OFFICE_BUNDLE=1`
 for the built Worker. Verify selected relay pairs on both sides, blocked
 TURN cleanup, mixed-mode direct fallback and zero custody deposits. This
 loopback exercise does not establish connectivity through two physical NATs.
+
+For isolated PWA media, use the internal Docker networks and locally available
+images described in [remote control testing](remote-control-requirements.md).
+The gateway image needs iproute2, iptables with conntrack and SNAT, and sleep.
+The browser image must include Node and Chromium. Run from the repository
+root with Node 24 after building the PWA, public Worker and native office.
+
+```sh
+export MESH_TALK_TEST_NAT_IMAGE="$GATEWAY_IMAGE"
+PWA_TEST_OFFICE_BUNDLE=1 node scripts/validation/pwa-live-call.mjs tmp/site
+PWA_TEST_NATIVE_PUBLIC=1 node scripts/validation/pwa-live-call.mjs tmp/site
+```
+
+Each browser gets one LAN and a separate source NAT gateway to one shared
+coturn listener on transit. Only UDP to that listener and established replies
+can traverse the gateways. HTTPS and WSS use the test host over a separate
+loopback pipe. Require direct ICE checks with no selected pair by the 20-second deadline,
+zero translated flows, distinct
+gateway addresses, positive translation and return counts on both sides,
+two selected relay pairs and advancing audio. Pause TURN, require bounded
+failure without microphone capture, then restore TURN and require mixed
+mode to select relay again. This exercises media isolation. Public WAN
+latency, physical phones and independent ISP behavior need separate tests.
 
 Up to four account bridges can discover the account's active routes and
 signed device denials. Only a certified phone using account access may

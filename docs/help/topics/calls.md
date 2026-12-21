@@ -23,10 +23,10 @@ servers for this call. These servers can see your IP address. Your operator
 must enable TURN for each participating device that requests it. If approval
 fails, check with the operator or choose **Direct only** and retry.
 
-On one device, choose **Allow a call for 20 seconds**. On the other, choose
+On one device, choose **Allow a call for up to 20 seconds**. On the other, choose
 **Call this device**. Keep both pages visible. Audio starts when connected.
 Choose **Hang up** to stop. If setup expires, open a new window for the
-call by choosing **Allow a call for 20 seconds** again.
+call by choosing **Allow a call for up to 20 seconds** again.
 
 ## Answer on any device
 

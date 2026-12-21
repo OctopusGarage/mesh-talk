@@ -26,8 +26,12 @@ const { Miniflare } = createRequire(
 )("miniflare");
 const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
 const root = await mkdtemp(resolve("tmp/live-call-"));
-let server, browser, worker, native, exited, relay, stopped;
-const relayTest = process.env.PWA_TEST_TURN === "1";
+let server, worker, native, exited, relay, stopped;
+const browsers = [];
+const natImage = process.env.MESH_TALK_TEST_NAT_IMAGE;
+const nat = natImage ? (await import("./pwa-nat.mjs")).dualNat(natImage) : undefined;
+const localPermissions = nat ? [] : ["local-network-access"];
+const relayTest = !!nat || process.env.PWA_TEST_TURN === "1";
 async function stopRelay() {
   if (relay && relay.exitCode === null && !relay.signalCode) relay.kill();
   await stopped;
@@ -87,8 +91,12 @@ try {
       }),
     )
     .digest("base64");
-  browser = await chromium.launch({
+  if (nat) await nat.open(server.address().port);
+  const launch = async () => chromium.launch({
+    ...nat?.launch(browsers.length),
     args: [
+      // The isolated Chromium 131 image gates Ed25519 and X25519 behind this flag.
+      ...(nat ? ["--enable-blink-features=WebCryptoCurve25519", "--disable-features=WebRtcHideLocalIpsWithMdns"] : []),
       "--ignore-certificate-errors-spki-list=" + pin,
       "--autoplay-policy=no-user-gesture-required",
       "--use-fake-device-for-media-stream",
@@ -98,14 +106,15 @@ try {
   const pages = [],
     ids = [];
   for (const model of ["iPhone 13", "iPad Pro 11"]) {
-    const page = await browser.newPage({
+    if (nat || !browsers.length) browsers.push(await launch());
+    const page = await browsers.at(-1).newPage({
       ...devices[model],
       serviceWorkers: "block",
     });
     pages.push(page);
     // Playwright fulfills the document, so Chromium treats the loopback
     // WebSocket as a local network request. Limit permission to this origin.
-    await page.context().grantPermissions(["local-network-access"], { origin });
+    if (!nat) await page.context().grantPermissions(localPermissions, { origin });
     page.setDefaultTimeout(12000);
     await page.route(origin + "/pwa/**", async (route) => {
       const name = new URL(route.request().url()).pathname.slice(5);
@@ -153,30 +162,35 @@ try {
   let issuer;
   const issuerFile = join(root, "issuer.json");
   if (relayTest) {
-    const probe = createSocket("udp4");
-    probe.bind(0, "127.0.0.1");
-    await once(probe, "listening");
-    const port = probe.address().port;
-    await new Promise((done) => probe.close(done));
     issuer = {
-      urls: ["turn:127.0.0.1:" + port + "?transport=udp"],
+      urls: [],
       allowed_devices: grants.map(({ device }) => createHash("sha256")
         .update("mesh-talk-id-v1").update(Buffer.from(device, "hex")).digest("hex").slice(0, 32)),
       shared_secret: randomUUID(),
     };
+    if (nat) {
+      issuer.urls.push(nat.start(issuer.shared_secret));
+    } else {
+      const probe = createSocket("udp4");
+      probe.bind(0, "127.0.0.1");
+      await once(probe, "listening");
+      const port = probe.address().port;
+      await new Promise((done) => probe.close(done));
+      issuer.urls.push("turn:127.0.0.1:" + port + "?transport=udp");
+      await writeFile(join(root, "turn.conf"), [
+        "listening-ip=127.0.0.1", "relay-ip=127.0.0.1", "listening-port=" + port,
+        "no-tcp", "no-tls", "no-dtls", "no-cli", "no-tcp-relay", "no-multicast-peers",
+        "allow-loopback-peers", "denied-peer-ip=0.0.0.0-255.255.255.255",
+        "allowed-peer-ip=127.0.0.1", "realm=local.test", "use-auth-secret",
+        "static-auth-secret=" + issuer.shared_secret, "relay-threads=1",
+        "userdb=" + join(root, "turn.db"), "pidfile=" + join(root, "turn.pid"),
+        "log-file=stdout", "",
+      ].join("\n"), { mode: 0o600 });
+      relay = spawn("turnserver", ["-c", join(root, "turn.conf")], { cwd: root, stdio: "ignore" });
+      stopped = once(relay, "exit");
+      await once(relay, "spawn");
+    }
     await writeFile(issuerFile, JSON.stringify(issuer), { mode: 0o600 });
-    await writeFile(join(root, "turn.conf"), [
-      "listening-ip=127.0.0.1", "relay-ip=127.0.0.1", "listening-port=" + port,
-      "no-tcp", "no-tls", "no-dtls", "no-cli", "no-tcp-relay", "no-multicast-peers",
-      "allow-loopback-peers", "denied-peer-ip=0.0.0.0-255.255.255.255",
-      "allowed-peer-ip=127.0.0.1", "realm=local.test", "use-auth-secret",
-      "static-auth-secret=" + issuer.shared_secret, "relay-threads=1",
-      "userdb=" + join(root, "turn.db"), "pidfile=" + join(root, "turn.pid"),
-      "log-file=stdout", "",
-    ].join("\n"), { mode: 0o600 });
-    relay = spawn("turnserver", ["-c", join(root, "turn.conf")], { cwd: root, stdio: "ignore" });
-    stopped = once(relay, "exit");
-    await once(relay, "spawn");
   }
   if (!nativePublic) {
     worker = endpoint.worker = new Miniflare({
@@ -382,16 +396,49 @@ try {
       /already used/,
     );
   }
-  for (const page of pages) {
-    await page.waitForFunction(async () => {
-      const stats = await window.pc.getStats();
-      const audio = [...stats.values()].find(
-        (x) => x.type === "inbound-rtp" && x.kind === "audio",
-      );
-      if (!audio?.totalAudioEnergy) return false;
-      window.first ??= audio.totalSamplesReceived;
-      return audio.totalSamplesReceived > window.first;
-    });
+  if (nat) {
+    // Use the same connection deadline as the foreground UI. Chromium
+    // may keep checking after this deadline when no traffic can return.
+    await Promise.all(pages.map(page => page.evaluate(async () => {
+      const deadline = performance.now() + 20000;
+      const pc = window.pc;
+      window.attempted = false;
+      while (performance.now() < deadline) {
+        const stats = [...(await pc.getStats()).values()];
+        window.attempted ||= stats.some(row => row.type === "candidate-pair" && row.requestsSent > 0);
+        if (stats.some(row => row.selectedCandidatePairId)) throw Error("Direct ICE connected");
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    })));
+    for (const page of pages) {
+      const result = await page.evaluate(async () => {
+        const stats = [...(await window.pc.getStats()).values()];
+        return {
+          state: window.pc.iceConnectionState,
+          attempted: window.attempted,
+          selected: stats.some(row => row.selectedCandidatePairId),
+          heard: stats.some(row => row.type === "inbound-rtp" && row.packetsReceived > 0),
+        };
+      });
+      console.log("Direct ICE at foreground deadline", result);
+      assert.ok(["checking", "failed", "disconnected"].includes(result.state));
+      assert.ok(result.attempted);
+      assert.ok(!result.selected && !result.heard);
+    }
+    nat.check(false);
+    console.log("Direct ICE failed across the two isolated browser LANs.");
+  } else {
+    for (const page of pages) {
+      await page.waitForFunction(async () => {
+        const stats = await window.pc.getStats();
+        const audio = [...stats.values()].find(
+          (x) => x.type === "inbound-rtp" && x.kind === "audio",
+        );
+        if (!audio?.totalAudioEnergy) return false;
+        window.first ??= audio.totalSamplesReceived;
+        return audio.totalSamplesReceived > window.first;
+      });
+    }
   }
 
   assert.equal(
@@ -527,7 +574,7 @@ try {
     });
     await page
       .context()
-      .grantPermissions(["local-network-access", "microphone"], { origin });
+      .grantPermissions([...localPermissions, "microphone"], { origin });
     assert.equal(await page.locator("#voice-state").getAttribute("data-access"), "blocked");
     await page.locator("#voice-check").click();
     await page.getByText(/Microphone available/).waitFor();
@@ -543,7 +590,7 @@ try {
   }
   await a.locator("#voice-transport").selectOption("relay");
   if (relayTest) {
-    assert.equal(relay.exitCode, null);
+    if (!nat) assert.equal(relay.exitCode, null);
     await b.locator("#voice-transport").selectOption("relay");
     await a.evaluate(() => {
       const read = Response.prototype.json;
@@ -608,6 +655,7 @@ try {
         return [stats.get(pair.localCandidateId).candidateType, stats.get(pair.remoteCandidateId).candidateType];
       }), ["relay", "relay"]);
     }
+    nat?.check(true);
     console.log("Verified relay-only selected ICE pairs and advancing audio on both phones.");
   }
   await a.locator("#voice-end").click();
@@ -618,7 +666,8 @@ try {
       ["ended", "ended"],
     );
   if (relayTest) {
-    await stopRelay();
+    if (nat) nat.block(true);
+    else await stopRelay();
     await a.locator("#audio-call").click();
     await a.locator("#voice-transport").selectOption("relay");
     await b.locator("#voice-wait").click();
@@ -631,6 +680,7 @@ try {
       assert.equal(await page.evaluate(() => window.connection.signalingState), "closed");
     }
     await a.locator("#voice-end").click();
+    nat?.block(false);
     await b.locator("#voice-transport").selectOption("all");
     console.log("Blocked TURN closed both connections without starting a microphone.");
   }
@@ -659,8 +709,10 @@ try {
         const transport = [...stats.values()].find((row) => row.selectedCandidatePairId);
         const pair = stats.get(transport.selectedCandidatePairId);
         return stats.get(pair.localCandidateId).candidateType;
-      }), "host");
-    console.log("Mixed mode used direct audio transport while TURN was offline.");
+      }), nat ? "relay" : "host");
+    console.log(nat
+      ? "Mixed mode recovered through the restored relay across both NATs."
+      : "Mixed mode used direct audio transport while TURN was offline.");
   }
   await a.context().setOffline(true);
   await a.locator("#voice-session").waitFor({ state: "hidden" });
@@ -688,13 +740,20 @@ try {
   );
 } finally {
   await stopRelay();
-  await browser?.close();
+  await Promise.allSettled(browsers.map(browser => browser.close()));
   for (const socket of sockets) socket.destroy();
   server?.close();
   if (native && native.exitCode === null) {
     native.kill();
     await exited;
   }
-  await worker?.dispose();
-  await rm(root, { recursive: true, force: true });
+  try {
+    await worker?.dispose();
+  } finally {
+    try {
+      nat?.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
 }

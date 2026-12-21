@@ -253,7 +253,13 @@ async function liveSocketFixture(t) {
     const receive = t.mock.fn();
     const frame = api.attachOfficeSession(route, { account, mailbox, device: key }, {
       readyState: 1,
-      send(data) { sent.resolve(JSON.parse(data).id); },
+      send(data) {
+        const { id, body } = JSON.parse(data);
+        const frame = JSON.parse(body.packet);
+        // A receiver one second behind must accept the signed visit.
+        assert.ok(checks.liveVisitAllowed(key, frame, Date.now() - 1000));
+        sent.resolve(id);
+      },
     }, socket.signal, () => socket.abort());
     return {
       socket, frame, receive,

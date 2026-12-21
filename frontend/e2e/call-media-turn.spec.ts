@@ -1,5 +1,6 @@
 import { chromium, expect, test, type Browser } from "@playwright/test";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { address, docker, installGateway } from "./helpers/turn-network";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -17,9 +18,6 @@ test.skip(
 );
 test.describe.configure({ mode: "default" });
 
-const docker = (...args: string[]) =>
-  execFileSync("docker", args, { encoding: "utf8", timeout: 60_000 }).trim();
-
 const linked = process.env.MESH_TEST_LINKED_VIEW === "1";
 const loopback = linked && process.env.MESH_TEST_TURN_LOOPBACK === "1";
 const sdkBinary = process.env.MESH_TALK_TURN_SDK_HOST;
@@ -29,136 +27,6 @@ if (xvfb && (!loopback || !sdkBinary))
 const natImage = process.env.MESH_TALK_TEST_NAT_IMAGE;
 if (natImage && (loopback || !linked || !sdkBinary))
   throw Error("Dual NAT needs linked Docker mode and the SDK signaling host");
-
-const address = (container: string, network: string) =>
-  docker(
-    "inspect",
-    "-f",
-    `{{(index .NetworkSettings.Networks "${network}").IPAddress}}`,
-    container,
-  );
-
-// A browser has only its own LAN interface. Give it a route to one TURN
-// listener through a test gateway. Neither browser gets NET_ADMIN.
-function installGateway(
-  image: string,
-  client: string,
-  lan: string,
-  transit: string,
-  listener: string,
-  protocol: string,
-  containers: string[],
-) {
-  const gateway = client + "-gateway";
-  docker(
-    "create",
-    "--pull=never",
-    "--name",
-    gateway,
-    "--network",
-    lan,
-    "--cap-add=NET_ADMIN",
-    "--sysctl",
-    "net.ipv4.ip_forward=1",
-    "--entrypoint",
-    "sleep",
-    image,
-    "infinity",
-  );
-  containers.push(gateway);
-  docker("start", gateway);
-  docker("network", "connect", transit, gateway);
-  const inside = address(client, lan);
-  const outside = address(gateway, transit);
-  const rule = (...args: string[]) =>
-    docker("exec", gateway, "iptables", ...args);
-  const outbound = [
-    "-s",
-    inside,
-    "-d",
-    listener,
-    "-p",
-    protocol,
-    "--dport",
-    "3478",
-  ];
-  rule("-P", "FORWARD", "DROP");
-  rule("-A", "FORWARD", ...outbound, "-j", "ACCEPT");
-  rule(
-    "-A",
-    "FORWARD",
-    "-s",
-    listener,
-    "-d",
-    inside,
-    "-p",
-    protocol,
-    "--sport",
-    "3478",
-    "-m",
-    "conntrack",
-    "--ctstate",
-    "ESTABLISHED",
-    "-j",
-    "ACCEPT",
-  );
-  rule(
-    "-t",
-    "nat",
-    "-A",
-    "POSTROUTING",
-    ...outbound,
-    "-j",
-    "SNAT",
-    "--to-source",
-    outside,
-  );
-  docker(
-    "run",
-    "--rm",
-    "--pull=never",
-    "--network",
-    "container:" + client,
-    "--cap-add=NET_ADMIN",
-    "--entrypoint",
-    "ip",
-    image,
-    "route",
-    "add",
-    listener + "/32",
-    "via",
-    address(gateway, lan),
-  );
-  // Docker may prepend its own DNS rules. Match the actual test flow
-  // rather than assuming stable positions in either chain.
-  function packets(
-    table: string,
-    chain: string,
-    target: string,
-    src: string,
-    dst: string,
-  ) {
-    const rows = rule("-t", table, "-nvxL", chain)
-      .split("\n")
-      .map((line) => line.trim().split(/\s+/))
-      .filter(
-        (fields) =>
-          fields[2] === target && fields[7] === src && fields[8] === dst,
-      );
-    expect(rows).toHaveLength(1);
-    if (target === "SNAT") expect(rows[0]).toContain("to:" + outside);
-    expect(rows[0][0]).toMatch(/^\d+$/);
-    return Number(rows[0][0]);
-  }
-  return () => ({
-    inside,
-    outside,
-    listener,
-    protocol,
-    translatedFlows: packets("nat", "POSTROUTING", "SNAT", inside, listener),
-    returnPackets: packets("filter", "FORWARD", "ACCEPT", listener, inside),
-  });
-}
 
 // With separate client networks, keep the browser's default ICE policy.
 // Prove that the same topology cannot connect without relay credentials.
