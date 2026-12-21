@@ -3160,6 +3160,11 @@ past the guard or across an await. The post-office
 `network_validation_reads_arrival_once_without_weakening_current_checks`
 regression counts actual SQL executions for absent and populated mailboxes and
 checks current source failure/recovery and changed-arrival invalidation.
+For file consent, the publication owner reads the signed body and action marker
+together under one database guard. Only a matching marker makes a sequence
+authoritative. A missing sequence under that marker must fail closed. Keep
+`consent_publication_reads_each_offer_once_and_rejects_missing_action` with the
+legacy-marker and stale-policy tests.
 
 Suppress unchanged producers before entering those verified reads. A publication
 gate must cover every effective input owner, retain the selected pre-work stamp

@@ -208,6 +208,12 @@ struct VerifiedControls {
     decisions: HashMap<[u8; 32], Decision>,
     order: VecDeque<[u8; 32]>,
 }
+pub(in crate::node) struct PublishedControl {
+    pub event: Event,
+    pub decision: Decision,
+    pub action_sequence: Option<u64>,
+}
+
 pub(crate) struct IndexedFileConsentStore {
     source: PublishedHistorySource,
     owner: Option<ParticipantEventOwner>,
@@ -216,6 +222,8 @@ pub(crate) struct IndexedFileConsentStore {
     verified_controls: RefCell<VerifiedControls>,
     #[cfg(test)]
     fail_writes: bool,
+    #[cfg(test)]
+    publication_reads: std::cell::Cell<usize>,
     #[cfg(test)]
     pub(in crate::node) remote_decision_reads: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -444,6 +452,8 @@ impl IndexedFileConsentStore {
             #[cfg(test)]
             fail_writes: false,
             #[cfg(test)]
+            publication_reads: Default::default(),
+            #[cfg(test)]
             remote_decision_reads: Default::default(),
             #[cfg(test)]
             decision_snapshot_reads: Default::default(),
@@ -494,15 +504,65 @@ impl IndexedFileConsentStore {
             .published_control_with_decision(id)?
             .map(|(event, _)| event))
     }
+    #[cfg(test)]
     pub(crate) fn published_control_with_decision(
         &self,
         id: EventId,
     ) -> Result<Option<(Event, Decision)>, LogError> {
+        Ok(self
+            .published_control_snapshot(id)?
+            .map(|row| (row.event, row.decision)))
+    }
+
+    /// Match the signed decision and its action provenance from one selected row.
+    pub(in crate::node) fn published_control_snapshot(
+        &self,
+        id: EventId,
+    ) -> Result<Option<PublishedControl>, LogError> {
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c|{
-            let owner=self.check_on(c)?;
-            let bytes:Option<Vec<u8>>=c.query_row("SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END FROM file_consent_published WHERE account=?1 AND manifest=?2",params![owner.namespace(),id.as_bytes().as_slice()],|r|r.get(0)).optional()?;
-            bytes.map(|bytes|self.decode_control(&bytes,id,None)).transpose()
+        self.source.profile().database().read(|c| {
+            #[cfg(test)]
+            self.publication_reads.set(self.publication_reads.get() + 1);
+            let owner = self.check_on(c)?;
+            let mut statement = c.prepare_cached(
+                "SELECT CASE WHEN length(body)<=?3 THEN body END, session IS ?4,
+                        CASE WHEN length(generation)=8 THEN generation END
+                 FROM file_consent_published WHERE account=?1 AND manifest=?2",
+            )?;
+            let mut rows = statement.query(params![
+                owner.namespace(),
+                id.as_bytes().as_slice(),
+                CONTROL_BYTES as i64,
+                FILE_ACTION_MARKER.as_slice(),
+            ])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let body = row
+                .get_ref(0)?
+                .as_blob()
+                .map_err(|_| invalid("invalid published consent body"))?;
+            let (event, decision) = self.decode_control(body, id, None)?;
+            // A legacy generation cannot attest an action. A current marker
+            // with missing or invalid bytes must fail even for action zero.
+            let action_sequence = if row.get::<_, bool>(1)? {
+                let bytes = row
+                    .get_ref(2)?
+                    .as_blob()
+                    .map_err(|_| invalid("missing consent action sequence"))?;
+                Some(u64::from_be_bytes(
+                    bytes
+                        .try_into()
+                        .map_err(|_| invalid("invalid consent action sequence"))?,
+                ))
+            } else {
+                None
+            };
+            Ok(Some(PublishedControl {
+                event,
+                decision,
+                action_sequence,
+            }))
         })
     }
     #[cfg(test)]
@@ -511,16 +571,6 @@ impl IndexedFileConsentStore {
             let owner=self.check_on(c)?;
             let bytes:Option<Vec<u8>>=c.query_row("SELECT generation FROM file_consent_published WHERE account=?1 AND manifest=?2 AND session=?3",params![owner.namespace(),id.as_bytes().as_slice(),DURABLE_POLICY_MARKER.as_slice()],|r|r.get(0)).optional()?;
             bytes.map(|bytes|bytes.try_into().map(u64::from_be_bytes).map_err(|_|invalid("invalid consent generation"))).transpose()
-        })
-    }
-    pub(crate) fn published_action_sequence(&self, id: EventId) -> Result<Option<u64>, LogError> {
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            let bytes: Option<Vec<u8>> = c.query_row(
-                "SELECT generation FROM file_consent_published WHERE account=?1 AND manifest=?2 AND session=?3",
-                params![owner.namespace(), id.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice()], |r| r.get(0),
-            ).optional()?;
-            bytes.map(|bytes| bytes.try_into().map(u64::from_be_bytes).map_err(|_| invalid("invalid consent action sequence"))).transpose()
         })
     }
     /// Action provenance qualifies reuse; the current policy generation separately
@@ -1016,6 +1066,34 @@ mod tests {
     }
 
     #[test]
+    fn consent_publication_reads_each_offer_once_and_rejects_missing_action() {
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let offers = node.file_consent_offers(&sender.public()).unwrap();
+        assert_eq!(offers.len(), 8);
+        let prepare = || node.file_consent_controls(&sender.public(), &offers, false);
+        let take_reads = || node.file_consent.lock().unwrap().publication_reads.take();
+        take_reads();
+        let first = prepare().unwrap();
+        assert_eq!(first.len(), offers.len());
+        assert_eq!(take_reads(), offers.len());
+        assert_eq!(prepare().unwrap(), first);
+        assert_eq!(take_reads(), offers.len());
+
+        // A current marker requires an actual action, even for sequence zero.
+        node.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute("UPDATE file_consent_published SET generation=NULL", [])?,
+                    8
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(prepare().is_err());
+    }
+
+    #[test]
     fn consent_action_publication_rejects_stale_policy_atomically() {
         let (_directory, node, sender) = consent_offer_fixture(1);
         let offers = node.file_consent_offers(&sender.public()).unwrap();
@@ -1042,7 +1120,11 @@ mod tests {
             Some(before[0].clone())
         );
         assert_eq!(
-            store.published_action_sequence(offers[0].1).unwrap(),
+            store
+                .published_control_snapshot(offers[0].1)
+                .unwrap()
+                .unwrap()
+                .action_sequence,
             Some(0)
         );
     }

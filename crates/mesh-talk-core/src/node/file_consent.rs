@@ -365,21 +365,20 @@ impl Node {
                     decision,
                     completion,
                 };
-                let previous = store.published_control_with_decision(manifest)?;
-                let previous_action = store.published_action_sequence(manifest)?;
+                let previous = store.published_control_snapshot(manifest)?;
                 if decision == ReceiveDecision::Pending && previous.is_none() && !include_pending {
                     controls.push(ConsentControlOutcome::PendingNoPublishedControl(
                         file, manifest,
                     ));
                     continue;
                 }
-                let event = if let Some((event, _)) = previous.as_ref().filter(|(_, decision)| {
-                    previous_action == Some(action_sequence) && *decision == payload
+                let event = if let Some(row) = previous.as_ref().filter(|row| {
+                    row.action_sequence == Some(action_sequence) && row.decision == payload
                 }) {
-                    event.clone()
+                    row.event.clone()
                 } else {
                     let revision = previous
-                        .map_or(Some(1), |(event, _)| event.seq.checked_add(1))
+                        .map_or(Some(1), |row| row.event.seq.checked_add(1))
                         .ok_or_else(|| {
                             LogError::Serialization("file consent revision exhausted".into())
                         })?;

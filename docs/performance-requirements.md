@@ -942,6 +942,12 @@ separately on a populated profile.
    check verified range completion with the same validated file manifest.
    Read the binding body once per eligible offer, including warm requests.
    Never retain it across decisions or skip the exact signed event check.
+   During outgoing consent control preparation, spend one publication lookup per
+   eligible offer (at most eight per batch), including missing and unchanged rows.
+   Read the signed body and action provenance together. Preserve fresh checks
+   on selection and the policy fence on replacement. Exercise
+   `consent_publication_reads_each_offer_once_and_rejects_missing_action` and
+   `incremental_mailbox_revalidates_only_the_selected_consent_offer`.
    Legacy file identity repair advances over at most 16 archive headers per turn.
    Read a manifest body only when its header matches the repair scope and its
    exact host and manifest still lack an identity. Preserve the page byte limit
