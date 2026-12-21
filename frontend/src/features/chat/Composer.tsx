@@ -304,6 +304,7 @@ export function Composer({
     stickerId: string,
     fallback: string,
     saved?: import("@/lib/personalStickers").Saved,
+    shareUrl?: string,
   ) => void;
   /** Pick + send an image/video via the NATIVE file dialog (reliable in the webview;
    * a JS `<input type=file>` is flaky in WKWebView). Paste/screenshot still use bytes. */
@@ -1199,8 +1200,10 @@ export function Composer({
                   selected={stickerPack}
                   onSelect={setStickerPack}
                   disabled={!!protection}
-                  onSend={(id, fallback, saved) => {
-                    if (saved) onSendSticker(id, fallback, saved);
+                  onSend={(id, fallback, saved, shareUrl) => {
+                    if (shareUrl)
+                      onSendSticker(id, fallback, undefined, shareUrl);
+                    else if (saved) onSendSticker(id, fallback, saved);
                     else onSendSticker(id, fallback);
                     ref.current?.focus();
                     setPanelPointerMotion(false);

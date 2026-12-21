@@ -513,6 +513,10 @@
     "saved": "保存しました"
   },
   "personalStickers": {
+    "shareSource": "次のスタンプに配布元を添付 · {{url}}",
+    "openPack": "スタンプ一覧で開く",
+    "installPack": "スタンプ一式を追加",
+    "connect": "インストール時に {{url}} に接続します。購読はしません。",
     "tag": "検索タグを編集",
     "tagHint": "タグはコレクションと一緒に同期・エクスポートされます。チャットには送信されません。",
     "usage": "{{total}} 個のスタンプ · {{size}} / 256 MiB",

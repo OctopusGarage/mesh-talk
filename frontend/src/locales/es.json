@@ -513,6 +513,10 @@
     "saved": "Copia guardada"
   },
   "personalStickers": {
+    "shareSource": "Compartir el enlace con el próximo sticker · {{url}}",
+    "openPack": "Abrir en el selector de stickers",
+    "installPack": "Instalar paquete de stickers",
+    "connect": "La instalación se conecta a {{url}} sin suscribirte.",
     "tag": "Editar etiquetas de búsqueda",
     "tagHint": "Las etiquetas se sincronizan y exportan con tu colección. No se envían en el chat.",
     "usage": "{{total}} stickers · {{size}} / 256 MiB",

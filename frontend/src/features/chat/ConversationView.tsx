@@ -1469,8 +1469,8 @@ export function ConversationView() {
           replyTo={replyTo}
           replyAuthorName={replyTo ? replyAuthorName(replyTo) : undefined}
           prefill={prefill?.key === draftKey ? prefill : null}
-          onSendSticker={(id, fallback, saved) => {
-            void sendSticker(id, fallback, expiresAtSend(), saved);
+          onSendSticker={(id, fallback, saved, shareUrl) => {
+            void sendSticker(id, fallback, expiresAtSend(), saved, shareUrl);
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}

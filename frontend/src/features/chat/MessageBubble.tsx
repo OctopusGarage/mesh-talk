@@ -1,3 +1,5 @@
+import { stickerPackId } from "@/lib/stickerPacks";
+import { StickerPackDialog } from "./StickerPackDialog";
 import { useSettings } from "@/store/settings";
 import { profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
@@ -1002,6 +1004,19 @@ export function MessageBubble({
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
+  const [viewing, setViewing] = useState<string>();
+  const packId =
+    presentation &&
+    !masked &&
+    !readOnly &&
+    m.expiresAtMs == null &&
+    canCollect(m)
+      ? stickerPackId(presentation.id, installedPacks)
+      : undefined;
+  const openPack =
+    packId && /^[a-z0-9][a-z0-9._-]{2,79}$/.test(packId)
+      ? () => setViewing(m.id ?? undefined)
+      : undefined;
   const mediaSticker = presentation?.media ? presentation : null;
   const stickerDescription = presentation
     ? stickerSummary(presentation, t("message.sticker"))
@@ -1264,6 +1279,15 @@ export function MessageBubble({
         onRight && "flex-row-reverse",
       )}
     >
+      {openPack && packId && presentation && viewing === m.id && (
+        <StickerPackDialog
+          key={m.id}
+          id={presentation.id}
+          packId={packId}
+          file={mediaSticker ? m.file : undefined}
+          close={() => setViewing(undefined)}
+        />
+      )}
       {/* Avatar gutter only in channels; DMs align flush with no empty gutter. */}
       {isChannel && (
         <div className="w-8 shrink-0">
@@ -1430,37 +1454,51 @@ export function MessageBubble({
                     image={!!m.file}
                     mime={m.file?.mime}
                   />
-                ) : mediaSticker ? (
-                  <MediaSticker
-                    key={m.clientId || m.file!.fileConv}
-                    fileConv={m.file!.fileConv}
-                    mime={m.file!.mime}
-                    fallback={mediaSticker.fallback}
-                    label={presentation?.label}
-                    readOnly={readOnly}
-                    localPreview={localPreview}
-                  />
                 ) : isSticker ? (
-                  sticker ? (
-                    <img
-                      src={sticker.url}
-                      alt={stickerDescription}
-                      title={presentation?.label}
-                      data-testid="message-sticker"
-                      draggable={false}
-                      className="block h-32 w-32 max-w-full select-none object-contain"
-                    />
-                  ) : (
-                    // Version skew preserves the full-size sticker stage.
-                    <span
-                      data-testid="message-sticker-fallback"
-                      role="img"
-                      aria-label={stickerDescription}
-                      className="inline-flex h-32 w-32 max-w-full items-center justify-center text-6xl"
-                    >
-                      {displayedText}
-                    </span>
-                  )
+                  <div className="relative w-fit max-w-full">
+                    {mediaSticker ? (
+                      <MediaSticker
+                        key={m.clientId || m.file!.fileConv}
+                        fileConv={m.file!.fileConv}
+                        mime={m.file!.mime}
+                        fallback={mediaSticker.fallback}
+                        label={presentation?.label}
+                        readOnly={readOnly}
+                        localPreview={localPreview}
+                      />
+                    ) : sticker ? (
+                      <img
+                        src={sticker.url}
+                        alt={stickerDescription}
+                        title={presentation?.label}
+                        data-testid="message-sticker"
+                        draggable={false}
+                        className="block h-32 w-32 max-w-full select-none object-contain"
+                      />
+                    ) : (
+                      // Version skew preserves the full-size sticker stage.
+                      <span
+                        data-testid="message-sticker-fallback"
+                        role="img"
+                        aria-label={stickerDescription}
+                        className="inline-flex h-32 w-32 max-w-full items-center justify-center text-6xl"
+                      >
+                        {displayedText}
+                      </span>
+                    )}
+                    {openPack && (
+                      <button
+                        type="button"
+                        title={t("personalStickers.source")}
+                        aria-label={t("personalStickers.source")}
+                        className="absolute inset-x-0 top-0 h-32 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          openPack();
+                        }}
+                      />
+                    )}
+                  </div>
                 ) : isFile ? (
                   <FileBubble
                     original={original}
@@ -1845,6 +1883,7 @@ export function MessageBubble({
                       key={m.id}
                       message={m}
                       legacy={sticker}
+                      open={openPack}
                     />
                   )}
                   {onCollect && canCollect(m) && (

@@ -513,6 +513,10 @@
     "saved": "사본 저장됨"
   },
   "personalStickers": {
+    "shareSource": "다음 스티커와 함께 출처 공유 · {{url}}",
+    "openPack": "스티커 선택기에서 열기",
+    "installPack": "스티커 팩 설치",
+    "connect": "설치 시 구독 없이 {{url}}에 연결합니다.",
     "tag": "검색 태그 편집",
     "tagHint": "태그는 컬렉션과 함께 동기화되고 내보내기에 포함됩니다. 채팅에는 전송되지 않습니다.",
     "usage": "{{total}} 개의 스티커 · {{size}} / 256 MiB",

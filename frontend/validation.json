@@ -1674,6 +1674,7 @@
         "frontend/src/components/PackManager.test.ts",
         "frontend/src/components/usePackMarketplaces.ts",
         "frontend/src/lib/marketplace.ts",
+        "frontend/src/lib/marketplaceInstall.ts",
         "frontend/src/lib/marketplace.test.ts",
         "frontend/src/lib/marketplaceSources.ts",
         "frontend/src/lib/marketplaceSources.test.ts"
@@ -2593,6 +2594,10 @@
     {
       "id": "frontend-sticker-media",
       "paths": [
+        "frontend/src/lib/stickerOrigin.ts",
+        "frontend/src/lib/stickerOrigin.test.ts",
+        "frontend/src/features/chat/StickerPackDialog.tsx",
+        "frontend/src/features/chat/StickerPackDialog.test.ts",
         "frontend/src/features/chat/StickerThumb.tsx",
         "frontend/src/features/chat/StickerThumb.test.ts",
         "frontend/src/features/chat/StickerPicker.tsx",
@@ -2655,6 +2660,8 @@
         "frontend/src/features/chat/MessageBubble.media.test.ts"
       ],
       "frontend": [
+        "src/lib/stickerOrigin.test.ts",
+        "src/features/chat/StickerPackDialog.test.ts",
         "src/features/chat/StickerThumb.test.ts",
         "src/features/chat/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",

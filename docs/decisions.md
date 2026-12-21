@@ -778,6 +778,14 @@ Serialize Cargo work on the ASan producer to limit peak memory pressure during
 instrumented compilation. Keep all eight test partitions independent.
 See [CI maintenance](ci-maintenance.md).
 
+## Separate chat sticker installation from marketplace subscription
+
+Keep the existing sticker filename and media manifest. A removable image
+metadata record can pin a catalog and archive without requiring a second
+message. Share third-party URLs only with sender consent. Only the recipient's
+install action may contact the publisher. Verify the pack and original artwork
+before committing to the scoped library. See [installation from chat](CUSTOMIZATION_PACKS.md#install-a-sticker-pack-from-chat).
+
 ## Keep saved stickers independent of pack membership
 
 Preserve the original sticker ID and presentation on resend. Use the verified

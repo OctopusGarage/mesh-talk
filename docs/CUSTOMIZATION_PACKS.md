@@ -306,6 +306,36 @@ bytes: an authorized reachable source must still retain them. The interface
 shows the fallback and transfer state while missing media is retried. Protected
 sending remains unavailable for stickers.
 
+### Install a sticker pack from chat
+
+Click a sticker in an ordinary conversation or choose **View sticker pack**
+from its menu. Installed packs open locally. **Install sticker pack** contacts
+the displayed catalog and downloads one matching archive without subscribing.
+For messages without a source, choose a known catalog. An ID alone cannot
+identify an unknown publisher. Keep the single sticker independently if the
+original release is unavailable. Protected, expiring and read-only views
+do not offer this action.
+
+Official marketplace sends include a release reference when it fits.
+For a custom catalog, enable **Share this pack link with the next sticker**
+in the picker before sending. Anyone with the resulting image, including
+recipients of forwarded copies, can read the full catalog URL. Only share
+public links. Personal saves strip the reference and never infer a publisher
+from a matching local ID.
+
+The optional image metadata uses ASCII `MeshTalkPackV1`, NUL and a compact
+JSON array of canonical catalog URL, archive SHA-256 and version. The existing
+sticker filename identifies the pack and member. PNG uses a tEXt chunk before
+IEND, JPEG a COM segment after SOI, GIF a comment before the trailer and WebP
+a trailing MTPK chunk. Keep the existing 3 MiB media ceiling and omit metadata
+if it would overflow. The authenticated file checksum covers the transmitted
+image including metadata. Local reuse must reproduce those bytes exactly.
+Invalid hints confer no download authority. Receipt, scrolling and opening
+details make zero publisher requests. Installation checks the pinned release
+when available, the listing, archive, member ID and original artwork before
+the existing scoped store commits. Replacing a conflicting installation needs
+confirmation against its current content token.
+
 ## Personal stickers
 
 The signed-in local user and verified account own a private collection in

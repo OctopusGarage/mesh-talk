@@ -1,3 +1,4 @@
+import { matchesListing, verifiedArchive } from "@/lib/marketplaceInstall";
 import { useMarketplaceBrowser } from "./usePackMarketplaces";
 import { useEffect, useRef, useState } from "react";
 import { Download, FolderOpen, Trash2 } from "lucide-react";
@@ -9,8 +10,6 @@ import { useTheme } from "@/lib/theme";
 import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
 import {
   MARKET_BASE,
-  digest,
-  downloadMarketplacePack,
   officialMarketplace,
   type CatalogEntry,
   type MarketplaceSource,
@@ -70,14 +69,7 @@ export function PackManager({
   ) => {
     if (!current()) return;
     const requirePack: NonNullable<Parameters<typeof install>[1]> = (pack) => {
-      if (
-        listing &&
-        (pack.id !== listing.id ||
-          pack.name !== listing.name ||
-          (listing.version !== undefined && pack.version !== listing.version) ||
-          pack.kind !== listing.kind ||
-          (pack.kind === "avatar" && pack.category !== listing.category))
-      ) {
+      if (listing && !matchesListing(pack, listing)) {
         throw new Error(t("packs.listingMismatch"));
       }
       if (
@@ -151,17 +143,14 @@ export function PackManager({
         return;
       }
       setReplacement(undefined);
-      const bytes = await downloadMarketplacePack(
+      const bytes = await verifiedArchive(
         source,
-        item.file,
+        item,
         controller.signal,
+        current,
+        t("packs.checksumFailed"),
       );
-      if (!current()) return;
-      if (
-        bytes.byteLength !== item.bytes ||
-        (await digest(bytes)) !== item.sha256
-      )
-        throw new Error(t("packs.checksumFailed"));
+      if (!bytes) return;
       await installBytes(bytes, current, item, {
         expected: token,
         origin: { url: source.url, sha256: item.sha256 },

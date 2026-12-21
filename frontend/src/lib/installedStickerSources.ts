@@ -1,3 +1,4 @@
+import { attachOrigin } from "./stickerOrigin";
 import { personal } from "./personalStickers";
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import { chat } from "./api/chat";
@@ -153,6 +154,15 @@ export function startInstalledStickerSources(owner: string): () => void {
               let snapshot;
               try {
                 snapshot = snapshotSticker(sticker, sticker.emoji);
+                if (item.size > snapshot.bytes.length) {
+                  const origin = state.marketplaceOrigin(id);
+                  if (origin)
+                    snapshot.bytes = attachOrigin(
+                      snapshot.bytes,
+                      snapshot.mime,
+                      { ...origin, version: pack.version },
+                    );
+                }
               } catch {
                 park(key);
                 continue;

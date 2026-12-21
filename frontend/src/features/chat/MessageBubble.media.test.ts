@@ -176,3 +176,15 @@ it("clears the attachment's stale write error after Save as succeeds", () => {
   expect(saved).toContain("/new/report.pdf");
   expect(saved).not.toContain("disk full");
 });
+
+it("offers pack details only on eligible chat stickers", () => {
+  const title = 'title="View sticker pack"';
+  expect(render({ file: sticker, fromMe: false })).toContain(title);
+  expect(render({ file: sticker })).toContain(title);
+  expect(render({ file: sticker }, true)).not.toContain(title);
+  expect(
+    render({ file: sticker, expiresAtMs: Date.now() + 60000 }),
+  ).not.toContain(title);
+  expect(render({ file: sticker, pending: true })).not.toContain(title);
+  expect(render({ file: photo })).not.toContain(title);
+});

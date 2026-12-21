@@ -266,3 +266,28 @@ it.each([true, false])(
     expect(onSelect).toHaveBeenCalledWith(installed ? "cats" : ":mine");
   },
 );
+
+it("only shares a custom catalog when the sender selects its URL", async () => {
+  const cats = pack("cats");
+  const url = "https://third.example.org/catalog.json";
+  usePacks.setState({
+    packs: [packMetadata(cats)],
+    readPack: async () => cats,
+    marketplaceOrigin: () => ({ url, sha256: "a".repeat(64) }),
+  });
+  await render();
+  const choice = host.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  )!;
+  expect(choice.checked).toBe(false);
+  await click("sticker-option-pack:cats:wave");
+  expect(onSend).toHaveBeenLastCalledWith("pack:cats:wave", "👋");
+  await act(async () => choice.click());
+  await click("sticker-option-pack:cats:wave");
+  expect(onSend).toHaveBeenLastCalledWith(
+    "pack:cats:wave",
+    "👋",
+    undefined,
+    url,
+  );
+});

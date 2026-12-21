@@ -513,6 +513,10 @@
     "saved": "Copy saved"
   },
   "personalStickers": {
+    "shareSource": "Share this pack link with the next sticker · {{url}}",
+    "openPack": "Open in sticker picker",
+    "installPack": "Install sticker pack",
+    "connect": "Installing connects to {{url}} without subscribing.",
     "tag": "Edit search tags",
     "tagHint": "Tags sync with your collection and are included in exports. They stay out of chat messages.",
     "usage": "{{total}} stickers · {{size}} / 256 MiB",
