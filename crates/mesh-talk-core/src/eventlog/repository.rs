@@ -136,6 +136,8 @@ pub(crate) struct EventRepository {
     #[cfg(test)]
     network_header_fetches: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
+    rank_header_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
     scope_queries: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     body_fetches: std::sync::atomic::AtomicUsize,
@@ -245,6 +247,8 @@ impl EventRepository {
             fingerprint_ids: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             network_header_fetches: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            rank_header_reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             scope_queries: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]

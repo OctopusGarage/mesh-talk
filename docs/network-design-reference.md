@@ -3460,6 +3460,11 @@ that guard. Reject replacement of the captured generation during validation.
 Check runtime policy after releasing the database. Ranked header reads share up to
 256 entries per repository. Reuse requires the same order job, rank and database
 source epoch. Each finite view applies its own commit cutoff.
+The legacy membership prepass may classify consecutive raw header kinds
+under one validated guard. Check each rank and cutoff, reject holes, and stop
+at the first event requiring the membership reducer. Keep the cursor and any
+pending control header in the existing preparation progress. The repository
+never evaluates membership policy. See the [turn limits](performance-requirements.md).
 A standalone validation may reuse its own successful repository check on the
 same leased connection. Each repository retains the last conversation's
 scalar history binding, one published causal order and one set of network

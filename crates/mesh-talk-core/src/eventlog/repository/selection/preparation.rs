@@ -31,9 +31,11 @@ static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "SELECT {columns},e.commit_ordinal FROM event_order_rows r JOIN retained_events e ON e.domain=CAST(?1 AS BLOB) AND e.id=r.id WHERE r.job=CAST(?2 AS BLOB) AND r.rank=CAST(?3 AS INTEGER)"
+        "SELECT {columns},e.commit_ordinal,r.rank FROM event_order_rows r LEFT JOIN retained_events e ON e.domain=CAST(?1 AS BLOB) AND e.id=r.id WHERE r.job=CAST(?2 AS BLOB) AND r.rank>=CAST(?3 AS INTEGER) AND r.rank<=CAST(?4 AS INTEGER) ORDER BY r.rank"
     )
 });
+
+pub(crate) const MAX_RANK_RUN: usize = 32;
 
 pub(crate) struct SelectionRow {
     pub header: EventHeader,
@@ -185,6 +187,7 @@ pub(crate) struct AncestryProgress {
     pub parent_after: Option<EventId>,
 }
 impl EventRepository {
+    #[cfg(test)]
     pub(crate) fn selection_rank_header(
         &self,
         view: &NetworkView,
@@ -192,54 +195,100 @@ impl EventRepository {
         rank: i64,
         require_finite_prefix: bool,
     ) -> Result<Option<EventHeader>, LogError> {
+        Ok(self
+            .selection_rank_run(view, job, rank, 1, require_finite_prefix, |_| false)?
+            .1)
+    }
+
+    /// Consume at most one bounded run of skippable raw headers. The predicate
+    /// only classifies kinds. Policy checks stay outside the database guard.
+    /// Return the skipped count and the first header requiring individual work.
+    pub(crate) fn selection_rank_run(
+        &self,
+        view: &NetworkView,
+        job: [u8; 16],
+        start: i64,
+        limit: usize,
+        require_finite_prefix: bool,
+        skip: fn(EventKind) -> bool,
+    ) -> Result<(usize, Option<EventHeader>), LogError> {
+        if start < 0 || !(1..=MAX_RANK_RUN).contains(&limit) {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let end = start
+            .checked_add(limit as i64 - 1)
+            .ok_or(LogError::InvalidPageBudget)?;
         self.database.read(|c| {
+            #[cfg(test)]
+            self.rank_header_reads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.validate_committed_view_on(c, view, Some(job))?;
-            // This is a cache of raw headers only. Every caller first checks the
-            // live network view and order job, including retirement and capability.
             const SLOTS: usize = 256;
-            let slot = (rank as usize ^ usize::from(job[0])) % SLOTS;
             let epoch = self.database.source_epoch();
-            let cached = self
-                .rank_headers
-                .try_lock()
-                .ok()
-                .and_then(|slots| slots.get(slot).copied().flatten())
-                .filter(|entry| {
-                    entry.job == job && entry.rank == rank && entry.source_epoch == epoch
-                });
-            let entry = match cached {
-                Some(entry) => entry,
-                None => {
-                    let mut stmt = c.prepare_cached(&RANK_HEADER_SQL)?;
-                    let mut rows =
-                        stmt.query(params![self.domain.0.as_slice(), job.as_slice(), rank])?;
-                    let Some(row) = rows.next()? else {
-                        return Ok(None);
-                    };
-                    #[cfg(test)]
-                    self.network_header_fetches
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let entry = RankedHeader {
-                        job,
-                        rank,
-                        source_epoch: epoch,
-                        commit: nonnegative(row.get(12)?)?,
-                        header: read_header(row)?,
-                    };
-                    if let Ok(mut slots) = self.rank_headers.try_lock() {
-                        if slots.is_empty() {
-                            slots.resize(SLOTS, None);
-                        }
-                        slots[slot] = Some(entry);
-                    }
-                    entry
+            // Reuse a contiguous warm prefix. At the first miss, scan the
+            // remaining primary-key interval with one statement and no lookahead.
+            let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
+            let skipped = |entry: RankedHeader| -> Result<bool, LogError> {
+                if require_finite_prefix && entry.commit >= view.binding.cutoff {
+                    return Err(LogError::StaleCursor);
                 }
+                Ok(skip(entry.header.kind))
             };
-            // An old finite view may refer to the same safe-append order job.
-            if require_finite_prefix && entry.commit >= view.binding.cutoff {
-                return Err(LogError::StaleCursor);
+            let mut offset = 0;
+            if let Ok(slots) = self.rank_headers.try_lock() {
+                while offset < limit {
+                    let rank = start + offset as i64;
+                    let Some(entry) = slots.get(slot(rank)).copied().flatten().filter(|entry| {
+                        entry.job == job && entry.rank == rank && entry.source_epoch == epoch
+                    }) else {
+                        break;
+                    };
+                    if !skipped(entry)? {
+                        return Ok((offset, Some(entry.header)));
+                    }
+                    offset += 1;
+                }
             }
-            Ok(Some(entry.header))
+            if offset == limit {
+                return Ok((limit, None));
+            }
+            let mut statement = c.prepare_cached(&RANK_HEADER_SQL)?;
+            let mut rows = statement.query(params![
+                self.domain.0.as_slice(),
+                job.as_slice(),
+                start + offset as i64,
+                end
+            ])?;
+            while offset < limit {
+                let Some(row) = rows.next()? else {
+                    return Ok((offset, None));
+                };
+                let rank = start + offset as i64;
+                if row.get::<_, i64>(13)? != rank {
+                    return Err(LogError::StaleCursor);
+                }
+                #[cfg(test)]
+                self.network_header_fetches
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let entry = RankedHeader {
+                    job,
+                    rank,
+                    source_epoch: epoch,
+                    commit: nonnegative(row.get(12)?)?,
+                    header: read_header(row)?,
+                };
+                if let Ok(mut slots) = self.rank_headers.try_lock() {
+                    if slots.is_empty() {
+                        slots.resize(SLOTS, None);
+                    }
+                    slots[slot(rank)] = Some(entry);
+                }
+                if !skipped(entry)? {
+                    return Ok((offset, Some(entry.header)));
+                }
+                offset += 1;
+            }
+            Ok((limit, None))
         })
     }
     pub(in crate::eventlog::repository) fn require_selection_order_on(
@@ -658,7 +707,7 @@ fn selection_lookup_plans_reuse_indexed_statements() {
                 let domain = repo.domain.0.as_slice();
                 let key = job.as_slice();
                 let position = rank as i64;
-                let header_args = params![domain, key, position];
+                let header_args = params![domain, key, position, position];
                 let after = (rank % 2 == 0).then_some([0u8; 32]);
                 let limit = position + 1;
                 let edge_args = params![domain, child, key, after, limit];

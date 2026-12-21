@@ -3229,6 +3229,8 @@
             "startup_network_options_precede_discovery_and_delivery_launch",
             "participant_event_growth_reads_owned_bodies_and_preserves_finite_network_view",
             "participant_network_",
+            "rank_header_run_charges_one_guard_and_stops_before_control_work",
+            "selection_lookup_plans_reuse_indexed_statements",
             "paged_preparation_yields_unlocked_and_observes_concurrent_revocation",
             "node::privacy_sync::causal_export_tests::",
             "node::session::paged_tests::",
@@ -4089,6 +4091,8 @@
             "delete_clear_and_prune_erase_local_history",
             "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
+            "rank_header_run_charges_one_guard_and_stops_before_control_work",
+            "participant_network_future_run_obeys_bytes_rows_and_membership_boundary",
             "parent_pages_reuse_view_checks_but_observe_membership_and_retirement",
             "selection_lookup_plans_reuse_indexed_statements",
             "published_generation_observes_committed_source_and_retirement",
@@ -4482,7 +4486,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable five-minute deadline. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants use that deadline. The 256-entry metadata cache retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
+            "name": "A live idle budget exhausted during synchronous control selection defers the drain locally before dispatch without penalizing the relay. Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable five-minute deadline. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants use that deadline. The 256-entry metadata cache retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

@@ -2743,11 +2743,12 @@ impl Node {
             // local queue is not evidence that any persisted pending ID arrived.
             state_mut(p).retry = Some(VecDeque::new());
         }
-        observe.phase(DrainPhase::Control);
+        let control_deadline = observe.start_control();
         if let Some((selected, event)) = self.next_incremental_control(p, current, observe)?
             && self.upload_permitted(p, current)
         {
             let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
+            observe.check_control_preparation(control_deadline)?;
             if known.is_some() {
                 observe.phase(DrainPhase::ControlHave);
             }

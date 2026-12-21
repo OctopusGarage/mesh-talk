@@ -10,7 +10,7 @@ use crate::{
         repository::{
             EventHeader,
             order::{CausalOrder, OrderGeneration, OrderReadiness, OrderWorkBudget},
-            selection::{AncestryProgress, Selection, SelectionRow},
+            selection::{AncestryProgress, MAX_RANK_RUN, Selection, SelectionRow},
         },
         sync::network::{NetworkSyncStore, PreparationBudget, PreparationStep, SyncMetadata},
     },
@@ -1019,6 +1019,16 @@ impl GuardedSyncStore<'_> {
         })
     }
 }
+fn skip_future_kind(kind: EventKind) -> bool {
+    !matches!(
+        kind,
+        EventKind::MembershipChange
+            | EventKind::ChannelOwnerTransfer
+            | EventKind::ChannelAccept
+            | EventKind::ChannelLeave
+    )
+}
+
 impl Preparation {
     fn advance(&mut self) -> PreparationStep {
         self.active = None;
@@ -1036,7 +1046,8 @@ impl Preparation {
         budget: PreparationBudget,
         pending: &mut Vec<SelectionRow>,
     ) -> Result<PreparationStep, LogError> {
-        budget.rows_for_bytes(std::mem::size_of::<SelectionRow>())?;
+        let row_bytes = std::mem::size_of::<SelectionRow>();
+        let allowance = budget.rows_for(row_bytes)?;
         let future = self.phase == Phase::Future;
         let count = self.generation.map_or(0, |g| g.count);
         if self.rank as u64 >= count {
@@ -1051,20 +1062,32 @@ impl Preparation {
             return Ok(self.stage(if permitted { Phase::Hash } else { Phase::Erase }));
         }
         if self.active.is_none() {
-            let header = store
+            let limit = if future {
+                allowance
+                    .min(MAX_RANK_RUN)
+                    .min((count - self.rank as u64) as usize)
+            } else {
+                1
+            };
+            let (skipped, header) = store
                 .node
                 .log
                 .lock()
                 .expect("log lock")
                 .repository()?
-                .selection_rank_header(
+                .selection_rank_run(
                     &view.repository,
                     self.generation.expect("ranked source").job,
                     self.rank,
+                    limit,
                     self.history_only,
-                )?
-                .ok_or(LogError::StaleCursor)?;
-            self.active = Some(Active {
+                    if future { skip_future_kind } else { |_| false },
+                )?;
+            if header.is_none() && skipped != limit {
+                return Err(LogError::StaleCursor);
+            }
+            self.rank += skipped as i64;
+            self.active = header.map(|header| Active {
                 header,
                 parent_after: None,
                 parents_done: false,
@@ -1081,23 +1104,19 @@ impl Preparation {
                 member: 0,
                 departure_after: None,
             });
+            if skipped > 0 {
+                return Ok(PreparationStep {
+                    rows: skipped,
+                    bytes: skipped * row_bytes,
+                    ..Default::default()
+                });
+            }
         }
         let active = self.active.as_mut().expect("active header");
         if active.rejected {
             return Ok(self.advance());
         }
         let header = active.header;
-        if future
-            && !matches!(
-                header.kind,
-                EventKind::MembershipChange
-                    | EventKind::ChannelOwnerTransfer
-                    | EventKind::ChannelAccept
-                    | EventKind::ChannelLeave
-            )
-        {
-            return Ok(self.advance());
-        }
         if !future
             && matches!(self.principal.as_ref(),Some(Principal::Legacy(legacy)) if legacy.skip(header.kind))
         {
@@ -1456,6 +1475,93 @@ mod parking_tests {
         eventlog::sync::range::RangeProgress,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[tokio::test]
+    async fn participant_network_future_run_obeys_bytes_rows_and_membership_boundary() {
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let conversation = ConversationId::new([77; 32]);
+        let mut parent = None;
+        for seq in 1..=41 {
+            let kind = if seq == 41 {
+                EventKind::ChannelLeave
+            } else {
+                EventKind::Message
+            };
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                parent.into_iter().collect(),
+                seq,
+                0,
+                kind,
+                vec![7; 128],
+            );
+            parent = Some(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        let generation = {
+            let log = node.log.lock().unwrap();
+            let repo = log.repository().unwrap();
+            repo.ensure_order(&conversation, CausalOrder::Logical)
+                .unwrap();
+            for _ in 0..128 {
+                if repo
+                    .order_generation(&conversation, CausalOrder::Logical)
+                    .unwrap()
+                    .is_some()
+                {
+                    break;
+                }
+                repo.order_step(&conversation, CausalOrder::Logical, Default::default())
+                    .unwrap();
+            }
+            repo.order_generation(&conversation, CausalOrder::Logical)
+                .unwrap()
+                .unwrap()
+        };
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = store.open_view(&conversation).unwrap();
+        let mut prep = Preparation {
+            generation: Some(generation),
+            phase: Phase::Future,
+            ..Default::default()
+        };
+        let mut pending = Vec::new();
+        let unit = std::mem::size_of::<SelectionRow>();
+        for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let work = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+            assert_eq!(
+                (work.rows, work.bytes, work.edges),
+                (expected, unit * expected, 0)
+            );
+            assert!(pending.is_empty());
+        }
+        assert_eq!(prep.rank, 40);
+        assert_eq!(Some(prep.active.unwrap().header.id), parent);
+        for kind in [
+            EventKind::MembershipChange,
+            EventKind::ChannelOwnerTransfer,
+            EventKind::ChannelAccept,
+            EventKind::ChannelLeave,
+        ] {
+            assert!(!skip_future_kind(kind));
+        }
+    }
 
     #[tokio::test]
     async fn parked_complete_range_keeps_readiness_but_failed_save_does_not() {

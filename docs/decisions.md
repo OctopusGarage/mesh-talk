@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep control preparation expiry local
+
+A background mailbox drain can spend its remaining idle allowance selecting
+controls before sending a request. Defer that work locally without cooling
+the relay. Preserve the existing deadline for a sent query and the fairness
+cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
 ## Share the participant database during background Profile selection
 
 A full query page can monopolize the shared connection while mailbox work
@@ -244,6 +251,9 @@ digest and selection lifetime across every page boundary.
 Ranked reads may share [view validation](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
 when the same leased database still reports the same committed source and
 logical order job. Plain view checks cannot establish order validity.
+Share that check across a bounded contiguous run in the legacy membership
+prepass. The participant selects which kinds require individual work. Stop
+before processing the first such event and preserve the later authorization pass.
 Within one participant validation, read the repository binding, captured
 history order and authority revisions under one connection guard. Keep
 runtime policy checks outside that guard and repeat them on every validation.

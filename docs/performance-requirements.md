@@ -89,6 +89,13 @@ changed job, connection or source, or when a committed version is unavailable.
 Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
+For the legacy membership prepass, read up to 32 consecutive ordinary headers
+under one guard, bounded by the remaining row, byte and finite order allowances.
+Stop at the first membership, ownership, acceptance or departure event and
+process it individually. Charge skipped headers to the turn. Keep per-event
+authorization in the subsequent selection pass. Exercise
+`rank_header_run_charges_one_guard_and_stops_before_control_work` and
+`participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,
 pending edges and receipt membership every time. Exercise

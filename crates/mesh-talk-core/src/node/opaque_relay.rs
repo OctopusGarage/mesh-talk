@@ -222,6 +222,29 @@ enum RoundObservation<'a> {
 }
 
 impl RoundObservation<'_> {
+    // Capture only a live idle deadline. An already overdue network step
+    // or an earlier fairness cap cannot be blamed on local preparation.
+    fn start_control(self) -> Option<tokio::time::Instant> {
+        self.phase(DrainPhase::Control);
+        let Self::Drain(budget) = self else {
+            return None;
+        };
+        let idle = *budget.idle.lock().expect("drain deadline");
+        (idle <= budget.hard && tokio::time::Instant::now() < idle).then_some(idle)
+    }
+
+    fn check_control_preparation(
+        self,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
+        // Synchronous selection can outlive timeout_at within one poll.
+        // No control request has left this node, so preserve route health.
+        if deadline.is_some_and(|end| tokio::time::Instant::now() >= end) {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        Ok(())
+    }
+
     fn phase(self, phase: DrainPhase) {
         if let Self::Drain(budget) = self {
             budget.set_phase(phase);
@@ -1651,6 +1674,39 @@ impl Node {
 #[cfg(test)]
 mod drain_budget_tests {
     use super::{DrainBudget, DrainExpiry, DrainPhase, RoundObservation};
+
+    #[tokio::test(start_paused = true)]
+    async fn local_control_selection_expires_before_the_first_request() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let observe = RoundObservation::Drain(&budget);
+        let deadline = observe.start_control();
+        tokio::time::advance(Duration::from_secs(5)).await;
+        let error = observe.check_control_preparation(deadline).unwrap_err();
+        assert!(crate::node::delivery_runtime::local_relay_pause(&error).is_some());
+        assert_eq!(budget.phase(), DrainPhase::Control);
+        assert!(observe.start_control().is_none());
+        assert!(RoundObservation::Publication.start_control().is_none());
+        assert!(RoundObservation::None.start_control().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_have_response_still_stalls_on_the_original_deadline() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let start = Instant::now();
+        let result = budget
+            .run(async {
+                let observe = RoundObservation::Drain(&budget);
+                let deadline = observe.start_control();
+                sleep(Duration::from_secs(4)).await;
+                observe.check_control_preparation(deadline).unwrap();
+                observe.phase(DrainPhase::ControlHave);
+                sleep(Duration::from_secs(2)).await;
+            })
+            .await;
+        assert_eq!(result, Err(DrainExpiry::Stalled));
+        assert_eq!(budget.phase(), DrainPhase::ControlHave);
+        assert_eq!(start.elapsed(), Duration::from_secs(5));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn phase_survives_cancellation_without_renewing_the_budget() {

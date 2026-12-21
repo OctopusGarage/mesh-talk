@@ -205,6 +205,91 @@ fn published_generation_observes_committed_source_and_retirement() {
 }
 
 #[test]
+fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    let mut ids = Vec::new();
+    for seq in 1..=35 {
+        let kind = if seq == 34 {
+            EventKind::ChannelLeave
+        } else {
+            EventKind::Message
+        };
+        let item = event(
+            &author,
+            seq,
+            ids.last().copied().into_iter().collect(),
+            seq,
+            kind,
+        );
+        repo.append(&item).unwrap();
+        ids.push(item.id);
+    }
+    let conv = ConversationId::new([1; 32]);
+    repo.ensure_order(&conv, CausalOrder::Logical).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    let job = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap()
+        .job;
+    let view = repo.open_view(&conv).unwrap();
+    let run = |start, limit| {
+        repo.selection_rank_run(&view, job, start, limit, true, |kind| {
+            kind == EventKind::Message
+        })
+    };
+    let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
+    reads();
+    assert_eq!(run(0, 32).unwrap(), (32, None));
+    assert_eq!(reads(), 1);
+    let fetched = repo.network_header_fetches.load(Ordering::Relaxed);
+    for rank in 0..32 {
+        assert_eq!(
+            repo.selection_rank_header(&view, job, rank, true)
+                .unwrap()
+                .unwrap()
+                .id,
+            ids[rank as usize]
+        );
+    }
+    assert_eq!(reads(), 32);
+    assert_eq!(repo.network_header_fetches.load(Ordering::Relaxed), fetched);
+    // Begin warm, then cross into a cold range. Do not read past a control.
+    let (skipped, control) = run(31, 4).unwrap();
+    assert_eq!(skipped, 2);
+    assert_eq!(control.unwrap().id, ids[33]);
+    assert_eq!(
+        repo.network_header_fetches.load(Ordering::Relaxed) - fetched,
+        2
+    );
+    assert_eq!(reads(), 1);
+    assert_eq!(run(34, 1).unwrap(), (1, None));
+    assert!(run(0, 0).is_err());
+    assert!(run(0, 33).is_err());
+    assert!(run(i64::MAX, 2).is_err());
+    assert!(run(-1, 1).is_err());
+    repo.database
+        .transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "DELETE FROM event_order_rows WHERE job=?1 AND rank=4",
+                    [job.as_slice()]
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(run(0, 8), Err(LogError::StaleCursor)));
+    repo.begin_retirement(&conv).unwrap();
+    assert!(run(0, 32).is_err());
+}
+
+#[test]
 fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use std::sync::atomic::Ordering;
@@ -267,6 +352,13 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
             .unwrap()
             .is_none()
     );
+    // A safe append can share the job but cannot expand the earlier finite view.
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.selection_rank_run(&old_view, job, 0, 2, true, |_| true),
+            Err(LogError::StaleCursor)
+        ));
+    }
     let other = Event::new(
         &author,
         ConversationId::new([9; 32]),

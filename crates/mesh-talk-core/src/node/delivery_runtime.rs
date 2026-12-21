@@ -8724,6 +8724,15 @@ mod bounded_sync_retry_tests {
 
     #[tokio::test]
     async fn live_payload_resumes_after_same_peer_capacity_returns() {
+        exercise_peer_capacity(false).await;
+    }
+
+    #[tokio::test]
+    async fn claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence() {
+        exercise_peer_capacity(true).await;
+    }
+
+    async fn exercise_peer_capacity(expire_wait: bool) {
         use super::super::{session_pool, test_support::node_with_files};
         use crate::{
             discovery::Announce,
@@ -8744,7 +8753,7 @@ mod bounded_sync_retry_tests {
             listener.local_addr().unwrap().port(),
         );
         let (sender, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
-        let (recipient, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        let (recipient, mut incoming, _) = node_with_files(target.path(), bob, bob_account, &ap);
         let logical = sender
             .enqueue_to_account(&recipient.account_id(), b"return", None)
             .await
@@ -8763,6 +8772,38 @@ mod bounded_sync_retry_tests {
             occupied.push(slot);
         }
         assert_eq!(occupied.len(), 4);
+        if expire_wait {
+            // No new roster edge, office or verified background pull may rescue the send.
+            sender.roster.lock().unwrap().take_online_peers();
+            let (failed, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+            *sender.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+                if phase.starts_with("delivery_range_failed stage=dial") {
+                    let _ = failed.send(());
+                }
+            }));
+            let server = tokio::spawn(recipient.run_accept_loop(listener));
+            let worker = tokio::spawn(sender.clone().run_delivery_loop());
+            let limit = std::time::Duration::from_secs(7);
+            tokio::time::timeout(limit, async {
+                // Both the speculative receipt and the payload dial failed locally.
+                attempts.recv().await.unwrap();
+                attempts.recv().await.unwrap();
+            })
+            .await
+            .expect("both first-attempt scopes must encounter peer pressure");
+            assert!(!sender.delivery.lock().unwrap().has_first_attempt(logical));
+            drop(occupied);
+            let result = tokio::time::timeout(limit, incoming.recv()).await;
+            worker.abort();
+            server.abort();
+            let _ = tokio::join!(worker, server);
+            let received = result
+                .expect("released peer capacity must resume the exact payload")
+                .unwrap();
+            assert_eq!(received.message_id, Some(logical));
+            assert_eq!(received.text, b"return");
+            return;
+        }
         let send = || {
             sender.transfer_delivery_destination(
                 &route,

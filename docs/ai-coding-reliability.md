@@ -473,6 +473,11 @@ peer positions. Retain the absolute repair deadline across notifications and
 require a new baseline on local or membership changes. Exercise both mailbox
 forms, replacement stores and the highest mask bit in
 `watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+An async timeout cannot preempt synchronous preparation within a poll.
+Before starting network work, check whether that preparation consumed a
+previously live idle deadline. Preserve the earlier timer owner and test
+both local expiry and a slow remote response with `drain_budget_tests`.
+
 Separate an idle deadline from a fairness cap when validated work can span
 multiple exchanges. Report accepted progress at its owner before any later
 await, including when a batch replaces individual reads. Exercise both
@@ -1823,6 +1828,10 @@ Keep costly permission lookups inside the branch that consumes them.
 The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)
 uses a deferred decision and tests that ordinary rows never request a genesis
 owner proof. Preserve current authorization where required.
+When skipping a run of ordinary headers, the participant still charges every
+rank against both budgets. The repository validates the order before cache
+access and rejects gaps and cutoff crossings. Cover a warm-to-cold transition
+and a membership boundary in the [rank tests](../crates/mesh-talk-core/src/eventlog/repository/order/tests.rs).
 
 Check for overlapping queries in fallback paths. Once durable hints have
 been checked, restrict the fallback to session progress. Verify repeated

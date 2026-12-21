@@ -3220,7 +3220,10 @@ negotiation, lease acquisition, receipt work, delta, incoming entry, pending
 retry, control work and legacy fallback. Within background control work,
 `control_have` covers a durable custody query and its permission recheck,
 `control_upload` covers the upload operation, and `control` covers selection
-and local bookkeeping. Final receipt saves use `receipt`. Older builds
+and local bookkeeping. A live drain idle deadline that expires during
+synchronous control selection or wrapper lookup before dispatch produces
+`drain_resource_control`. This counts a local deferral without a new
+request or a route failure. Final receipt saves use `receipt`. Older builds
 reported the whole sequence as `control`. Background drains have no target
 conversation and skip history upload. Separate labels cover the receive
 gate, sibling history and foreground exchanges. A phase includes local work
