@@ -2790,6 +2790,43 @@ async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
     assert!(node.log.lock().unwrap().has(&direct.id).unwrap());
 }
 
+async fn assert_expired_get(
+    node: &Node,
+    relay: &DeviceIdentity,
+    office: &IndexedPostOffice,
+    remote: &PublicIdentity,
+    expected: DrainPhase,
+) {
+    let before = office.state.body_read_counts();
+    // Exhaust the idle budget after local checks, before the first body GET.
+    let (mut channel, task) = connect(node, relay, office.clone()).await;
+    let budget = DrainBudget::new(std::time::Duration::from_secs(5));
+    incremental::EXPIRE_BODY_PREPARATION.with(|flag| flag.set(true));
+    let result = node
+        .opaque_mailbox_round_confirmed_observing(
+            &mut channel,
+            remote,
+            None,
+            RelayMailbox::federated(&node.identity, remote).unwrap(),
+            None,
+            MailboxIntent::Duplex,
+            RoundObservation::Drain(&budget),
+        )
+        .await;
+    drop(channel);
+    join(task).await;
+    assert_eq!(
+        office.state.body_read_counts(),
+        before,
+        "expired local preparation sent a GET"
+    );
+    assert!(matches!(
+        result,
+        Err(crate::node::session::SessionError::ResourceUnavailable)
+    ));
+    assert_eq!(budget.phase(), expected);
+}
+
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     retained_prefix_exchange(true).await;
@@ -2892,6 +2929,9 @@ async fn retained_prefix_exchange(new_tail: bool) {
         assert_eq!(office.state.body_read_counts(), before);
         return;
     }
+    assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
+    assert!(!node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
+    incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     let after = office.state.body_read_counts();
@@ -2961,6 +3001,7 @@ async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending
     assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
     node.set_post_office_permissions(false, false);
     node.set_post_office_permissions(false, true);
+    assert_expired_get(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
     drain().await;
     assert!(
         office.state.body_read_counts().0 > first,

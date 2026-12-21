@@ -3422,6 +3422,10 @@ Negotiation, retries and empty pages do not renew it. Both mailbox forms
 share a cap of three allowances, at most sixty seconds. Expiry during progress
 drops the stream without penalizing relay health. Foreground pulls and
 sibling-only history cannot renew the idle allowance.
+Before a first or retry body GET, check the live idle deadline across
+local preparation, including the source binding read. If that work consumes
+the allowance, defer locally without counting a GET or advancing that ID.
+A verified prefix can still renew the deadline before the next body.
 
 Notification sockets have a separate four-socket outgoing budget per participant,
 including raced routes, alongside the 32 ordinary TCP slots. Relays

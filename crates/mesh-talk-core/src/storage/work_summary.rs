@@ -146,7 +146,18 @@ struct SiteCost {
     calls: [u32; OWNER_NAMES.len()],
 }
 
+// One correlated sample per window. Never combine maxima from different calls.
+struct SlowHold {
+    site: Site,
+    owner: DbOwner,
+    wait_us: u64,
+    held_us: u64,
+    commit_us: Option<u64>,
+    release_us: u64,
+}
+
 struct Window {
+    slow_hold: Option<SlowHold>,
     owners: [OwnerCost; OWNER_NAMES.len()],
     started: Instant,
     sites: HashMap<Site, SiteCost>,
@@ -161,6 +172,7 @@ struct Window {
 impl Window {
     fn new(started: Instant) -> Self {
         Self {
+            slow_hold: None,
             owners: Default::default(),
             started,
             sites: Default::default(),
@@ -190,6 +202,20 @@ impl Window {
             entry.calls[index] = entry.calls[index].saturating_add(1);
         } else {
             self.overflow = self.overflow.saturating_add(1);
+        }
+    }
+    fn observe_hold(&mut self, sample: SlowHold) {
+        self.longest_commit_us = self
+            .longest_commit_us
+            .max(sample.commit_us.unwrap_or_default());
+        self.longest_release_us = self.longest_release_us.max(sample.release_us);
+        if sample.held_us >= 100_000
+            && self
+                .slow_hold
+                .as_ref()
+                .is_none_or(|prior| sample.held_us > prior.held_us)
+        {
+            self.slow_hold = Some(sample);
         }
     }
     fn take_due(&mut self, now: Instant) -> Option<Summary> {
@@ -415,6 +441,17 @@ impl fmt::Display for Summary {
             if count != 0 {
                 write!(f, " {label}={count}")?;
             }
+        }
+        if let Some(h) = &w.slow_hold {
+            write!(
+                f,
+                " slow_hold=[{} owner={} wait_us={} held_us={}",
+                h.site, OWNER_NAMES[h.owner as usize], h.wait_us, h.held_us
+            )?;
+            if let Some(commit) = h.commit_us {
+                write!(f, " commit_us={commit}")?;
+            }
+            write!(f, " release_us={}]", h.release_us)?;
         }
         for (name, owner) in OWNER_NAMES.iter().zip(&w.owners) {
             if owner.cost.calls != 0 {
@@ -647,10 +684,20 @@ impl Measurement {
                 .duration_since(release)
                 .as_micros()
                 .min(u64::MAX as u128) as u64;
-            let commit_us = commit.unwrap_or_default().as_micros().min(u64::MAX as u128) as u64;
+            let commit_us = commit.map(|t| t.as_micros().min(u64::MAX as u128) as u64);
+            let held_us = release
+                .duration_since(self.start)
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
             collector.update(|w| {
-                w.longest_commit_us = w.longest_commit_us.max(commit_us);
-                w.longest_release_us = w.longest_release_us.max(release_us);
+                w.observe_hold(SlowHold {
+                    site: self.site,
+                    owner: DbOwner::current(),
+                    wait_us: self.wait_us,
+                    held_us,
+                    commit_us,
+                    release_us,
+                });
                 w.record(self.site, rows, pages, us, self.wait_us);
             });
         }
@@ -660,6 +707,39 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn slow_hold_keeps_one_operation_together_and_resets() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let sample = |line, held_us, commit_us, release_us| SlowHold {
+            site: Site {
+                file: "/private/sync.rs",
+                line,
+            },
+            owner: DbOwner::Mailbox,
+            wait_us: line.into(),
+            held_us,
+            commit_us,
+            release_us,
+        };
+        w.observe_hold(sample(1, 99_999, None, 1));
+        assert!(w.slow_hold.is_none());
+        w.observe_hold(sample(2, 100_000, None, 2));
+        assert!(w.slow_hold.is_some());
+        w.observe_hold(sample(3, 200_000, Some(10), 3));
+        w.observe_hold(sample(4, 150_000, Some(120_000), 800_000));
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(
+            "slow_hold=[sync.rs:3 owner=mailbox wait_us=3 held_us=200000 commit_us=10 release_us=3]"
+        ));
+        assert!(text.contains("commit_max_us=120000 release_max_us=800000"));
+        assert!(!text.contains("private"));
+        assert!(w.slow_hold.is_none());
+        w.observe_hold(sample(5, 110_000, None, 4));
+        let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
     #[test]
     fn recovery_lanes_have_exclusive_labels() {
         for (owner, name) in [

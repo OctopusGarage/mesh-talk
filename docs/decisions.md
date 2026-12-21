@@ -3,11 +3,11 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
-## Keep control preparation expiry local
+## Keep mailbox request preparation expiry local
 
 A background mailbox drain can spend its remaining idle allowance selecting
-controls before sending a request. Defer that work locally without cooling
-the relay. Preserve the existing deadline for a sent query and the fairness
+controls or checking local state before a first or retry body GET. Defer that
+work locally without cooling the relay. Preserve the existing deadline for a sent query and the fairness
 cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
 ## Share the participant database during background Profile selection

@@ -3185,6 +3185,12 @@ notification. A long total alone cannot establish lock duration. The sparse
 window maxima `commit_max_us` and `release_max_us` cover successful transaction
 commit and the interval from just before unlocking through notification,
 respectively. They may describe different operations. Never subtract maxima.
+For holds of at least 100 ms, the desktop also emits one `slow_hold` sample
+for the longest observed interval from acquisition through the start of
+release. Its sanitized site, owner, wait, hold, optional commit and release
+times belong to that same operation. Commit is included in hold. An absent
+commit means there was no separately timed commit. Wall time includes
+scheduling delays and does not by itself identify disk latency.
 `profile_reused` and `profile_appended` count successful local publication
 lookups and new appends per device and payload. `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
@@ -3222,7 +3228,9 @@ retry, control work and legacy fallback. Within background control work,
 `control_upload` covers the upload operation, and `control` covers selection
 and local bookkeeping. A live drain idle deadline that expires during
 synchronous control selection or wrapper lookup before dispatch produces
-`drain_resource_control`. This counts a local deferral without a new
+`drain_resource_control`. Local preparation before a body GET uses
+`drain_resource_entry` or `drain_resource_retry` under the same rule.
+These count local deferrals without a new
 request or a route failure. Final receipt saves use `receipt`. Older builds
 reported the whole sequence as `control`. Background drains have no target
 conversation and skip history upload. Separate labels cover the receive

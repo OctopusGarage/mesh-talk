@@ -296,6 +296,7 @@ thread_local! {
     static SHAPE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static EXPIRE_BODY_PREPARATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1632,7 +1633,13 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         id: EventId,
         retry: bool,
+        observe: RoundObservation<'_>,
     ) -> Result<(), session::SessionError> {
+        let deadline = observe.start_preparation(if retry {
+            DrainPhase::Retry
+        } else {
+            DrainPhase::Entry
+        });
         #[cfg(test)]
         RECEIVE_ENTRY_CALLS.with(|calls| calls.set(calls.get() + 1));
         if !self.incremental_receive_allowed(p) {
@@ -1727,6 +1734,18 @@ impl Node {
                     .map(|page| page.cursor.clone())
                     .or_else(|| state(p).receipt.cursor.clone())
                     .ok_or(session::SessionError::UnexpectedMessage)?;
+                let source = match &rejection {
+                    Some((scope, _)) => scope.local,
+                    None => self.mailbox_local_binding()?,
+                };
+                #[cfg(test)]
+                if EXPIRE_BODY_PREPARATION.with(|flag| flag.replace(false)) {
+                    tokio::time::pause();
+                    tokio::time::advance(std::time::Duration::from_secs(6)).await;
+                    tokio::time::resume();
+                }
+                observe.check_preparation(deadline)?;
+                state_mut(p).repair_source = Some(source);
                 self.observe_mailbox_work(
                     if retry {
                         reason::GET_RETRY
@@ -1735,10 +1754,6 @@ impl Node {
                     },
                     None,
                 );
-                state_mut(p).repair_source = Some(match &rejection {
-                    Some((scope, _)) => scope.local,
-                    None => self.mailbox_local_binding()?,
-                });
                 let events = mailbox::get(channel, p.mailbox.id(), &cursor, &[id]).await?;
                 // A policy change can arrive while the authenticated GET is in
                 // flight. Keep this ID queued without admitting its response.
@@ -2684,19 +2699,21 @@ impl Node {
             }
         }
         if p.intent == MailboxIntent::Duplex {
-            observe.phase(DrainPhase::Entry);
+            let prefix_deadline = observe.start_preparation(DrainPhase::Entry);
             // Account for verified entries before a subsequent GET, repair or
             // control exchange can suspend this step. Neither retries nor an
             // empty page can extend the idle deadline.
             let before = state(p).incoming.len();
             self.advance_retained_mailbox_prefix(p)?;
+            observe.check_preparation(prefix_deadline)?;
             if let RoundObservation::Drain(budget) = observe
                 && state(p).incoming.len() < before
             {
                 budget.admitted();
             }
             if let Some(id) = state(p).incoming.front().copied() {
-                self.incremental_receive_one(channel, p, id, false).await?;
+                self.incremental_receive_one(channel, p, id, false, observe)
+                    .await?;
                 if let RoundObservation::Drain(budget) = observe
                     && !p.deferred_events.contains(&id)
                 {
@@ -2707,9 +2724,10 @@ impl Node {
             if state(p).incoming.is_empty() && state(p).page.is_some() {
                 let page = state_mut(p).page.take().expect("active page");
                 state_mut(p).receipt.cursor = Some(page.cursor);
-                observe.phase(DrainPhase::Receipt);
+                let receipt_deadline = observe.start_preparation(DrainPhase::Receipt);
                 state_mut(p).remote_done = page.complete;
                 self.save_mailbox_receipt(p)?;
+                observe.check_preparation(receipt_deadline)?;
             }
             if state(p).remote_done {
                 if state(p).retry.is_none() {
@@ -2728,8 +2746,8 @@ impl Node {
                     state_mut(p).retry = Some(retry);
                 }
                 if let Some(id) = state(p).retry.as_ref().and_then(|ids| ids.front().copied()) {
-                    observe.phase(DrainPhase::Retry);
-                    self.incremental_receive_one(channel, p, id, true).await?;
+                    self.incremental_receive_one(channel, p, id, true, observe)
+                        .await?;
                     state_mut(p)
                         .retry
                         .as_mut()
@@ -2743,12 +2761,12 @@ impl Node {
             // local queue is not evidence that any persisted pending ID arrived.
             state_mut(p).retry = Some(VecDeque::new());
         }
-        let control_deadline = observe.start_control();
+        let control_deadline = observe.start_preparation(DrainPhase::Control);
         if let Some((selected, event)) = self.next_incremental_control(p, current, observe)?
             && self.upload_permitted(p, current)
         {
             let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
-            observe.check_control_preparation(control_deadline)?;
+            observe.check_preparation(control_deadline)?;
             if known.is_some() {
                 observe.phase(DrainPhase::ControlHave);
             }
