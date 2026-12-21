@@ -5,6 +5,15 @@ failure, or reconcile after missing an event. The [event-driven design
 guide](event-driven-design.md) owns event semantics and subscription rules.
 The [performance guide](performance-requirements.md) owns resource budgets.
 
+The private file scheduler checks current destination eligibility before
+admission. With no retry deadline or cursor, defer route preparation to
+worker reservation. During failure backoff, compare live routes with the
+parked route set. Suppress another consent lookup only while the original
+deadline, file change generation and successful custody observation match.
+Recheck on changed inputs and before restoring a due cursor. Drop the
+observation with the continuation, including on network reset and eviction.
+Never use a scheduling observation to authorize a transfer.
+
 Once the profile publication owner has selected a recipient, the relay path
 revalidates that exact device and conversation against current signed
 discovery and privacy policy. Keep full roster reconciliation at the

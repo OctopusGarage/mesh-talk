@@ -217,6 +217,8 @@ pub(crate) struct IndexedFileConsentStore {
     #[cfg(test)]
     fail_writes: bool,
     #[cfg(test)]
+    pub(in crate::node) remote_decision_reads: std::cell::Cell<usize>,
+    #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
 pub(in crate::node) struct ReceivedDecision {
@@ -442,6 +444,8 @@ impl IndexedFileConsentStore {
             #[cfg(test)]
             fail_writes: false,
             #[cfg(test)]
+            remote_decision_reads: Default::default(),
+            #[cfg(test)]
             decision_snapshot_reads: Default::default(),
         };
         store.capture(true)?;
@@ -586,6 +590,8 @@ impl IndexedFileConsentStore {
     }
     pub(crate) fn remote_decision(&self, id: EventId) -> Result<Option<ReceiveDecision>, LogError> {
         self.source.profile().database().read(|c| {
+            #[cfg(test)]
+            self.remote_decision_reads.set(self.remote_decision_reads.get() + 1);
             let account = self.check_on(c)?.namespace();
             let decision: Option<(i64, Option<i64>)> = c.prepare_cached(
                 "SELECT decision,direct_override FROM file_consent_decisions

@@ -55,6 +55,12 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             ..Self::with_failure_ceiling(ceiling)
         }
     }
+    /// With no future deadline, admission needs no route comparison.
+    /// The worker still reserves against freshly observed routes.
+    pub(super) fn waiting(&self, key: &K, now: Instant) -> bool {
+        self.entries.get(key).is_some_and(|entry| entry.next > now)
+    }
+
     pub(super) fn ready(&mut self, key: &K, routes: &R, now: Instant) -> bool {
         self.entries
             .get(key)

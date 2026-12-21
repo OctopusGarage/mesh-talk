@@ -1768,6 +1768,10 @@ A retained, authenticated receipt waiting for its original keeps a bounded hint
 in the profile delivery owner. When either delivery key appears, authenticate
 again before committing its outcome. See [desktop resource limits](performance-requirements.md).
 
+Private file retry pacing may reuse an unchanged scheduling observation only
+to defer a failed destination. Keep consent and route authority with the
+worker and the indexed store. See [scheduled work](scheduled-work.md).
+
 ## Reuse authenticated relay connections across completed control exchanges
 
 Negotiate sequential reuse separately for directory queries and federation.

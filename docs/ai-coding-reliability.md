@@ -1112,6 +1112,11 @@ preparation; its owning scan handles expiry and accepted-consent release. The
 actual route preparation during holds, repeated queued and running selections,
 and fresh admission after release. An empty queue ignores unrelated roster
 changes; durable demand and its missed-wake repair still wake the owner.
+Count database callbacks as well as worker starts during backoff. Capture
+the file generation before the consent read and carry it across completion.
+A changed generation or failed observation must force fresh evidence.
+`failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`
+checks the read boundary, deadline, refusal and new endpoint.
 A successful ownership check over installed rows can survive deletion and
 matching insertions under the same store lock. Every insertion must extend or
 invalidate that proof; reopening starts with an unqualified store. Pending WAL

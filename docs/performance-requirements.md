@@ -1006,6 +1006,12 @@ separately on a populated profile.
    Keep an empty delivery queue parked across unrelated roster announcements.
    Admit each file destination once while queued or running; the transfer owner
    checks current authority before I/O. Preserve the missed-wake repair deadline.
+   During file failure backoff, 64 unchanged wakes across eight destinations
+   per turn must issue zero remote decision reads after settling. Keep one
+   optional file generation per reservation and parked retry, even after
+   exhausting all candidates and releasing the socket.
+   A changed generation, new endpoint or due retry must recheck consent.
+   See `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`.
    Delivery recovery validates the installed outbox against the device and
    account once per replay. Qualify new message and receipt rows on insertion
    and pending journal intents on each recovery. Repeated idle recovery must

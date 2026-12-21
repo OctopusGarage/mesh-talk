@@ -574,6 +574,8 @@ impl FileStepOutcome {
 
 #[derive(Debug)]
 struct FileStepCompletion {
+    // Captured before the reservation's consent read, never after an await.
+    observed_files: Option<u64>,
     token: u64,
     routes: FileRoutes,
     outcome: FileStepOutcome,
@@ -591,6 +593,7 @@ struct FileRoutes {
 // Only cursor/scalar state survives a failed socket. Fresh journal admission
 // supplies the FileCard (including fanout), destination and authorization.
 struct FileContinuation {
+    observed_files: Option<u64>,
     routes: FileRoutes,
     recipient_observation: Option<HeldPeer>,
     candidate_cursor: usize,
@@ -809,30 +812,65 @@ impl FileDeliveryScheduler {
             {
                 continue;
             }
-            let routes = node.file_retry_routes(&file, &destination);
-            if !routes.current {
+            if !node.file_destination_current(&file, &destination) {
                 self.parked.remove(&key);
                 self.retries.forget(&key);
                 continue;
             }
-            if self.transfers.len() + self.workers.len() < MAX_FILE_TRANSFERS
-                && self.retries.ready(&key, &routes, now)
-                && node.file_destination_current(&file, &destination)
-            {
-                let mut transfer = FileTransfer::new(file, destination);
-                if let Some(continuation) = self
+            if self.transfers.len() + self.workers.len() >= MAX_FILE_TRANSFERS {
+                continue;
+            }
+
+            let waiting = self.retries.waiting(&key, now);
+            let mut continuation = None;
+            if waiting || self.parked.contains_key(&key) {
+                let files = *node.file_changes.borrow();
+                // The hint can only keep a failed destination asleep. Compare
+                // live policy, relay eligibility and endpoints on every wake.
+                // A changed route or deadline still needs a fresh consent read
+                // before restoring a cursor. Never pass this hint to a worker.
+                if waiting
+                    && let Some(previous) = self.parked.get(&key)
+                    && previous.observed_files == Some(files)
+                    && previous.routes
+                        == node.file_route_inputs(&destination, true, previous.routes.custody)
+                    && self
+                        .retries
+                        .remaining(&key, &previous.routes, now)
+                        .is_some()
+                {
+                    continue;
+                }
+                let routes = node.file_retry_routes(&file, &destination);
+                if !routes.current {
+                    self.parked.remove(&key);
+                    self.retries.forget(&key);
+                    continue;
+                }
+                if !self.retries.ready(&key, &routes, now) {
+                    if let Some(previous) = self.parked.get_mut(&key)
+                        && previous.routes == routes
+                    {
+                        previous.observed_files = routes.custody.then_some(files);
+                    }
+                    continue;
+                }
+                continuation = self
                     .parked
                     .remove(&key)
-                    .filter(|previous| previous.routes == routes)
-                {
-                    transfer.recipient_observation = continuation.recipient_observation;
-                    transfer.candidate_cursor = continuation.candidate_cursor;
-                    transfer.legacy = continuation.legacy;
-                    transfer.sticker_proof_attempted = continuation.sticker_proof_attempted;
-                    transfer.identity_offered = continuation.identity_offered;
-                }
-                self.transfers.insert(key, transfer);
+                    .filter(|previous| previous.routes == routes);
             }
+            // Fresh work has no prior cursor or deadline to qualify. Its
+            // first route observation belongs to advance_at, before reserve.
+            let mut transfer = FileTransfer::new(file, destination);
+            if let Some(continuation) = continuation {
+                transfer.recipient_observation = continuation.recipient_observation;
+                transfer.candidate_cursor = continuation.candidate_cursor;
+                transfer.legacy = continuation.legacy;
+                transfer.sticker_proof_attempted = continuation.sticker_proof_attempted;
+                transfer.identity_offered = continuation.identity_offered;
+            }
+            self.transfers.insert(key, transfer);
         }
     }
 
@@ -865,6 +903,7 @@ impl FileDeliveryScheduler {
             let Some(work) = node.runtime_work.admit() else {
                 return;
             };
+            let files = *node.file_changes.borrow();
             let routes = node.file_retry_routes(&transfer.file, &transfer.destination);
             let Some((token, evicted)) = self.retries.reserve(key, routes.clone(), now) else {
                 // Cooled/capacity-deferred keys retain durable intent but own no
@@ -897,6 +936,8 @@ impl FileDeliveryScheduler {
                     key,
                     transfers,
                     FileStepCompletion {
+                        // A denied or failed read cannot suppress a later observation.
+                        observed_files: routes.custody.then_some(files),
                         token,
                         routes,
                         outcome,
@@ -959,21 +1000,25 @@ impl FileDeliveryScheduler {
             self.retries.complete(&key, completion.token, !failed, now);
         }
         if failed {
-            // Preserve only scalar candidate traversal outside active capacity.
-            // Dropping the transfer closes any remaining observation-failure socket.
+            // Exhausting all candidates drops the socket and transfer. The
+            // retry deadline and its observation must survive that boundary.
+            let mut parked = FileContinuation {
+                routes: completion.routes,
+                observed_files: completion.observed_files,
+                recipient_observation: None,
+                candidate_cursor: 0,
+                legacy: false,
+                sticker_proof_attempted: false,
+                identity_offered: false,
+            };
             if let Some(transfer) = transfers.remove(&key) {
-                self.parked.insert(
-                    key,
-                    FileContinuation {
-                        recipient_observation: transfer.recipient_observation,
-                        routes: completion.routes,
-                        candidate_cursor: transfer.candidate_cursor,
-                        legacy: transfer.legacy,
-                        sticker_proof_attempted: transfer.sticker_proof_attempted,
-                        identity_offered: transfer.identity_offered,
-                    },
-                );
+                parked.recipient_observation = transfer.recipient_observation;
+                parked.candidate_cursor = transfer.candidate_cursor;
+                parked.legacy = transfer.legacy;
+                parked.sticker_proof_attempted = transfer.sticker_proof_attempted;
+                parked.identity_offered = transfer.identity_offered;
             }
+            self.parked.insert(key, parked);
             // Failure never manufactures an immediate wake.
             return false;
         }
@@ -4744,6 +4789,15 @@ impl Node {
         FILE_RETRY_ROUTE_READS.with(|reads| reads.set(reads.get() + 1));
         let current = self.file_destination_current(file, destination);
         let custody = current && self.file_dispatch_consent_allows(file, destination);
+        self.file_route_inputs(destination, current, custody)
+    }
+
+    fn file_route_inputs(
+        &self,
+        destination: &super::delivery_store::FileDestination,
+        current: bool,
+        custody: bool,
+    ) -> FileRoutes {
         let binding = &destination.binding;
         let mut relay_inputs = std::collections::BTreeSet::new();
         let mut endpoints = std::collections::BTreeSet::new();
@@ -6455,6 +6509,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Failed,
@@ -7348,6 +7403,107 @@ mod diagnostic_tests {
             9,
             "cooling destinations must not starve the ninth durable destination"
         );
+        let reads = || {
+            node.file_consent
+                .lock()
+                .unwrap()
+                .remote_decision_reads
+                .get()
+        };
+        assert_eq!(scheduler.parked.len(), 9);
+        assert!(scheduler.parked.values().all(|p| p.candidate_cursor == 0));
+        let before = reads();
+        for _ in 0..64 {
+            let scan = scheduler.scan_at(&node, now);
+            let (files, cursor) = scan.read(&node.delivery.lock().unwrap());
+            assert_eq!(files.len(), super::MAX_FILE_TRANSFERS);
+            scheduler.admit_at(&node, files, cursor, now);
+            assert!(scheduler.transfers.is_empty());
+        }
+        assert_eq!(
+            reads() - before,
+            0,
+            "unchanged failure cooldown must not reread consent"
+        );
+        let scan = scheduler.scan_at(&node, now);
+        let (page, cursor) = scan.read(&node.delivery.lock().unwrap());
+        let (file, destination) = page[0].clone();
+        let key = (file.id, destination.binding.event_id);
+        // Even unrelated file changes invalidate the scheduling observation
+        // once. They cannot slide the original retry deadline.
+        let deadline = scheduler
+            .retries
+            .remaining(&key, &scheduler.parked[&key].routes, now)
+            .unwrap();
+        node.note_file_progress_change();
+        let before = reads();
+        for _ in 0..3 {
+            scheduler.admit_at(
+                &node,
+                vec![(file.clone(), destination.clone())],
+                cursor,
+                now,
+            );
+        }
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.is_empty());
+        assert_eq!(
+            scheduler
+                .retries
+                .remaining(&key, &scheduler.parked[&key].routes, now),
+            Some(deadline)
+        );
+        let before = reads();
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now + deadline,
+        );
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.remove(&key).is_some());
+
+        let (file, destination) = page[1].clone();
+        let key = (file.id, destination.binding.event_id);
+        node.record_outgoing_file_consent(
+            key.0,
+            key.1,
+            crate::eventlog::sync::FileConsentStatus::Declined,
+        )
+        .unwrap();
+        let before = reads();
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now,
+        );
+        assert_eq!(reads() - before, 1);
+        assert!(!node.file_dispatch_consent_allows(&file, &destination));
+        assert!(!scheduler.parked.contains_key(&key));
+
+        // A live endpoint still preempts a cooldown even when the file
+        // generation and prior successful consent observation match.
+        let (file, destination) = page[2].clone();
+        let key = (file.id, destination.binding.event_id);
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now,
+        );
+        assert_eq!(
+            scheduler.parked[&key].observed_files,
+            Some(*node.file_changes.borrow())
+        );
+        let before = reads();
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+        scheduler.admit_at(&node, vec![(file, destination)], cursor, now);
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.contains_key(&key));
         assert_eq!(node.delivery.lock().unwrap().file_cards().count(), 9);
     }
 
@@ -7466,7 +7622,10 @@ mod diagnostic_tests {
         scheduler.scan(&node);
         assert!(scheduler.relay_cooldowns.is_empty());
         scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
-        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        assert!(scheduler.transfers.contains_key(&key));
+        // First admission has no retry routes to compare. The worker
+        // observes current routes when it actually takes a socket slot.
+        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
         for _ in 0..4 {
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
         }
@@ -7475,7 +7634,7 @@ mod diagnostic_tests {
         for _ in 0..4 {
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
         }
-        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
         assert!(scheduler.transfers.is_empty());
         scheduler.running_sockets.remove(&key);
 
@@ -7593,7 +7752,7 @@ mod diagnostic_tests {
             scheduler.scan(&node);
             super::FILE_RETRY_ROUTE_READS.with(|reads| reads.set(0));
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
-            assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+            assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
             assert!(scheduler.transfers.is_empty());
         }
     }
@@ -7680,6 +7839,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Failed,
@@ -7711,6 +7871,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(false),
@@ -7763,6 +7924,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token: stale,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7800,6 +7962,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7827,6 +7990,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes,
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7884,6 +8048,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes,
                     outcome: super::FileStepOutcome::Failed,
@@ -7968,6 +8133,7 @@ mod diagnostic_tests {
                     key,
                     std::collections::HashMap::from([(key, transfer)]),
                     super::FileStepCompletion {
+                        observed_files: None,
                         token,
                         routes,
                         outcome: super::FileStepOutcome::Failed,
