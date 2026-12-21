@@ -762,6 +762,7 @@ test("installs a shared pack without subscribing, retries and reopens offline", 
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 760, height: 620 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const base = "https://stickers.example/community";
   const url = base + "/catalog.json";
   const zip = readFileSync(resolve("../site/market/packs/google-noto.zip"));
@@ -829,12 +830,14 @@ test("installs a shared pack without subscribing, retries and reopens offline", 
   const install = dialog.getByRole("button", { name: "Install sticker pack" });
   await expect(install).toBeVisible();
   expect(hits).toEqual([]);
+  await expect(dialog).toHaveCSS("animation-name", "none");
   await page.screenshot({
     animations: "disabled",
     path: testInfo.outputPath("sticker-source.png"),
   });
   await install.click();
   await expect(dialog.getByRole("alert")).toContainText("unavailable");
+  await expect(install).toBeFocused();
   await install.click();
   const open = dialog.getByRole("button", { name: "Open in sticker picker" });
   await expect(open).toBeVisible();
@@ -845,6 +848,7 @@ test("installs a shared pack without subscribing, retries and reopens offline", 
   });
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
   await button.click();
   await open.press("Enter");
   await expect(page.getByTestId("sticker-pack-switcher")).toBeFocused();

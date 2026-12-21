@@ -26,6 +26,7 @@ import { signal } from "./useStickerActions";
 
 type Artwork = { art?: Uint8Array; origin?: StickerOrigin; preview?: string };
 export function StickerPackDialog({
+  triggerRef,
   id,
   packId,
   file,
@@ -35,6 +36,7 @@ export function StickerPackDialog({
   packId: string;
   file?: ChatMessage["file"];
   close: () => void;
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const { t } = useTranslation();
   const scope = usePacks((s) => s.scope);
@@ -220,6 +222,7 @@ export function StickerPackDialog({
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  const openingPicker = useRef(false);
   const safeAction = useRef<HTMLButtonElement>(null);
   const phase = refresh
     ? "refresh"
@@ -233,8 +236,8 @@ export function StickerPackDialog({
             ? "confirm"
             : "install";
   useEffect(() => {
-    if (!retired) safeAction.current?.focus();
-  }, [phase, retired]);
+    if (!retired && !busy) safeAction.current?.focus();
+  }, [phase, retired, busy]);
   if (retired) return null;
   return (
     <Dialog
@@ -247,6 +250,14 @@ export function StickerPackDialog({
       }}
     >
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (
+            !openingPicker.current &&
+            usePacks.getState().scope === initialScope
+          )
+            triggerRef?.current?.focus({ preventScroll: true });
+        }}
         className="max-w-sm overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
@@ -289,6 +300,9 @@ export function StickerPackDialog({
             <button
               ref={safeAction}
               onClick={() => {
+                setImage(undefined);
+                setConfirm(undefined);
+                setError("");
                 setFailed(false);
                 retry(attempt + 1);
                 local.retry();
@@ -332,8 +346,10 @@ export function StickerPackDialog({
               className="rounded-md bg-primary p-2 text-primary-foreground"
               onClick={() => {
                 const lib = personal();
-                if (lib && signal({ lib, pack: packId })) close();
-                else setError(t("personalStickers.libraryChanged"));
+                if (lib && signal({ lib, pack: packId })) {
+                  openingPicker.current = true;
+                  close();
+                } else setError(t("personalStickers.libraryChanged"));
               }}
             >
               {t("personalStickers.openPack")}

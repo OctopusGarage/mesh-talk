@@ -9,9 +9,11 @@ import { stickerSummary } from "@/lib/stickerMedia";
 
 export function StickerStage({
   openPack,
+  triggerRef,
   children,
 }: {
   openPack?: () => void;
+  triggerRef?: React.Ref<HTMLButtonElement>;
   children: React.ReactNode;
 }) {
   const { t } = useTranslation();
@@ -19,6 +21,7 @@ export function StickerStage({
   if (!openPack) return <div className={frame}>{children}</div>;
   return (
     <button
+      ref={triggerRef}
       type="button"
       title={t("personalStickers.source")}
       aria-label={t("personalStickers.source")}
@@ -46,6 +49,7 @@ export function MediaSticker({
   readOnly = false,
   localPreview,
   openPack,
+  triggerRef,
 }: {
   fileConv: string;
   mime: string;
@@ -54,6 +58,7 @@ export function MediaSticker({
   readOnly?: boolean;
   localPreview?: OutgoingMediaPreview;
   openPack?: () => void;
+  triggerRef?: React.Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation();
   const motionOK = useMotionOK();
@@ -92,7 +97,7 @@ export function MediaSticker({
   const decoded = durable && decodedUrl === url;
   return (
     <div className="w-32 max-w-full space-y-2 text-center">
-      <StickerStage openPack={openPack}>
+      <StickerStage openPack={openPack} triggerRef={triggerRef}>
         {preview && !decoded ? (
           <img
             data-testid="outgoing-media-preview"

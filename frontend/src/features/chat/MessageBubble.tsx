@@ -1004,6 +1004,7 @@ export function MessageBubble({
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
+  const stickerTrigger = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<string>();
   const packId =
     presentation &&
@@ -1281,6 +1282,7 @@ export function MessageBubble({
     >
       {openPack && packId && presentation && viewing === m.id && (
         <StickerPackDialog
+          triggerRef={stickerTrigger}
           key={m.id}
           id={presentation.id}
           packId={packId}
@@ -1464,9 +1466,10 @@ export function MessageBubble({
                     readOnly={readOnly}
                     localPreview={localPreview}
                     openPack={openPack}
+                    triggerRef={stickerTrigger}
                   />
                 ) : isSticker ? (
-                  <StickerStage openPack={openPack}>
+                  <StickerStage openPack={openPack} triggerRef={stickerTrigger}>
                     {sticker ? (
                       <img
                         src={sticker.url}

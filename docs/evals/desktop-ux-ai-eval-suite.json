@@ -1516,6 +1516,8 @@
         "frontend/src/store/packs.ts",
         "frontend/src/features/chat/useStickerActions.ts",
         "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/index.css",
+        "frontend/e2e/stickers.spec.ts",
         "frontend/src/features/chat/StickerPackDialog.test.ts"
       ]
     }
