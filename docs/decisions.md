@@ -44,6 +44,10 @@ Custody migration uses the same page limit for mixed groups. Treat a page as
 selection only. A migration write still checks the event scope live and
 reconsiders a concurrent change to the stored observation.
 
+For group repair, read local held peers for up to 16 message keys together.
+Consume each set only under the same custody revision. Keep signed observations
+and replica policy live per row. See [repair budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
 ## Resume pending attachment pulls when a direct route recovers
 
 A participant can stay visible while a direct path fails and returns at the

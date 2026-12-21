@@ -1683,6 +1683,12 @@ across its count and missing-principal decisions. The turn retains the same
 256-key cap and fresh per-row authority checks; no verification memo survives
 the turn or substitutes for reading the current witness.
 
+The local held-peer index can supply 16 keys per read during member repair.
+The custody mutex protects selection and each later revision comparison.
+A changed revision or more than 256 held rows requires exact reads. No guard
+spans a signed document lookup or a network wait. A failed page read cannot
+advance its first key or certify a quiet sweep.
+
 An unchanged unsuccessful custody exchange or missing-report attempt retains a
 per-group runtime retry deadline with capped three-to-300-second backoff. Ready
 groups and unfinished local pages bypass deferred groups; once all remaining

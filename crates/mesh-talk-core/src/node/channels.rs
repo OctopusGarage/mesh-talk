@@ -8,6 +8,7 @@ pub(in crate::node) use simple_control::{SimpleControl, normalize_simple_name};
 
 use super::channel::{ChannelBook, ChannelMembershipProjection};
 use super::channel_account_controls::{AccountChannelMutation, ChannelControlPublication};
+use super::channel_custody::RepairPeerPage;
 use super::node::now_millis;
 use super::*;
 use crate::channel::{ChannelMeta, ChannelState};
@@ -880,10 +881,9 @@ struct CustodyCertificateKey {
 
 type ChannelCustodyCounts = Vec<(Option<usize>, Option<usize>)>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CustodyWitnessUse {
-    DisplayCount,
-    MemberRepair,
+enum CustodyWitnessUse<'a> {
+    Exact,
+    MemberRepair(&'a mut RepairPeerPage),
 }
 
 type RepairWitnessBindings = HashMap<([u8; 32], u32), (PublicIdentity, Option<String>)>;
@@ -4187,7 +4187,7 @@ impl Node {
                     channel,
                     id,
                     verifier,
-                    CustodyWitnessUse::DisplayCount,
+                    CustodyWitnessUse::Exact,
                 )?;
             Ok((principals.len(), unreadable))
         })
@@ -4243,7 +4243,8 @@ impl Node {
             // observed external copies without installing a physical grant.
             // Positive holder qualification still needs the existing public
             // membership view; never turn an unresolved positive into zero.
-            let (confirmed, _) = self.effective_channel_custody_observations(channel, id)?;
+            let (confirmed, _) =
+                self.effective_channel_custody_observations(channel, id, CustodyWitnessUse::Exact)?;
             return Ok((!observations.is_empty()
                 && observations.iter().all(|meta| meta.tombstone)
                 && confirmed.is_empty()
@@ -4333,6 +4334,7 @@ impl Node {
         &self,
         channel: ConversationId,
         id: EventId,
+        purpose: CustodyWitnessUse<'_>,
     ) -> Result<
         (
             HashSet<String>,
@@ -4341,11 +4343,13 @@ impl Node {
         NodeError,
     > {
         let observations = self.channel_custody_observations(channel, id);
-        let mut confirmed = self
-            .channel_custody
-            .lock()
-            .expect("custody mutex")
-            .peers(id)?;
+        let mut confirmed = {
+            let store = self.channel_custody.lock().expect("custody mutex");
+            match purpose {
+                CustodyWitnessUse::Exact => store.peers(id)?,
+                CustodyWitnessUse::MemberRepair(page) => store.repair_peers(page, id)?,
+            }
+        };
         for meta in &observations {
             if let super::account_documents::AccountDocumentKey::ChannelCustody { holder, .. } =
                 &meta.key
@@ -4365,9 +4369,11 @@ impl Node {
         channel: ConversationId,
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
-        purpose: CustodyWitnessUse,
+        purpose: CustodyWitnessUse<'_>,
     ) -> Result<(HashSet<String>, bool), NodeError> {
-        let (confirmed, observations) = self.effective_channel_custody_observations(channel, id)?;
+        let repair = matches!(purpose, CustodyWitnessUse::MemberRepair(_));
+        let (confirmed, observations) =
+            self.effective_channel_custody_observations(channel, id, purpose)?;
         let members = self
             .channels
             .lock()
@@ -4387,7 +4393,7 @@ impl Node {
                 else {
                     return None;
                 };
-                if purpose == CustodyWitnessUse::MemberRepair && holder.starts_with("relay:") {
+                if repair && holder.starts_with("relay:") {
                     return None;
                 }
                 Some((
@@ -4466,7 +4472,8 @@ impl Node {
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
     ) -> Result<Option<usize>, NodeError> {
-        let (confirmed, observations) = self.effective_channel_custody_observations(channel, id)?;
+        let (confirmed, observations) =
+            self.effective_channel_custody_observations(channel, id, CustodyWitnessUse::Exact)?;
         let unreadable = observations.iter().any(|meta| !meta.tombstone && matches!(&meta.key, super::account_documents::AccountDocumentKey::ChannelCustody { holder, .. } if holder.starts_with("relay:")) && self.channel_custody_holder_binding_with_verifier(&meta.key, verifier).is_none());
         if unreadable {
             return Ok(None);
@@ -4661,7 +4668,11 @@ impl Node {
                 return Ok(());
             };
             let cycle = advance_custody_cursor(channel, (lamport, event_id), after, cycles);
-            let (confirmed, _) = self.effective_channel_custody_observations(channel, event_id)?;
+            let (confirmed, _) = self.effective_channel_custody_observations(
+                channel,
+                event_id,
+                CustodyWitnessUse::Exact,
+            )?;
             let members = self.channel_custody_repair_members(channel);
             let peers = members
                 .iter()
@@ -4919,7 +4930,16 @@ impl Node {
                 repair_bindings: Some(HashMap::new()),
                 ..Default::default()
             };
-            for key in candidates {
+            let mut peer_page = RepairPeerPage::default();
+            for (index, &key) in candidates.iter().enumerate() {
+                if !reachable_members.is_empty() && index.is_multiple_of(RepairPeerPage::WIDTH) {
+                    let end = (index + RepairPeerPage::WIDTH).min(candidates.len());
+                    peer_page = self
+                        .channel_custody
+                        .lock()
+                        .expect("custody mutex")
+                        .repair_page(&candidates[index..end])?;
+                }
                 // Advance fair scheduling before any attempt, while retaining
                 // the generation's original boundary across quiet pages.
                 let (cycle, reached) = state.advance(key);
@@ -4942,7 +4962,7 @@ impl Node {
                     channel,
                     event_id,
                     &mut verifier,
-                    CustodyWitnessUse::MemberRepair,
+                    CustodyWitnessUse::MemberRepair(&mut peer_page),
                 )?;
                 let peers: Vec<_> = reachable_members
                     .iter()
@@ -9536,7 +9556,36 @@ mod fanout_tests {
         let before_reads = body_reads();
         let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
         let before_witnesses = witness_reads();
+        let peer_reads = || node.channel_custody.lock().unwrap().peer_reads.get();
         let database = node.storage.database();
+        // Shadow only this fixture's local lookup. A failed page cannot move
+        // the cursor or certify a quiet sweep. New demand can retry the same keys.
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TEMP TABLE channel_custody_observations(unavailable INTEGER)",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mut cursors = HashMap::new();
+        let mut progress = CustodyRetryProgress::default();
+        let before_failure = peer_reads();
+        assert!(
+            node.retry_channel_custody_turn(0, &mut cursors, 1, &mut progress)
+                .await
+                .is_none()
+        );
+        assert_eq!(peer_reads() - before_failure, 1);
+        assert!(cursors[&channel].after.is_none());
+        assert!(!progress.quiet_complete && progress.retry_after.is_some());
+        database
+            .transaction(|c| {
+                c.execute_batch("DROP TABLE temp.channel_custody_observations")?;
+                Ok(())
+            })
+            .unwrap();
+        let before_peers = peer_reads();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let commits = database.successful_write_commits();
         let verifies = Arc::new(AtomicUsize::new(0));
@@ -9548,10 +9597,8 @@ mod fanout_tests {
                 }
             }
         }));
-        let mut cursors = HashMap::new();
-        let mut progress = CustodyRetryProgress::default();
         assert!(
-            node.retry_channel_custody_turn(0, &mut cursors, 1, &mut progress)
+            node.retry_channel_custody_turn(0, &mut cursors, 2, &mut progress)
                 .await
                 .is_none()
         );
@@ -9565,6 +9612,11 @@ mod fanout_tests {
             witness_reads() - before_witnesses,
             1,
             "the three signed rows reference one immutable member witness"
+        );
+        assert_eq!(
+            peer_reads() - before_peers,
+            1,
+            "one held-peer read for the repair page"
         );
         let actual = verifies.load(Ordering::SeqCst);
         assert_eq!(

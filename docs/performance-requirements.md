@@ -1186,6 +1186,12 @@ separately on a populated profile.
    row. Across one background repair page of at most 128 messages, recheck each
    signed row and tombstone, and reuse at most 256 decoded holder bindings by
    authenticated content hash and length. Discard them at the end of the page.
+   With reachable members, select local held peers for up to 16 keys in one
+   indexed query. An unchanged 128-key repair turn needs at most eight such
+   reads when each batch fits 256 held rows. Discard a partial batch and
+   use exact reads on overflow or revision change. No page survives the turn.
+   Exercise the actual turn in
+   `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Display reads and subsequent repair pages check the stored bytes again.
    An identical local publication still checks its durable bytes
    and repairs a missing or unreadable payload. For sticker proofs,

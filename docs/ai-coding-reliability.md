@@ -279,6 +279,11 @@ order for missing, foreign and retiring records. Exercise the page boundary
 and injected read failures as in
 `group_presence_batches_scope_checks_without_skipping_failures`.
 
+When prefetching one-to-many results, bound both selected keys and returned
+rows. Never interpret a truncated set as an absent fact. Recheck the owning
+revision under its lock before consuming a prefetched value, as covered by
+`custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets`.
+
 A mixed-scope selection page must keep a slot for each missing or repeated
 ID. A writer consuming it after the guard ends must check live scope again
 before merging. Exercise retirement between selection and publication in

@@ -1122,6 +1122,7 @@
             "node::node::tests::channel_custody_post_office_observation_survives_sibling_sync_without_relay",
             "node::node::tests::channel_member_recovers_missed_message_from_peer",
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
+            "custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",
             "channel_custody_scheduling_tracks_group_rows_without_restarting_for_private_messages",
             "custody_retry_classes_each_rotate_through_all_competing_peers",
@@ -1149,7 +1150,7 @@
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {
-            "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
+            "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Local held-peer reads cover up to 16 keys under a checked custody revision. Overflow beyond 256 held rows or a changed revision requires exact reads. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
