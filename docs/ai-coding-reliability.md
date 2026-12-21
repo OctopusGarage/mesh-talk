@@ -2868,7 +2868,11 @@ or authorization owner.
 
 For repeated ordered scans, test a second and third sweep at capacity,
 capacity plus one and a larger working set. An entry bound alone can hide
-a complete miss cycle. Check useful reuse alongside invalidation and expiry,
+a complete miss cycle. For direct mapping, include distinct IDs that
+share a slot, verify full identity after growth and compare against an
+independent result, as in
+`sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch`.
+Check useful reuse alongside invalidation and expiry,
 as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
 in the incremental mailbox control owner.
 

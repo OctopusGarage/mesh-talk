@@ -7,6 +7,11 @@ use rusqlite::{Connection, OptionalExtension, params};
 // Keep only pure singleton computations, never a claim about lane contents.
 // A collision replaces one entry. The live SQL edges and leaf remain authoritative.
 const SINGLETON_DEPTH: u16 = 16;
+const MAX_SINGLETON_SLOTS: usize = 1024;
+#[cfg(test)]
+thread_local! {
+    static SINGLETON_HITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 const SUMMARY_LOOKUP: &str =
     "SELECT count,digest FROM participant_work.participant_sync_range_nodes
              WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4";
@@ -84,6 +89,27 @@ impl SqlIndex {
         self.singletons.capacity() * std::mem::size_of::<Option<Singleton>>()
     }
 
+    fn singleton_slot(&self, id: &[u8; 32]) -> usize {
+        usize::from(u16::from_le_bytes([id[0], id[1]])) & self.singletons.len().saturating_sub(1)
+    }
+
+    // Grow only after a page commits. Each doubling adds one more address
+    // bit, so an old entry either stays put or moves into the new half.
+    fn reserve_singletons(&mut self, count: u64) {
+        let slots = (count.clamp(256, MAX_SINGLETON_SLOTS as u64) as usize).next_power_of_two();
+        let old = self.singletons.len();
+        if slots <= old {
+            return;
+        }
+        self.singletons.resize_with(slots, || None);
+        for i in 0..old {
+            if let Some(saved) = self.singletons[i].take() {
+                let slot = self.singleton_slot(&saved.id);
+                self.singletons[slot] = Some(saved);
+            }
+        }
+    }
+
     fn release_scratch(&mut self) {
         self.singletons = Vec::new();
     }
@@ -147,10 +173,12 @@ impl SqlIndex {
         // one ID, never let an optimization hide a changed or malformed row.
         if first == last
             && p.bits() <= SINGLETON_DEPTH
-            && let Some(Some(saved)) = self.singletons.get(usize::from(first[0]))
+            && let Some(Some(saved)) = self.singletons.get(self.singleton_slot(&first))
             && saved.id == first
             && stored == Summary::leaf(first)
         {
+            #[cfg(test)]
+            SINGLETON_HITS.set(SINGLETON_HITS.get() + 1);
             let anchor = Prefix::new(SINGLETON_DEPTH, first).unwrap();
             return Summary {
                 count: 1,
@@ -160,6 +188,11 @@ impl SqlIndex {
             .ok_or(LogError::StaleCursor);
         }
         stored.lift(base, p).ok_or(LogError::StaleCursor)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_singleton_hits(&self) -> usize {
+        SINGLETON_HITS.replace(0)
     }
 
     #[cfg(test)]
@@ -252,11 +285,11 @@ impl SqlIndex {
         // Publish only after commit. A failed page cannot displace earlier hits.
         if !more {
             self.release_scratch();
-        } else if !ids.is_empty() && self.singletons.is_empty() {
-            self.singletons.resize_with(256, || None);
+        } else if !ids.is_empty() {
+            self.reserve_singletons(next);
         }
         for saved in computed.into_iter().flatten() {
-            let slot = usize::from(saved.id[0]);
+            let slot = self.singleton_slot(&saved.id);
             self.singletons[slot] = Some(saved);
         }
         self.revision = next;

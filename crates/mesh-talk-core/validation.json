@@ -2141,6 +2141,7 @@
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "sql_range_upper_bound_matches_every_prefix_length",
             "sql_range_rebind_with_live_snapshot_preserves_binding_and_summary",
+            "sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch",
             "sql_range_failed_builder_reuses_namespace_after_bounded_retirement",
             "production_pull_finish_is_acknowledged_and_stream_remains_reusable",
             "production_pull_finish_requires_ack_and_recovers_after_responder_upgrade",
@@ -2166,7 +2167,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Compressed range siblings reuse only proven edges at the exact neighbor split inside the inserting transaction. Interior neighbors preserve the far edge and both directions match SDK summaries after rollback.",
+            "name": "Compressed range siblings reuse only proven edges at the exact neighbor split inside the inserting transaction. Interior neighbors preserve the far edge and both directions match SDK summaries after rollback. Singleton scratch grows only on committed nonterminal pages, checks the complete ID on collisions and releases storage at completion.",
             "reference": "docs/performance-requirements.md#indexed-range-preparation-and-continuation"
           },
           {

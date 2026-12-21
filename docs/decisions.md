@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Size range scratch by committed work
+
+A fixed first-byte slot loses previously computed singleton summaries
+when IDs share a prefix. Grow the [bounded scratch](performance-requirements.md#indexed-range-preparation-and-continuation)
+only after successful nonterminal pages. Keep it local to the SQL lane.
+Every hit still requires the full ID, live edges and the stored leaf.
+
 ## Qualify a retained selection once per independent checkout
 
 An exact reuse result already verifies readiness, current authority and the

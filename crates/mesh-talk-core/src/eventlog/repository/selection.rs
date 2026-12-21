@@ -1123,6 +1123,7 @@ mod sql_range_tests {
             page_times.push(page_start.elapsed());
         }
         let elapsed = started.elapsed();
+        println!("singleton hits {}", sql.take_singleton_hits());
         assert_eq!(sql.summary(Prefix::root()).unwrap().count, ids.len());
         page_times.sort_unstable();
         let p95 = page_times[(page_times.len() * 95).div_ceil(100) - 1];
@@ -1133,6 +1134,70 @@ mod sql_range_tests {
             p95.as_micros(),
             page_times.last().unwrap().as_micros()
         );
+    }
+
+    #[test]
+    fn sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let event = event(
+            &crate::identity::device::DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repo.append(&event).unwrap();
+        let view = repo.open_view(&event.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let mut sql = selection.range_index(0);
+        let mut expected = crate::eventlog::sync::range::index::RangeIndex::default();
+        let mut ids = Vec::new();
+        for suffix in 0..4u8 {
+            for first in 0..=255u8 {
+                let mut id = [0; 32];
+                id[0] = first;
+                id[1] = suffix;
+                ids.push(id);
+            }
+        }
+        for page in ids.chunks(32) {
+            sql.insert_page(page, true).unwrap();
+            for id in page {
+                expected.insert(*id);
+            }
+        }
+        sql.take_singleton_hits();
+        for &id in &ids {
+            let prefix = Prefix::new(16, id).unwrap();
+            assert_eq!(sql.summary(prefix).unwrap(), expected.summary(prefix));
+        }
+        assert_eq!(sql.take_singleton_hits(), ids.len());
+        assert!(sql.insert_page(&[ids[0]], true).is_err());
+        assert_eq!(
+            sql.summary(Prefix::root()).unwrap(),
+            expected.summary(Prefix::root())
+        );
+        let mut collision = ids[0];
+        collision[1] = 4;
+        sql.insert_page(&[collision], true).unwrap();
+        expected.insert(collision);
+        sql.take_singleton_hits();
+        for id in [ids[0], collision] {
+            let prefix = Prefix::new(16, id).unwrap();
+            assert_eq!(sql.summary(prefix).unwrap(), expected.summary(prefix));
+        }
+        assert_eq!(sql.take_singleton_hits(), 1);
+        sql.insert_page(&[], false).unwrap();
+        assert_eq!(
+            sql.summary(Prefix::root()).unwrap(),
+            expected.summary(Prefix::root())
+        );
+        sql.take_singleton_hits();
+        sql.summary(Prefix::new(16, collision).unwrap()).unwrap();
+        assert_eq!(sql.take_singleton_hits(), 0);
     }
 
     #[test]

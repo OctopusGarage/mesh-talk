@@ -1795,8 +1795,13 @@ requires a fresh predecessor lookup. The interleaved five-ID fixture in
 the same regression requires seven neighbor queries and the canonical root.
 
 For a nonterminal page, stage at most 32 singleton results and publish them
-only after commit. Each unfinished SQL lane can retain 256 direct-mapped
-slots (16,640 bytes of element storage) charged to the prepared view.
+only after commit. Each unfinished SQL lane starts with 256 direct-mapped
+slots and doubles after 256 and 512 committed IDs. Charge the allocated
+capacity to the prepared view, at most 1,024 slots (66,560 bytes of
+element storage) per lane within the existing aggregate budget. Growth
+redistributes earlier entries using more bits of the ID. Test different IDs
+that share a slot and release at completion with
+`sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch`.
 Reuse the depth-16 digest only after both live edges identify the same
 full ID and the stored leaf matches the SDK leaf. Use the SDK's checked
 lift for the remaining path. Deeper requests, collisions and changed rows
