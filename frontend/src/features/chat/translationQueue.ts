@@ -5,8 +5,6 @@ export type HistoryReader = (
   limit: number,
 ) => { outgoing: boolean; text: string; speaker?: number }[];
 
-const TOPIC_GAP_MS = 30 * 60_000;
-
 export function translationRestricted(message: ChatMessage) {
   return (
     !!message.protection ||
@@ -31,7 +29,7 @@ export function precedingText(
   if (groupAuthor && !target.fromMe) speakers?.set(groupAuthor(target.who), 1);
   let nextSpeaker = 2;
   let remaining = 3000;
-  // Bound inspected positions even when most rows are ineligible.
+  // The grant covers preceding positions regardless of elapsed time. Never backfill skipped rows.
   for (
     let i = index - 1;
     i >= Math.max(0, index - Math.min(limit, 20)) && remaining;
@@ -42,10 +40,6 @@ export function precedingText(
     // Never substitute intervening chat when the parent is unavailable.
     if (target.replyTo) {
       if (m.id !== target.replyTo) continue;
-    } else if (
-      Math.abs(messages[i + 1].wallClock - m.wallClock) > TOPIC_GAP_MS
-    ) {
-      break;
     }
     if (
       !m.id ||

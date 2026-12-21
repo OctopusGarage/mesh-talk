@@ -685,7 +685,8 @@ function Options({
                   group
                     ? "translation.groupHistoryNotice"
                     : "translation.historyNotice",
-                )}
+                )}{" "}
+                {t("translation.historyWindow")}
               </p>
             </div>
           )}

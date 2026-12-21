@@ -1505,7 +1505,7 @@ it.each(["direct", "group"])(
         false,
         "message",
         undefined,
-        () => [line(previous)],
+        () => (previous ? [line(previous)] : []),
       );
       return createElement("span", { ref: tx.ref }, tx.result?.text);
     }
@@ -1527,7 +1527,9 @@ it.each(["direct", "group"])(
         root.render(createElement(Dialogue, { previous: "ready?" })),
       );
       expect(ipc).toHaveBeenCalledTimes(1);
+      expect(tx.historyWindow).toBeUndefined();
       await act(async () => tx.withHistory!());
+      expect([tx.historyCount, tx.historyWindow]).toEqual([1, 5]);
       expect(ipc).toHaveBeenLastCalledWith(
         "translate_message",
         expect.objectContaining({
@@ -1582,6 +1584,14 @@ it.each(["direct", "group"])(
           }),
         }),
       );
+      expect([tx.historyCount, tx.historyWindow]).toEqual([1, 3]);
+      const before = ipc.mock.calls.length;
+      await act(async () =>
+        root.render(createElement(Dialogue, { previous: "" })),
+      );
+      expect([tx.historyCount, tx.historyWindow]).toEqual([0, 3]);
+      expect(ipc).toHaveBeenCalledTimes(before + 1);
+      expect(ipc.mock.calls[before][1]).not.toHaveProperty("online.history");
     } finally {
       act(() => root.unmount());
       vi.unstubAllGlobals();

@@ -753,6 +753,7 @@ export function useMessageTranslation(
     manual,
     result: key && wanted ? current : restored,
     historyCount: lines.length,
+    historyWindow: singleActive ? 5 : limit,
     withHistory:
       canReadHistory && !limit && !singleActive && visible
         ? () => {

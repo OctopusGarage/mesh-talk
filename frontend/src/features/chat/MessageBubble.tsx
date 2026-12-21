@@ -1653,10 +1653,11 @@ export function MessageBubble({
                                       ? t("translation.unsupported")
                                       : t("translation.failed")}
                             {translated?.status === 0 &&
-                              translation.historyCount > 0 && (
+                              !!translation.historyWindow && (
                                 <span className="block text-xs opacity-75">
                                   {t("translation.historyUsed", {
                                     n: translation.historyCount,
+                                    limit: translation.historyWindow,
                                   })}
                                 </span>
                               )}

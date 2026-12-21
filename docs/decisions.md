@@ -2470,7 +2470,7 @@ cover direct chats only. Require separate consent per regular group or per
 manual request. Resetting a group clears its context grant. Assign speaker
 numbers within each request and omit stable member identifiers. Use a bounded window of already loaded rows preceding the
 visible target. For replies, use only the eligible parent within that window.
-For other messages, stop at a gap over 30 minutes. Bind one-time consent and cached results to the exact context.
+For other messages, slide the window by position across pauses. Elapsed time alone does not establish a topic change. Bind one-time consent and cached results to the exact context.
 Changing the service or replacing its profile clears the grant. Keep drafts on the primary
 service and keep one independent queue per service under the shared cache budget.
 Keep translation defaults next to the interface language in Appearance & language.

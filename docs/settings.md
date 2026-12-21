@@ -850,9 +850,11 @@ Overlapping requests may send the same text again and cost more.
 Only the preceding positions already loaded before the visible target are
 considered. For a reply, only the referenced message is used, even after a long
 pause. If it is outside the selected window or ineligible, the reply is translated
-alone. For ordinary messages, selection stops at the first gap of
-more than 30 minutes between adjacent messages. Skipping ineligible rows never
-expands the window. No older page is fetched. Each excerpt is limited to 500 Unicode characters and the
+alone. Ordinary messages use the same window even after a long pause.
+For example, with a limit of five, the next morning’s first message can still
+include the previous evening’s last five messages. The count below a translation
+shows included messages against the limit, including zero when none qualify.
+Skipping ineligible rows never expands the window. No older page is fetched. Each excerpt is limited to 500 Unicode characters and the
 total to 3,000, prioritizing recent messages. The request distinguishes the
 speakers by direction in direct chats and by temporary numbers in groups.
 It omits member names and account or device IDs from the speaker fields. With no eligible history,

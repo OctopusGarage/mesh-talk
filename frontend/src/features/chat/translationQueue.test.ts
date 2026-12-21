@@ -173,18 +173,40 @@ it("uses just the replied-to text across a pause and never widens the allowed wi
   ).toEqual([]);
 });
 
-it("stops at a gap over 30 minutes but retains a continuous conversation", () => {
-  const rows = [
-    chatLine("yesterday", 0),
-    chatLine("today", 31),
-    chatLine("later", 61),
-    chatLine("now", 65),
-  ];
-  expect(
-    precedingText(rows, 3, 5, () => false).map((line) => line.text),
-  ).toEqual(["today", "later"]);
-  expect(precedingText(rows, 1, 5, () => false)).toEqual([]);
-});
+it.each(["direct", "group"])(
+  "slides the %s history window across long pauses without backfilling",
+  (kind) => {
+    const rows = [0, 1, 2, 3, 131, 1440, 2880].map((time, i) => ({
+      ...chatLine("line" + i, time),
+      fromMe: i === 4,
+    }));
+    const select = (index: number, limit = 5) =>
+      precedingText(
+        rows,
+        index,
+        limit,
+        () => false,
+        kind === "group" ? (device) => device : undefined,
+      );
+    expect(rows.map((_, i) => select(i).length)).toEqual([0, 1, 2, 3, 4, 5, 5]);
+    expect(select(4).map((line) => line.text)).toEqual([
+      "line0",
+      "line1",
+      "line2",
+      "line3",
+    ]);
+    expect(select(6, 3).map((line) => line.text)).toEqual([
+      "line3",
+      "line4",
+      "line5",
+    ]);
+    Object.assign(rows[4], { protection: "click" });
+    Object.assign(rows[5], { expiresAtMs: 999999999 });
+    expect(select(6, 3).map((line) => line.text)).toEqual(["line3"]);
+    expect(select(4)).toEqual([]);
+    expect(select(5)).toEqual([]);
+  },
+);
 
 it("uses request-local group speakers across linked devices without exposing identifiers", () => {
   const rows = ["a-phone", "b", "c", "self", "b", "hidden", "a-desktop"].map(
