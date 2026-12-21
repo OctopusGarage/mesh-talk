@@ -119,7 +119,7 @@ import {
 } from "@/store/fileAvailability";
 import { stickerSummary } from "@/lib/stickerMedia";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
-import { MediaSticker } from "./MediaSticker";
+import { MediaSticker, StickerStage } from "./MediaSticker";
 import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
@@ -1454,19 +1454,20 @@ export function MessageBubble({
                     image={!!m.file}
                     mime={m.file?.mime}
                   />
+                ) : mediaSticker ? (
+                  <MediaSticker
+                    key={m.clientId || m.file!.fileConv}
+                    fileConv={m.file!.fileConv}
+                    mime={m.file!.mime}
+                    fallback={mediaSticker.fallback}
+                    label={presentation?.label}
+                    readOnly={readOnly}
+                    localPreview={localPreview}
+                    openPack={openPack}
+                  />
                 ) : isSticker ? (
-                  <div className="relative w-fit max-w-full">
-                    {mediaSticker ? (
-                      <MediaSticker
-                        key={m.clientId || m.file!.fileConv}
-                        fileConv={m.file!.fileConv}
-                        mime={m.file!.mime}
-                        fallback={mediaSticker.fallback}
-                        label={presentation?.label}
-                        readOnly={readOnly}
-                        localPreview={localPreview}
-                      />
-                    ) : sticker ? (
+                  <StickerStage openPack={openPack}>
+                    {sticker ? (
                       <img
                         src={sticker.url}
                         alt={stickerDescription}
@@ -1486,19 +1487,7 @@ export function MessageBubble({
                         {displayedText}
                       </span>
                     )}
-                    {openPack && (
-                      <button
-                        type="button"
-                        title={t("personalStickers.source")}
-                        aria-label={t("personalStickers.source")}
-                        className="absolute inset-x-0 top-0 h-32 cursor-pointer rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          openPack();
-                        }}
-                      />
-                    )}
-                  </div>
+                  </StickerStage>
                 ) : isFile ? (
                   <FileBubble
                     original={original}

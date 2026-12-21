@@ -514,6 +514,8 @@
     "saved": "Copy saved"
   },
   "personalStickers": {
+    "refreshInstalled": "Pack installed. Refresh the sticker library to see it.",
+    "libraryChanged": "Sticker library changed or unavailable. Reopen the pack and try again.",
     "openPack": "Open in sticker picker",
     "installPack": "Install sticker pack",
     "connect": "Installing connects to {{url}} without subscribing.",

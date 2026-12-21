@@ -514,6 +514,8 @@
     "saved": "Cópia salva"
   },
   "personalStickers": {
+    "refreshInstalled": "Pacote instalado. Atualize a biblioteca para vê-lo.",
+    "libraryChanged": "A biblioteca mudou ou está indisponível. Reabra o pacote e tente novamente.",
     "openPack": "Abrir no seletor de figurinhas",
     "installPack": "Instalar pacote de figurinhas",
     "connect": "A instalação se conecta a {{url}} sem fazer uma assinatura.",

@@ -38,12 +38,14 @@ async function suggest(
 }
 
 export function StickerTagEditor({
+  unavailable,
   lib,
   row,
   close,
 }: {
   lib: PersonalStickers;
   row: Saved;
+  unavailable?: boolean;
   close: () => void;
 }) {
   const { t } = useTranslation();
@@ -67,7 +69,11 @@ export function StickerTagEditor({
       active = false;
     };
   }, [lib, row]);
+  useEffect(() => {
+    if (failed && !busy) input.current?.focus();
+  }, [failed, busy]);
   const save = async () => {
+    if (unavailable || busy) return;
     changed.current = true;
     setBusy(true);
     try {
@@ -83,7 +89,10 @@ export function StickerTagEditor({
       className="space-y-2 p-3 text-sm"
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
-        if (e.key === "Escape" || e.key === "Enter") {
+        if (
+          e.key === "Escape" ||
+          (e.key === "Enter" && e.target === input.current)
+        ) {
           e.preventDefault();
           e.stopPropagation();
           if (!busy) {
@@ -108,8 +117,17 @@ export function StickerTagEditor({
           setValue(e.target.value);
         }}
       />
-      <p className="text-xs text-muted-foreground">
-        {t(failed ? "personalStickers.failed" : "personalStickers.tagHint")}
+      <p
+        role={failed || unavailable ? "alert" : undefined}
+        className="text-xs text-muted-foreground"
+      >
+        {t(
+          unavailable
+            ? "files.unavailable"
+            : failed
+              ? "personalStickers.failed"
+              : "personalStickers.tagHint",
+        )}
       </p>
       <div className="flex justify-end gap-2">
         <button
@@ -123,7 +141,7 @@ export function StickerTagEditor({
         <button
           type="button"
           className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground"
-          disabled={busy}
+          disabled={busy || unavailable}
           onClick={() => void save()}
         >
           {t("common.save")}

@@ -514,6 +514,8 @@
     "saved": "已儲存副本"
   },
   "personalStickers": {
+    "refreshInstalled": "已安裝，請重新整理貼圖庫。",
+    "libraryChanged": "貼圖庫有變動或者暫時用唔到，請重新開啟貼圖包再試。",
     "openPack": "喺貼圖面板開啟",
     "installPack": "加入成套貼圖",
     "connect": "安裝時會連去 {{url}}，唔會自動訂閱。",

@@ -514,6 +514,8 @@
     "saved": "保存しました"
   },
   "personalStickers": {
+    "refreshInstalled": "追加しました。一覧を更新してください。",
+    "libraryChanged": "スタンプ一覧が変更されたか利用できません。パックを開き直してください。",
     "openPack": "スタンプ一覧で開く",
     "installPack": "スタンプ一式を追加",
     "connect": "インストール時に {{url}} に接続します。購読はしません。",

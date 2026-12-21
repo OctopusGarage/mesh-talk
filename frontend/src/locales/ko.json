@@ -514,6 +514,8 @@
     "saved": "사본 저장됨"
   },
   "personalStickers": {
+    "refreshInstalled": "설치되었습니다. 목록을 새로 고쳐 주세요.",
+    "libraryChanged": "스티커 목록이 변경되었거나 사용할 수 없습니다. 팩을 다시 열어 주세요.",
     "openPack": "스티커 선택기에서 열기",
     "installPack": "스티커 팩 설치",
     "connect": "설치 시 구독 없이 {{url}}에 연결합니다.",

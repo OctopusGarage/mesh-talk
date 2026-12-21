@@ -406,8 +406,10 @@ export function Composer({
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
+  const [stickerFocus, requestStickerFocus] = useState(0);
   const stickerNotice = useStickerActions(
     useCallback((id: string) => {
+      requestStickerFocus((n) => n + 1);
       setStickerPack(id);
       setExpressionTab("stickers");
     }, []),
@@ -483,7 +485,17 @@ export function Composer({
         : null;
       setPanelPointerMotion(false);
       close();
-      if (returnTo) queueMicrotask(() => returnTo.focus());
+      if (focusedPanel)
+        queueMicrotask(() => {
+          if (
+            returnTo &&
+            !returnTo.disabled &&
+            returnTo.getClientRects().length
+          )
+            returnTo.focus();
+          if (document.activeElement !== returnTo || !returnTo)
+            ref.current?.focus();
+        });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKey);
@@ -1196,6 +1208,7 @@ export function Composer({
                 </div>
               ) : onSendSticker ? (
                 <StickerPicker
+                  focusRequest={stickerFocus}
                   selected={stickerPack}
                   onSelect={setStickerPack}
                   disabled={!!protection}

@@ -1491,6 +1491,33 @@
         "frontend/e2e/message-favorites.spec.ts",
         "docs/settings.md"
       ]
+    },
+    {
+      "id": "MT-UX-076",
+      "name": "Install a shared sticker pack from chat",
+      "subject_file": "frontend/src/features/chat/StickerPackDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Follow a sticker from the picker to a recipient who has never subscribed to its marketplace. Open the pack with pointer or keyboard, recover from a failed install, handle a conflicting local pack and return to the conversation or picker.",
+      "rubric": [
+        "Share eligible installed origins by default. Keep single-sticker saves separate and prevent protected, expiring and read-only entry points.",
+        "Opening details must not contact a publisher. Identify the destination before installation, allow an unsubscribed download without registering it and check the release, archive and artwork before committing.",
+        "Check confirmation, dismissal, account changes, retry and feedback. An installed pack should be usable from the picker without sending automatically."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/lib/stickerOrigin.ts",
+        "frontend/src/lib/marketplace.ts",
+        "frontend/src/lib/marketplaceInstall.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/src/store/packs.ts",
+        "frontend/src/features/chat/useStickerActions.ts",
+        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/features/chat/StickerPackDialog.test.ts"
+      ]
     }
   ]
 }

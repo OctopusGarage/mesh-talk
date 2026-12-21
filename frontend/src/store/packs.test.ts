@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import {
   createPacksStore,
+  PackRefreshError,
   type PackStorage,
   type PackScope,
   type StoredPack,
@@ -944,4 +945,25 @@ it("keeps the selected theme when another requested payload is missing", async (
   expect(await store.prepareTheme("missing.theme")).toBe(false);
   expect(use.getState().selectedTheme?.id).toBe("first.theme");
   expect(use.getState().preparedThemeId).toBe("first.theme");
+});
+
+it("retries a failed post-install refresh without another write or crossing accounts", async () => {
+  const { io } = memory();
+  const use = createPacksStore(io);
+  const store = use.getState();
+  store.setScope("owner", "first");
+  await store.load();
+  const update = vi.spyOn(io, "update");
+  vi.spyOn(io, "list").mockRejectedValueOnce(new Error("read unavailable"));
+  const result: unknown = await store
+    .install(archive())
+    .catch((error: unknown) => error);
+  expect(result).toBeInstanceOf(PackRefreshError);
+  if (!(result instanceof PackRefreshError)) throw result;
+  await result.retry();
+  expect(use.getState().packs[0].id).toBe("test.library");
+  expect(update).toHaveBeenCalledOnce();
+  store.setScope("owner", "second");
+  await expect(result.retry()).rejects.toThrow();
+  expect(use.getState().packs).toEqual([]);
 });

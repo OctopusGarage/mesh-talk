@@ -18,7 +18,7 @@ import {
   sameBytes,
   type StickerOrigin,
 } from "@/lib/stickerOrigin";
-import { usePacks } from "@/store/packs";
+import { usePacks, PackIdConflictError, PackRefreshError } from "@/store/packs";
 import { captureRuntimeOwner } from "@/store/ownership";
 import type { ChatMessage } from "@/store/conversationModel";
 import { personal } from "@/lib/personalStickers";
@@ -38,13 +38,19 @@ export function StickerPackDialog({
 }) {
   const { t } = useTranslation();
   const scope = usePacks((s) => s.scope);
+  const [initialScope] = useState(scope);
+  const retired = scope !== initialScope;
+  useEffect(() => {
+    if (retired) close();
+  }, [retired, close]);
   const entry = usePacks((s) => s.packs.find((p) => p.id === packId));
-  const local = usePackRequest(packId, entry?.kind === "sticker");
+  const local = usePackRequest(packId, !retired && entry?.kind === "sticker");
   const [image, setImage] = useState<Artwork>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const [selected, select] = useState("");
   const [busy, setBusy] = useState(false);
+  const [refresh, setRefresh] = useState<PackRefreshError>();
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<string>();
   const task = useRef<AbortController | null>(null);
@@ -52,6 +58,7 @@ export function StickerPackDialog({
     mime = file?.mime,
     size = file?.size;
   useEffect(() => {
+    if (retired) return;
     const owner = captureRuntimeOwner();
     let live = true;
     let preview: string | undefined;
@@ -75,10 +82,10 @@ export function StickerPackDialog({
       task.current?.abort();
       if (preview) URL.revokeObjectURL(preview);
     };
-  }, [conv, mime, size, attempt, scope]);
+  }, [conv, mime, size, attempt, scope, retired]);
   const origin = image?.origin;
   const registry = useMarketplaceSources(
-    image && !origin ? scope?.owner : undefined,
+    !retired && image && !origin ? scope?.owner : undefined,
     scope?.session,
   );
   const source = origin
@@ -113,9 +120,13 @@ export function StickerPackDialog({
   }, [pack, image, origin, from, id]);
   const token = store.contentToken(packId);
   const key = JSON.stringify([source.url, token]);
-  async function install() {
+  async function install(replace = false) {
     if (!image || task.current) return;
-    if (entry && confirm !== key) {
+    if (entry && entry.kind !== "sticker") {
+      setError(t("packs.idConflict"));
+      return;
+    }
+    if (entry && (!replace || confirm !== key)) {
       setConfirm(key);
       return;
     }
@@ -127,6 +138,7 @@ export function StickerPackDialog({
       !controller.signal.aborted &&
       usePacks.getState().scope === scope &&
       (!!origin || source.id === "official" || registry.current(source));
+    let writing = false;
     setBusy(true);
     setError("");
     try {
@@ -152,6 +164,7 @@ export function StickerPackDialog({
         t("packs.checksumFailed"),
       );
       if (!bytes) return;
+      writing = true;
       await store.install(
         bytes,
         (candidate) => {
@@ -171,24 +184,42 @@ export function StickerPackDialog({
           origin: { url: source.url, sha256: item.sha256 },
           expected: token,
           current,
-          allowSourceChange: confirm === key,
+          allowSourceChange: replace && confirm === key,
         },
       );
     } catch (cause) {
-      if (current())
-        setError(
-          cause instanceof Error &&
-            [t("packs.listingMismatch"), t("packs.checksumFailed")].includes(
-              cause.message,
-            )
-            ? cause.message
-            : t("packs.marketUnavailable"),
-        );
+      if (!current()) return;
+      if (cause instanceof PackRefreshError) {
+        setRefresh(cause);
+        return;
+      }
+      if (cause instanceof PackIdConflictError) {
+        setError(t("packs.idConflict"));
+        return;
+      }
+      if (
+        store.contentToken(packId) !== token ||
+        (cause instanceof Error &&
+          cause.message.includes("Installed pack or marketplace changed"))
+      ) {
+        setConfirm(undefined);
+        setError(t("personalStickers.libraryChanged"));
+        return;
+      }
+      setError(
+        cause instanceof Error &&
+          [t("packs.listingMismatch"), t("packs.checksumFailed")].includes(
+            cause.message,
+          )
+          ? cause.message
+          : t(writing ? "personalStickers.failed" : "packs.marketUnavailable"),
+      );
     } finally {
       task.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
+  if (retired) return null;
   return (
     <Dialog
       open
@@ -209,21 +240,52 @@ export function StickerPackDialog({
         <DialogDescription>
           {t("personalStickers.source")} {origin?.version}
         </DialogDescription>
-        {failed || local.error ? (
-          <button
-            onClick={() => {
-              setFailed(false);
-              retry(attempt + 1);
-              local.retry();
-            }}
-          >
-            {t("common.retry")}
-          </button>
+        {refresh ? (
+          <>
+            <p role="alert">{t("personalStickers.refreshInstalled")}</p>
+            <button
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await refresh.retry();
+                  setRefresh(undefined);
+                } catch {
+                  /* Keep the refresh action available. */
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {t("packs.marketRefresh")}
+            </button>
+          </>
+        ) : failed || local.error ? (
+          <>
+            <p role="alert">
+              {t(failed ? "files.unavailable" : "common.loadFailed")}
+            </p>
+            <button
+              onClick={() => {
+                setFailed(false);
+                retry(attempt + 1);
+                local.retry();
+              }}
+            >
+              {t("common.retry")}
+            </button>
+          </>
         ) : !image || local.loading ? (
           <p role="status">{t("common.loading")}</p>
         ) : installed && pack ? (
           <>
-            <div className="grid max-h-[50dvh] grid-cols-4 gap-2 overflow-auto">
+            {error && <p role="alert">{error}</p>}
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={pack.name}
+              className="grid max-h-[50dvh] grid-cols-4 gap-2 overflow-auto"
+            >
               {pack.stickers.map((s) => (
                 <img
                   key={s.id}
@@ -247,8 +309,8 @@ export function StickerPackDialog({
               className="rounded-md bg-primary p-2 text-primary-foreground"
               onClick={() => {
                 const lib = personal();
-                if (lib) signal({ lib, pack: packId });
-                close();
+                if (lib && signal({ lib, pack: packId })) close();
+                else setError(t("personalStickers.libraryChanged"));
               }}
             >
               {t("personalStickers.openPack")}
@@ -265,6 +327,7 @@ export function StickerPackDialog({
             )}
             {!origin && registry.sources.length > 1 && (
               <select
+                className="min-w-0 max-w-full"
                 aria-label={t("packs.marketSource")}
                 disabled={busy}
                 value={source.url}
@@ -285,7 +348,7 @@ export function StickerPackDialog({
               {t("personalStickers.connect", { url: source.url })}
             </p>
             {confirm === key && (
-              <p role="alert">
+              <p role="alert" className="break-all">
                 {t("packs.marketReplacingFrom", {
                   origin: from?.url ?? t("packs.marketUnknownSource"),
                   target: source.url,
@@ -293,19 +356,42 @@ export function StickerPackDialog({
               </p>
             )}
             {error && <p role="alert">{error}</p>}
-            <button
-              disabled={busy}
-              className="rounded-md bg-primary p-2 text-primary-foreground disabled:opacity-60"
-              onClick={() => void install()}
-            >
-              {t(
-                busy
-                  ? "common.loading"
-                  : confirm === key
-                    ? "packs.marketConfirmReplacement"
-                    : "personalStickers.installPack",
-              )}
-            </button>
+            {confirm === key ? (
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="rounded-md px-3 py-2 hover:bg-accent"
+                  onClick={() => {
+                    setConfirm(undefined);
+                    setError("");
+                  }}
+                >
+                  {t("common.cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  className="rounded-md bg-destructive p-2 text-destructive-foreground"
+                  onClick={(e) => {
+                    if (e.detail <= 1) void install(true);
+                  }}
+                >
+                  {t(
+                    busy ? "common.loading" : "packs.marketConfirmReplacement",
+                  )}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                className="rounded-md bg-primary p-2 text-primary-foreground disabled:opacity-60"
+                onClick={() => void install()}
+              >
+                {t(busy ? "common.loading" : "personalStickers.installPack")}
+              </button>
+            )}
           </>
         )}
       </DialogContent>

@@ -514,6 +514,8 @@
     "saved": "Copia guardada"
   },
   "personalStickers": {
+    "refreshInstalled": "Paquete instalado. Actualiza la biblioteca para verlo.",
+    "libraryChanged": "La biblioteca cambió o no está disponible. Vuelve a abrir el paquete e inténtalo de nuevo.",
     "openPack": "Abrir en el selector de stickers",
     "installPack": "Instalar paquete de stickers",
     "connect": "La instalación se conecta a {{url}} sin suscribirte.",

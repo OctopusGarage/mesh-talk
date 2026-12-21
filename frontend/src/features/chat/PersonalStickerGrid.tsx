@@ -1,6 +1,6 @@
 import { StickerTagEditor } from "./StickerTagEditor";
 import { useStickerDrag } from "./useStickerDrag";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Download, Upload, Trash2 } from "lucide-react";
 import {
@@ -28,6 +28,7 @@ const tile =
 const tool =
   "inline-flex min-h-8 items-center gap-1 rounded-md px-2 hover:bg-accent disabled:opacity-40";
 function Cell({
+  returnFocus,
   lib,
   row,
   disabled,
@@ -39,6 +40,7 @@ function Cell({
   tag,
   drop,
 }: {
+  returnFocus?: () => boolean;
   tag: () => void;
   drop: boolean;
   lib: PersonalStickers;
@@ -54,6 +56,7 @@ function Cell({
   const [image, set] = useState<Sticker>();
   const [failure, fail] = useState(false);
 
+  const [attempt, retry] = useState(0);
   const target = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let live = true;
@@ -83,7 +86,10 @@ function Cell({
       live = false;
       observer.disconnect();
     };
-  }, [lib, row]);
+  }, [lib, row, attempt]);
+  useLayoutEffect(() => {
+    if (image && returnFocus?.()) target.current?.focus();
+  }, [image, returnFocus]);
   const meta = identity(row);
   const title = row.tag ?? meta.label ?? meta.fallback;
   return (
@@ -96,14 +102,29 @@ function Cell({
           aria-pressed={editing ? selected : undefined}
           title={failure ? t("common.loadFailed") : title}
           aria-label={
-            editing ? title : t("composer.sendSticker", { emoji: title })
+            editing
+              ? title
+              : failure
+                ? title + " · " + t("common.retry")
+                : t("composer.sendSticker", { emoji: title })
           }
-          disabled={!editing && (disabled || !image)}
+          disabled={!editing && (disabled || (!image && !failure))}
           draggable={false}
           data-sticker-hash={row.rank != null ? row.hash : undefined}
-          onClick={click}
+          onClick={
+            failure && !editing
+              ? () => {
+                  fail(false);
+                  retry(attempt + 1);
+                }
+              : click
+          }
         >
-          {image ? (
+          {failure && !editing ? (
+            <span role="alert" className="text-xs">
+              {t("common.loadFailed")} {t("common.retry")}
+            </span>
+          ) : image ? (
             <span className="pointer-events-none contents">
               <StickerThumb
                 src={image.url}
@@ -138,10 +159,12 @@ function Cell({
   );
 }
 export function PersonalStickerGrid({
+  onTagEditing,
   recent,
   disabled,
   onSend,
 }: {
+  onTagEditing?: (active: boolean) => void;
   recent: boolean;
   disabled: boolean;
   onSend: (id: string, fallback: string, row: Saved) => void;
@@ -153,10 +176,8 @@ export function PersonalStickerGrid({
   const [marked, mark] = useState(new Set<string>());
   const [notice, show] = useState("");
   const undo = rows.find((r) => r.undo)?.undo;
-  const [tagHash, setTagHash] = useState<string>();
-  const tagRow = tagHash
-    ? rows.find((r) => r.hash === tagHash && r.rank != null)
-    : undefined;
+  const [draft, setDraft] = useState<{ row: Saved; lib: PersonalStickers }>();
+  const tagRow = draft?.lib === lib ? draft?.row : undefined;
   const [busy, setBusy] = useState(false);
   const [page, go] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -172,13 +193,41 @@ export function PersonalStickerGrid({
   const last = Math.max(0, Math.ceil(visible.length / 20) - 1);
   const start = Math.min(page, last) * 20;
   const drag = useStickerDrag((id, target) => move(id, target), go);
-  if (!lib) return null;
+  const searchBox = useRef<HTMLInputElement>(null);
+  const returnHash = useRef<string | undefined>(undefined);
+  const tagging = Boolean(tagRow);
+  useLayoutEffect(() => {
+    onTagEditing?.(tagging);
+    if (!tagging && returnHash.current) {
+      const input = searchBox.current;
+      input?.focus();
+      if (
+        !input
+          ?.closest("[data-personal-grid]")
+          ?.querySelector(`[data-sticker-hash="${returnHash.current}"]`)
+      )
+        returnHash.current = undefined;
+    }
+    return () => onTagEditing?.(false);
+  }, [tagging, onTagEditing]);
+  if (!lib)
+    return (
+      <p role="alert" className="p-3 text-sm">
+        {t("personalStickers.libraryChanged")}
+      </p>
+    );
   if (tagRow)
     return (
       <StickerTagEditor
         lib={lib}
         row={tagRow}
-        close={() => setTagHash(undefined)}
+        unavailable={
+          !rows.some((r) => r.hash === tagRow.hash && r.rank != null)
+        }
+        close={() => {
+          returnHash.current = tagRow.hash;
+          setDraft(undefined);
+        }}
       />
     );
   const run = async (work: () => Promise<unknown>) => {
@@ -209,11 +258,13 @@ export function PersonalStickerGrid({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col"
+      data-personal-grid=""
       {...(recent ? {} : drag.handlers)}
     >
       <div className="flex items-center gap-1 px-2 pt-1 text-xs">
         <input
           type="search"
+          ref={searchBox}
           className="h-8 min-w-0 flex-1 rounded-md bg-muted px-2"
           aria-label={t("personalStickers.search")}
           placeholder={t("personalStickers.search")}
@@ -385,7 +436,12 @@ export function PersonalStickerGrid({
           {visible.slice(start, start + 20).map((row) => (
             <Cell
               key={row.hash}
-              tag={() => setTagHash(row.hash)}
+              returnFocus={() => {
+                if (returnHash.current !== row.hash) return false;
+                returnHash.current = undefined;
+                return document.activeElement === searchBox.current;
+              }}
+              tag={() => setDraft({ lib, row })}
               drop={drag.target === row.hash}
               lib={lib}
               row={row}
@@ -411,7 +467,7 @@ export function PersonalStickerGrid({
         {!visible.length && (
           <p className="px-2 py-3 text-center text-xs text-muted-foreground">
             {t(
-              query
+              query.trim()
                 ? "personalStickers.none"
                 : recent
                   ? "personalStickers.emptyRecent"

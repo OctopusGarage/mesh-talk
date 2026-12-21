@@ -3,7 +3,9 @@ import type { PersonalStickers } from "@/lib/personalStickers";
 type Action = { lib: PersonalStickers; pack?: string; notice?: string };
 const listeners = new Set<(a: Action) => void>();
 export function signal(a: Action) {
-  if (a.lib.current()) listeners.forEach((f) => f(a));
+  if (!a.lib.current() || !listeners.size) return false;
+  listeners.forEach((f) => f(a));
+  return true;
 }
 export function useStickerActions(open: (id: string) => void) {
   const [notice, set] = useState<Action>();

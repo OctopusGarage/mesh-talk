@@ -514,6 +514,8 @@
     "saved": "副本已保存"
   },
   "personalStickers": {
+    "refreshInstalled": "表情包已安装，请刷新表情库。",
+    "libraryChanged": "表情库已变更或暂时不可用，请重新打开表情包再试。",
     "openPack": "在表情面板中打开",
     "installPack": "添加整套表情",
     "connect": "安装时将连接 {{url}}，不会自动订阅该市场。",

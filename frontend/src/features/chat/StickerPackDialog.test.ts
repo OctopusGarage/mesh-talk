@@ -2,7 +2,7 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { usePacks } from "@/store/packs";
+import { usePacks, PackRefreshError } from "@/store/packs";
 import { chat } from "@/lib/api/chat";
 import { attachOrigin } from "@/lib/stickerOrigin";
 import * as market from "@/lib/marketplace";
@@ -179,10 +179,43 @@ it("requires confirmation before replacing an existing pack and fences the origi
   await click();
   expect(market.fetchMarketplace).not.toHaveBeenCalled();
   expect(host.textContent).toContain("packs.marketConfirmReplacement");
-  await click();
+  const confirm = host.querySelectorAll("button")[1];
+  await act(async () => {
+    confirm.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, detail: 2 }),
+    );
+  });
+  expect(market.fetchMarketplace).not.toHaveBeenCalled();
+  await act(async () => confirm.click());
   expect(install.mock.calls[0][2]).toMatchObject({
     allowSourceChange: true,
     expected: usePacks.getState().contentToken("cats"),
   });
   expect(install.mock.calls[0][2]?.expected).not.toBe(token);
+});
+
+it("retires a pending pack when the active account changes", async () => {
+  let finish!: (bytes: Uint8Array) => void;
+  vi.mocked(market.downloadMarketplacePack).mockReturnValueOnce(
+    new Promise((resolve) => (finish = resolve)),
+  );
+  await click();
+  await act(async () => {
+    usePacks.setState({ scope: { owner: "me", account: "replacement" } });
+  });
+  expect(host.textContent).toBe("");
+  await act(async () => finish(Uint8Array.of(1)));
+  expect(install).not.toHaveBeenCalled();
+  expect(chat.readMedia).toHaveBeenCalledOnce();
+});
+
+it("retries only the local refresh after a successful write", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  install.mockRejectedValueOnce(new PackRefreshError(refresh));
+  await click();
+  expect(host.textContent).toContain("personalStickers.refreshInstalled");
+  await click();
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(market.downloadMarketplacePack).toHaveBeenCalledOnce();
+  expect(install).toHaveBeenCalledOnce();
 });

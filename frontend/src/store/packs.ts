@@ -16,6 +16,11 @@ const BUNDLED_IDS = (import.meta.env.VITE_BUNDLED_PACK_IDS as string)
   .filter(Boolean);
 const bundledOrder = new Map(BUNDLED_IDS.map((id, index) => [id, index]));
 export const isBundledPack = (id: string) => bundledOrder.has(id);
+export class PackRefreshError extends Error {
+  constructor(readonly retry: () => Promise<void>) {
+    super("Pack installed but the library could not refresh.");
+  }
+}
 export class PackIdConflictError extends Error {
   constructor() {
     super("A different library type already uses this pack ID.");
@@ -848,7 +853,15 @@ export function createPacksStore(
             };
           });
           lease.requireCurrent();
-          await reload();
+          try {
+            await reload();
+          } catch {
+            lease.requireCurrent();
+            throw new PackRefreshError(async () => {
+              lease.requireCurrent();
+              await reload();
+            });
+          }
           return pack;
         } finally {
           if (busy.get(pack.id) === token) {
