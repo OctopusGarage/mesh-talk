@@ -3886,6 +3886,13 @@ receiver's committed revision, and retires the resulting post-Wake child and pai
 before arming the natural hold. A SessionReady or an earlier comparison cannot
 prove that producer-to-consumer boundary; preserve the later publication's own
 exact partial-page evidence.
+When the fixture's Wake competes with autonomous sync for the last peer socket,
+only a local peer-slot rejection before transmission can wait once on the pool's
+bounded device-specific signal. Re-enter authenticated admission with the same
+account, epoch and revision under the original deadline. Keep the exact WakeAck
+assertion and surface all other failures. See the
+[boundary sender](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs)
+and [peer-slot tests](../crates/mesh-talk-core/src/node/session_pool.rs).
 Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no

@@ -1254,18 +1254,30 @@ pub(super) async fn send_boundary_wake(source: &Arc<Node>, target: &Arc<Node>) -
     use crate::node::account_sync_wire::AccountSyncVersion;
     let peer = source.routing_peer(&target.user_id()).unwrap();
     let (epoch, revision) = source.account_wake_token_for_test();
-    let mut channel = source
-        .begin_account_exchange(
+    let account_id = source.account_id();
+    let open = || {
+        source.begin_account_exchange(
             &peer,
             AccountSyncVersion::V2,
             AccountHistoryFrame::Wake {
-                account_id: source.account_id(),
+                account_id: account_id.clone(),
                 epoch,
                 revision,
             },
         )
-        .await
-        .unwrap();
+    };
+    // Autonomous sync can own the last peer socket. Wait once before
+    // admission, keeping the exact Wake and the caller's original deadline.
+    let mut exchange = open().await;
+    if let Err(crate::node::NodeError::Session(crate::node::session::SessionError::Transport(
+        error,
+    ))) = &exchange
+        && crate::node::session_pool::DialFailure::peer_busy(error)
+        && source.sessions.wait_for_peer_socket(&peer.public).await
+    {
+        exchange = open().await;
+    }
+    let mut channel = exchange.unwrap();
     let bytes = channel.recv().await.unwrap();
     assert!(matches!(AccountHistoryFrame::decode_versioned(&bytes),
         Some((AccountSyncVersion::V2, AccountHistoryFrame::WakeAck { epoch: received, revision: received_revision }))
