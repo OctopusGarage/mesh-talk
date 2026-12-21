@@ -477,6 +477,9 @@ An async timeout cannot preempt synchronous preparation within a poll.
 Before starting network work, check whether that preparation consumed a
 previously live idle deadline. Preserve the earlier timer owner and test
 both local expiry and a slow remote response with `drain_budget_tests`.
+When a suspended future and its timer are both ready, check the deadline
+before polling work that can dispatch another request. Exercise the late
+poll explicitly with a paused clock and preserve any earlier renewal.
 Include first and retry GETs after local binding checks. Verify zero remote
 body reads on expiry and one on recovery in
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.

@@ -282,6 +282,15 @@ impl DrainBudget {
         *self.phase.lock().expect("drain phase")
     }
 
+    fn begin_turn(&self) {
+        // A previous step may already have crossed its deadline within one poll.
+        // Only time spent yielding a live turn is local scheduling pressure.
+        let idle = *self.idle.lock().expect("drain deadline");
+        if tokio::time::Instant::now() < idle.min(self.hard) {
+            self.set_phase(DrainPhase::Turn);
+        }
+    }
+
     fn admitted(&self) {
         let now = tokio::time::Instant::now();
         let mut idle = self.idle.lock().expect("drain deadline");
@@ -298,14 +307,25 @@ impl DrainBudget {
         loop {
             let deadline = *self.idle.lock().expect("drain deadline");
             if deadline <= tokio::time::Instant::now() && deadline <= self.hard {
-                return Err(DrainExpiry::Stalled);
+                return Err(if self.phase() == DrainPhase::Turn {
+                    DrainExpiry::LocalTurn
+                } else {
+                    DrainExpiry::Stalled
+                });
             }
             if self.hard <= tokio::time::Instant::now() {
                 return Err(DrainExpiry::Yield);
             }
-            // Recheck the latest progress only when the previous deadline fires.
-            if let Ok(result) = tokio::time::timeout_at(deadline.min(self.hard), &mut attempt).await
-            {
+            // timeout_at polls its inner future first. If both are ready after
+            // scheduler delay, recheck progress before resuming any network IO.
+            let until = deadline.min(self.hard);
+            let guarded = std::future::poll_fn(|cx| {
+                if tokio::time::Instant::now() >= until {
+                    return std::task::Poll::Ready(None);
+                }
+                attempt.as_mut().poll(cx).map(Some)
+            });
+            if let Ok(Some(result)) = tokio::time::timeout_at(until, guarded).await {
                 return Ok(result);
             }
         }
@@ -315,6 +335,7 @@ impl DrainBudget {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum DrainExpiry {
     Stalled,
+    LocalTurn,
     Yield,
 }
 
@@ -1674,6 +1695,42 @@ impl Node {
 #[cfg(test)]
 mod drain_budget_tests {
     use super::{DrainBudget, DrainExpiry, DrainPhase, RoundObservation};
+
+    #[tokio::test(start_paused = true)]
+    async fn late_poll_does_not_dispatch_or_blame_a_relay_for_local_yield() {
+        for (phase, expiry) in [
+            (DrainPhase::Turn, DrainExpiry::LocalTurn),
+            (DrainPhase::ControlHave, DrainExpiry::Stalled),
+        ] {
+            let budget = DrainBudget::new(Duration::from_secs(5));
+            let sent = std::cell::Cell::new(false);
+            let mut attempt = std::pin::pin!(budget.run(async {
+                if phase == DrainPhase::Turn {
+                    budget.begin_turn();
+                } else {
+                    budget.set_phase(phase);
+                }
+                tokio::task::yield_now().await;
+                budget.set_phase(DrainPhase::Negotiate);
+                sent.set(true);
+            }));
+            assert!(futures_util::poll!(&mut attempt).is_pending());
+            tokio::time::advance(Duration::from_secs(6)).await;
+            assert_eq!(attempt.await, Err(expiry));
+            assert!(!sent.get());
+            assert_eq!(budget.phase(), phase);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overdue_network_step_keeps_its_phase_at_turn_boundary() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        budget.set_phase(DrainPhase::ControlHave);
+        tokio::time::advance(Duration::from_secs(5)).await;
+        budget.begin_turn();
+        assert_eq!(budget.phase(), DrainPhase::ControlHave);
+        assert_eq!(budget.run(async {}).await, Err(DrainExpiry::Stalled));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn local_control_selection_expires_before_the_first_request() {

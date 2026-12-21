@@ -2498,7 +2498,9 @@ impl Node {
         if matches!(p.incremental, Mode::Legacy) {
             return Ok(None);
         }
-        observe.phase(DrainPhase::Turn);
+        if let RoundObservation::Drain(budget) = observe {
+            budget.begin_turn();
+        }
         // Cold metadata turns may perform no socket I/O. Give other runtime
         // work a turn between bounded steps rather than monopolizing a worker.
         tokio::task::yield_now().await;

@@ -4150,6 +4150,17 @@ impl Node {
                     }
                     Some(super::work_observation::reason::drain_error(error))
                 }
+                Err(DrainExpiry::LocalTurn) => {
+                    drain_phase(DrainFailure::Resource, DrainPhase::Turn);
+                    exchange_error = Some(super::session::SessionError::ResourceUnavailable);
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::DRAIN_RESOURCE,
+                        None,
+                    );
+                    success = false;
+                    channel = None;
+                    break;
+                }
                 Err(DrainExpiry::Stalled) => {
                     use crate::storage::work_summary::{Activity, activity};
                     // The dial publishes a channel only after authentication.

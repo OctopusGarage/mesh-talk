@@ -3426,6 +3426,10 @@ Before a first or retry body GET, check the live idle deadline across
 local preparation, including the source binding read. If that work consumes
 the allowance, defer locally without counting a GET or advancing that ID.
 A verified prefix can still renew the deadline before the next body.
+Before resuming a suspended attempt at its previous deadline, reread the
+current allowance. Only a renewal can admit another poll. A live local
+yield that exhausts the allowance releases the stream without cooling the
+relay. A prior overdue network operation retains its failure classification.
 
 Notification sockets have a separate four-socket outgoing budget per participant,
 including raced routes, alongside the 32 ordinary TCP slots. Relays

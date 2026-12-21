@@ -14,7 +14,9 @@ Keep the existing permission checks and sparse repair for unchanged routes.
 
 A background mailbox drain can spend its remaining idle allowance selecting
 controls or checking local state before a first or retry body GET. Defer that
-work locally without cooling the relay. Preserve the existing deadline for a sent query and the fairness
+work locally without cooling the relay. Recheck the deadline before resuming
+a suspended drain. Charge a late scheduler yield locally only if it began
+with time remaining. Preserve the deadline for a sent query and the fairness
 cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
 ## Share the participant database during background Profile selection

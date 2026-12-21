@@ -197,7 +197,9 @@ rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
 A first or retry GET whose local preparation exhausts the live idle
 allowance must cost zero relay body reads. Leave the ID eligible for a
-fresh attempt. The paused-clock `drain_budget_tests` exercise stall and yield.
+fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late
+scheduler resumption and yield. Check the existing absolute deadline once
+per attempt poll without creating another timer or background task.
 For slow database operations, compare only fields in the same
 [`slow_hold` sample](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Retain at most one per existing window without additional timers or queries.

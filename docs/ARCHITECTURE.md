@@ -3234,7 +3234,10 @@ These count local deferrals without a new
 request or a route failure. Final receipt saves use `receipt`. Older builds
 reported the whole sequence as `control`. Background drains have no target
 conversation and skip history upload. Separate labels cover the receive
-gate, sibling history and foreground exchanges. A phase includes local work
+gate, sibling history and foreground exchanges. A scheduler yield entered
+with a live idle allowance and resumed too late records `drain_resource_turn`.
+A step already overdue before yielding keeps its previous phase.
+A phase includes local work
 and any wait within that step. It does not establish a remote fault.
 Only verified progress can renew the idle deadline. Phase changes never do.
 The desktop appends nonzero `drain_` counters for gate deferrals, membership
