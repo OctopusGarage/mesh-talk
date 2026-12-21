@@ -20,6 +20,11 @@
 /scripts/release                  -export-ignore
 /scripts/release/*                export-ignore
 /scripts/release/macos-icon-hook.mjs -export-ignore
+/scripts/release/macos_icons.py   -export-ignore
+/scripts/release/version.mjs      -export-ignore
+/scripts/pr-platform              -export-ignore
+/scripts/pr-platform/*            export-ignore
+/scripts/pr-platform/rust-packages.mjs -export-ignore
 /scripts/release/package-app.sh   -export-ignore
 /specifications   export-ignore
 /.editorconfig    export-ignore

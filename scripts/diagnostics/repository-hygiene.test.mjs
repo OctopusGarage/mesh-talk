@@ -172,12 +172,16 @@ test("source archives retain desktop build inputs and omit developer tooling", (
     "docs/help/topics/connect.md",
     "scripts/build-retention.py",
     "scripts/release/macos-icon-hook.mjs",
+    "scripts/release/macos_icons.py",
+    "scripts/release/version.mjs",
+    "scripts/pr-platform/rust-packages.mjs",
     "scripts/release/package-app.sh",
   ];
   const excluded = [
     "docs/decisions.md",
     "scripts/setup-hooks.sh",
     "scripts/release/sign-blob.mjs",
+    "scripts/pr-platform/guest.mjs",
   ];
   for (const file of [...required, ...excluded]) f.add(file);
   const tree = spawnSync("git", ["write-tree"], {
