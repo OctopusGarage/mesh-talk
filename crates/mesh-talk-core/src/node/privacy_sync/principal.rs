@@ -1019,6 +1019,13 @@ impl GuardedSyncStore<'_> {
         })
     }
 }
+fn legacy_needs_body(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::MembershipChange | EventKind::ChannelOwnerTransfer
+    )
+}
+
 fn skip_future_kind(kind: EventKind) -> bool {
     !matches!(
         kind,
@@ -1086,26 +1093,22 @@ impl Preparation {
                 let log = store.node.log.lock().expect("log lock");
                 let repo = log.repository()?;
                 let job = self.generation.expect("ranked source").job;
-                if !future
-                    && matches!(
-                        self.principal,
-                        Some(
-                            Principal::Direct(_)
-                                | Principal::Modern { .. }
-                                | Principal::Files { .. }
-                        )
-                    )
-                {
+                if !future && !matches!(self.principal, Some(Principal::Public)) {
                     let (header, parents) = repo.selection_rank_and_parents(
                         &view.repository,
                         job,
                         (self.rank, self.history_only),
                         self.selection.as_ref().expect("selection"),
                         (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
-                        if receipt_filter {
-                            super::super::delivery_receipt::possible_sealed_wire_length
-                        } else {
-                            |_| false
+                        |header| {
+                            // An early skip, body read or receipt check can leave
+                            // this step before it consumes the first parent page.
+                            (receipt_filter
+                                && super::super::delivery_receipt::possible_sealed_wire_length(
+                                    header.ciphertext_bytes,
+                                ))
+                                || matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
+                                    if legacy.skip(header.kind) || legacy_needs_body(header.kind))
                         },
                     )?;
                     first_parents = parents;
@@ -1161,11 +1164,7 @@ impl Preparation {
             return Ok(self.advance());
         }
         let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
-        let legacy_body = is_legacy
-            && matches!(
-                header.kind,
-                EventKind::MembershipChange | EventKind::ChannelOwnerTransfer
-            );
+        let legacy_body = is_legacy && legacy_needs_body(header.kind);
         if receipt_filter && !active.receipt_checked {
             let required = if super::super::delivery_receipt::possible_sealed_wire_length(
                 header.ciphertext_bytes,
@@ -1621,6 +1620,21 @@ mod parking_tests {
             .row_step(&store, &view, PreparationBudget::default(), &mut pending)
             .unwrap();
         assert_eq!((child.rows, pending.len()), (1, 2));
+        // The same ordinary row in the legacy authorization pass must still
+        // charge the edge and see the parent staged in this turn.
+        direct.principal = Some(Principal::Legacy(Box::new(LegacyChannel::new(
+            &store,
+            conversation,
+            false,
+            false,
+        ))));
+        let before = READ_GUARDS.get();
+        let legacy = direct
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!((legacy.edges, legacy.bytes), (1, 64));
+        assert!(!direct.active.as_ref().unwrap().rejected);
 
         for kind in [
             EventKind::MembershipChange,

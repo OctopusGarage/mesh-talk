@@ -112,10 +112,10 @@ process it individually. Charge skipped headers to the turn. Keep per-event
 authorization in the subsequent selection pass. Exercise
 `rank_header_run_charges_one_guard_and_stops_before_control_work` and
 `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
-A direct, modern group or file selection can read one ordinary ranked header
+A non-public selection outside the membership prepass can read one ranked header
 and its first parent page under one guard. Keep the finite cutoff and job checks.
 Recheck pending rows and selection ownership on each page. Potential receipts
-must wait for classification. Do not prefetch across preparation steps.
+must wait for classification. Defer skipped legacy rows and body-dependent controls. Do not prefetch across preparation steps.
 Exercise `rank_header_and_first_parent_page_share_one_guard_with_live_selection`.
 After warming the view, 128 parent page reads must add zero scope queries
 on an unchanged version. Check current selection ownership, retirement,

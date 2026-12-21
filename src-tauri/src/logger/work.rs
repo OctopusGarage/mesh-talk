@@ -76,15 +76,30 @@ fn schedule(summary: Summary) {
             .target(TARGET)
             .build();
         if logger.enabled(&metadata) {
-            let summary = if DETAIL_WINDOWS
+            let details = DETAIL_WINDOWS
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-                .is_ok()
-            {
-                summary.with_site_details()
-            } else {
-                summary
+                .ok()
+                .map(|id| (id, summary.site_details()));
+            let suffix = match &details {
+                Some((id, (pages, omitted))) => format!(
+                    " site_window={id} site_parts={} site_unlisted={omitted}",
+                    pages.len()
+                ),
+                None => String::new(),
             };
-            logger.log(&log::Record::builder().metadata(metadata).args(format_args!("host_work_v1 host_window_ms={elapsed} cpu_ms={} cpu_pct={pct} disk_write_bytes={} io_write_bytes={} skipped_windows={skipped} {summary}",show(cpu),show(disk),show(io))).build());
+            logger.log(&log::Record::builder().metadata(metadata.clone()).args(format_args!("host_work_v1 host_window_ms={elapsed} cpu_ms={} cpu_pct={pct} disk_write_bytes={} io_write_bytes={} skipped_windows={skipped}{suffix} {summary}",show(cpu),show(disk),show(io))).build());
+            if let Some((id, (pages, _))) = details {
+                for (index, page) in pages.iter().enumerate() {
+                    logger.log(
+                        &log::Record::builder()
+                            .metadata(metadata.clone())
+                            .args(format_args!(
+                                "host_sites_v1 site_window={id} part={index} site_calls=[{page}]"
+                            ))
+                            .build(),
+                    );
+                }
+            }
         }
     });
 }

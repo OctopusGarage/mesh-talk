@@ -234,8 +234,8 @@ impl EventRepository {
     }
 
     /// One ranked row plus its first ordinary parent page. The caller must
-    /// consume both in this step. Potential receipts take the separate path
-    /// because their parent membership depends on body classification.
+    /// consume both in this step. The predicate only inspects the header and
+    /// local scalar state. It must not acquire locks or reenter storage.
     pub(crate) fn selection_rank_and_parents(
         &self,
         view: &NetworkView,
@@ -243,12 +243,12 @@ impl EventRepository {
         (rank, finite): (i64, bool),
         selection: &Selection,
         (pending, edges): (&[SelectionRow], usize),
-        possible_receipt: fn(usize) -> bool,
+        defer_parents: impl FnOnce(&EventHeader) -> bool,
     ) -> Result<(EventHeader, Option<ParentStep>), LogError> {
         self.database.read(|c| {
             let (_, header) = self.rank_run_on(c, view, job, (rank, 1), finite, |_| false)?;
             let header = header.ok_or(LogError::StaleCursor)?;
-            if possible_receipt(header.ciphertext_bytes) {
+            if defer_parents(&header) {
                 return Ok((header, None));
             }
             let limit = crate::eventlog::sync::network::scan_limit(edges)?;

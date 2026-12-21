@@ -3169,8 +3169,12 @@ recovery total. Never include paths, SQL, arguments, identities or message
 content. No new support export or remote telemetry is enabled.
 
 For local diagnosis, launch the desktop with `MESH_TALK_DB_SITES=1` to add
-`site_calls` to the first 30 emitted windows. The detached summary lists up to
-12 KiB of basename, line and owner counts in descending frequency. Add
+site details to the first 30 emitted windows. Keep ordinary rankings intact.
+Within one launch, match `site_window` to exactly `site_parts` separate
+`host_sites_v1` records, numbered from zero. Reject missing or duplicate
+parts. Each of at most two `site_calls` payloads holds up to 6 KiB of complete
+basename, line and owner counts in descending frequency. This leaves room for
+the host prefix under the 8 KiB record limit. Add
 `site_unlisted` to those counts to reconcile recorded calls, including site
 overflow and saturated owner counters. Contention losses remain separate.
 Do not add the overlapping rankings. No paths, query text or user data enter
