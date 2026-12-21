@@ -4161,7 +4161,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Ever-history selection reads at most 128 indexed account or verified legacy device-pair keys without plaintext and retains sent, received and file-card existence after clear, prune and restart. Legacy attribution shares search human-binding and live-relay precedence, uses at most 129 deduplicated signing keys from current identity, up to 64 authenticated recovery origins and up to 64 certified own devices, and supplies optional contact-specific offline candidates only with positive indexed history. Generic known-account enumeration keeps its prior cost and failure behavior; binding alone is never history and storage errors remain errors rather than false absence.",
+            "name": "Ever-history selection reads at most 128 indexed account or verified legacy device-pair keys without plaintext and retains sent, received and file-card existence after clear, prune and restart. Batches share at most eight SQL shapes and rebind every key on each indexed existence check. Legacy attribution shares search human-binding and live-relay precedence, uses at most 129 deduplicated signing keys from current identity, up to 64 authenticated recovery origins and up to 64 certified own devices, and supplies optional contact-specific offline candidates only with positive indexed history. Generic known-account enumeration keeps its prior cost and failure behavior; binding alone is never history and storage errors remain errors rather than false absence.",
             "reference": "docs/privacy-controls.md#discovered-contacts-without-chat-history"
           },
           {

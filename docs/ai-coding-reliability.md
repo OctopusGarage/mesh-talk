@@ -2821,7 +2821,10 @@ previously established conversation into a never-used contact. The transcript
 conversation index owns the sticky historical fact; automatic contact expiry in
 `src-tauri/src/contact_policy/expiry.rs` uses its existence rather than message
 counts or decrypted previews. `ever_history_metadata_survives_clear_for_sent_received_and_files`
-qualifies the sent, received and file-card boundaries. Completed expiry remains
+qualifies the sent, received and file-card boundaries. When reusing a batch
+statement, bind unused positions to NULL and probe the live index each time.
+`ever_history_batches_reuse_plans_without_reusing_keys_or_answers` alternates
+full and partial batches and checks that a prior miss changes after a write. Completed expiry remains
 settled across wall-clock rollback and restart; `expiry_remains_consumed_after_clock_rollback_and_restart`
 qualifies its durable marker independently of the original deadline. A failed index or clock
 read must preserve presentation rather than authorizing expiry.

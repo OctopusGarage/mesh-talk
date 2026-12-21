@@ -1498,6 +1498,74 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
 }
 
 #[test]
+fn ever_history_batches_reuse_plans_without_reusing_keys_or_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut sent_store =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let mut received_store =
+        ReceivedStore::from_profile(owner.clone(), &dir.path().join("received.log"), "pw").unwrap();
+    let read = |keys: &[ConversationId]| ever_history_conversations(&owner, keys).unwrap();
+    assert!(read(&[]).is_empty());
+    assert!(read(&[conv(1)]).is_empty());
+    sent_store.record_durable(&sent(1)).unwrap();
+    received_store.record_durable(&received(2)).unwrap();
+    let expected = std::collections::HashSet::from([conv(1)]);
+    assert_eq!(read(&[conv(1)]), expected);
+    let mut keys = [conv(2); 128];
+    keys[127] = conv(1);
+    let runs = || {
+        owner
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(metadata::history_lookup_sql(128))?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = runs();
+    assert_eq!(read(&keys), expected);
+    assert!(read(&keys[..65]).is_empty());
+    assert_eq!(read(&keys), expected);
+    assert_eq!(runs(), 3, "one cached statement serves both widths");
+    owner
+        .database()
+        .read(|c| {
+            let mut plan = c.prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                metadata::history_lookup_sql(128)
+            ))?;
+            let details = plan
+                .query_map(
+                    rusqlite::params_from_iter(keys.iter().map(|id| id.as_bytes().as_slice())),
+                    |row| row.get::<_, String>(3),
+                )?
+                .collect::<Result<Vec<_>, _>>()?;
+            assert!(
+                details
+                    .iter()
+                    .any(|line| line.contains("SEARCH transcript_conversations")
+                        && line.contains("kind=?")
+                        && line.contains("conversation=?")),
+                "{details:?}"
+            );
+            assert!(
+                !details.iter().any(|line| line.contains("TEMP B-TREE")),
+                "{details:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+    for n in 1..=128 {
+        assert!(read(&[conv(2); 128][..n]).is_empty());
+    }
+}
+
+#[test]
 fn ever_history_metadata_survives_clear_for_sent_received_and_files() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();

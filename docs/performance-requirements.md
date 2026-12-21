@@ -588,6 +588,13 @@ and count exact custody requests on the wire. Previously dispatched contiguous
 ranks should add zero requests while the new message reaches each mailbox.
 Repeat with a reordered event and verify that it arrives.
 
+Contact history eligibility uses up to 128 conversation keys per profile
+read. Reuse at most eight statement shapes in the existing connection cache.
+For each supplied key, stop at the first matching transcript kind and avoid
+a temporary distinct index. Keep only statement text across connections.
+The transcript regression `ever_history_batches_reuse_plans_without_reusing_keys_or_answers`
+checks the composite index, all batch lengths and rebinding after a full page.
+
 Roster-triggered desktop history reconciliation runs while the document is visible
 and focused. Preserve queued conversations across blur and recheck focus between
 native reads. Limit each turn to eight conversations and each lookup to the

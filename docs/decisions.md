@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reuse contact history query plans
+
+Contact expiry needs only existence across the sent, received and file-card
+stores. Probe their composite key with a bounded set of [statement shapes](performance-requirements.md).
+Keep actual results local to each read so newly committed history protects
+a contact immediately and unavailable metadata still fails closed.
+
 ## Share scope checks only inside a bounded database read
 
 For account-group evidence, reuse an active scope only while the profile
