@@ -168,6 +168,7 @@ type HistoryCheck = {
 };
 function $(
   id:
+    | "verify-network"
     | "privacy-action"
     | "privacy-cancel"
     | "return"
@@ -957,7 +958,7 @@ function networkSummary(hints: Suggestion[]) {
         }[addressScope(url)];
     const address = document.createElement("bdi");
     address.textContent = new URL(url).host;
-    row.append(kind + " · ", address);
+    row.append(kind + " · ", address, document.createElement("span"));
     $("network-addresses").append(row);
   }
 }
@@ -967,6 +968,10 @@ const trustDownloads: Array<() => void> = [];
 let trustRevision = 0;
 function clearTrust() {
   trustRevision++;
+  $("verify-network").onclick = null;
+  $("verify-network").disabled = false;
+  $("network-result").hidden = true;
+  $("network-result").textContent = "";
   for (const release of trustDownloads.splice(0)) release();
   $("network-addresses").replaceChildren();
   $("network-summary").hidden = true;
@@ -980,8 +985,9 @@ async function showTrust() {
   const current = () => dialog.open && revision === trustRevision;
   const hints: Suggestion[] = shownHints ? JSON.parse(shownHints) : [];
   networkSummary(hints);
+  const rows = $("network-addresses").querySelectorAll("span");
   const nodes = [
-    ...desktops.map((route) => ({
+    ...[linked, ...desktops].map((route: Gateway) => ({
       desktop: true,
       url: route.gateway,
       root: route.root,
@@ -991,9 +997,74 @@ async function showTrust() {
       desktop: false,
       url: hint.url,
       root: hint.root,
-      check: () => checkOffice(hint),
+      check: () => checkOffice({ ...hint, signal: AbortSignal.timeout(3000) }),
     })),
-  ];
+  ].map((node, index) => ({ ...node, row: rows[index] }));
+  const all = $("verify-network");
+  const status = $("network-result");
+  const canCheck = () =>
+    current() &&
+    !document.hidden &&
+    navigator.onLine &&
+    !$("privacy-gate").open;
+  async function verify(batch: typeof nodes) {
+    if (all.disabled) return t("Already checking…", "正在验证…");
+    all.disabled = true;
+    status.hidden = true;
+    const queue = [...batch];
+    let verified = 0;
+    for (const node of batch) node.row.textContent = "";
+    async function worker() {
+      while (canCheck() && queue.length) {
+        const node = required(queue.shift());
+        let ok = false;
+        try {
+          // A valid signature proves identity even for a restricted office.
+          await node.check();
+          ok = true;
+        } catch {
+          // Browser network errors cannot distinguish TLS trust from reachability.
+        }
+        if (!canCheck()) return;
+        if (ok) verified++;
+        node.row.textContent = ok
+          ? t("Verified", "已验证")
+          : t("Check connection", "请检查连接");
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    if (!current()) return "";
+    all.disabled = false;
+    if (!canCheck())
+      return t(
+        "Check interrupted. Retry when online.",
+        "验证中断，请联网后重试。",
+      );
+    if (verified) {
+      discovery = undefined;
+      scheduleLease();
+    }
+    return (
+      t("Verified ", "已验证 ") +
+      verified +
+      " / " +
+      batch.length +
+      (verified === batch.length
+        ? ""
+        : t(
+            ". Check Wi-Fi, trust and node availability.",
+            "。请检查 Wi-Fi、证书信任和节点是否在线。",
+          ))
+    );
+  }
+  all.onclick = async () => {
+    required($("network-addresses").closest("details")).open = true;
+    const check = verify(nodes);
+    status.hidden = false;
+    status.textContent = t("Verifying identities…", "正在核对节点身份…");
+    const result = await check;
+    if (current()) status.textContent = result;
+  };
   const groups = new Map<
     string,
     {
@@ -1028,44 +1099,7 @@ async function showTrust() {
       panel,
       ca,
       t,
-      async () => {
-        let verified = 0;
-        const queue = [...nodes];
-        async function verify() {
-          while (
-            current() &&
-            !document.hidden &&
-            navigator.onLine &&
-            queue.length
-          ) {
-            const node = required(queue.shift());
-            try {
-              await node.check();
-              verified++;
-            } catch {
-              /* Keep the remaining hosts available. */
-            }
-          }
-        }
-        await Promise.all([verify(), verify()]);
-        if (!current()) return "";
-        if (verified) {
-          discovery = undefined;
-          scheduleLease();
-        }
-        return (
-          t("Verified ", "已验证 ") +
-          verified +
-          " / " +
-          nodes.length +
-          (verified === nodes.length
-            ? ""
-            : t(
-                ". Check Wi-Fi, trust and node availability.",
-                "。请检查 Wi-Fi、证书信任和节点是否在线。",
-              ))
-        );
-      },
+      () => verify(nodes),
       new URL(nodes[0].url).hostname,
       hosts,
     );

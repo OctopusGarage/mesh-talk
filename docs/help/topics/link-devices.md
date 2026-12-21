@@ -162,7 +162,12 @@ discovery covers local and LAN addresses, including `.local` names.
 After linking, tap **Linked · Review connections** to see the number of
 computers and suggested offices. Expand **Show addresses** to check the
 hosts. **Later** dismisses the prompt without disabling automatic routing.
-You can return through **Connection details**.
+You can return through **Connection details**. Tap **Verify all node identities**
+to check each listed computer and office before choosing a chat. Review
+the result beside each address. **Verified** confirms a signed response.
+Opening a chat checks mailbox permissions separately. **Check connection**
+can indicate an offline host, a network problem or a failed identity check.
+Only install a certificate after checking its fingerprint.
 
 To find nearby LAN offices, refresh contacts while your computer is on the
 same network as the offices. The computer must allow post offices, and the

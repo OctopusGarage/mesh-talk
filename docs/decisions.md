@@ -1995,6 +1995,9 @@ route. Reuse desktop readiness after offline recovery to refresh the signed
 directory without leaving the conversation or changing its draft.
 Verify the pinned office and a read using the phone's own grant before adding a
 route. Preserve separate permission for restricted mailboxes.
+Allow a user to verify all listed identities before opening a chat. Use
+the same signed challenges as individual checks. Keep the results in the
+open directory view and exclude mailbox proofs and access requests.
 An operator may authorize the entire account or delegate a single mailbox.
 While on backup, reuse foreground checks to probe the computer at most every
 30 seconds or on explicit refresh. Return only after an authorized chat read

@@ -1099,6 +1099,21 @@ try {
     ].sort());
     await page.locator("#network-roots summary").waitFor();
     assert.equal(await page.locator("#network-roots a").count(), 1);
+    // The public Worker starts later and the synthetic LAN host is offline.
+    // Neither failure should hide the verified desktop or disclose a grant.
+    const verifyNetwork = page.locator("#verify-network");
+    const unavailable = "https://desktop.local:8878/**";
+    await page.route(unavailable, (route) => route.abort());
+    await verifyNetwork.click({ timeout: 5000 });
+    await page.locator("#network-result").filter({ hasText: "Verified 1 / 3" }).waitFor();
+    await page.unroute(unavailable);
+    assert.equal(endpoint.unverifiedRequests, 0);
+    assert.deepEqual(
+      await page.locator("#network-addresses li").evaluateAll((rows) =>
+        rows.map((row) => [row.querySelector("bdi").textContent, row.querySelector("span").textContent]).sort(),
+      ),
+      [[new URL(gateway).host, "Verified"], [new URL(endpoint.office).host, "Check connection"], ["desktop.local:8878", "Check connection"]].sort(),
+    );
     await page.locator("#close").click();
     await welcome.waitFor({ state: "hidden" });
     assert.equal(await addresses.count(), 0);

@@ -14,6 +14,13 @@ cannot borrow them while the window is hidden. Classify each operation at its
 trigger. Carry immediate priority through direct and relay alternatives without
 promoting later repair, attachment traffic or unrelated work on the same peer.
 
+For phone directory identity checks, run at most two challenges concurrently
+with a three-second network timeout per host. Share the batch guard with
+certificate groups. Stop taking hosts on dialog close, directory replacement,
+lock, loss of visibility or disconnection. No startup probe, idle timer or
+persistent result is needed. Exercise an unavailable office alongside a
+verified desktop in the enrollment fixture.
+
 For a live direct payload under same-device pressure, check that waiting
 uses no global TCP permits. Exercise cancellation, unrelated device activity,
 the two-second limit and one matching release with four sockets occupied.

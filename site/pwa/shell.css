@@ -1130,3 +1130,8 @@ main header #avatar {
   max-height: 25dvh;
   overflow: auto;
 }
+#network-addresses span:not(:empty) {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
