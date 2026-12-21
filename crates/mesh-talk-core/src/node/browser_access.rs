@@ -313,11 +313,23 @@ impl BrowserAccess {
         signature: [u8; 64],
         avatars: &std::collections::HashMap<String, String>,
     ) -> Result<serde_json::Value, super::NodeError> {
+        self.contacts_page(device, nonce, signature, avatars, None)
+            .await
+    }
+
+    pub async fn contacts_page(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+        avatars: &std::collections::HashMap<String, String>,
+        after: Option<&str>,
+    ) -> Result<serde_json::Value, super::NodeError> {
         self.authenticate(
             device,
             nonce,
             b"mesh-talk-browser-contacts-v1",
-            &[],
+            after.unwrap_or_default().as_bytes(),
             signature,
         )?;
         // Never hold phone authorization or a privacy guard over a network wait.
@@ -364,10 +376,13 @@ impl BrowserAccess {
                     .map(|p| (p.last_seen, p.public, p.account_id)),
             );
         }
+        // Stable account order keeps pagination independent of presence churn.
+        peers.sort_by(|a, b| a.2.cmp(&b.2));
         let mut accounts = std::collections::HashSet::new();
         let mut remaining = 256 * 1024;
-        let records: Vec<_> = peers
+        let mut proofs: Vec<_> = peers
             .into_iter()
+            .filter(|(_, _, account)| account.as_deref() > after)
             .filter_map(|(_, public, account)| {
                 let proof = self.recipient_proof(&public.user_id())?;
                 (proof.tcp_port != 0
@@ -376,7 +391,16 @@ impl BrowserAccess {
                     && accounts.insert(account))
                 .then_some(proof)
             })
-            .take(64)
+            .take(65)
+            .collect();
+        let next = if proofs.len() > 64 {
+            proofs.pop();
+            proofs.last().and_then(|p| p.account_id())
+        } else {
+            None
+        };
+        let records: Vec<_> = proofs
+            .into_iter()
             .map(|proof| {
                 let mut row = serde_json::json!(proof);
                 row["online"] = online.contains(&proof.account_id()).into();
@@ -421,8 +445,16 @@ impl BrowserAccess {
             offices
         ]);
         let proof = self.node.identity.sign(projection.to_string().as_bytes());
+        let page = serde_json::json!([
+            "mesh-talk-phone-page-v1",
+            hex::encode(nonce),
+            after,
+            next,
+            records.iter().map(|r| &r["user_id"]).collect::<Vec<_>>()
+        ]);
+        let page_proof = self.node.identity.sign(page.to_string().as_bytes());
         Ok(
-            serde_json::json!({"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
+            serde_json::json!({"next":next,"pageProof":hex::encode(page_proof),"records":records,"gateways":gateways,"offices":offices,"gatewayProof":hex::encode(proof)}),
         )
     }
 

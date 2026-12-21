@@ -123,6 +123,7 @@ async fn challenge(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContactLookup {
+    after: Option<String>,
     #[serde(default)]
     avatars: std::collections::HashMap<String, String>,
     device: PublicIdentity,
@@ -137,7 +138,13 @@ async fn contacts(
     let mut signature = [0; 64];
     hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .contacts(&lookup.device, lookup.nonce, signature, &lookup.avatars)
+        .contacts_page(
+            &lookup.device,
+            lookup.nonce,
+            signature,
+            &lookup.avatars,
+            lookup.after.as_deref(),
+        )
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)
@@ -457,9 +464,12 @@ pub fn router(access: Arc<BrowserAccess>, origins: PwaOrigins) -> Router {
             .route("/v1/enroll", post(enroll))
             .route("/v1/pull", post(pull))
             .route("/v1/challenge", post(challenge))
-            .route("/v1/contacts", post(contacts))
             .route("/v1/recipient", post(recipient))
             .layer(DefaultBodyLimit::max(2048))
+            .route(
+                "/v1/contacts",
+                post(contacts).layer(DefaultBodyLimit::max(8192)),
+            )
             .route(
                 "/v1/account-chat",
                 post(account_command).layer(DefaultBodyLimit::max(128 * 1024)),

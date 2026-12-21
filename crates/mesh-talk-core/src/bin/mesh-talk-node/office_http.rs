@@ -570,18 +570,22 @@ fn inbox_scopes(packet: &str, primary: &Scope) -> Result<Vec<ConversationId>, Er
     let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| StatusCode::BAD_REQUEST)?;
+    decode_inbox(&raw, primary, 63)
+}
+
+fn decode_inbox(raw: &[u8], primary: &Scope, limit: usize) -> Result<Vec<ConversationId>, Error> {
     let (suffixes, remainder) = raw.as_chunks::<28>();
-    if suffixes.len() > 63 || !remainder.is_empty() {
+    if suffixes.len() > limit || !remainder.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let mut extra = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for suffix in suffixes {
         let mut id = [0; 32];
         id[..4].copy_from_slice(b"MTF3");
         id[4..].copy_from_slice(suffix);
         let conversation = ConversationId::new(id);
-        if hex::encode(id) == primary.mailbox || extra.contains(&conversation) || *suffix == [0; 28]
-        {
+        if hex::encode(id) == primary.mailbox || !seen.insert(conversation) || *suffix == [0; 28] {
             return Err(StatusCode::BAD_REQUEST);
         }
         extra.push(conversation);
@@ -639,6 +643,13 @@ async fn events<const DESKTOP: bool>(
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     let permitted = scopes.clone();
     let packet = field(&proof, "packet")?;
+    let deferred = packet
+        .strip_prefix("inbox-v2/")
+        .map(decode::<32>)
+        .transpose()?;
+    if deferred.is_some() && (DESKTOP || !extra.is_empty()) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
     if packet.starts_with("inbox-v1/") {
         if DESKTOP || !extra.is_empty() {
             return Err(StatusCode::BAD_REQUEST);
@@ -661,28 +672,42 @@ async fn events<const DESKTOP: bool>(
     }) {
         return Err(StatusCode::FORBIDDEN);
     }
-    let watched = scopes.clone();
     let session = office.clone();
     let account = decode::<32>(&primary.account)?;
-    let snapshot = move || {
-        let office = office.clone();
-        let scopes = scopes.clone();
-        tokio::task::spawn_blocking(move || office.watch_snapshot(&account, &scopes))
-    };
-    let mut last = snapshot()
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     Ok(ws
         .protocols([protocol])
         .max_frame_size(128 * 1024)
         .max_message_size(128 * 1024)
-        .on_upgrade(move |socket| async move {
+        .on_upgrade(move |mut socket| async move {
             let _permit = permit;
+            if let Some(expected) = deferred {
+                use axum::extract::ws::Message;
+                let Ok(Some(Ok(Message::Binary(raw)))) = tokio::time::timeout(Duration::from_secs(5), socket.recv()).await else {return};
+                if <[u8;32]>::from(Sha256::digest(&raw)) != expected {return}
+                let Ok(extra) = decode_inbox(&raw, &primary, 2048) else {return};
+                scopes.extend(extra.into_iter().filter(|id| {
+                    let scope = Scope { mailbox: hex::encode(id.as_bytes()), ..primary.clone() };
+                    office.phone_allowed(&scope) && !office.bridge_allowed(&scope)
+                }));
+            }
+            let watched = Arc::new(scopes);
+            let snapshot = || {
+                let office = office.clone();
+                let scopes = watched.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut stamps = Vec::with_capacity(scopes.len());
+                    for page in scopes.chunks(64) {
+                        stamps.extend(office.watch_snapshot(&account, page)?);
+                    }
+                    Ok::<_,LogError>(stamps)
+                })
+            };
+            let Ok(Ok(mut last)) = snapshot().await else {return};
+            if denied.has_changed().unwrap_or(true) {return}
             let (tx, rx) = tokio::sync::mpsc::channel(1);
             let live = tx.clone();
             let permitted_count = permitted.len();
-            let publish = async move {
+            let publish = async {
                 for (id,stamp) in watched.iter().zip(&last).skip(permitted_count) {
                     let retained = match stamp {
                         OfficeMailboxStamp::Lan(token) => token.first_seen.is_some(),
@@ -866,7 +891,7 @@ async fn handle(
             .pending
             .insert(nonce.clone(), (scope, now + lifetime));
         return Ok(Json(
-            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
+            json!({"nonce":nonce,"watch":1,"events":1,"multi":1,"inbox":if account_access {2} else {0},"inboxFrame":account_access,"directory":1,"phoneSocket":live,"live":live,"accountAccess":account_access}),
         ));
     }
     let wire = match action.as_str() {
@@ -981,7 +1006,7 @@ async fn handle(
     }
     if action == "events" {
         let packet = field(&body, "packet")?;
-        let inbox = packet.starts_with("inbox-v1/")
+        let inbox = (packet.starts_with("inbox-v1/") || packet.starts_with("inbox-v2/"))
             && account_access
             && valid_certificate(&scope, certificate);
         if (!inbox && packet != r#"{"subscribe":true}"#)

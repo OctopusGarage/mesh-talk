@@ -2130,20 +2130,45 @@ test("custody survives process replacement, retries and account revocation", asy
                 { revision: 2, data: "sealed" });
               // Exercise the real native upgrade with a full signed watch set.
               // The pre-existing mail in the final slot must wake the phone.
-              const watches = Array.from({ length: 62 }, (_, i) =>
+              const watches = Array.from({ length: 2047 }, (_, i) =>
                 "4d544633" + (256 + i).toString(16).padStart(56, "0"));
               watches.push(secondBox);
+              await assert.rejects(mailProof(
+                { ...local, inbox: async () => [...watches, "4d544633" + "bc".repeat(28)] },
+                phone, owner, old, "events", '{"subscribe":true}',
+              ), /Inbox watch capacity exceeded/);
+              const altered = await mailProof(
+                { ...local, inbox: async () => watches }, phone, owner, old,
+                "events", '{"subscribe":true}',
+              );
+              altered.watchFrame[0] ^= 1;
+              const invalid = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                ["mt-mail-v2", Buffer.from(JSON.stringify(altered)).toString("base64url")],
+                { origin: "https://native.test" },
+              );
+              const leaked = [];
+              try {
+                invalid.once("open", () => invalid.send(altered.watchFrame));
+                invalid.on("message", data => leaked.push(String(data)));
+                await once(invalid, "close", { signal: AbortSignal.timeout(5000) });
+                assert.deepEqual(leaked, []);
+              } finally {
+                invalid.terminate();
+              }
               const watchProof = await mailProof(
                 { ...local, inbox: async () => watches }, phone, owner, old,
                 "events", '{"subscribe":true}',
               );
-              assert.match(watchProof.packet, /^inbox-v1\//);
+              assert.match(watchProof.packet, /^inbox-v2\//);
+              assert.equal(watchProof.watchFrame.length, 2048 * 28);
               const encoded = Buffer.from(JSON.stringify(watchProof)).toString("base64url");
               assert.ok(encoded.length < 4096);
               const watcher = new WebSocket(
                 localUrl.replace("http:", "ws:") + "/v1/events",
                 ["mt-mail-v2", encoded], { origin: "https://native.test" },
               );
+              watcher.once("open", () => watcher.send(watchProof.watchFrame));
               const received = [];
               try {
                 await new Promise((resolve, reject) => {

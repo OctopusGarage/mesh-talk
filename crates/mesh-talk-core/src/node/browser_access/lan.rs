@@ -188,6 +188,68 @@ mod tests {
     use std::net::Ipv4Addr;
 
     #[tokio::test]
+    async fn signed_contacts_paginate_beyond_one_watch_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let desktop = node(&dir.path().join("desktop"), &owner);
+        desktop.set_post_office_enabled(true);
+        let phone = DeviceIdentity::generate();
+        desktop
+            .account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                public: phone.public(),
+                certificate: owner.certify(&phone.public().ed25519_pub),
+            })
+            .unwrap();
+        desktop.grant_phone(&phone.public()).unwrap();
+        let access = BrowserAccess::open(desktop.clone(), "https://desktop.local").unwrap();
+        for i in 0..67 {
+            let account = Account::generate();
+            let identity = DeviceIdentity::generate();
+            let proof = Announce::new_with_account(&identity, &account, &format!("Peer {i}"), 1234);
+            desktop.roster.lock().unwrap().update(
+                &proof,
+                Ipv4Addr::LOCALHOST.into(),
+                &desktop.user_id(),
+            );
+        }
+        let mut after = String::new();
+        let mut ids = std::collections::HashSet::new();
+        for expected in [64, 3] {
+            let (nonce, _) = access.challenge(&[5; 32]).unwrap();
+            let sig = phone.sign(
+                &[
+                    b"mesh-talk-browser-contacts-v1".as_slice(),
+                    &desktop.identity.public().ed25519_pub,
+                    &nonce,
+                    after.as_bytes(),
+                ]
+                .concat(),
+            );
+            let page = access
+                .contacts_page(
+                    &phone.public(),
+                    nonce,
+                    sig,
+                    &Default::default(),
+                    (!after.is_empty()).then_some(after.as_str()),
+                )
+                .await
+                .unwrap();
+            let rows = page["records"].as_array().unwrap();
+            assert_eq!(rows.len(), expected);
+            for row in rows {
+                assert!(ids.insert(row["user_id"].as_str().unwrap().to_owned()));
+            }
+            after = page["next"].as_str().unwrap_or_default().to_owned();
+        }
+        assert!(after.is_empty());
+        assert_eq!(ids.len(), 67);
+    }
+
+    #[tokio::test]
     async fn signed_contacts_discover_only_live_lan_offices_and_recheck_policy() {
         let dir = tempfile::tempdir().unwrap();
         let owner = Account::generate();

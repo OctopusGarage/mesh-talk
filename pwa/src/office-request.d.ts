@@ -25,6 +25,7 @@ export interface Subscription {
   nonce: string;
   signature: string;
   packet: string;
+  watchFrame?: Uint8Array<ArrayBuffer>;
   also?: Subscription[];
 }
 

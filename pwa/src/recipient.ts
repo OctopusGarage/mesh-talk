@@ -22,6 +22,8 @@ export function activeDesktop(binding: Binding): Binding {
     : binding;
 }
 interface ContactReply {
+  next?: string | null;
+  pageProof?: string;
   records: Announcement[];
   gateways: [string, string, string, string | null][];
   offices: unknown[];
@@ -46,6 +48,7 @@ export interface Contact extends Peer {
   avatar?: string | null;
 }
 interface Directory {
+  next?: string | null;
   offices: unknown[];
   desktops: Gateway[];
   records: Announcement[];
@@ -316,61 +319,85 @@ export async function listContacts(
   discovered?: (desktops: Gateway[], offices: unknown[]) => void,
 ) {
   const known = new Map(previous.map((p) => [p.account, p]));
-  const avatars = Object.fromEntries(
-    previous
-      .filter((p) => p.avatarRevision)
-      .map((p) => [p.account, p.avatarRevision]),
-  );
-  const { records, nonce, gateway, desktops, offices } = await lookup(
-    undefined,
-    Object.keys(avatars).length ? avatars : undefined,
-  );
-  if (!Array.isArray(records) || records.length > 64)
-    throw Error("Recipient identity mismatch");
-  const peers = [];
-  for (const record of records) {
-    const peer = await verifyRecipient(record, record.user_id);
-    const projection = utf8(
-      JSON.stringify([
-        "mesh-talk-phone-profile-v1",
-        hex(nonce),
-        peer.device,
-        record.online,
-        record.avatarRevision,
-        record.avatar,
-      ]),
+  const peers: Contact[] = [];
+  let after: string | undefined, source: string | undefined;
+  const ordered = previous
+    .slice()
+    .sort((a, b) => a.account.localeCompare(b.account));
+  for (;;) {
+    const avatars = Object.fromEntries(
+      ordered
+        .filter((p) => !after || p.account > after)
+        .slice(0, 64)
+        .filter((p) => p.avatarRevision)
+        .map((p) => [p.account, p.avatarRevision]),
     );
-    if (
-      typeof record.online !== "boolean" ||
-      typeof record.profileProof !== "string" ||
-      !/^[0-9a-f]{128}$/.test(record.profileProof) ||
-      !(await verify(gateway, unhex(record.profileProof, 64), projection))
-    )
-      throw Error("Recipient signature verification failed");
-    if (record.online === true) online.add(peer.account);
-    const saved = known.get(peer.account);
-    if (saved?.avatarRevision)
-      Object.assign(peer, {
-        avatar: saved.avatar,
-        avatarRevision: saved.avatarRevision,
-      });
-    if (
-      typeof record.avatarRevision === "string" &&
-      /^\d{1,20}$/.test(record.avatarRevision) &&
-      BigInt(record.avatarRevision) > BigInt(saved?.avatarRevision ?? -1) &&
-      (record.avatar === null ||
-        (typeof record.avatar === "string" &&
-          record.avatar.length <= 49152 &&
-          /^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(
-            record.avatar,
-          )))
-    ) {
-      peer.avatarRevision = record.avatarRevision;
-      peer.avatar = record.avatar;
+    const { records, nonce, gateway, desktops, offices, next } = await lookup(
+      undefined,
+      Object.keys(avatars).length ? avatars : undefined,
+      after,
+    );
+    if (source && hex(gateway) !== source)
+      throw Error("Desktop changed during directory refresh");
+    source = hex(gateway);
+    if (!Array.isArray(records) || records.length > 64)
+      throw Error("Recipient identity mismatch");
+    for (const record of records) {
+      const peer = await verifyRecipient(record, record.user_id);
+      const projection = utf8(
+        JSON.stringify([
+          "mesh-talk-phone-profile-v1",
+          hex(nonce),
+          peer.device,
+          record.online,
+          record.avatarRevision,
+          record.avatar,
+        ]),
+      );
+      if (
+        typeof record.online !== "boolean" ||
+        typeof record.profileProof !== "string" ||
+        !/^[0-9a-f]{128}$/.test(record.profileProof) ||
+        !(await verify(gateway, unhex(record.profileProof, 64), projection))
+      )
+        throw Error("Recipient signature verification failed");
+      if (record.online === true) online.add(peer.account);
+      const saved = known.get(peer.account);
+      if (saved?.avatarRevision)
+        Object.assign(peer, {
+          avatar: saved.avatar,
+          avatarRevision: saved.avatarRevision,
+        });
+      if (
+        typeof record.avatarRevision === "string" &&
+        /^\d{1,20}$/.test(record.avatarRevision) &&
+        BigInt(record.avatarRevision) > BigInt(saved?.avatarRevision ?? -1) &&
+        (record.avatar === null ||
+          (typeof record.avatar === "string" &&
+            record.avatar.length <= 49152 &&
+            /^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/]+=*$/.test(
+              record.avatar,
+            )))
+      ) {
+        peer.avatarRevision = record.avatarRevision;
+        peer.avatar = record.avatar;
+      }
+      peers.push(peer);
     }
-    peers.push(peer);
+    if (!next) {
+      discovered?.(desktops, offices);
+      break;
+    }
+    if (
+      records.length !== 64 ||
+      peers.at(-1)?.account !== next ||
+      (after && after >= next) ||
+      peers.length >= 2048 ||
+      document.hidden
+    )
+      throw Error("Incomplete desktop directory");
+    after = next;
   }
-  discovered?.(desktops, offices);
   return peers.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -407,29 +434,48 @@ async function publicDevice(device: DeviceKeys) {
 
 type Avatars = Record<string, string | undefined>;
 function lookup(target: string): Promise<Announcement>;
-function lookup(target?: undefined, avatars?: Avatars): Promise<Directory>;
-async function lookup(target?: string, avatars?: Avatars) {
+function lookup(
+  target?: undefined,
+  avatars?: Avatars,
+  after?: string,
+): Promise<Directory>;
+async function lookup(
+  target?: string,
+  avatars?: Avatars,
+  after?: string,
+): Promise<Directory | Announcement> {
   const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
     listing
       ? "mesh-talk-browser-contacts-v1"
       : "mesh-talk-browser-recipient-v1",
-    listing ? new Uint8Array() : unhex(target, 16),
+    listing ? utf8(after ?? "") : unhex(target, 16),
     listing ? 3000 : undefined,
   );
   const request = {
     device: await publicDevice(device),
     nonce,
     avatars,
+    after,
     target,
     signature,
   };
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
-  const { records, gateways, offices, gatewayProof } = await post(
-    binding.gateway,
-    "/v1/contacts",
-    request,
-  );
+  const { records, gateways, offices, gatewayProof, next, pageProof } =
+    await post(binding.gateway, "/v1/contacts", request).catch((error) => {
+      // Older gateways reject a large revision map before consuming the nonce.
+      if (
+        !after &&
+        avatars &&
+        error instanceof GatewayError &&
+        error.status === 413
+      )
+        return post(binding.gateway, "/v1/contacts", {
+          ...request,
+          avatars: undefined,
+        });
+      throw error;
+    });
   if (
     !Array.isArray(gateways) ||
     gateways.length > 64 ||
@@ -449,6 +495,29 @@ async function lookup(target?: string, avatars?: Avatars) {
     ))
   )
     throw Error("Invalid desktop directory");
+  if (pageProof !== undefined || after || next != null) {
+    if (
+      !Array.isArray(records) ||
+      records.length > 64 ||
+      typeof pageProof !== "string" ||
+      (next !== null &&
+        (typeof next !== "string" || !/^[0-9a-f]{32}$/.test(next))) ||
+      !(await verify(
+        bytes(binding.source.ed25519_pub, 32),
+        unhex(pageProof, 64),
+        utf8(
+          JSON.stringify([
+            "mesh-talk-phone-page-v1",
+            hex(nonce),
+            after ?? null,
+            next,
+            records.map((r) => r.user_id),
+          ]),
+        ),
+      ))
+    )
+      throw Error("Invalid desktop directory");
+  }
   const desktops = gateways.map(([gateway, ed, x, root]) => {
     const url = new URL(gateway);
     if (
@@ -472,6 +541,7 @@ async function lookup(target?: string, avatars?: Avatars) {
     desktops,
     offices,
     records,
+    next,
     nonce: Uint8Array.from(nonce),
     gateway: bytes(binding.source.ed25519_pub, 32),
   };

@@ -202,6 +202,7 @@ export function officeListener(
       const subscription = "mailbox" in proof ? proof : undefined;
       if (!!link.office !== !!subscription) return fail();
       link.inbox =
+        !!subscription?.watchFrame ||
         subscription?.packet?.startsWith("inbox-v1/") ||
         subscription?.packet === '{"subscribe":true,"inbox":1}';
       link.mailboxes = subscription
@@ -221,6 +222,11 @@ export function officeListener(
           .replaceAll("/", "_")
           .replace(/=+$/, ""),
       ]));
+      const frame = subscription?.watchFrame;
+      if (frame)
+        socket.onopen = () => {
+          if (current()) socket.send(frame);
+        };
       socket.onclose = socket.onerror = fail;
       let ping: number | undefined;
       let reply: ReturnType<typeof attachOfficeSession> | undefined;
@@ -443,7 +449,7 @@ export function officeListener(
     if (
       link?.ready &&
       (link.mailboxes.includes(mailbox) ||
-        (link.inbox && (link.retry?.size ?? 0) < 64))
+        (link.inbox && (link.retry?.size ?? 0) < 2048))
     )
       (link.retry ??= new Set()).add(mailbox);
   }

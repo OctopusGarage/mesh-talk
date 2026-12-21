@@ -677,6 +677,12 @@ It submits synthetic encrypted mail, checks retry and incremental reads,
 and revokes both temporary grants. Envelopes expire normally. Revocations
 occupy deny-list slots, so keep this opt-in and outside routine CI.
 
+Set `PWA_MEASURE_OFFICE=1` for 20 sequential deposits using that same
+temporary grant. Report nearest-rank P95 in milliseconds from the start
+of each send to the custody response, the WebSocket wake and the verified
+decryption of the fetched envelope. These are overlapping measurements.
+They exclude the LAN bridge, recipient processing and display time.
+
 To also exercise the real bridge, supply `PWA_LIVE_OFFICE_URL` and
 `PWA_LIVE_OFFICE_OPERATOR` (file path) to the existing
 `PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs`
@@ -1052,7 +1058,15 @@ Native offices advertise `inbox: 2` for account grants. The signed packet
 contains `inbox-v1/` and the unpadded base64url concatenation of up to 63
 distinct 28-byte MTF3 suffixes from the verified directory. Together with
 the primary scope this fits one 4096-byte upgrade proof and the indexed
-64-mailbox watch budget. The relay can correlate these opaque IDs with one
+legacy 64-mailbox watch budget. With `inboxFrame: true`, larger sets use
+`inbox-v2/` and a SHA-256 digest in the signed upgrade. Send the concatenated
+suffixes (at most 2048) as the first binary frame within five seconds. Verify
+the digest and scope before subscribing. Read the index in batches of 64.
+The desktop returns up to 64 contacts per page. Both sides bind the account
+cursor to the request. The desktop signs the nonce, current and next cursors
+and ordered device IDs. A phone rejects incomplete paginated refreshes and
+retains its last verified cache if the list exceeds 2048 entries.
+The relay can correlate these opaque IDs with one
 device. It receives no names, contact keys or avatar data. This extends the
 wake set only. A socket RPC outside its original scope still fails. Both
 modes send `inbox/<mailbox>` with an optional decimal cursor suffix.

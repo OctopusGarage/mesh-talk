@@ -300,7 +300,7 @@ export async function directoryExchange(
             c.charCodeAt(0),
           ).buffer,
         });
-        if (Array.isArray(contacts) && contacts.length <= 64)
+        if (Array.isArray(contacts) && contacts.length <= 2048)
           return { revision: reply.revision, contacts };
       }
     }),
@@ -355,7 +355,7 @@ export async function inboxIndex(binding: Binding) {
   const entries = new Map<string, Contact>();
   if (!directory) return entries;
   const device = { ...(await loadDevice()), certificate: binding.certificate };
-  for (const peer of directory.contacts.slice(0, 64)) {
+  for (const peer of directory.contacts) {
     if (document.hidden) break;
     const box = await federatedMailbox(device, peer);
     entries.set(hex(box.id), peer);

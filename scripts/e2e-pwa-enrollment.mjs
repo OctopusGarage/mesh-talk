@@ -1291,6 +1291,12 @@ try {
   await page.locator("#recipient-status").getByText("Invalid desktop directory").waitFor();
   assert.equal(await page.locator("#contacts button").count(), 0);
   alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
+  const truncated = page.waitForResponse((r) => r.url() === gateway + "/v1/contacts" && r.ok() && r.request().method() === "POST");
+  await page.locator("#reload-contacts").click();
+  await truncated;
+  await page.locator("#recipient-status").getByText("Invalid desktop directory").waitFor();
+  assert.equal(await page.locator("#contacts button").count(), 0);
+  alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
   await capture("no-contacts");
@@ -1486,7 +1492,7 @@ try {
   );
   await page.locator("#reload-contacts:enabled").waitFor();
   assert.ok(await hint.isHidden());
-  alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
+  alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
   await page.locator("#reload-contacts").click();
   await page.getByText(/No contacts available/).waitFor();
   await page.locator("#recent").waitFor();

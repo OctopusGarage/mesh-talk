@@ -228,7 +228,7 @@ export async function mailProof(
   if (device.certificate)
     context.certificate = hex(device.certificate.signature);
   if (action === "apply") context.apply = true;
-  const { nonce, accountAccess, directory, events, multi, inbox, live, watch, phoneSocket } =
+  const { nonce, accountAccess, directory, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
     await request(office, "challenge", context);
   if (office.accountOnly && accountAccess !== true) return;
   if (capabilities) {
@@ -238,6 +238,7 @@ export async function mailProof(
   if (action === "live" && live !== 1)
     throw Error("Live signaling unavailable");
   if (action === "events" && events !== 1) return;
+  let watchFrame;
   if (action === "events") {
     if (office.inbox && inbox === 1 && accountAccess === true && device.certificate)
       value = '{"subscribe":true,"inbox":1}';
@@ -248,9 +249,13 @@ export async function mailProof(
       for (const id of ids) {
         if (id === mailbox || !id.startsWith("4d544633")) continue;
         suffixes += String.fromCharCode(...unhex(id.slice(8), 28));
-        if (suffixes.length === 63 * 28) break;
+        if (!inboxFrame && suffixes.length === 63 * 28) break;
+        if (suffixes.length > 2048 * 28) throw Error("Inbox watch capacity exceeded");
       }
-      value = "inbox-v1/" + btoa(suffixes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      if (suffixes.length > 63 * 28) {
+        watchFrame = Uint8Array.from(suffixes, c => c.charCodeAt(0));
+        value = "inbox-v2/" + hex(new Uint8Array(await crypto.subtle.digest("SHA-256", watchFrame)));
+      } else value = "inbox-v1/" + btoa(suffixes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     }
     office.multiplex?.(multi === 1);
     office.live?.(live === 1);
@@ -295,7 +300,7 @@ export async function mailProof(
       ),
     ),
   );
-  return {
+  const proof = {
     ...context,
     nonce,
     signature,
@@ -305,6 +310,8 @@ export async function mailProof(
         ? { event: hex(value) }
         : { after: value }),
   };
+  if (watchFrame) Object.defineProperty(proof, "watchFrame", { value: watchFrame });
+  return proof;
 }
 export async function mailRequest(
   office,

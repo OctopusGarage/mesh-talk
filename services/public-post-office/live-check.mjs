@@ -207,8 +207,8 @@ export async function prepareLive(url, file) {
         }
         assert.equal(after, cursor);
         assert.deepEqual((await request(right, "read", after)).items, []);
-        const initial = Promise.withResolvers(),
-          notice = Promise.withResolvers();
+        const initial = Promise.withResolvers();
+        let notice = Promise.withResolvers();
         let opened = false;
         ended = listen(
           office,
@@ -228,21 +228,36 @@ export async function prepareLive(url, file) {
           return error;
         });
         await initial.promise;
-        const reply = crypto.getRandomValues(new Uint8Array(64));
-        await request(right, "deposit", await wrapMail(b, reply));
-        await Promise.race([
-          notice.promise,
-          new Promise((_, reject) =>
-            setTimeout(() => reject(Error("Missing mail wake")), 10000).unref(),
-          ),
-        ]);
+        const timings = [];
+        const rounds = process.env.PWA_MEASURE_OFFICE === "1" ? 20 : 1;
+        for (let index = 0; index < rounds; index++) {
+          notice = Promise.withResolvers();
+          const reply = crypto.getRandomValues(new Uint8Array(64));
+          const start = performance.now();
+          const wake = notice.promise.then(() => performance.now() - start);
+          const receipt = await request(right, "deposit", await wrapMail(b, reply));
+          const custody = performance.now() - start;
+          const notified = await Promise.race([
+            wake,
+            new Promise((_, reject) =>
+              setTimeout(() => reject(Error("Missing mail wake")), 10000).unref(),
+            ),
+          ]);
+          const { items } = await request(left, "read", after);
+          assert.equal(items.length, 1);
+          assert.equal(items[0].cursor, receipt.cursor);
+          assert.deepEqual(
+            await openMail(a, unhex(items[0].event, items[0].event.length / 2)),
+            reply,
+          );
+          after = receipt.cursor;
+          timings.push({ custody, notified, opened: performance.now() - start });
+        }
+        if (rounds > 1) {
+          const p95 = (key) => Math.round(timings.map(t => t[key]).sort((a,b) => a-b)[Math.ceil(rounds * 0.95)-1]);
+          console.log("Public office P95 ms", { rounds, custody: p95("custody"), wake: p95("notified"), decrypted: p95("opened") });
+        }
         console.log("Passed signed bridge wake on a new remote deposit.");
-        const { items } = await request(left, "read", after);
-        assert.equal(items.length, 1);
-        assert.deepEqual(
-          await openMail(a, unhex(items[0].event, items[0].event.length / 2)),
-          reply,
-        );
         if (native) {
           const { dir, cli, local, cert } = native;
           const child = spawn(
@@ -266,7 +281,7 @@ export async function prepareLive(url, file) {
             throw Error("Bridge failed to advance");
           }
           try {
-            const start = await progress((s) => s.inbound === items[0].cursor);
+            const start = await progress((s) => s.inbound === after);
             // Wait for the local echo of the initial inbound transfer to settle.
             await progress((s) => s.outbound > start.outbound);
             // Trust the fixture CA in the isolated sender only.
