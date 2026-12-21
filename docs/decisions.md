@@ -1507,6 +1507,9 @@ A roster notification carries changed devices into the existing targeted
 queue. Restrict route repair to matching accepted members of joined groups.
 An unrelated discovery must neither reset the broad backoff nor advance
 the full repair deadline. Network restoration still reconciles every group.
+Control replay retains the group IDs on metadata wakes. Scope this work
+independently of pending retries and preserve the original repair deadline.
+Broaden on lost scope or concurrent routing changes.
 
 A comparison-only continuation reuses the preceding local repair pass.
 Keep fresh wakes, periodic sweeps and failed-member retries eligible for

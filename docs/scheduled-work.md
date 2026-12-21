@@ -22,6 +22,13 @@ clears it on a newer journal revision. The retained channel-control worker
 coalesces roster changes across its existing sweep. New control metadata,
 network changes and explicit availability wakes keep their own admission.
 
+A channel metadata notification identifies one group. Collect changed IDs
+separately from failed controls, service them after the active cursor retires
+and revalidate each group at dispatch. Keep the existing quiet deadline and
+any earlier retry for other groups. When the metadata receiver lags, a
+page overflows or the observed route also changes, admit a broad replay.
+A narrow pass cannot acknowledge deferred roster work.
+
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
 database commits supply no profile wake. A broad local mailbox source hint can

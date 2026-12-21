@@ -414,6 +414,10 @@ struct ChannelControlReplay {
     pending: BTreeSet<[u8; 32]>,
     retrying: bool,
     quiet: bool,
+    // A notification about one group cannot postpone repair of other groups.
+    full_at: Option<tokio::time::Instant>,
+    selected_groups: BTreeSet<[u8; 32]>,
+    previous_retry: Option<tokio::time::Instant>,
     at: tokio::time::Instant,
     backoff: ChannelRecoveryBackoff,
     pending_progress: FanoutProgress,
@@ -428,9 +432,19 @@ impl ChannelControlReplay {
             pending: BTreeSet::new(),
             retrying: false,
             quiet: false,
+            full_at: None,
+            selected_groups: BTreeSet::new(),
+            previous_retry: None,
             at: tokio::time::Instant::now(),
             backoff: ChannelRecoveryBackoff::default(),
             pending_progress: FanoutProgress::Complete,
+        }
+    }
+    fn selection(&self) -> &BTreeSet<[u8; 32]> {
+        if self.selected_groups.is_empty() {
+            &self.pending
+        } else {
+            &self.selected_groups
         }
     }
     fn pending_delay(&mut self) -> Duration {
@@ -440,10 +454,25 @@ impl ChannelControlReplay {
             _ => self.backoff.next_delay(0),
         }
     }
+    fn preserve_full_deadline(&mut self, now: tokio::time::Instant) {
+        if !self.active
+            && let Some(full_at) = self.full_at
+        {
+            // Pending work introduced by a scoped wake may stay blocked.
+            // It cannot hide a previously scheduled repair of other groups.
+            self.at = self.at.min(full_at);
+            if now >= full_at {
+                self.invalidate();
+            }
+        }
+    }
     fn invalidate(&mut self) {
+        self.full_at = None;
         if self.active {
             self.resweep = true;
         } else {
+            self.selected_groups.clear();
+            self.previous_retry = None;
             self.retrying = false;
             self.at = tokio::time::Instant::now();
             self.quiet = false;
@@ -483,6 +512,9 @@ struct ChannelControlInputs {
     availability: tokio::sync::watch::Receiver<u64>,
     maintenance: tokio::sync::watch::Receiver<u64>,
     roster_wake: ControlRosterWake,
+    // Bounded by one replay page. Only the owning loop drains these IDs,
+    // after an in-flight page has released its cursor and recipient snapshot.
+    changed_groups: BTreeSet<[u8; 32]>,
     input: [u8; 32],
     deadlines: ChannelRouteDeadlines,
 }
@@ -502,13 +534,50 @@ impl ChannelControlInputs {
             availability,
             maintenance,
             roster_wake: ControlRosterWake::default(),
+            changed_groups: BTreeSet::new(),
             input,
             deadlines,
         }
     }
+    fn apply_changes(&mut self, replay: &mut ChannelControlReplay, full: bool) {
+        if full {
+            self.changed_groups.clear();
+            replay.invalidate();
+            return;
+        }
+        if replay.active || self.changed_groups.is_empty() {
+            return;
+        }
+        // An already scheduled full cut covers all retained IDs. Keep an
+        // existing pending retry's scope separate from unrelated quiet groups.
+        let now = tokio::time::Instant::now();
+        if replay.quiet {
+            if replay.at <= now {
+                self.changed_groups.clear();
+                replay.invalidate();
+                return;
+            }
+            replay.full_at = Some(replay.at);
+        } else if replay.retrying {
+            // A due retry goes first. Keep these IDs until that page retires.
+            if replay.at <= now {
+                return;
+            }
+            replay.previous_retry = Some(replay.at);
+        } else {
+            self.changed_groups.clear();
+            return;
+        }
+        replay.selected_groups = std::mem::take(&mut self.changed_groups);
+        replay.retrying = true;
+        replay.quiet = false;
+        replay.at = now;
+    }
+
     async fn changed(&mut self, node: &Node, retrying: bool) -> Option<bool> {
         use super::work_observation::reason;
         let roster_due = self.roster_wake.deadline();
+        let mut group = None;
         let (force, cause, counter) = tokio::select! {
             _ = async {
                 if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
@@ -516,7 +585,11 @@ impl ChannelControlInputs {
             } => return Some(self.roster_wake.observe(retrying, tokio::time::Instant::now())),
 
             change = self.metadata.recv() => match change {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata", reason::REPLAY_METADATA_INPUT),
+                Ok(channel) => {
+                    group = Some(channel);
+                    (true, "metadata", reason::REPLAY_METADATA_INPUT)
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata", reason::REPLAY_METADATA_INPUT),
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
             },
             change = self.network.changed() => { change.ok()?; (true, "network", reason::REPLAY_NETWORK_INPUT) },
@@ -539,7 +612,17 @@ impl ChannelControlInputs {
         }
         #[cfg(not(test))]
         let _ = cause;
+        // A concurrent route edge needs the broad turn even if metadata won
+        // select. A scoped wake must never consume deferred roster credit.
+        let route_changed = renewed || input != self.input;
         self.input = input;
+        if let Some(channel) = group
+            && !route_changed
+            && (self.changed_groups.len() < 32 || self.changed_groups.contains(channel.as_bytes()))
+        {
+            self.changed_groups.insert(*channel.as_bytes());
+            return Some(false);
+        }
         if changed && counter == reason::REPLAY_ROSTER_INPUT {
             return Some(
                 self.roster_wake
@@ -1688,7 +1771,7 @@ impl Node {
         if !replay.active {
             replay.pending_progress = FanoutProgress::Complete;
             replay.upper = if replay.retrying {
-                replay.pending.last().copied()
+                replay.selection().last().copied()
             } else {
                 self.channels
                     .lock()
@@ -1704,7 +1787,7 @@ impl Node {
                 if replay.retrying {
                     use std::ops::Bound::{Excluded, Included, Unbounded};
                     let mut rows = replay
-                        .pending
+                        .selection()
                         .range((replay.after.map_or(Unbounded, Excluded), Included(upper)));
                     let ids: Vec<_> = rows.by_ref().take(32).copied().collect();
                     let more = rows.next().is_some();
@@ -1796,6 +1879,8 @@ impl Node {
             return;
         }
         replay.active = false;
+        replay.selected_groups.clear();
+        let previous_retry = replay.previous_retry.take();
         if std::mem::take(&mut replay.resweep) {
             // Do not acknowledge a notification received during the captured cut.
             replay.retrying = false;
@@ -1803,12 +1888,21 @@ impl Node {
             replay.quiet = false;
         } else if !replay.pending.is_empty() {
             replay.retrying = true;
-            replay.at = tokio::time::Instant::now() + replay.pending_delay();
+            replay.at = match previous_retry {
+                Some(at) if replay.pending_progress == FanoutProgress::Complete => at,
+                previous => {
+                    let next = tokio::time::Instant::now() + replay.pending_delay();
+                    previous.map_or(next, |at| at.min(next))
+                }
+            };
             replay.quiet = false;
         } else {
             replay.retrying = false;
             replay.backoff.reset();
-            replay.at = tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
+            replay.at = replay
+                .full_at
+                .take()
+                .unwrap_or_else(|| tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL);
             replay.quiet = true;
         }
         #[cfg(test)]
@@ -1821,6 +1915,9 @@ impl Node {
         let mut replay = ChannelControlReplay::new();
         let mut inputs = ChannelControlInputs::new(&self);
         loop {
+            if self.channel_recovery_periodic_enabled(periodic) {
+                replay.preserve_full_deadline(tokio::time::Instant::now());
+            }
             let retrying = !replay.pending.is_empty();
             if tokio::time::Instant::now() >= replay.at
                 && (!replay.quiet || self.channel_recovery_periodic_enabled(periodic))
@@ -1841,9 +1938,7 @@ impl Node {
                 }
                 // Inputs are captured before/while work, never acknowledged by
                 // its completion. Preserve one follow-up without restarting I/O.
-                if dirty {
-                    replay.invalidate();
-                }
+                inputs.apply_changes(&mut replay, dirty);
                 tokio::task::yield_now().await;
             } else {
                 let wait = async {
@@ -1882,8 +1977,7 @@ impl Node {
                     "channel_control_retry_wait_resumed".into()
                 });
                 match changed {
-                    Some(true) => replay.invalidate(),
-                    Some(false) => {}
+                    Some(full) => inputs.apply_changes(&mut replay, full),
                     None => return,
                 }
             }
@@ -6940,6 +7034,109 @@ mod fanout_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn accept_owner_metadata_replays_one_group_without_postponing_full_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let first = node
+            .create_account_channel_invited_if("one", Vec::new(), |commit| commit())
+            .await
+            .unwrap();
+        let second = node
+            .create_account_channel_invited_if("two", Vec::new(), |commit| commit())
+            .await
+            .unwrap();
+        node.set_channel_replica_enabled(first, false)
+            .await
+            .unwrap();
+        node.set_channel_replica_enabled(second, false)
+            .await
+            .unwrap();
+        let mut probe = control_retry_probe(&node);
+        let worker = tokio::spawn(node.clone().run_channel_control_recovery_loop(true));
+        let counts = || {
+            let groups = probe.per_group.lock().unwrap();
+            [first, second].map(|id| groups.get(&format!("{id:?}")).copied().unwrap_or(0))
+        };
+        let started = await_owner_phase(Duration::from_secs(5), || {
+            probe.completed.try_recv().is_ok()
+        })
+        .await;
+        let initial = counts();
+        tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL - Duration::from_secs(1)).await;
+        node.channel_changes.send(first).unwrap();
+        let changed = await_owner_phase(Duration::from_secs(5), || {
+            probe.completed.try_recv().is_ok()
+        })
+        .await;
+        let scoped = counts();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let repaired = await_owner_phase(Duration::from_secs(5), || {
+            probe.completed.try_recv().is_ok()
+        })
+        .await;
+        let final_counts = counts();
+        stop_control_retry_owner(&node, worker).await;
+        assert!(started && changed && repaired);
+        assert_eq!(initial, [1, 1]);
+        assert_eq!(scoped, [2, 1]);
+        assert_eq!(final_counts, [3, 2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_metadata_failed_turn_cannot_hide_existing_repair_deadline() {
+        let mut replay = ChannelControlReplay::new();
+        let now = tokio::time::Instant::now();
+        let due = now + Duration::from_secs(3);
+        replay.full_at = Some(due);
+        replay.at = now + CHANNEL_RECOVERY_QUIET_INTERVAL;
+        replay.pending.insert([1; 32]);
+        replay.retrying = true;
+        replay.preserve_full_deadline(now);
+        assert_eq!(replay.at, due);
+        assert!(replay.retrying);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        replay.preserve_full_deadline(tokio::time::Instant::now());
+        assert!(!replay.retrying && replay.full_at.is_none());
+        assert_eq!(replay.at, due);
+        assert!(replay.pending.contains(&[1; 32]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_metadata_keeps_unrelated_retry_and_broadens_on_lag() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = control_retry_node(dir.path());
+        let mut inputs = ChannelControlInputs::new(&node);
+        let mut replay = ChannelControlReplay::new();
+        replay.pending.insert([1; 32]);
+        replay.retrying = true;
+        let due = tokio::time::Instant::now() + Duration::from_secs(30);
+        replay.at = due;
+        let changed = ConversationId::new([2; 32]);
+        for _ in 0..2 {
+            node.channel_changes.send(changed).unwrap();
+            assert_eq!(inputs.changed(&node, true).await, Some(false));
+        }
+        inputs.apply_changes(&mut replay, false);
+        assert_eq!(replay.selection(), &BTreeSet::from([[2; 32]]));
+        node.replay_channel_controls_turn(&mut replay).await;
+        assert_eq!(replay.pending, BTreeSet::from([[1; 32]]));
+        assert_eq!(replay.at, due);
+        assert_eq!(replay.backoff.idle_rounds, 0);
+        // A retained change behind the cursor must survive an active turn.
+        replay.active = true;
+        inputs.changed_groups.insert([3; 32]);
+        inputs.apply_changes(&mut replay, false);
+        assert!(inputs.changed_groups.contains(&[3; 32]));
+        for _ in 0..300 {
+            node.channel_changes.send(changed).unwrap();
+        }
+        let full = inputs.changed(&node, true).await.unwrap();
+        assert!(full);
+        inputs.apply_changes(&mut replay, full);
+        assert!(replay.resweep && inputs.changed_groups.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn accept_owner_control_retry_is_quiet_before_its_repair_deadline() {
         use std::sync::atomic::Ordering;
         let dir = tempfile::tempdir().unwrap();
@@ -9617,7 +9814,9 @@ mod fanout_tests {
         );
     }
 
-    #[tokio::test(start_paused = true)]
+    // Real loopback I/O must progress before the accept deadline. A paused
+    // runtime can advance directly to the timeout while the dial is pending.
+    #[tokio::test]
     async fn group_recovery_unrelated_routes_leave_quiet_groups_parked() {
         let dir = tempfile::tempdir().unwrap();
         let node = control_retry_node(dir.path());
@@ -9673,11 +9872,11 @@ mod fanout_tests {
         stop_control_retry_owner(&node, worker).await;
         assert!(
             startup && settled && quiet,
-            "a stranger must not trigger a joined-group sweep"
+            "stranger wake: startup={startup}, settled={settled}, quiet={quiet}"
         );
         assert!(
             connected && attempted && untouched,
-            "a member route must dial only the matching group"
+            "member wake: connected={connected}, attempted={attempted}, untouched={untouched}"
         );
     }
 

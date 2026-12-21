@@ -1244,6 +1244,10 @@ Test the negative edge through the same production notification source.
 In `group_recovery_unrelated_routes_leave_quiet_groups_parked`, wait for
 the owner to consume a stranger's announcement and return to its idle wait,
 then prove that an actual member still reaches a loopback listener.
+Preserve an event's group key through coalescing. A narrow successful turn
+must leave other retries and their deadlines intact. A failed one must not
+hide a previously armed full repair. The control metadata tests cover both
+outcomes and receiver lag.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;

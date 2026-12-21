@@ -1715,6 +1715,13 @@ Ordinary signed-control replay also retains More/Limited in its existing pending
 sweep. Clean continuation uses 500 ms without spending failure backoff; blocked
 capacity uses sparse repair. A pass containing real failures keeps the existing
 failure policy. Completion alone removes that group's pending control work.
+For metadata wakes retain at most one active page of 32 group IDs and one
+page of subsequent changes. Retire the selected IDs when the page finishes.
+A single metadata wake after settling must dispatch only the named group.
+`accept_owner_metadata_replays_one_group_without_postponing_full_repair`
+checks dispatch counts through the original five-minute deadline.
+`control_metadata_keeps_unrelated_retry_and_broadens_on_lag` covers the
+pending cursor and missed inputs. The owner adds no timer or database state.
 
 Destination recovery separates positive remote storage evidence from signed
 recipient confirmation. After a fresh exact-event Have, subsequent unfinished
