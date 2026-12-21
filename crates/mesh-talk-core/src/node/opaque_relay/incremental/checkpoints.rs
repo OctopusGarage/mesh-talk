@@ -623,18 +623,30 @@ impl Node {
                 }
                 entry.receipt = Some(state(p).receipt.clone());
             }
-            let result = self
-                .opaque_receive_cache
-                .lock()
-                .expect("opaque cache")
-                .put_checkpoint(&state(p).key, &sealed);
-            if state(p).key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
-                activity(match &result {
+            let key = &state(p).key;
+            let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
+            let (primary, reserve) = {
+                let cache = self.opaque_receive_cache.lock().expect("opaque cache");
+                let primary = cache.put_checkpoint(key, &sealed);
+                let reserve = (matches!(primary, Ok(false))
+                    && publication
+                    && state(p).receipt.completed.is_some())
+                .then(|| cache.reserve_completed_publication(key, &sealed));
+                (primary, reserve)
+            };
+            if publication {
+                activity(match &primary {
                     Ok(true) => Activity::PublicationAccepted,
                     Ok(false) => Activity::PublicationRefused,
                     Err(_) => Activity::PublicationWriteError,
                 });
+                match &reserve {
+                    Some(Ok(true)) => activity(Activity::PublicationReserved),
+                    Some(Err(_)) => activity(Activity::PublicationWriteError),
+                    _ => {}
+                }
             }
+            let result = reserve.unwrap_or(primary);
             if let Err(error) = result {
                 log::debug!("mailbox checkpoint unavailable: {error}");
             }
@@ -1490,6 +1502,63 @@ mod tests {
         drop(progress);
         drop(channel);
         (receipt, key, task.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn completed_publication_skips_history_after_cold_lookup_with_full_receive_store() {
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, conversation, expected) =
+            publication_fixture(root.path(), relay_root.path());
+        {
+            let cache = node.opaque_receive_cache.lock().unwrap();
+            for n in 0u64..512 {
+                assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+            }
+        }
+        for pass in 0..2 {
+            let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+            let mut progress = OpaqueMailboxProgress::new_history_publication(
+                &relay.public(),
+                &peer,
+                conversation,
+                mailbox,
+            );
+            let (mut channel, server) = connection(&node, office.clone(), &relay).await;
+            HISTORY_METADATA_ROWS.with(|rows| rows.set(0));
+            while !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+            {}
+            assert!(state(&progress).receipt.completed.is_some());
+            let rows = HISTORY_METADATA_ROWS.with(|rows| rows.get());
+            if pass == 0 {
+                // The counter also includes selection preparation work.
+                assert!(rows >= expected.len());
+                assert_eq!(
+                    progress
+                        .uploaded
+                        .iter()
+                        .map(|pair| pair.0)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            } else {
+                assert_eq!(rows, 0);
+            }
+            let key = state(&progress).key.clone();
+            drop(progress);
+            drop(channel);
+            server.await.unwrap();
+            node.opaque_upload_cache.lock().unwrap().clear();
+            let cache = node.opaque_receive_cache.lock().unwrap();
+            assert!(cache.get_checkpoint(&key).unwrap().is_some());
+            assert_eq!(
+                cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(),
+                Some(b"receive".to_vec())
+            );
+        }
     }
 
     #[tokio::test]

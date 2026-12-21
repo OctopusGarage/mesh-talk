@@ -3933,7 +3933,8 @@
             "node::opaque_receive_cache::tests::",
             "node::opaque_relay::permission_tests::",
             "federated_file_consent_and_complete_bytes_need_no_direct_client_route",
-            "node::opaque_receive_cache::checkpoints::tests::"
+            "node::opaque_receive_cache::checkpoints::tests::",
+            "completed_publication_skips_history_after_cold_lookup_with_full_receive_store"
           ]
         }
       ],
@@ -3943,7 +3944,7 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
-            "name": "Repeated sealed wrapper reads share bounded exact hits and misses only within one unchanged database revision. Rotation retains every hit and miss in the last validated page, including older batch hits. Repeated capacity refusals scan protected usage once per supported unchanged MAIN revision. Fresh capacity must restore publication admission. Session fallback excludes durable queries. Warm open decodes no historical hints; only retained inner events qualify durable hints, session progress uses bounded memory-backed TEMP tables with UUID isolation and atomic cleanup/accounting, never renews persistent session tables, and cannot survive restart; TEMP failure or non-memory configuration remains a cache miss, and corrupt or foreign optional sources remain preserved without blocking login. Reads and proven no-ops validate the fresh publication barrier without directory synchronization; changed writes retain durability checks and failed-sync retry.",
+            "name": "Repeated sealed wrapper reads share bounded exact hits and misses only within one unchanged database revision. Rotation retains every hit and miss in the last validated page, including older batch hits. Repeated capacity refusals scan protected usage once per supported unchanged MAIN revision. Fresh capacity must restore publication admission. Only completed outgoing receipts may use the separate encrypted 128-entry, 2 MiB reserve after primary refusal. Its FIFO cannot displace receive cursors and reuse still requires current qualification. Session fallback excludes durable queries. Warm open decodes no historical hints; only retained inner events qualify durable hints, session progress uses bounded memory-backed TEMP tables with UUID isolation and atomic cleanup/accounting, never renews persistent session tables, and cannot survive restart; TEMP failure or non-memory configuration remains a cache miss, and corrupt or foreign optional sources remain preserved without blocking login. Reads and proven no-ops validate the fresh publication barrier without directory synchronization; changed writes retain durability checks and failed-sync retry.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }
         ]

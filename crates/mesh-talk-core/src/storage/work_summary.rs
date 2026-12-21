@@ -404,6 +404,10 @@ impl fmt::Display for Summary {
                 w.work[Activity::PublicationRefused as usize],
             ),
             (
+                "publication_reserved",
+                w.work[Activity::PublicationReserved as usize],
+            ),
+            (
                 "publication_write_error",
                 w.work[Activity::PublicationWriteError as usize],
             ),
@@ -581,6 +585,7 @@ pub(crate) enum Activity {
     PublicationReadError,
     PublicationAccepted,
     PublicationRefused,
+    PublicationReserved,
     PublicationWriteError,
 }
 const ACTIVITY_COUNT: usize = Activity::PublicationWriteError as usize + 1;
@@ -779,11 +784,12 @@ mod tests {
         w.work[Activity::PublicationReadError as usize] = 3;
         w.work[Activity::PublicationAccepted as usize] = 4;
         w.work[Activity::PublicationRefused as usize] = 5;
+        w.work[Activity::PublicationReserved as usize] = 7;
         w.work[Activity::PublicationWriteError as usize] = 6;
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
         assert!(!text.contains("group_probe_retry="));
-        assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_write_error=6"));
+        assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_reserved=7 publication_write_error=6"));
         assert!(text.contains("history_missing=2 slow_handshake=1"));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));

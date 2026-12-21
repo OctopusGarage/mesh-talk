@@ -3614,7 +3614,8 @@ Pager setup completes before connection publication and restores TEMP-MEMORY
 before opaque hint initialization. Connection close discards query progress;
 reopen rebuilds it from current authority. MAIN FULL durability, canonical ordering,
 policy and mailbox recovery checkpoints are unchanged. Optional transport-hint work owns
-`opaque_checkpoints`, `opaque_wrapper_ids` and `opaque_checkpoint_usage` only.
+`opaque_checkpoints`, `opaque_publication_reserve`, `opaque_wrapper_ids` and
+`opaque_checkpoint_usage` only.
 Channel scheduling owns `channel_runtime_work` only; account, source and reopen-owner changes retain their ordinary fence. The three purposes cannot write each other's tables. Other MAIN writes, including trigger side effects and previously cached
 statements, are rejected and rolled back. Schema/kind backfill, events, controls, receipts and other business facts
 retain the default fence. A transport checkpoint is not an authoritative delivery
@@ -3747,7 +3748,7 @@ fingerprint uses the V2 authority hash domain: a legacy full-counter fingerprint
 cannot regain completion qualification when a later classified counter has the
 same numeric value. Checkpoint decoding, receive cursors and pending retries keep
 their existing representation; old outgoing completion proofs requalify through
-normal synchronization. At most 512 checkpoints use 8 MiB; each
+normal synchronization. The primary bucket holds at most 512 checkpoints in 8 MiB; each
 blob is limited to 16 KiB. History-publication hints cannot evict receive
 checkpoints: receiver admission first reclaims publication hints, while publication
 admission declines if its own class cannot release enough count or bytes. Victims
@@ -3760,7 +3761,18 @@ under the same committed MAIN stamp as wrapper reads. Keep the publication
 barrier and the transactional admission check. A changed stamp, a transaction
 or missing evidence requires a fresh aggregate. Exercise
 `publication_refusal_scans_once_until_capacity_changes`. Receiver-only
-pressure retains bounded FIFO fallback; these hints remain optional evidence.
+pressure retains bounded FIFO fallback. If this bucket declines a completed
+send-only receipt, the same encrypted participant database may retain its
+unchanged sealed envelope in a separate FIFO of 128 entries and 2 MiB total
+key and value bytes. Each envelope remains at most 16 KiB. This reserve cannot
+take a receive slot. Opening validates its additive table and scalar usage
+without scanning history. Failure to open it leaves the primary path available.
+A cold publication checks the primary key first, then the reserve on a miss.
+On replacement, the same transaction retires the other copy and updates
+both charges. A rollback preserves the previous proof. Downgraded clients can
+ignore the reserve. A miss or invalid receipt still requires ordinary recovery.
+Both sources use the same signature, runtime, revision, policy and remote
+checks. A saved completion cannot substitute for current custody evidence.
 A successfully validated cold receipt warms its existing
 bounded upload or receive-only owner even when a new adapter changes no progress.
 After owner eviction, read the current stored envelope. A node may reuse signature

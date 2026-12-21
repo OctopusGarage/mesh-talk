@@ -325,6 +325,10 @@ its saved progress as soon as a competing upload displaces its view. Keep
 bounded, node-local completion hints for send-only work under the existing
 [mailbox qualification rules](network-design-reference.md). A hint never
 proves current custody. Receive checkpoints keep their storage priority.
+After a primary refusal, retain completed send-only receipts in a separate
+[bounded encrypted reserve](network-design-reference.md). This preserves
+validated completion across restart without reclaiming receive progress.
+Reuse still requires the existing source and remote checks.
 
 ## Join desktop retirement before releasing native exit
 

@@ -39,6 +39,7 @@ impl Purpose {
             Self::ChannelScheduling => &[b"channel_runtime_work"],
             Self::TransportHint => &[
                 b"opaque_checkpoints",
+                b"opaque_publication_reserve",
                 b"opaque_wrapper_ids",
                 b"opaque_checkpoint_usage",
             ],

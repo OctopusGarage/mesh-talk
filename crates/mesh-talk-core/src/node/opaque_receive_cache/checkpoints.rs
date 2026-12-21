@@ -155,6 +155,38 @@ const CHECKPOINTS: Bucket = Bucket {
     bytes: 8 * 1024 * 1024,
     value_limit: 16 * 1024,
 };
+// Only completed send-only receipts declined by the primary bucket can
+// enter this FIFO. Receive cursors never compete with these rows.
+const PUBLICATIONS: Bucket = Bucket {
+    table: "opaque_publication_reserve",
+    entries: 128,
+    bytes: 2 * 1024 * 1024,
+    value_limit: 16 * 1024,
+};
+const RESERVE_SCHEMA: &str = "
+CREATE TABLE opaque_publication_reserve(sequence INTEGER PRIMARY KEY,key BLOB NOT NULL UNIQUE CHECK(length(key) BETWEEN 1 AND 256),value BLOB NOT NULL CHECK(length(value)<=16384));
+";
+
+pub(super) fn initialize_reserve(profile: &ProfileStorage) -> Result<(), LogError> {
+    profile.database().transaction(|c| {
+        let exists: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='opaque_publication_reserve')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            c.execute_batch(RESERVE_SCHEMA)?;
+            c.execute(
+                "INSERT INTO opaque_checkpoint_usage VALUES(?1,0,0)",
+                [PUBLICATIONS.table],
+            )?;
+        }
+        crate::storage::profile::manifest::validate_ddl(c, RESERVE_SCHEMA)?;
+        PUBLICATIONS.usage(c)?;
+        Ok(())
+    })
+}
+
 const WRAPPERS: Bucket = Bucket {
     table: "opaque_wrapper_ids",
     entries: 250_000,
@@ -344,6 +376,15 @@ impl Bucket {
                 c.execute(&format!("INSERT INTO {}(key,value) VALUES(?1,?2)",self.table), params![key,value])?;
             }
             c.execute("UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1", params![self.table,records+added,bytes+charge])?;
+            // A replacement can move in either direction as capacity changes.
+            // Delete the old copy in this same transaction, so later FIFO
+            // eviction cannot uncover an obsolete proof.
+            if self.table == PUBLICATIONS.table {
+                CHECKPOINTS.remove_on(c, key)?;
+            } else if self.table == CHECKPOINTS.table && cache.publication_reserve_ready
+                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                PUBLICATIONS.remove_on(c, key)?;
+            }
             Ok(true)
         })
     }
@@ -362,30 +403,33 @@ impl Bucket {
             return Ok(());
         }
         cache.checkpoint_source()?.check_write()?;
-        profile.database().transport_hint_transaction(|c| {
-            let charge: Option<i64> = c
-                .query_row(
-                    &format!(
-                        "SELECT length(key)+length(value) FROM {} WHERE key=?1",
-                        self.table
-                    ),
-                    [key],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(charge) = charge {
-                let (records, bytes) = self.usage(c)?;
-                if records <= 0 || charge < 0 || charge > bytes {
-                    return Err(invalid("invalid opaque cache removal charge"));
-                }
-                c.execute(&format!("DELETE FROM {} WHERE key=?1", self.table), [key])?;
-                c.execute(
-                    "UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1",
-                    params![self.table, records - 1, bytes - charge],
-                )?;
+        profile
+            .database()
+            .transport_hint_transaction(|c| self.remove_on(c, key))
+    }
+    fn remove_on(&self, c: &Connection, key: &[u8]) -> Result<(), LogError> {
+        let charge: Option<i64> = c
+            .query_row(
+                &format!(
+                    "SELECT length(key)+length(value) FROM {} WHERE key=?1",
+                    self.table
+                ),
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(charge) = charge {
+            let (records, bytes) = self.usage(c)?;
+            if records <= 0 || charge < 0 || charge > bytes {
+                return Err(invalid("invalid opaque cache removal charge"));
             }
-            Ok(())
-        })
+            c.execute(&format!("DELETE FROM {} WHERE key=?1", self.table), [key])?;
+            c.execute(
+                "UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1",
+                params![self.table, records - 1, bytes - charge],
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -404,7 +448,14 @@ impl OpaqueReceiveCache {
         Ok(source.profile())
     }
     pub(in crate::node) fn get_checkpoint(&self, key: &[u8]) -> Result<Option<Vec<u8>>, LogError> {
-        CHECKPOINTS.get(self, key)
+        let primary = CHECKPOINTS.get(self, key)?;
+        if primary.is_none()
+            && self.publication_reserve_ready
+            && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX)
+        {
+            return PUBLICATIONS.get(self, key);
+        }
+        Ok(primary)
     }
     pub(in crate::node) fn put_checkpoint(
         &self,
@@ -414,7 +465,20 @@ impl OpaqueReceiveCache {
         CHECKPOINTS.put(self, key, value)
     }
     pub(in crate::node) fn remove_checkpoint(&self, key: &[u8]) -> Result<(), LogError> {
+        if self.publication_reserve_ready && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            PUBLICATIONS.remove(self, key)?;
+        }
         CHECKPOINTS.remove(self, key)
+    }
+    pub(in crate::node) fn reserve_completed_publication(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, LogError> {
+        if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            return Ok(false);
+        }
+        PUBLICATIONS.put(self, key, value)
     }
     pub(in crate::node) fn get_wrapper_hint(
         &self,
@@ -1144,6 +1208,89 @@ mod tests {
         assert_eq!(
             profile.database().read(|c| Ok(c.total_changes())).unwrap(),
             changes
+        );
+    }
+
+    #[test]
+    fn publication_reserve_reopens_and_reclaims_only_its_own_fifo() {
+        let (root, profile, device, account, cache) = fixture();
+        assert!(
+            !cache
+                .reserve_completed_publication(b"receive", b"bad")
+                .unwrap()
+        );
+        for n in 0u64..512 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        for n in 0..=128 {
+            let key = publication_key(n);
+            assert!(!cache.put_checkpoint(&key, b"proof").unwrap());
+            assert!(cache.reserve_completed_publication(&key, b"proof").unwrap());
+        }
+        assert!(cache.get_checkpoint(&publication_key(0)).unwrap().is_none());
+        assert_eq!(
+            profile
+                .database()
+                .read(|c| PUBLICATIONS.usage(c))
+                .unwrap()
+                .0,
+            128
+        );
+        drop(cache);
+        drop(profile);
+        let profile = ProfileStorage::open_participant(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &device.public(),
+            &account.public(),
+            &root.path().join("events"),
+            &root.path().join("sent"),
+            "pw",
+        )
+        .unwrap();
+        profile.complete_participant("pw", None).unwrap();
+        let cache = OpaqueReceiveCache::open(
+            profile.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let key = publication_key(128);
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), Some(b"proof".to_vec()));
+        assert_eq!(
+            cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            profile.database().read(|c| CHECKPOINTS.usage(c)).unwrap().0,
+            512
+        );
+        cache.remove_checkpoint(&0u64.to_be_bytes()).unwrap();
+        assert!(cache.put_checkpoint(&key, b"replacement").unwrap());
+        assert!(PUBLICATIONS.get(&cache, &key).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&key).unwrap(),
+            Some(b"replacement".to_vec())
+        );
+        cache.remove_checkpoint(&key).unwrap();
+        assert!(cache.get_checkpoint(&key).unwrap().is_none());
+    }
+
+    #[test]
+    fn publication_reserve_move_rolls_back_on_accounting_failure() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let key = publication_key(1);
+        assert!(cache.reserve_completed_publication(&key, b"old").unwrap());
+        profile.database().transaction(|c| {
+            c.execute_batch("CREATE TEMP TRIGGER fail_move BEFORE UPDATE ON opaque_checkpoint_usage WHEN OLD.bucket='opaque_publication_reserve' BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+            Ok(())
+        }).unwrap();
+        assert!(cache.put_checkpoint(&key, b"new").is_err());
+        assert!(CHECKPOINTS.get(&cache, &key).unwrap().is_none());
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), Some(b"old".to_vec()));
+        assert_eq!(
+            profile.database().read(|c| PUBLICATIONS.usage(c)).unwrap(),
+            (1, key.len() as i64 + 3)
         );
     }
 

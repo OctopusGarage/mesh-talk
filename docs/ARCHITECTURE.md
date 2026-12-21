@@ -3128,7 +3128,9 @@ Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale
 evidence (`rejected`) and `read_error`. Optional writes distinguish `accepted`
 (including an identical row), capacity `refused` and `write_error`. They count
-local storage outcomes, never relay custody. They retain no key or identity.
+local storage outcomes, never relay custody. After a primary refusal,
+`publication_reserved` counts completed outgoing receipts admitted by the
+[bounded reserve](network-design-reference.md). They retain no key or identity.
 Sparse historical counters distinguish periodic device skips (`historical_skipped`)
 from endpoint admissions deferred beyond the shared floor (`historical_backoff`).
 Completed attempts contribute to `historical_spec_failed`,

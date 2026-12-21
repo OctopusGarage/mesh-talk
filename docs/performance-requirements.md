@@ -146,6 +146,15 @@ capacity changes with `publication_refusal_scans_once_until_capacity_changes`
 and compare [checkpoint counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 against measured desktop reads. A missing row alone does not prove pressure.
 
+After primary refusal, bound sealed send-only completions to a separate
+128-row, 2 MiB FIFO on encrypted disk. Open reads scalar usage only. A repeat
+with unchanged authority and the same qualified remote should select zero
+history rows after losing the runtime cache. Exercise
+`completed_publication_skips_history_after_cold_lookup_with_full_receive_store`,
+`publication_reserve_reopens_and_reclaims_only_its_own_fifo` and
+`publication_reserve_move_rolls_back_on_accounting_failure`. Compare first
+population writes, restart reads and settled writes independently.
+
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current
 authority before publishing any replacement. Prepare consent scope evidence
