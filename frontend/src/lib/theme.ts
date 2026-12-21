@@ -199,8 +199,8 @@ interface ThemeState {
   packWallpaperIds: Record<string, string>;
   /** Quick light↔dark toggle (the sidebar icon button); from any brand/oled it lands on dark. */
   toggle: () => void;
-  /** Set an explicit theme (the Settings picker). */
-  set: (t: Theme) => void;
+  /** Only an explicit picker change should animate from the previous palette. */
+  set: (t: Theme, source?: "picker" | "restore") => void;
   setWallpaperEnabled: (enabled: boolean) => void;
   setPackWallpaper: (id: string) => void;
   refresh: (preserveMissing?: boolean) => void;
@@ -228,8 +228,8 @@ export const useTheme = create<ThemeState>((set, get) => ({
     set({ theme: next });
     if (ALL_THEMES.includes(next)) void usePacks.getState().prepareTheme(next);
   },
-  set: (next: Theme) => {
-    persist(next, true, get().packWallpaperIds);
+  set: (next: Theme, source = "picker") => {
+    persist(next, source === "picker", get().packWallpaperIds);
     set({ theme: next });
     if (ALL_THEMES.includes(next)) void usePacks.getState().prepareTheme(next);
   },
@@ -325,8 +325,10 @@ export function applyLinkedAppearance(key: string, value: string | null): void {
   }
   const state = useTheme.getState();
   if (key === "theme") {
-    if (/^[a-z0-9][a-z0-9._-]{2,79}$/.test(value) && state.theme !== value)
-      state.set(value);
+    if (/^[a-z0-9][a-z0-9._-]{2,79}$/.test(value) && state.theme !== value) {
+      // A hidden WebView can present the first transition frame on reopen.
+      state.set(value, "restore");
+    }
   } else if (key === "wallpaper_enabled") {
     if (value === "on" || value === "off")
       state.setWallpaperEnabled(value === "on");

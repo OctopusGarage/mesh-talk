@@ -57,6 +57,32 @@ it("distinguishes fresh defaults from individually saved appearance choices", ()
   });
 });
 
+it("restores the sidebar palette immediately while manual changes still animate", () => {
+  const root = document.documentElement;
+  useTheme.getState().set("dark");
+  expect(root.classList.contains("theme-transitioning")).toBe(true);
+
+  packs.selected = {
+    format: 1,
+    id: "source.light",
+    kind: "theme",
+    version: "1.0.0",
+    name: "Light",
+    base: "light",
+    colors: { "shell-rail": "43 17% 92%" },
+  };
+  applyLinkedAppearance("theme", "source.light");
+  expect(root.classList.contains("theme-transitioning")).toBe(false);
+  expect(root.classList.contains("dark")).toBe(false);
+  expect(root.dataset.palette).toBe("source.light");
+  expect(root.style.getPropertyValue("--shell-rail")).toBe("43 17% 92%");
+
+  useTheme.getState().toggle();
+  expect(root.classList.contains("theme-transitioning")).toBe(true);
+  applyLinkedAppearance("theme", "dark");
+  expect(root.classList.contains("theme-transitioning")).toBe(false);
+});
+
 it("accepts only valid linked themes and wallpaper choices", () => {
   applyLinkedAppearance("theme", null);
   applyLinkedAppearance("theme", "../../wrong");
