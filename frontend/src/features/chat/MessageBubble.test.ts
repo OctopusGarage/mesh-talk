@@ -493,3 +493,17 @@ it.each([true, false])(
     }
   },
 );
+
+it("only exposes ordinary text to selection and copy translation", () => {
+  const render = (row: Partial<ChatMessage>) =>
+    renderReactions([], false, undefined, "hello", row);
+  expect(render({})).toContain("data-selection-source");
+  for (const row of [
+    { protection: "click" },
+    { protection: "authenticate" },
+    { expiresAtMs: Date.now() + 60000 },
+    { metadataPending: true },
+  ] as const) {
+    expect(render(row)).not.toContain("data-selection-source");
+  }
+});

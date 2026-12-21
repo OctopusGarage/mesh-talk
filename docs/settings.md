@@ -681,7 +681,7 @@ With Google or an AI profile, these actions send the source to that service.
 Editing the source alone does not upload it. Press **Translate** to retry
 or translate edited text. No selection changes chat defaults.
 
-In chat history, copy a message or drag inside a single visible, unprotected text message and click
+In chat history, copy or select text in a visible message without protection or expiry and click
 the Mesh Talk icon to translate. The result can be copied. Only editable inputs
 support replacement. Scrolling dismisses the history icon.
 
@@ -755,6 +755,11 @@ not configured, **Set up AI Translation** opens its editor without changing
 the service used by other chats.
 Automatic translation and draft previews start off. Existing enabled direct
 chats retain English for both sides until you change or reset them.
+
+Protected and expiring messages and drafts cannot be translated, even on device.
+This includes automatic translation, manual requests, comparisons, selected text
+and use as context in direct and group chats. Revealing a protected message
+does not enable translation.
 
 Apple translation runs on device on macOS 15 and later. On Windows, Linux
 and older Macs the service starts off. Select **Google Translate** or **AI Translation** on any
@@ -851,7 +856,7 @@ expands the window. No older page is fetched. Each excerpt is limited to 500 Uni
 total to 3,000, prioritizing recent messages. The request distinguishes the
 speakers by direction in direct chats and by temporary numbers in groups.
 It omits member names and account or device IDs from the speaker fields. With no eligible history,
-only the target is sent. Temporary groups, drafts, expiring targets, comparison
+only the target is sent. Temporary groups, drafts, comparison
 alternatives and external selections never include history.
 
 Requests time out after 30 seconds with a 256 KiB response limit. After an
@@ -937,7 +942,7 @@ of inactivity. The Swift deadline is 15 seconds, or five minutes for an explicit
 download. A dispatched job may fill its original session cache after a row
 unmounts. Queued rows recheck that cache before dispatch. There is no idle polling,
 history scan or cloud fallback. Exclude temporary chats, personal storage,
-protected or concealed text, recalled items, attachments, stickers and code blocks.
+protected, expiring or concealed text, recalled items, attachments, stickers and code blocks.
 
 For native acceptance, check the signed app on both architectures, including
 startup on older systems. Check offline translation of installed pairs,

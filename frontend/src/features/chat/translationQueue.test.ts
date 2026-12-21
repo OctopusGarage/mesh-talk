@@ -110,6 +110,8 @@ it("selects only eligible preceding direct messages in chronological order", () 
     { ...base, text: "outside" },
     base,
     ...[
+      { protection: "click" as const },
+      { protection: "authenticate" as const },
       { id: "hidden" },
       { pending: true },
       { failed: true },
@@ -124,7 +126,7 @@ it("selects only eligible preceding direct messages in chronological order", () 
     { ...base, text: "future" },
   ];
   expect(
-    precedingText(rows, rows.length - 2, 10, (id) => id === "hidden"),
+    precedingText(rows, rows.length - 2, 12, (id) => id === "hidden"),
   ).toEqual([
     { outgoing: false, text: "ok" },
     { outgoing: true, text: "yes" },

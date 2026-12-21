@@ -433,6 +433,7 @@ export function Composer({
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const translationBlocked = !!protection || expiryDurationMs != null;
   const [selectionPanelOpen, setSelectionPanelOpen] = useState(false);
   const [selectionAction, setSelectionAction] = useState<{
     visible: boolean;
@@ -442,6 +443,11 @@ export function Composer({
     end: number;
     text: string;
   }>({ visible: false, x: 0, y: 0, start: 0, end: 0, text: "" });
+
+  if (translationBlocked && (selectionAction.visible || selectionPanelOpen)) {
+    setSelectionPanelOpen(false);
+    setSelectionAction({ ...selectionAction, visible: false, text: "" });
+  }
 
   const keyboardFocusTarget = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -571,10 +577,9 @@ export function Composer({
     text,
     enabled:
       !codeBlock &&
-      !protection &&
+      !translationBlocked &&
       !pendingSend &&
       !admissionPending &&
-      expiryDurationMs == null &&
       !voiceOpen &&
       !suggestions.length,
     change(next) {
@@ -795,7 +800,14 @@ export function Composer({
   const updateSelectionAction = useCallback(() => {
     const textarea = ref.current;
     const root = composerRef.current;
-    if (!textarea || !root || codeBlock || selectionPanelOpen) return;
+    if (
+      !textarea ||
+      !root ||
+      codeBlock ||
+      translationBlocked ||
+      selectionPanelOpen
+    )
+      return;
     const start = textarea.selectionStart ?? 0;
     const end = textarea.selectionEnd ?? 0;
     if (start === end) {
@@ -840,7 +852,7 @@ export function Composer({
       end,
       text: nextText,
     });
-  }, [codeBlock, selectionPanelOpen]);
+  }, [codeBlock, translationBlocked, selectionPanelOpen]);
 
   useEffect(() => {
     const update = () => {

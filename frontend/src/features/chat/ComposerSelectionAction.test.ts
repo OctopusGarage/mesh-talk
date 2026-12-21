@@ -565,3 +565,68 @@ it("offers a history translation after copy without reading the system clipboard
     Range.prototype.getClientRects = old;
   }
 });
+
+it.each([
+  { initialProtection: "click" as const },
+  { initialProtection: "authenticate" as const },
+  { expiryDurationMs: 60000 },
+])(
+  "blocks selection translation in a restricted draft %j",
+  async (restriction) => {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: () => true,
+          placeholder: "Message",
+          mentionNames: [],
+          initialDraft: "private",
+          ...restriction,
+        }),
+      ),
+    );
+    const input = container.querySelector<HTMLTextAreaElement>(
+      '[data-testid="composer-input"]',
+    )!;
+    await act(async () => {
+      input.focus();
+      input.setSelectionRange(0, 4);
+      input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+    expect(
+      container.querySelector('[data-testid="composer-selection-action"]'),
+    ).toBeNull();
+  },
+);
+
+it("discards a draft selection when expiry is enabled and does not revive it", async () => {
+  const render = async (expiryDurationMs: number | null) => {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: () => true,
+          placeholder: "Message",
+          mentionNames: [],
+          initialDraft: "private",
+          expiryDurationMs,
+        }),
+      ),
+    );
+  };
+  await render(null);
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '[data-testid="composer-input"]',
+  )!;
+  const action = () =>
+    container.querySelector('[data-testid="composer-selection-action"]');
+  await act(async () => {
+    input.focus();
+    input.setSelectionRange(0, 4);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(action()).not.toBeNull();
+  await render(60000);
+  expect(action()).toBeNull();
+  await render(null);
+  expect(action()).toBeNull();
+});

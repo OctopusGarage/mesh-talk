@@ -1,7 +1,7 @@
 import { useSettings } from "@/store/settings";
 import { profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
-import { languageName } from "./translationQueue";
+import { languageName, translationRestricted } from "./translationQueue";
 import {
   useComparison,
   useMessageTranslation,
@@ -1012,9 +1012,10 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
+  const restricted = translationRestricted(m);
   const translationText =
     hidden ||
-    m.protection ||
+    restricted ||
     m.recalled ||
     isSticker ||
     isFile ||
@@ -1028,7 +1029,7 @@ export function MessageBubble({
     translationId,
     translationText,
     mine,
-    m.expiresAtMs == null ? "message" : "expiring",
+    restricted ? "restricted" : "message",
     undefined,
     readHistory,
   );
@@ -1037,7 +1038,7 @@ export function MessageBubble({
     translationId,
     translationText,
     mine,
-    m.expiresAtMs != null,
+    restricted,
   );
   const translated = translation.result;
   const retryTranslation = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -1488,7 +1489,7 @@ export function MessageBubble({
                   >
                     <span
                       data-selection-source={
-                        !hidden && !m.protection && !m.recalled ? "" : undefined
+                        !hidden && !restricted && !m.recalled ? "" : undefined
                       }
                     >
                       {renderWithMentions(displayedText, { ownBubble: mine })}

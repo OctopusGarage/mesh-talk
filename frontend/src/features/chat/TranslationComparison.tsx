@@ -276,7 +276,7 @@ type Props = {
   id: string;
   text: string;
   mine: boolean;
-  expiring: boolean;
+  restricted: boolean;
   extra: Service[];
   version: number;
   primary: Service;
@@ -290,14 +290,14 @@ type Props = {
   correctTarget: () => void;
 };
 function useExtra(
-  { id, text, mine, expiring, once, tx }: Props,
+  { id, text, mine, restricted, once, tx }: Props,
   service?: Service,
 ) {
   return useMessageTranslation(
     id,
     service ? text : "",
     mine,
-    expiring ? "expiring" : "message",
+    restricted ? "restricted" : "message",
     service ? { service, once, visible: tx.visible } : undefined,
   );
 }

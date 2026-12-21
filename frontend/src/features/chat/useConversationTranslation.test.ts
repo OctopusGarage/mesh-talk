@@ -890,7 +890,7 @@ it("reuses only exact unlocked session results across full page unmounts, includ
   let target = "en";
   let generation = 1;
   let text = "明天见";
-  let expiring = false;
+  let restricted = false;
   vi.mocked(invoke)
     .mockReset()
     .mockImplementation(async (cmd) => {
@@ -918,7 +918,7 @@ it("reuses only exact unlocked session results across full page unmounts, includ
       "id",
       text,
       false,
-      expiring ? "expiring" : "message",
+      restricted ? "restricted" : "message",
     );
     return createElement(
       "span",
@@ -997,24 +997,25 @@ it("reuses only exact unlocked session results across full page unmounts, includ
     lock.locked = false;
     await render("bob");
     expect(host.textContent).toBe("result-7");
-    expiring = true;
+    restricted = true;
     await render("bob");
-    expect(host.textContent).toBe("result-8");
+    expect(host.textContent).toBe("");
     await render("bob", false);
     await render("bob");
-    expect(host.textContent).toBe("result-9");
-    expiring = false;
+    expect(host.textContent).toBe("");
+    expect(requests).toBe(7);
+    restricted = false;
     provider = "relay";
     await render("other-page");
     await render("bob");
-    expect(host.textContent).toBe("result-10");
+    expect(host.textContent).toBe("result-8");
     await render("other-page");
     await render("bob");
-    expect(requests).toBe(10);
+    expect(requests).toBe(8);
     revision = "second";
     await render("other-page");
     await render("bob");
-    expect(host.textContent).toBe("result-11");
+    expect(host.textContent).toBe("result-9");
     expect(invoke).toHaveBeenLastCalledWith(
       "translate_message",
       expect.objectContaining({

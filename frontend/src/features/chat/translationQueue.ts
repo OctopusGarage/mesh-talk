@@ -7,6 +7,14 @@ export type HistoryReader = (
 
 const TOPIC_GAP_MS = 30 * 60_000;
 
+export function translationRestricted(message: ChatMessage) {
+  return (
+    !!message.protection ||
+    message.expiresAtMs != null ||
+    !!message.metadataPending
+  );
+}
+
 export function precedingText(
   messages: readonly ChatMessage[],
   index: number,
@@ -16,7 +24,7 @@ export function precedingText(
 ) {
   const lines: ReturnType<HistoryReader> = [];
   const target = messages[index];
-  if (!target) return lines;
+  if (!target || translationRestricted(target)) return lines;
   // The host labels the target 0 (self) or 1 (incoming). No stable
   // member identifier leaves this per-request map.
   const speakers = groupAuthor ? new Map<string, number>() : undefined;
@@ -46,11 +54,9 @@ export function precedingText(
       m.call ||
       m.announcement ||
       m.recalled ||
-      m.protection ||
-      m.expiresAtMs != null ||
+      translationRestricted(m) ||
       m.file ||
       m.sticker ||
-      m.metadataPending ||
       concealed(m.id) ||
       !eligibleText(m.text) ||
       decodeCodeBlock(m.text)

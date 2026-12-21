@@ -399,7 +399,7 @@ export function useMessageTranslation(
   id: string,
   text: string,
   mine = false,
-  kind: "message" | "expiring" | "draft" | "draft_once" = "message",
+  kind: "message" | "restricted" | "draft" | "draft_once" = "message",
   comparison?: {
     service: Service;
     once: boolean;
@@ -446,7 +446,8 @@ export function useMessageTranslation(
   // does not inspect fresh text. Keep mounted results stable as a row leaves.
   const anchorVisible = comparison?.visible;
   const visible = inView === row && anchorVisible !== false;
-  const observe = !comparison && !draft && !!source && !!text;
+  const observe =
+    kind !== "restricted" && !comparison && !draft && !!source && !!text;
   useEffect(() => {
     // Wait for the comparison row to commit before starting billable work.
     // Replayed mount effects must not consume a failed request as a retry.
@@ -498,6 +499,7 @@ export function useMessageTranslation(
     ? JSON.stringify({ once: singleActive, outgoing: mine, lines })
     : undefined;
   const identity =
+    kind !== "restricted" &&
     source &&
     (relay ? !!relayRevision : online || context?.native_available !== false) &&
     !context?.retryLoad
@@ -789,7 +791,7 @@ export function useComparison(
   id: string,
   text: string,
   mine: boolean,
-  expiring: boolean,
+  restricted: boolean,
 ) {
   const state = useContext(TranslationContext);
   const source = tx.source;
@@ -808,7 +810,7 @@ export function useComparison(
       id,
       revision.version,
       mine,
-      expiring,
+      restricted,
       state?.enabled,
       state?.direction,
       state?.compare,
@@ -912,7 +914,7 @@ export function useComparison(
             version: revision.version,
             text,
             mine,
-            expiring,
+            restricted,
             extra,
             primary,
             source,
