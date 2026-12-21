@@ -3999,6 +3999,15 @@ not the shared resumed trace label. Capture that one-shot child before waiting
 for its later projection; retain exact private-receipt evidence before release.
 The paid-pair classifier regression rejects foreground resumes and unprotected
 turns while the real Noise scenarios retain admission and recovery assertions.
+In the [second executor setup](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs),
+a new natural read invalidates prior settlement even when the signed tail matches.
+Once both publisher inputs are consumed and neither pair is outstanding, B can
+request one fresh comparison for that exact invalidated corpus. Keep the original
+setup deadline and require current settlement before releasing the paid read.
+When a protected continuation takes the initial demand for a natural read, renew
+that demand at most once after the observed unpaired child retires. An older
+page, missing lifetime, or outstanding pair cannot establish this condition.
+Only an actual live natural read can open the hold.
 When inventory ordering selects a different continuation path, construct canonical
 signed fixture events with noncolliding deterministic identifiers and assert the
 actual persisted key ordering. Distinguish durable commit, completed publication

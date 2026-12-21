@@ -237,6 +237,9 @@ impl ColdControlScope {
     fn ready_for(&self, corpus: ColdControlCorpus) -> bool {
         self.ready() && self.settled_corpus == Some(corpus)
     }
+    fn needs_fresh_read(&self, corpus: ColdControlCorpus) -> bool {
+        !self.settled && self.pair_retired() && self.settled_corpus == Some(corpus)
+    }
 }
 
 // Current metadata and the normal validator's processed-input index prove the
@@ -475,13 +478,17 @@ fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_p
         !scope.ready_for(old),
         "strict current settlement is still owed after a natural read"
     );
+    assert!(scope.needs_fresh_read(old));
+    assert!(!scope.needs_fresh_read(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
     assert!(scope.ready_for(new));
+    assert!(!scope.needs_fresh_read(new));
     assert!(
         !scope.ready_for(old),
         "the old tail cannot certify the new corpus"
     );
     scope.observe_corpus("control_task paired=true protected=true", Some(new));
+    assert!(!scope.needs_fresh_read(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
     assert!(
         !scope.ready_for(new),
@@ -706,6 +713,15 @@ impl ControlTestPages {
             .find(|page| page.task == task)
             .cloned()
     }
+    fn protected_read_retired_since(&self, start: std::time::Instant) -> bool {
+        self.pages.back().is_some_and(|page| {
+            page.dispatched_at >= start
+                && page.dispatch().is_some_and(|d| d.protected && !d.paired)
+                && self
+                    .lifetime(page.task)
+                    .is_some_and(|lifetime| lifetime.upgrade().is_none())
+        })
+    }
     pub fn summary(&self) -> Vec<String> {
         self.pages
             .iter()
@@ -793,6 +809,24 @@ async fn control_page_observer_rejects_retired_children_and_preserves_exact_disp
         assert_eq!(original.task, child.id());
         let dispatch = original.dispatch().unwrap();
         assert!(dispatch.protected && dispatch.resumed && !dispatch.replacement && !dispatch.hint);
+        {
+            let mut history = ControlTestPages::default();
+            let mut page = original.clone();
+            page.origin = page.origin.replace("paired=true", "paired=false");
+            let start = page.dispatched_at;
+            history.pages.push_back(page);
+            assert!(!history.protected_read_retired_since(start));
+            let token = Arc::new(());
+            let mut origin = pages.lock().unwrap().origins.back().unwrap().clone();
+            origin.lifetime = Some(Arc::downgrade(&token));
+            history.origins.push_back(origin);
+            assert!(!history.protected_read_retired_since(start));
+            drop(token);
+            assert!(history.protected_read_retired_since(start));
+            assert!(!history.protected_read_retired_since(start + Duration::from_secs(1)));
+            history.pages.push_back(original.clone());
+            assert!(!history.protected_read_retired_since(start));
+        }
         // Retired comparison churn must not evict the one still-live child
         // from either bounded ledger. This fails under oldest-first eviction.
         for nonce in 2..=66u8 {
@@ -2971,10 +3005,26 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                     send_boundary_wake(&owner, other).await;
                     send_boundary_wake(&reference, other).await;
                     assert_eq!(held_pages.lock().unwrap().len(), 1, "B preparation precedes the second wire hold");
-                    while !scope.lock().unwrap().ready_for(expected)
-                        || other.account_document_meta(&tail.key).as_ref() != Some(&tail)
-                        || !executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
-                    {
+                    let mut requested = false;
+                    loop {
+                        let (settled, invalidated) = {
+                            let state = scope.lock().unwrap();
+                            (state.ready_for(expected), state.needs_fresh_read(expected))
+                        };
+                        if (settled || invalidated && !requested)
+                            && other.account_document_meta(&tail.key).as_ref() == Some(&tail)
+                            && executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
+                        {
+                            if settled {
+                                break;
+                            }
+                            // A natural read can invalidate a previously settled tail
+                            // while B consumes the requester's input. Request one real
+                            // comparison without publishing another revision or
+                            // accepting stale settlement as readiness.
+                            requested = true;
+                            other.request_sibling_pull_for_test(&owner.identity.public());
+                        }
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
                 })
@@ -3093,9 +3143,24 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                     // Receiver-owned demand opens the original natural page.
                     // A publisher Wake here could instead preempt a prior read
                     // into the paired origin this first hold must not accept.
+                    let requested_at = std::time::Instant::now();
                     other.request_sibling_pull_for_test(&reference.identity.public());
+                    let mut renewed = false;
                     super::cold_account_setup(super::observe_account_fixture_condition(|| {
-                        executor_natural_seen.load(std::sync::atomic::Ordering::Acquire)
+                        if executor_natural_seen.load(std::sync::atomic::Ordering::Acquire) {
+                            return true;
+                        }
+                        // A protected continuation can consume the initial demand.
+                        // It cannot stand in for the natural read or its later pair.
+                        if !renewed
+                            && executor_rejected_requests.lock().unwrap()[2] > 0
+                            && b_requester_scope.lock().unwrap().pair_retired()
+                            && b_requester_pages.lock().unwrap().protected_read_retired_since(requested_at)
+                        {
+                            renewed = true;
+                            other.request_sibling_pull_for_test(&reference.identity.public());
+                        }
+                        false
                     })).await.unwrap_or_else(|error| panic!("real Control input and receiver demand must start the executor's natural read: {error:?}; rejected_no_live_missing_dispatch_ineligible_origin={:?}; pages={:?}", *executor_rejected_requests.lock().unwrap(), b_requester_pages.lock().unwrap().summary()));
                     // No unrelated preparation is performed under this hold:
                     // the next real revision creates the same-source pair.
