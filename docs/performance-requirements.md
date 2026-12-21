@@ -600,6 +600,14 @@ their own bounded work budgets and progress evidence.
 
 ### Mobile conversation checks
 
+An authenticated phone contact refresh can query up to eight locally
+announced LAN offices, two at a time with 200 ms per attempt. Reuse one
+in-memory batch for 30 seconds while the eligible addresses, keys and
+privacy generation stay unchanged. Drop the batch with the gateway.
+Sealed reads recheck eligibility without network work. No idle timer,
+broadcast extension or persistent desktop cache. Exercise a routed-only
+peer, cache reuse and policy withdrawal in the LAN contacts loopback test.
+
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
 at their existing backoff deadlines. Exercise four desktop sockets

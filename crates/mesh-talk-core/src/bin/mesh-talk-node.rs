@@ -941,6 +941,7 @@ async fn run_post_office(
     } else {
         None
     };
+    let mut lan_listener = None;
     let local_office = if let (Some(port), Some(grants)) =
         (args.office_http_port, args.office_http_grants.as_ref())
     {
@@ -990,7 +991,10 @@ async fn run_post_office(
         )
         .await
         {
-            Ok(office) => office,
+            Ok(office) => office.map(|(office, listener)| {
+                lan_listener = Some(listener);
+                office
+            }),
             Err(_) => {
                 // A stale interface after DHCP changes must not take federation offline.
                 emit("operation=lan_office_start state=unavailable");
@@ -1019,7 +1023,8 @@ async fn run_post_office(
             ))
         })
     });
-    let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust);
+    let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust)
+        .with_lan_listener(lan_listener);
     let endpoint = match args.drive_config.as_deref() {
         Some(path) => endpoint.with_drive_config(path)?,
         None => endpoint,

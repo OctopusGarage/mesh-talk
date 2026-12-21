@@ -508,6 +508,17 @@ The computer need not stay online once the phone has saved the route.
 
 A signed-in desktop suggests the HTTPS origins and signing keys from its
 [configured routes](#connect-a-signed-in-desktop-to-a-public-mailbox).
+When an enrolled phone loads contacts, the responding computer can also
+discover HTTPS listeners on LAN offices. It queries a fresh local roster
+entry over Noise pinned to the announced keys. The office answers
+`MTLANHTTPS1` on its bound LAN interface with its HTTPS origin, a newline
+and the public root in DER. The desktop derives the signing key from the
+authenticated peer and checks the root against the advertised .local host.
+Routed introductions and stale routes are ineligible. Dynamic entries fill
+remaining slots after configured and synchronized recommendations. They
+stay local to this gateway and never update the account device directory.
+A listener announcement confers no trust or mailbox grant.
+
 To include other offices or a LAN root, set `MESH_TALK_PWA_OFFICES`
 before startup. Supply a JSON array of up to eight entries (12 KiB total)
 such as `[{"url":"https://office.example","key":"<64 hex digits>"}]`.

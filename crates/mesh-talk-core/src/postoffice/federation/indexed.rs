@@ -154,6 +154,7 @@ pub struct IndexedRelayEndpoint {
     office: IndexedPostOffice,
     drive: Option<Arc<crate::postoffice::drive::Service>>,
     conference: Option<Arc<crate::postoffice::conference::Service>>,
+    lan_listener: Option<crate::lan_https::OfficeListener>,
     turn_issuer: Option<Arc<crate::postoffice::turn::Issuer>>,
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
@@ -176,6 +177,11 @@ impl IndexedRelayEndpoint {
         Ok(self)
     }
 
+    pub fn with_lan_listener(mut self, listener: Option<crate::lan_https::OfficeListener>) -> Self {
+        self.lan_listener = listener;
+        self
+    }
+
     pub fn with_turn_issuer(mut self, path: &std::path::Path) -> std::io::Result<Self> {
         self.turn_issuer = Some(Arc::new(crate::postoffice::turn::Issuer::load(path)?));
         Ok(self)
@@ -190,6 +196,7 @@ impl IndexedRelayEndpoint {
             office,
             drive: None,
             conference: None,
+            lan_listener: None,
             turn_issuer: None,
             directory,
             trust,
@@ -582,6 +589,17 @@ impl IndexedRelayEndpoint {
         let first = tokio::time::timeout(ROUND_TIMEOUT, channel.recv())
             .await
             .map_err(|_| "relay first-frame deadline exceeded".to_string())??;
+        if first == crate::lan_https::OFFICE_QUERY {
+            let local = channel.tcp_local_addr()?.ip().to_canonical();
+            let remote = channel.tcp_peer_addr()?.ip().to_canonical();
+            if let Some(listener) = &self.lan_listener
+                && local == std::net::IpAddr::V4(listener.ip)
+                && matches!(remote, std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback())
+            {
+                send_frame(&mut channel, &listener.reply).await?;
+            }
+            return Ok(());
+        }
         if mesh_talk_protocol::plain_custody::is_custody_control(&first) {
             return super::super::plain_custody::serve(
                 &self.office,

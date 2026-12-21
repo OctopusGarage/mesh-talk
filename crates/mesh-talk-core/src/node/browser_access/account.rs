@@ -311,11 +311,12 @@ impl BrowserAccess {
         } else {
             None
         };
-        let offices = self
+        let (mut offices, discovered) = self
             .directory_offices
             .lock()
             .expect("office directory")
             .clone();
+        super::merge_offices(&mut offices, discovered.current(&self.node));
         let reply = serde_json::json!({
             "historyVersion":version, "unchanged":unchanged,
             "nonce":hex::encode(nonce),"account":command.account, "online":online,

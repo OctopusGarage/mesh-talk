@@ -1966,7 +1966,10 @@ Network labels describe the address only. Keep up to 32 drafts and short
 previews per tab in memory. Browser navigation state contains only view names.
 
 The signed contacts response binds both the gateway list and office suggestions
-to the request nonce. Link confirmation enables automatic account probes.
+to the request nonce. The responding desktop can append live LAN offices using a
+policy-checked Noise query on a contacts request. Recheck authorization after
+the network wait. Keep transient listeners out of synchronized device records.
+Link confirmation enables automatic account probes.
 Verify the pinned office and a read using the phone's own grant before adding a
 route. Preserve separate permission for restricted mailboxes.
 An operator may authorize the entire account or delegate a single mailbox.

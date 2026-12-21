@@ -159,6 +159,9 @@ reachable while the phone loads contacts and learns the other addresses.
 The phone remembers verified local gateways and prefers a healthy, faster
 connection. Each HTTPS certificate must be trusted by the phone. Automatic
 discovery covers local and LAN addresses, including `.local` names.
+To find nearby LAN offices, refresh contacts while your computer is on the
+same network as the offices. The computer must allow post offices, and the
+offices must have their LAN HTTPS listeners enabled.
 Open **Connection details → LAN certificates** from the contact list to
 review certificates shared by your computers and suggested LAN offices.
 Hosts sharing one root appear together. Compare each fingerprint with the

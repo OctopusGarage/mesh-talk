@@ -83,13 +83,18 @@ impl Settings {
     }
 }
 
+type Attached = (
+    std::sync::Arc<office_http::Office>,
+    lan_https::OfficeListener,
+);
+
 pub(super) async fn attach(
     background: &mut BackgroundTasks,
     keystore: &Path,
     store: IndexedPostOffice,
     identity: DeviceIdentity,
     directory: Option<FederationDirectory>,
-) -> Result<Option<std::sync::Arc<office_http::Office>>, Box<dyn std::error::Error>> {
+) -> Result<Option<Attached>, Box<dyn std::error::Error>> {
     let base = keystore.with_extension("lan-office");
     if !base.try_exists()? {
         return Ok(None);
@@ -136,7 +141,7 @@ pub(super) async fn attach(
         None,
     )?;
     let listener = tokio::net::TcpListener::bind((config.ip, config.port)).await?;
-    let (tls, _) = lan_https::identity(&base.join(&config.host), &config.host)?;
+    let (tls, root) = lan_https::identity(&base.join(&config.host), &config.host)?;
     let (stop, mut receiver) = watch::channel(false);
     background.office_http = Some((
         stop,
@@ -147,7 +152,10 @@ pub(super) async fn attach(
             .await;
         }),
     ));
-    Ok(Some(office))
+    Ok(Some((
+        office,
+        lan_https::OfficeListener::new(config.ip, &config.host, config.port, &root),
+    )))
 }
 
 #[cfg(test)]

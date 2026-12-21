@@ -11,6 +11,26 @@ use tokio_rustls::{
     rustls::{ServerConfig, crypto::ring, pki_types::PrivatePkcs8KeyDer},
 };
 
+pub(crate) const OFFICE_QUERY: &[u8] = b"MTLANHTTPS1";
+
+/// Public listener information for authenticated clients on the bound LAN.
+#[derive(Clone)]
+pub struct OfficeListener {
+    pub(crate) ip: std::net::Ipv4Addr,
+    pub(crate) reply: Arc<[u8]>,
+}
+
+impl OfficeListener {
+    pub fn new(ip: std::net::Ipv4Addr, host: &str, port: u16, root: &[u8]) -> Self {
+        let mut reply = format!("https://{host}:{port}\n").into_bytes();
+        reply.extend_from_slice(root);
+        Self {
+            ip,
+            reply: reply.into(),
+        }
+    }
+}
+
 const ROOT: &str = "Mesh-Talk-Phone-CA.cer";
 const KEY: &str = "server.pk8";
 const LEAF: &str = "server.der";
