@@ -92,6 +92,13 @@ it("retains the draft when durable admission rejects", async () => {
   ).toBe(false);
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
+  const retry = deferred<boolean>();
+  send.mockReturnValueOnce(retry.promise);
+  await click();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('[role="status"]')).not.toBeNull();
+  await act(async () => retry.resolve(true));
+  expect(host.querySelector("textarea")!.value).toBe("");
 });
 it("clears only after durable admission succeeds", async () => {
   const admission = deferred<boolean>();
@@ -112,6 +119,16 @@ it("preserves edited drafts after an earlier admission succeeds", async () => {
   await edit("Keep this new draft.");
   await act(async () => admission.resolve(true));
   expect(host.querySelector("textarea")!.value).toBe("Keep this new draft.");
+});
+it("reports an earlier rejection without replacing new edits", async () => {
+  const admission = deferred<boolean>();
+  send.mockReturnValue(admission.promise);
+  await render();
+  await click();
+  await edit("Keep these edits.");
+  await act(async () => admission.resolve(false));
+  expect(host.querySelector("textarea")!.value).toBe("Keep these edits.");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
 it("keeps a draft when durable admission throws", async () => {
   send.mockRejectedValueOnce(new Error("policy changed"));

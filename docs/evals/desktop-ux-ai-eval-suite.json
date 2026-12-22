@@ -229,10 +229,28 @@
       "min_score": 0.85,
       "scenario": "Read a conversation, play a received voice message, then select, copy or reply to a message using its menu.",
       "rubric": [
+        "Check stable attachment identities after removal, quote and send feedback, reduced motion and prevention of historical replay of reaction counts and delivery receipts.",
         "Keep selectable content and contextual commands distinct. Long menus must keep all actions reachable.",
         "Distinguish a pending download from unavailable audio. Check pause, resume, playback speed and retry after a playback failure."
       ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": ["common", "message", "files", "voiceCapture", "composer", "codeBlock", "translation"]
+      },
       "context_files": [
+        "frontend/src/lib/motion.ts",
+        "frontend/src/lib/motion.test.ts",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/VoiceMessage.test.ts",
+        "frontend/src/features/chat/useCopyFeedback.test.ts",
+        "frontend/e2e/chat.spec.ts",
+        "frontend/e2e/composer-preview-layout.spec.ts",
+        "frontend/e2e/history-motion.spec.ts",
+        "frontend/src/features/chat/useCopyFeedback.ts",
+        "docs/help/topics/send-files.md",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/index.css",
         "frontend/src/features/chat/ReplyPreview.tsx",
         "frontend/src/features/chat/VoiceMessage.tsx",
         "frontend/src/features/chat/CodeBlockView.tsx",
@@ -354,9 +372,24 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to preview images and video, read text and inspect QR results.",
       "rubric": [
-        "Preserve media proportions and explicit control over playback, copying and opening decoded links."
+        "Preserve media proportions and explicit control over playback, copying and opening decoded links.",
+        "Inspect the image flight from and back to a visible thumbnail. Verify reduced motion, rapid dismissal, offscreen fallback, focus without scrolling and separation from zoom and pan."
       ],
       "context_files": [
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/MediaPreview.test.ts",
+        "frontend/src/features/chat/ImageQrResult.test.ts",
+        "frontend/e2e/media-recovery.spec.ts",
+        "frontend/e2e/media-scroll.spec.ts",
+        "docs/help/topics/send-files.md",
+        "docs/help/topics/privacy.md",
+        "frontend/src/features/chat/ProtectedMessage.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/useImageViewport.ts",
+        "frontend/src/features/chat/useMediaPreviewSource.ts",
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/lib/motion.ts",
+        "frontend/src/lib/sensitiveClipboard.ts",
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/mediaFile.tsx",
         "frontend/src/features/chat/ImageQrResult.tsx",

@@ -359,7 +359,14 @@ function rememberSheet(sheet: HTMLDialogElement) {
   );
 }
 const voice = voiceSession(t, rememberSheet);
-const tools = chatTools($, t, field, rememberSheet, schedulePosition);
+const tools = chatTools(
+  $,
+  t,
+  field,
+  rememberSheet,
+  schedulePosition,
+  resetEdge,
+);
 let dayFormat: Intl.DateTimeFormat, timeFormat: Intl.DateTimeFormat;
 function dateFormats() {
   dayFormat = new Intl.DateTimeFormat(locale, {
@@ -401,12 +408,17 @@ window.addEventListener("pageshow", scheduleViewport);
 document.addEventListener("focusin", scheduleViewport);
 // A short standalone swipe starts inside the screen, leaving the outer
 // system gesture strip and interactive controls to their native owners.
-let edge: { x: number; y: number; at: number } | undefined;
+let edge: { x: number; y: number; peak: number; at: number } | undefined;
 const chatView = $("chat");
+function resetEdge() {
+  edge = undefined;
+  chatView.style.removeProperty("--edge-offset");
+  chatView.classList.remove("tracking-edge");
+}
 chatView.addEventListener(
   "touchstart",
   (event) => {
-    edge = undefined;
+    resetEdge();
     if (
       !document.documentElement.hasAttribute("data-standalone") ||
       event.touches.length !== 1 ||
@@ -417,37 +429,50 @@ chatView.addEventListener(
     )
       return;
     const { clientX: x, clientY: y } = event.touches[0];
-    if (x >= 16 && x <= 40) edge = { x, y, at: event.timeStamp };
+    if (x >= 16 && x <= 40) edge = { x, y, peak: x, at: event.timeStamp };
   },
   { passive: true },
 );
 chatView.addEventListener(
   "touchmove",
   (event) => {
+    if (!edge) return;
+    const point = event.touches[0];
     if (
-      edge &&
-      (event.touches.length !== 1 ||
-        Math.abs(event.touches[0].clientY - edge.y) > 26)
+      event.touches.length !== 1 ||
+      sending ||
+      !$("lookup").hidden ||
+      Math.abs(point.clientY - edge.y) > 26 ||
+      point.clientX < edge.peak - 12 ||
+      event.timeStamp - edge.at >= 550 ||
+      document.querySelector("dialog[open]")
     )
-      edge = undefined;
+      return resetEdge();
+    edge.peak = Math.max(edge.peak, point.clientX);
+    const distance = Math.max(0, point.clientX - edge.x - 6);
+    chatView.classList.add("tracking-edge");
+    chatView.style.setProperty(
+      "--edge-offset",
+      Math.min(distance * 0.55, 60) + "px",
+    );
   },
   { passive: true },
 );
-chatView.addEventListener("touchcancel", () => {
-  edge = undefined;
-});
+chatView.addEventListener("touchcancel", resetEdge);
 chatView.addEventListener("touchend", (event) => {
   const start = edge;
-  edge = undefined;
+  resetEdge();
   const touch = event.changedTouches[0];
   if (
     start &&
+    $("lookup").hidden &&
     touch &&
     !event.touches.length &&
     screen === "chat" &&
     !sending &&
     !document.querySelector("dialog[open]") &&
     event.timeStamp - start.at < 550 &&
+    touch.clientX >= start.peak - 12 &&
     touch.clientX - start.x > 80 &&
     Math.abs(touch.clientY - start.y) < 26
   )
@@ -537,6 +562,7 @@ for (const button of $("preferences").querySelectorAll<HTMLElement>(
 let returning = false,
   returnDevice: string | undefined;
 function show(next: string) {
+  resetEdge();
   if (next !== "chat") ($("older-history") as HTMLDialogElement).close();
   voice.reset();
   returning = screen === "chat" && next === "choose";
@@ -2557,8 +2583,21 @@ function paint(rows: View, bottom = false, opening = false) {
   const focusId = list.contains(focused)
     ? focused?.closest("li")?.dataset.message
     : null;
-  list.replaceChildren(...items);
-  if (focusId) {
+  // Keep unchanged rows in place when receipts or the tail change. Detached
+  // buttons lose keyboard focus, touch tracking and active text selection.
+  if (opening) list.replaceChildren(...items);
+  else {
+    const existing = Array.from(list.children);
+    for (const [index, item] of items.entries()) {
+      const current = existing[index];
+      if (!current) list.append(item);
+      else if (current instanceof HTMLLIElement && current.isEqualNode(item))
+        items[index] = current;
+      else current.replaceWith(item);
+    }
+    for (const extra of existing.slice(items.length)) extra.remove();
+  }
+  if (focusId && !focused?.isConnected) {
     const replacement = items.find((node) => node.dataset.message === focusId);
     (replacement?.querySelector("button") ?? $("find")).focus({
       preventScroll: true,
@@ -4167,6 +4206,7 @@ refresh.onclick = () => {
 document.addEventListener("visibilitychange", () => {
   historyCheck = undefined;
   if (document.hidden) {
+    resetEdge();
     discovery = undefined;
     suspendListener();
     savePosition();
@@ -4248,6 +4288,7 @@ field.onkeydown = (event) => {
 };
 async function send(text?: string, automatic = false) {
   if (sending || !recipient) return;
+  resetEdge();
   if (!automatic) recoveryStep = 0;
   let waitingForNetwork = false;
   const target = recipient;

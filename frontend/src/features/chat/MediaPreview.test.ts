@@ -207,6 +207,7 @@ async function renderImage(
   readOnly = false,
   localPreview?: { url: string; current: () => boolean; release: () => void },
   fileConv = "ordinary-image",
+  temporaryReveal = false,
 ) {
   await act(async () =>
     root.render(
@@ -219,6 +220,7 @@ async function renderImage(
           size: 100,
           mime: "image/png",
           readOnly,
+          temporaryReveal,
           localPreview,
         }),
       ),
@@ -232,8 +234,8 @@ async function loadImage(image: HTMLImageElement, width = 800, height = 600) {
   });
   await act(async () => image.dispatchEvent(new Event("load")));
 }
-async function openImage() {
-  await renderImage();
+async function openImage(temporaryReveal = false) {
+  await renderImage(false, undefined, "ordinary-image", temporaryReveal);
   await loadImage(
     host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
   );
@@ -501,7 +503,7 @@ it("keeps history images noninteractive through preparation and display", async 
   expect(image.style.opacity).toBe("1");
   expect(host.querySelector("button")).toBeNull();
 });
-async function openSelectableImage() {
+async function openSelectableImage(temporaryReveal = false) {
   const { chat } = await import("@/lib/api");
   vi.spyOn(chat, "imageTextRegions").mockResolvedValue([
     { text: "图片里的文字", bounds: [0, 0, 0.5, 0.1] },
@@ -522,7 +524,7 @@ async function openSelectableImage() {
       }
     },
   );
-  const image = await openImage();
+  const image = await openImage(temporaryReveal);
   vi.useFakeTimers();
   try {
     await loadImage(image);
@@ -1016,6 +1018,7 @@ it("releases a failed explicit original read so the user can retry", async () =>
   );
   expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
   expect(state.originalError).toBeNull();
+  expect(document.activeElement?.textContent).toBe("files.viewFullSize");
 
   state.url = "blob:recovered-original";
   await act(async () => openOriginal());
@@ -1367,11 +1370,14 @@ it("keeps play available without a poster and retries a real playback failure", 
   expect(player.play).toHaveBeenCalled();
   await act(async () => player.dispatchEvent(new Event("playing")));
   expect(state.capturePoster).toHaveBeenCalledWith(player, "ordinary-image");
+  player.tabIndex = 0;
+  player.focus();
   await act(async () => player.dispatchEvent(new Event("error")));
   const fallback = host.querySelector(
     '[data-testid="file-video-unsupported"]',
   )!;
   expect(fallback.textContent).toContain("files.videoUnsupported");
+  expect(document.activeElement).toBe(fallback.querySelector("button"));
   expect(fallback.textContent).toContain("files.openVideo");
   expect(
     host.querySelector('[data-testid="media-detail-save"]'),
@@ -1774,6 +1780,44 @@ it("plays a selected local clip only for the outgoing owner before availability"
   expect(host.querySelector("video")).toBeNull();
 });
 
+it("lets a timed reveal copy recognized text without creating a disposable edit", async () => {
+  await openSelectableImage(true);
+  const review = [...host.querySelectorAll("button")].find((node) =>
+    node.textContent?.startsWith("files.reviewText"),
+  )!;
+  await act(async () => review.click());
+  const panel = host.querySelector<HTMLElement>("[data-preview-panel]")!;
+  expect(panel.querySelector("textarea")!.readOnly).toBe(true);
+  expect(panel.textContent).toContain("files.temporaryReviewHint");
+  await act(async () => panel.querySelector("button")!.click());
+  expect(state.writeText).toHaveBeenCalledWith("图片里的文字");
+});
+it("copies unchanged OCR text and keeps keyboard traversal inside review", async () => {
+  await openSelectableImage();
+  const review = [...host.querySelectorAll("button")].find((node) =>
+    node.textContent?.startsWith("files.reviewText"),
+  );
+  await act(async () => review!.click());
+  const panel = host.querySelector<HTMLElement>("[data-preview-panel]")!;
+  const area = panel.querySelector("textarea")!;
+  const copy = panel.querySelector("button")!;
+  expect(copy.disabled).toBe(false);
+  await act(async () => copy.click());
+  expect(state.writeText).toHaveBeenCalledWith(area.value);
+  area.focus();
+  await previewKey(area, "Tab");
+  expect(document.activeElement).toBe(copy);
+  await previewKey(copy, "Tab", { shiftKey: true });
+  expect(document.activeElement).toBe(area);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(area, "");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(copy.disabled).toBe(true);
+});
 it("copies only the reviewed range, retains corrections in the preview and restores focus on Escape", async () => {
   const image = await openSelectableImage();
   const review = () =>
@@ -1852,13 +1896,46 @@ async function editTranscript() {
   });
   return area;
 }
+it("does not acknowledge a newer edit when a previous clipboard write finishes", async () => {
+  const image = await openSelectableImage();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await previewKey(image, "E", { metaKey: true, shiftKey: true });
+  const area = await editTranscript();
+  let finish!: () => void;
+  state.writeText.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("[data-preview-panel] button")!
+      .click(),
+  );
+  Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!.call(area, "New correction");
+  await act(async () => {
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => finish());
+  expect(host.textContent).not.toContain("common.copied");
+  await previewKey(area, "Escape");
+  await previewKey(image, "Escape");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(image.isConnected).toBe(true);
+});
 it("protects review edits until a successful full copy and keeps editing keys inside the panel", async () => {
   const image = await openSelectableImage();
+  const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   expect(await previewKey(image, "E", { metaKey: true, shiftKey: true })).toBe(
     true,
   );
   const area = await editTranscript();
+  expect(document.activeElement).toBe(area);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   for (const type of ["cut", "drop", "dragstart", "contextmenu"]) {
     expect(
       area.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })),

@@ -1521,15 +1521,6 @@ html[data-os="macos"] {
     transform: translateY(0);
   }
 }
-@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .reaction-chip > :first-child {
-    transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .reaction-chip:active > :first-child {
-    transform: scale(0.96);
-  }
-}
-
 .motion-tabs[data-indicator="ready"] [role="tab"][data-state="active"] {
   background: transparent;
   box-shadow: none;
@@ -1793,5 +1784,90 @@ select.app-select:disabled {
   }
   to {
     stroke-dasharray: 32 32;
+  }
+}
+
+/* State changes stay local. No timeline row animates simply because it mounted. */
+@media (prefers-reduced-motion: no-preference) {
+  .reply-context,
+  .workspace-feedback > *,
+  [data-delivery][aria-expanded="true"] + [role="group"] {
+    animation: context-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .composer-submit > svg,
+  .settings-category > svg,
+  [data-conv-option] > :first-child,
+  .reaction-chip > :first-child {
+    transition:
+      transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 120ms;
+  }
+  .composer-submit:disabled > svg {
+    transform: translateX(-1px) scale(0.9);
+    opacity: 0.8;
+  }
+  .composer-submit:is(:active, [aria-busy="true"]) > svg {
+    transform: translateX(2px) scale(0.9);
+  }
+  .settings-category,
+  #search-results [role="option"] {
+    transition:
+      background-color 110ms,
+      color 110ms,
+      box-shadow 130ms;
+  }
+  .settings-category[aria-current="page"] > svg {
+    color: hsl(var(--signal));
+    transform: scale(1.08);
+  }
+  [data-conv-option]:active > :first-child,
+  .reaction-chip:active > :first-child {
+    transform: scale(0.94);
+  }
+}
+@keyframes context-in {
+  from {
+    opacity: 0.4;
+    translate: 0 5px;
+  }
+}
+
+#search-results [aria-selected="true"] {
+  box-shadow: inset 3px 0 hsl(var(--signal));
+}
+.settings-category {
+  position: relative;
+}
+:is(
+    .workspace-navigation .sidebar-shortcut,
+    .settings-category
+  )[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: calc(50% - 9px);
+  height: 18px;
+  width: 3px;
+  border-radius: 3px;
+  background: hsl(var(--signal));
+}
+@media (max-width: 700px) {
+  .settings-category[aria-current="page"]::before {
+    left: calc(50% - 9px);
+    top: auto;
+    bottom: 0;
+    height: 3px;
+    width: 18px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-marker-move]::before {
+    animation: marker-slide 170ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@keyframes marker-slide {
+  from {
+    translate: var(--marker-from);
   }
 }

@@ -332,7 +332,9 @@ export function Composer({
   const [protection, setProtection] = useState<
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
-  const [sendRejected, setSendRejected] = useState(false);
+  const [sendRejected, setSendRejected] = useState<
+    boolean | "previous" | "partial"
+  >(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
 
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
@@ -367,7 +369,11 @@ export function Composer({
     if (protectionReset?.applyIf()) setProtection(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protectionReset?.n]);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // Each insertion owns its preview even if the clipboard repeats a File object.
+  const insertion = useRef(0);
+  const [pendingFiles, setPendingFiles] = useState<
+    { file: File; key: number }[]
+  >([]);
   const attachmentEditRevision = useRef(0);
   const observedAttachmentRevision = useRef(0);
   useEffect(() => {
@@ -386,7 +392,9 @@ export function Composer({
       if (hasCaptures.current) {
         const stale = screenshotFiles.current;
         attachmentEditRevision.current++;
-        setPendingFiles((files) => files.filter((file) => !stale.has(file)));
+        setPendingFiles((files) =>
+          files.filter(({ file }) => !stale.has(file)),
+        );
         screenshotFiles.current = new WeakSet();
         hasCaptures.current = false;
       }
@@ -397,11 +405,16 @@ export function Composer({
     hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
     attachmentEditRevision.current++;
-    setPendingFiles((files) => [...files, stagedScreenshot]);
+    const entry = { file: stagedScreenshot, key: ++insertion.current };
+    setPendingFiles((files) => [...files, entry]);
     onCaptureConsumed?.(stagedScreenshot);
     ref.current?.focus();
   }, [captureActive, stagedScreenshot, onCaptureConsumed]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const replyId = replyTo?.id ?? replyTo?.clientId;
+  useEffect(() => {
+    if (replyId) ref.current?.focus({ preventScroll: true });
+  }, [replyId]);
   const [expressionTab, setExpressionTab] = useState<
     "emoji" | "stickers" | null
   >(null);
@@ -609,6 +622,7 @@ export function Composer({
     const epoch = sendEpoch.current;
     const active = () => sendEpoch.current === epoch;
     const pending = (kind: "text" | "files") => {
+      setSendRejected(false);
       sendPendingRef.current = true;
       setPendingSend(kind);
     };
@@ -620,7 +634,8 @@ export function Composer({
     if (pendingFiles.length && !voice.review) {
       if (!onPasteFiles) return;
       pending("files");
-      const submitFiles = async () => onPasteFiles(pendingFiles);
+      const submitFiles = async () =>
+        onPasteFiles(pendingFiles.map((item) => item.file));
       void submitFiles()
         .then(
           () => {
@@ -641,7 +656,11 @@ export function Composer({
                 ),
               );
             }
-            setSendRejected(true);
+            setSendRejected(
+              error instanceof AttachmentBatchError && error.handedOffCount > 0
+                ? "partial"
+                : true,
+            );
           },
         )
         .finally(release);
@@ -652,16 +671,13 @@ export function Composer({
     const revision = draftRevision.current;
     const current = () => active() && draftRevision.current === revision;
     const rejected = () => {
-      if (current()) setSendRejected(true);
+      if (active()) setSendRejected(current() ? true : "previous");
     };
     // Acceptance can clear the draft before the promise resolves.
     const sendingTranscript = voice.review && voice.isTranscript(voice.review);
     const finish = (accepted: boolean) => {
+      if (!accepted) return rejected();
       if (!current()) return;
-      if (!accepted) {
-        rejected();
-        return;
-      }
       // Text-only review closes after acceptance. A separate attachment choice or edit stays on its take.
       if (
         voice.review &&
@@ -742,7 +758,7 @@ export function Composer({
     // from other inputs, buttons or modal dialogs.
     if (
       voiceOpen ||
-      !pendingFiles.some((file) => screenshotFiles.current.has(file))
+      !pendingFiles.some(({ file }) => screenshotFiles.current.has(file))
     )
       return;
     const keyboard = (event: KeyboardEvent) => {
@@ -773,7 +789,8 @@ export function Composer({
     e.preventDefault();
     draftRevision.current += 1;
     attachmentEditRevision.current++;
-    setPendingFiles((current) => [...current, ...files]);
+    const entries = files.map((file) => ({ file, key: ++insertion.current }));
+    setPendingFiles((current) => [...current, ...entries]);
     setSendRejected(false);
   };
 
@@ -1015,7 +1032,8 @@ export function Composer({
       {replyTo && (
         <div
           data-testid="composer-reply-banner"
-          className="mx-auto mb-2 flex max-w-[820px] items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-[13px]"
+          key={replyTo.id ?? replyTo.clientId}
+          className="reply-context mx-auto mb-2 flex max-w-[820px] items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-[13px]"
         >
           <CornerUpLeft className="h-3.5 w-3.5 shrink-0 text-signal" />
           <span className="min-w-0 flex-1">
@@ -1025,7 +1043,10 @@ export function Composer({
             <ReplyPreview message={replyTo} authorName={replyAuthorName} />
           </span>
           <button
-            onClick={onCancelReply}
+            onClick={() => {
+              onCancelReply?.();
+              ref.current?.focus({ preventScroll: true });
+            }}
             type="button"
             aria-label={t("composer.cancelReply")}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
@@ -1040,9 +1061,13 @@ export function Composer({
           data-testid="composer-pending-files"
           className="mx-auto mb-2 flex max-w-[820px] flex-wrap gap-2"
         >
-          {pendingFiles.map((file, index) => (
-            <span
-              key={`${file.name}-${index}`}
+          {pendingFiles.map(({ file, key }, index) => (
+            <motion.span
+              key={key}
+              layout={motionOK ? "position" : false}
+              initial={motionOK ? { opacity: 0 } : false}
+              animate={{ opacity: 1 }}
+              transition={motionOK ? { duration: 0.16, ease } : { duration: 0 }}
               className="flex max-w-full items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
             >
               {file.type.startsWith("image/") ? (
@@ -1062,18 +1087,19 @@ export function Composer({
               <button
                 type="button"
                 disabled={sendingFiles}
-                aria-label={`${t("common.dismiss")} ${file.name}`}
+                aria-label={`${t("common.dismiss")} ${file.name} (${index + 1}/${pendingFiles.length})`}
                 onClick={() => {
                   attachmentEditRevision.current++;
                   setPendingFiles((files) =>
                     files.filter((_, i) => i !== index),
                   );
+                  ref.current?.focus({ preventScroll: true });
                 }}
                 className="rounded p-1 hover:bg-accent"
               >
                 <X className="h-3 w-3" />
               </button>
-            </span>
+            </motion.span>
           ))}
         </div>
       )}
@@ -1717,12 +1743,19 @@ export function Composer({
           <Button
             size={voice.review ? "sm" : "icon"}
             data-testid="composer-send"
+            aria-busy={
+              sendingFiles ||
+              queuing ||
+              admissionPending ||
+              voice.confirming ||
+              draft.waiting
+            }
             aria-label={t(
               voice.review ? "voiceCapture.sendText" : "composer.send",
             )}
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
-              "h-9 shrink-0 rounded-md bg-signal text-primary-foreground",
+              "composer-submit h-9 shrink-0 rounded-md bg-signal text-primary-foreground",
               voice.review
                 ? "ml-auto h-auto min-h-9 max-w-full whitespace-normal [overflow-wrap:anywhere]"
                 : "w-9",
@@ -1750,7 +1783,13 @@ export function Composer({
             role="alert"
             className="mt-1.5 min-h-4 text-right text-[11px] text-destructive"
           >
-            {t("composer.notQueued")}
+            {t(
+              sendRejected === "partial"
+                ? "composer.partialHandoff"
+                : sendRejected === "previous"
+                  ? "composer.previousNotQueued"
+                  : "composer.notQueued",
+            )}
           </p>
         ) : queuing || admissionPending ? (
           <p

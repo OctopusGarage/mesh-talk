@@ -1,3 +1,4 @@
+import { useNavigationMarker } from "@/lib/motion";
 import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { AppSelect } from "@/components/ui/app-select";
 import {
@@ -313,6 +314,7 @@ export function WorkspaceNavigation({
     ? "hidden"
     : navigationDisplay(mode, device, split, compact);
   const hidden = display === "hidden";
+  useNavigationMarker(rail, hidden ? null : active);
   const icons = display === "icons";
   const [open, setOpen] = useState(false);
   const previous = useRef<NavigationMode>("auto");
@@ -569,7 +571,7 @@ export function WorkspaceNavigation({
           </ControlHint>
         )}
       </nav>
-      <div className="absolute inset-x-8 top-11 z-40 mx-auto w-fit max-w-md empty:hidden">
+      <div className="workspace-feedback absolute inset-x-8 top-11 z-40 mx-auto w-fit max-w-md empty:hidden">
         <NavigationError />
       </div>
     </>

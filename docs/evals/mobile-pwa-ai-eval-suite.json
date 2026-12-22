@@ -726,7 +726,9 @@
       "scenario": "Gesture safety. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "A cancelled or vertical gesture cannot commit a quote. A left swipe has an accessible button alternative.",
-        "Opening a quote never queues a send. Leaving the chat resets a pending gesture."
+        "Opening a quote never queues a send. Leaving the chat resets a pending gesture.",
+        "Edge back must leave native edges and controls alone. Check reversal, vertical intent, cancellation, and sending or search starting during the drag.",
+        "Only the action sheet handle may drag to dismiss. Check capture loss, cancellation, focus recovery, a button alternative and reduced motion for all three gestures."
       ],
       "captures": [
         "quote",

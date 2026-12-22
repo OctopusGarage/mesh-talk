@@ -12,11 +12,11 @@ export class AttachmentBatchError extends Error {
 }
 
 /** Remove submitted occurrences while preserving files pasted during an in-flight send. */
-export function removeHandedOffFiles(
-  pending: File[],
-  submitted: File[],
+export function removeHandedOffFiles<T>(
+  pending: T[],
+  submitted: T[],
   count: number,
-): File[] {
+): T[] {
   const handedOff = submitted.slice(0, count);
   return pending.filter((file) => {
     const index = handedOff.indexOf(file);

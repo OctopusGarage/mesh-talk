@@ -329,7 +329,7 @@ export function VoiceMessage({
       <span role="status" className="sr-only">
         {failed ? label : ""}
       </span>
-      {selected && seconds >= 10 && (
+      {(playing || state === "paused") && seconds >= 10 && (
         <button
           type="button"
           ref={speedControl}
@@ -346,20 +346,28 @@ export function VoiceMessage({
       )}
     </div>
   );
-  if (!candidate) return controls;
   return (
-    <div className="min-w-0 max-w-full rounded-[inherit]">
+    <div
+      data-voice-caption={candidate ? "" : undefined}
+      className="min-w-0 max-w-full rounded-[inherit]"
+    >
       {controls}
-      {caption?.key === heardKey && caption.failed && !selected && (
-        <button
-          type="button"
-          className="mx-2 mb-1 min-h-9 text-sm underline"
-          onClick={() => setCaption(undefined)}
-        >
-          {t("voiceCapture.retryCaption")}
-        </button>
-      )}
-      {cachedText && <Caption key={heardKey} text={cachedText} />}
+      {candidate &&
+        caption?.key === heardKey &&
+        caption.failed &&
+        !selected && (
+          <button
+            type="button"
+            className="mx-2 mb-1 min-h-9 text-sm underline"
+            onClick={() => {
+              primary.current?.focus({ preventScroll: true });
+              setCaption(undefined);
+            }}
+          >
+            {t("voiceCapture.retryCaption")}
+          </button>
+        )}
+      {candidate && cachedText && <Caption key={heardKey} text={cachedText} />}
     </div>
   );
 }
@@ -383,6 +391,7 @@ function Caption({ text }: { text: string }) {
     <div className="mx-2 mb-1 max-w-sm border-t border-current/15 pt-2 text-sm">
       <p
         dir="auto"
+        data-copy-excerpt=""
         ref={ref}
         className={
           "select-text whitespace-pre-wrap [overflow-wrap:anywhere] " +

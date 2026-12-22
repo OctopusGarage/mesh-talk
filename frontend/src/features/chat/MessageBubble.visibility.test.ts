@@ -21,8 +21,21 @@ vi.mock("@/components/ui/context-menu", () => ({
     onOpenChange: (open: boolean) => void;
   }) => h("div", { onContextMenu: () => onOpenChange(true) }, children),
   ContextMenuTrigger: ({ children }: { children: ReactNode }) => children,
-  ContextMenuContent: ({ children }: { children: ReactNode }) =>
-    h("menu", {}, children),
+  ContextMenuContent: ({
+    children,
+    onCloseAutoFocus,
+  }: {
+    children: ReactNode;
+    onCloseAutoFocus?: (event: Event) => void;
+  }) =>
+    h(
+      "menu",
+      {
+        onClick: () =>
+          onCloseAutoFocus?.(new Event("closeAutoFocus", { cancelable: true })),
+      },
+      children,
+    ),
   ContextMenuSeparator: () => h("hr"),
   ContextMenuItem: ({
     children,

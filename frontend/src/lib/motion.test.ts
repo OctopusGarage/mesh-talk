@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useMotionOK } from "./motion";
+import { animateIndicator, useMotionOK } from "./motion";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -72,4 +72,22 @@ it("disables animation when preference observation is unavailable", async () => 
   vi.stubGlobal("matchMedia", undefined);
   await act(async () => root.render(createElement(Probe)));
   expect(container.textContent).toBe("false");
+});
+
+it("settles live indicators immediately and releases idle listeners", async () => {
+  const cancel = vi.fn();
+  const animate = vi.fn(() => ({ cancel, finished: Promise.resolve() }));
+  Object.assign(container, { animate });
+  animateIndicator(container, [], { duration: 150 });
+  expect(listeners.size).toBe(1);
+  reduced = true;
+  listeners.forEach((notify) => notify());
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(listeners.size).toBe(0);
+  animateIndicator(container, [], { duration: 160 });
+  expect(animate).toHaveBeenCalledOnce();
+  reduced = false;
+  animateIndicator(container, [], { duration: 160 });
+  await Promise.resolve();
+  expect(listeners.size).toBe(0);
 });

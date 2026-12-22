@@ -6,7 +6,12 @@
  * covers JS-driven (framer-motion) animation. Use `useMotionOK()` to no-op motion when
  * the user prefers reduced motion.
  */
-import { useSyncExternalStore } from "react";
+import {
+  useSyncExternalStore,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
 import type { Transition, Variants } from "framer-motion";
 
 /** Default tasteful ease (a soft, slightly-overshootless out-curve). */
@@ -76,4 +81,69 @@ export function useMotionOK(): boolean {
     reducedSnapshot,
     reducedOnServer,
   );
+}
+
+// Only live transitions need a listener. History rows stay idle.
+export function animateIndicator(
+  node: Element,
+  frames: Keyframe[],
+  timing: KeyframeAnimationOptions,
+) {
+  if (!node.animate || reducedSnapshot()) return;
+  const animation = node.animate(frames, timing);
+  const unsubscribe = subscribePreference(() => {
+    if (reducedSnapshot()) cancel();
+  });
+  function cancel() {
+    unsubscribe();
+    animation.cancel();
+  }
+  animation.finished.then(unsubscribe, unsubscribe);
+  return cancel;
+}
+
+// Measure only on selection. The marker belongs to the current button, so
+// scrolling, relabeling and resizing never need a position observer.
+export function useNavigationMarker(
+  host: RefObject<HTMLElement | null>,
+  selection: string | null,
+) {
+  const prior = useRef<HTMLElement | null>(null);
+  const motion = useMotionOK();
+  useLayoutEffect(() => {
+    const nav = host.current;
+    const previous = prior.current;
+    const current =
+      selection && nav
+        ? nav.querySelector<HTMLElement>('[aria-current="page"]')
+        : null;
+    prior.current = current;
+    if (
+      !motion ||
+      !nav ||
+      !current ||
+      !previous ||
+      previous === current ||
+      !nav.contains(previous) ||
+      current.matches(":focus-visible")
+    )
+      return;
+    const from = previous.getBoundingClientRect();
+    const to = current.getBoundingClientRect();
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    if (
+      !from.height ||
+      !to.height ||
+      Math.abs(dx) > nav.clientWidth ||
+      Math.abs(dy) > nav.clientHeight
+    )
+      return;
+    current.style.setProperty("--marker-from", dx + "px " + dy + "px");
+    current.setAttribute("data-marker-move", "");
+    return () => {
+      current.removeAttribute("data-marker-move");
+      current.style.removeProperty("--marker-from");
+    };
+  }, [host, motion, selection]);
 }

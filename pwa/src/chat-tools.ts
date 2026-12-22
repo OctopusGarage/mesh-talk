@@ -63,6 +63,7 @@ export function chatTools(
   field: HTMLTextAreaElement,
   rememberSheet: (sheet: HTMLDialogElement) => void,
   onSearchClosed: () => void,
+  onSearchOpened?: () => void,
 ) {
   const search = $("chat-search"),
     latest = $("latest"),
@@ -113,6 +114,10 @@ export function chatTools(
     return count;
   }
   function toggle(open: boolean) {
+    if (open) {
+      resetSwipe();
+      onSearchOpened?.();
+    }
     lookup.hidden = !open;
     $("find").setAttribute("aria-expanded", String(open));
     query.value = "";
@@ -269,10 +274,12 @@ export function chatTools(
 
   // Only commit a single horizontal gesture on the same live bubble.
   // Leave vertical scrolling, system edges and multi-touch to the browser.
-  let swipe: { bubble: HTMLButtonElement; x: number; y: number } | undefined;
+  let swipe:
+    | { bubble: HTMLButtonElement; x: number; y: number; minX: number }
+    | undefined;
   function resetSwipe() {
     swipe?.bubble.style.removeProperty("--drag");
-    swipe?.bubble.classList.remove("quote-ready");
+    swipe?.bubble.classList.remove("quote-ready", "tracking-quote");
     swipe = undefined;
   }
   list.addEventListener(
@@ -284,7 +291,7 @@ export function chatTools(
       if (!bubble || event.touches.length !== 1 || !key || !lookup.hidden)
         return;
       const { clientX: x, clientY: y } = event.touches[0];
-      if (x > 40 && x < innerWidth - 24) swipe = { bubble, x, y };
+      if (x > 40 && x < innerWidth - 24) swipe = { bubble, x, y, minX: x };
     },
     { passive: true },
   );
@@ -297,10 +304,13 @@ export function chatTools(
       if (
         event.touches.length !== 1 ||
         Math.abs(point.clientY - y) > 18 ||
-        point.clientX > x + 8
+        point.clientX > swipe.minX + 8
       )
         return resetSwipe();
+      swipe.minX = Math.min(swipe.minX, point.clientX);
       const distance = x - point.clientX;
+      if (distance < 5 && !bubble.classList.contains("tracking-quote")) return;
+      bubble.classList.add("tracking-quote");
       bubble.style.setProperty(
         "--drag",
         Math.max(-42, Math.min(0, -distance / 2)) + "px",
@@ -316,7 +326,9 @@ export function chatTools(
       if (!swipe) return;
       const { bubble, x, y } = swipe;
       const point = event.changedTouches[0];
-      const ready = bubble.classList.contains("quote-ready");
+      const ready =
+        bubble.classList.contains("quote-ready") &&
+        point?.clientX <= swipe.minX + 8;
       resetSwipe();
       if (
         !ready ||
@@ -368,9 +380,42 @@ export function chatTools(
         : undefined;
     target?.focus({ preventScroll: true });
   }
+  // Keep selection and native scrolling available below the sheet title.
+  const handle = $("actions-title");
+  let drag: { id: number; y: number } | undefined;
+  function resetSheet() {
+    const id = drag?.id;
+    drag = undefined;
+    if (id !== undefined && handle.hasPointerCapture(id))
+      handle.releasePointerCapture(id);
+    actions.classList.remove("tracking-sheet");
+    actions.style.removeProperty("--sheet-offset");
+  }
+  handle.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return resetSheet();
+    if (!matchMedia("(max-width: 600px)").matches) return;
+    handle.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, y: event.clientY };
+  };
+  handle.onpointermove = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    actions.classList.add("tracking-sheet");
+    actions.style.setProperty(
+      "--sheet-offset",
+      Math.max(0, event.clientY - drag.y) + "px",
+    );
+  };
+  handle.onpointerup = (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dismiss = event.clientY - drag.y >= 72;
+    resetSheet();
+    if (dismiss && actions.open) closeActions();
+  };
+  handle.onlostpointercapture = handle.onpointercancel = resetSheet;
   $("cancel-action").onclick = closeActions;
   actions.onclose = () => {
     if (actions.open) return;
+    resetSheet();
     actionSource = undefined;
     selected = undefined;
     $("selection").value = "";
@@ -411,6 +456,7 @@ export function chatTools(
     update,
     enter(nextKey: ChatKey) {
       resetSwipe();
+      resetSheet();
       if (!lookup.hidden) toggle(false);
       if (key !== nextKey) scope = "all";
       key = nextKey;

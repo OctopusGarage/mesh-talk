@@ -96,9 +96,10 @@ import {
   originalLocationLabel,
 } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
+import { useCopyFeedback } from "./useCopyFeedback";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
-import { fadeSlideUp, useMotionOK } from "@/lib/motion";
+import { animateIndicator, fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { EMOJIS, renderWithMentions } from "@/lib/mentions";
 import { useStickerAsset } from "@/lib/usePack";
 import { usePacks } from "@/store/packs";
@@ -408,6 +409,7 @@ function FileBubble({
   isChannel,
   isPersonal,
   readOnly,
+  temporaryReveal,
   localPreview,
 }: {
   original?: () => void;
@@ -422,6 +424,7 @@ function FileBubble({
   isChannel: boolean;
   isPersonal: boolean;
   readOnly: boolean;
+  temporaryReveal: boolean;
   localPreview?: OutgoingMediaPreview;
 }) {
   const { t } = useTranslation();
@@ -550,7 +553,7 @@ function FileBubble({
       return <ReceiveProgress status={status} />;
     return (
       <VoiceMessage
-        key={file.fileConv + (available ? ":ready" : ":pending")}
+        key={file.fileConv}
         {...voice}
         size={file.size}
         incoming={!mine && !readOnly}
@@ -570,6 +573,7 @@ function FileBubble({
   if (!approvalNeeded && inline) {
     const preview = (
       <MediaPreview
+        temporaryReveal={temporaryReveal}
         requestThumbnail={!video && progressive}
         imageDimensions={file.imageDimensions}
         fileConv={file.fileConv}
@@ -864,6 +868,34 @@ function FileBubble({
   );
 }
 
+function ReactionCount({ count, mine }: { count: number; mine: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const previous = useRef({ count, mine });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { count, mine };
+    if (before.count === count && before.mine === mine) return;
+    const node = ref.current;
+    if (!node) return;
+    return animateIndicator(
+      node,
+      [
+        {
+          transform: `translateY(${count > before.count ? 3 : -3}px)`,
+          opacity: 0.55,
+        },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: 150, easing: "cubic-bezier(0.22,1,0.36,1)" },
+    );
+  }, [count, mine]);
+  return (
+    <span ref={ref} className="font-mono text-xs tabular-nums">
+      {count}
+    </span>
+  );
+}
+
 export function MessageBubble({
   readHistory,
   layout = DEFAULT_CHAT_LAYOUT,
@@ -1138,31 +1170,48 @@ export function MessageBubble({
     }
   };
   const [pickerOpen, setPickerOpen] = useState(false);
-  // Copy the message text to the clipboard. File messages have no text → no-op.
-  const copyText = async (translationText?: string) => {
+  const replyAfterClose = useRef(false);
+  const messageMenu = useRef<HTMLDivElement>(null);
+  const quoteDescription = useId();
+  const {
+    copy: reportCopy,
+    status: copyStatus,
+    reset: resetCopy,
+  } = useCopyFeedback();
+  const [excerpt, setExcerpt] = useState<{
+    owner: Element;
+    text: string;
+    source: string | null;
+  }>();
+
+  // A voice caption can supply a selected excerpt even without message text.
+  const copyText = (translationText?: string) => {
     const lease = captureChatOwnership();
-    if (!m.text || m.protection) return;
-    try {
-      const owner = translation.ref.current?.querySelector(
-        "[data-selection-source]",
-      );
-      const copied = await copySensitiveText(
-        translationText ?? codeBlock?.code ?? displayedText,
-        t("settings.confirmCopyPrompt"),
-      );
-      if (
-        copied &&
-        translationText === undefined &&
-        owner?.isConnected &&
-        lease.current() &&
-        owner.textContent === displayedText
-      )
-        owner.dispatchEvent(
-          new Event("mesh-message-copied", { bubbles: true }),
+    return reportCopy(
+      async () => {
+        if ((!m.text && !translationText) || m.protection) return false;
+        const owner = translation.ref.current?.querySelector(
+          "[data-selection-source]",
         );
-    } catch (e) {
-      if (lease.current()) setError(errorMessage(e));
-    }
+        const copied = await copySensitiveText(
+          translationText ?? codeBlock?.code ?? displayedText,
+          t("settings.confirmCopyPrompt"),
+        );
+        if (!copied || !lease.current()) return false;
+        if (
+          translationText === undefined &&
+          owner?.isConnected &&
+          owner.textContent === displayedText
+        )
+          owner.dispatchEvent(
+            new Event("mesh-message-copied", { bubbles: true }),
+          );
+        return true;
+      },
+      () => {
+        if (lease.current()) setError(t("common.copyFailed"));
+      },
+    );
   };
   // Prefer the author's display name (resolved from the roster/members); fall back to the
   // raw `who` user-id (rendered mono when it's a long identifier) only if no name is known.
@@ -1225,12 +1274,25 @@ export function MessageBubble({
           <ContextMenuTrigger asChild>
             <span
               data-context-menu=""
-              className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground"
+              tabIndex={0}
+              aria-keyshortcuts="Shift+F10"
+              onKeyDown={openMessageMenuFromKeyboard}
+              className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               {notice}
             </span>
           </ContextMenuTrigger>
-          <ContextMenuContent data-testid="message-context-menu">
+          <ContextMenuContent
+            data-testid="message-context-menu"
+            onCloseAutoFocus={(event) => {
+              // Wait for the modal menu to release its focus trap before editing.
+              if (!replyAfterClose.current) return;
+              replyAfterClose.current = false;
+              if (!messageMenu.current?.isConnected) return;
+              event.preventDefault();
+              onReply(m);
+            }}
+          >
             <ContextMenuItem
               data-testid="msg-delete"
               disabled={!m.id}
@@ -1334,7 +1396,7 @@ export function MessageBubble({
               type="button"
               onClick={onViewAuthor}
               className={cn(
-                "mb-1 rounded px-1 text-left text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                "mb-1 max-w-full [overflow-wrap:anywhere] rounded px-1 text-left text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1343,7 +1405,7 @@ export function MessageBubble({
           ) : (
             <span
               className={cn(
-                "mb-1 px-1 text-[13px] font-medium text-muted-foreground",
+                "mb-1 max-w-full [overflow-wrap:anywhere] px-1 text-[13px] font-medium text-muted-foreground",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1370,6 +1432,11 @@ export function MessageBubble({
         <div className="flex min-w-0 items-center gap-1">
           {onRight && !masked && (
             <Actions
+              onRight={onRight}
+              onMenu={(button) => {
+                if (messageMenu.current)
+                  openMessageMenu(messageMenu.current, button);
+              }}
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
@@ -1380,7 +1447,30 @@ export function MessageBubble({
 
           <ContextMenu
             onOpenChange={(open) => {
+              if (!open) setExcerpt(undefined);
               if (open) {
+                const selection = window.getSelection();
+                const owner =
+                  selection && !selection.isCollapsed
+                    ? Array.from(
+                        messageMenu.current?.querySelectorAll(
+                          "[data-selection-source], [data-copy-excerpt], [data-testid='message-code-block'] code",
+                        ) ?? [],
+                      ).find(
+                        (node) =>
+                          node.contains(selection.anchorNode) &&
+                          node.contains(selection.focusNode),
+                      )
+                    : undefined;
+                setExcerpt(
+                  owner && !hidden && !restricted && !m.protection && selection
+                    ? {
+                        owner,
+                        text: selection.toString(),
+                        source: owner.textContent,
+                      }
+                    : undefined,
+                );
                 setMenuNow(Date.now());
                 if (onForward && canForward(m)) void ForwardDialog.warm();
                 if (onMoreReactions && reactions.length)
@@ -1393,32 +1483,10 @@ export function MessageBubble({
                 // Marks this region so the prod global contextmenu-disable lets our
                 // custom menu open here (see main.tsx).
                 data-context-menu=""
-                tabIndex={translation.available ? 0 : undefined}
-                aria-keyshortcuts={
-                  translation.available ? "Shift+F10" : undefined
-                }
-                onKeyDown={(event) => {
-                  if (
-                    !translation.available ||
-                    event.target !== event.currentTarget ||
-                    !(
-                      event.key === "ContextMenu" ||
-                      (event.shiftKey && event.key === "F10")
-                    )
-                  )
-                    return;
-                  event.preventDefault();
-                  const { left, top } =
-                    event.currentTarget.getBoundingClientRect();
-                  event.currentTarget.dispatchEvent(
-                    new MouseEvent("contextmenu", {
-                      bubbles: true,
-                      cancelable: true,
-                      clientX: left + 12,
-                      clientY: Math.max(8, top + 12),
-                    }),
-                  );
-                }}
+                ref={messageMenu}
+                tabIndex={0}
+                aria-keyshortcuts="Shift+F10"
+                onKeyDown={openMessageMenuFromKeyboard}
                 className={cn(
                   "min-w-0 leading-normal focus-visible:outline-2 focus-visible:outline-ring",
                   chatTextClass[layout.chat_text_size],
@@ -1497,6 +1565,7 @@ export function MessageBubble({
                   </StickerStage>
                 ) : isFile ? (
                   <FileBubble
+                    temporaryReveal={showing}
                     original={original}
                     file={m.file!}
                     mine={mine}
@@ -1519,9 +1588,10 @@ export function MessageBubble({
                 ) : (
                   <span
                     ref={translation.ref}
-                    className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
+                    className="whitespace-pre-wrap [overflow-wrap:anywhere]"
                   >
                     <span
+                      className="cursor-text select-text"
                       data-selection-source={
                         !hidden && !restricted && !m.recalled ? "" : undefined
                       }
@@ -1631,23 +1701,31 @@ export function MessageBubble({
                                 ? translation.target
                                 : undefined
                             }
-                            className="mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90"
+                            className={cn(
+                              "mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90",
+                              translated?.status === 0 &&
+                                "cursor-text select-text [&_button]:select-none",
+                            )}
                           >
-                            {!translated
-                              ? t(
-                                  translation.downloading
-                                    ? "translation.download"
-                                    : "translation.translating",
-                                )
-                              : translated.status === 0
-                                ? translated.text
-                                : translated.status === 1
-                                  ? t("translation.unchanged")
-                                  : translated.status === 2
-                                    ? t("translation.pack")
-                                    : translated.status === 4
-                                      ? t("translation.unsupported")
-                                      : t("translation.failed")}
+                            {!translated ? (
+                              t(
+                                translation.downloading
+                                  ? "translation.download"
+                                  : "translation.translating",
+                              )
+                            ) : translated.status === 0 ? (
+                              <span data-copy-excerpt="">
+                                {translated.text}
+                              </span>
+                            ) : translated.status === 1 ? (
+                              t("translation.unchanged")
+                            ) : translated.status === 2 ? (
+                              t("translation.pack")
+                            ) : translated.status === 4 ? (
+                              t("translation.unsupported")
+                            ) : (
+                              t("translation.failed")
+                            )}
                             {translated?.status === 0 &&
                               !!translation.historyWindow && (
                                 <span className="block text-xs opacity-75">
@@ -1695,9 +1773,68 @@ export function MessageBubble({
                 )}
               </div>
             </ContextMenuTrigger>
-            <ContextMenuContent data-testid="message-context-menu">
+            <ContextMenuContent
+              data-testid="message-context-menu"
+              onCloseAutoFocus={(event) => {
+                // Wait for the modal menu to release its focus trap before editing.
+                if (!replyAfterClose.current) return;
+                replyAfterClose.current = false;
+                if (!messageMenu.current?.isConnected) return;
+                event.preventDefault();
+                onReply(m);
+              }}
+            >
               {!masked && (
                 <>
+                  {excerpt && !hidden && !restricted && !m.protection && (
+                    <ContextMenuItem
+                      data-testid="msg-copy-selection"
+                      onSelect={() => {
+                        if (
+                          messageMenu.current?.contains(excerpt.owner) &&
+                          excerpt.owner.textContent === excerpt.source &&
+                          excerpt.source?.includes(excerpt.text)
+                        )
+                          void copyText(excerpt.text);
+                        else {
+                          resetCopy();
+                          setError(t("common.copyFailed"));
+                        }
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("files.copySelected")}
+                    </ContextMenuItem>
+                  )}
+                  {!originalId && (
+                    <ContextMenuItem
+                      data-testid="msg-copy"
+                      disabled={!m.text || !!m.protection}
+                      onSelect={() => void copyText()}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("common.copyMessage")}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    data-testid="msg-reply"
+                    disabled={!m.id || readOnly}
+                    onSelect={() => {
+                      replyAfterClose.current = true;
+                    }}
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.reply")}
+                  </ContextMenuItem>
+                  {onForward && canForward(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-forward"
+                      onSelect={() => onForward(m)}
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.forward")}
+                    </ContextMenuItem>
+                  )}
                   {comparison.available && (
                     <ContextMenuItem onSelect={comparison.open}>
                       {t("translation.compare")}
@@ -1800,33 +1937,6 @@ export function MessageBubble({
                     <ContextMenuItem onSelect={() => void saveSentCopy()}>
                       <Download className="size-3.5" />
                       {t("files.saveSentCopy")}
-                    </ContextMenuItem>
-                  )}
-                  {!originalId && (
-                    <ContextMenuItem
-                      data-testid="msg-copy"
-                      disabled={!m.text || !!m.protection}
-                      onSelect={() => void copyText()}
-                    >
-                      <Copy className="h-3.5 w-3.5 opacity-70" />
-                      {t("common.copy")}
-                    </ContextMenuItem>
-                  )}
-                  <ContextMenuItem
-                    data-testid="msg-reply"
-                    disabled={!m.id || readOnly}
-                    onSelect={() => onReply(m)}
-                  >
-                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.reply")}
-                  </ContextMenuItem>
-                  {onForward && canForward(m) && (
-                    <ContextMenuItem
-                      data-testid="msg-forward"
-                      onSelect={() => onForward(m)}
-                    >
-                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                      {t("messageForwarding.forward")}
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem
@@ -1969,6 +2079,11 @@ export function MessageBubble({
 
           {!onRight && !masked && (
             <Actions
+              onRight={onRight}
+              onMenu={(button) => {
+                if (messageMenu.current)
+                  openMessageMenu(messageMenu.current, button);
+              }}
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
@@ -1988,6 +2103,9 @@ export function MessageBubble({
             type="button"
             data-testid="message-parent-snippet"
             aria-label={t("messageFavorites.viewOriginal")}
+            aria-describedby={
+              parent && !parentNavigationPending ? quoteDescription : undefined
+            }
             title={t("messageFavorites.viewOriginal")}
             aria-busy={parentNavigationPending}
             disabled={!onNavigateToParent || parentNavigationPending}
@@ -2002,7 +2120,9 @@ export function MessageBubble({
             {parentNavigationPending ? (
               <span role="status">{t("common.loading")}</span>
             ) : parent ? (
-              <ReplyPreview message={parent} authorName={parentAuthorName} />
+              <span id={quoteDescription} className="contents">
+                <ReplyPreview message={parent} authorName={parentAuthorName} />
+              </span>
             ) : (
               <span>{t("messageFavorites.viewOriginal")}</span>
             )}
@@ -2024,6 +2144,7 @@ export function MessageBubble({
                   key={`${r.target}:${r.emoji}`}
                   type="button"
                   data-testid="reaction-chip"
+                  aria-description={String(r.count)}
                   aria-label={t(
                     me ? "message.reactionRemove" : "message.reactionAdd",
                     { emoji: r.emoji },
@@ -2038,15 +2159,26 @@ export function MessageBubble({
                   )}
                 >
                   <span>{r.emoji}</span>
-                  <span className="font-mono text-xs tabular-nums">
-                    {r.count}
-                  </span>
+                  <ReactionCount count={r.count} mine={me} />
                 </button>
               );
             })}
           </div>
         )}
 
+        {copyStatus === "copied" && (
+          <span
+            role="status"
+            className="pointer-events-none relative z-10 h-0 text-xs text-muted-foreground"
+          >
+            <span
+              className="absolute bottom-0 w-max max-w-48 rounded-md bg-popover px-2 py-1 text-popover-foreground shadow-md"
+              style={onRight ? { right: 0 } : { left: 0 }}
+            >
+              {t("common.copied")}
+            </span>
+          </span>
+        )}
         <DeliveryFooter
           message={m}
           onRight={onRight}
@@ -2091,13 +2223,48 @@ export function MessageBubble({
   );
 }
 
+function openMessageMenuFromKeyboard(event: React.KeyboardEvent<HTMLElement>) {
+  if (
+    event.defaultPrevented ||
+    !(event.target instanceof Element) ||
+    !event.currentTarget.contains(event.target) ||
+    (event.target !== event.currentTarget &&
+      !event.target.closest(
+        "[data-voice-message], [data-voice-caption], [data-testid='message-code-block']",
+      )) ||
+    !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+  )
+    return;
+  event.preventDefault();
+  openMessageMenu(
+    event.currentTarget,
+    event.target instanceof HTMLElement ? event.target : event.currentTarget,
+  );
+}
+
+function openMessageMenu(target: HTMLElement, anchor: HTMLElement) {
+  const { left, top } = anchor.getBoundingClientRect();
+  target.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: left + 12,
+      clientY: Math.max(8, top + 12),
+    }),
+  );
+}
+
 function Actions({
+  onRight,
+  onMenu,
   onReply,
   onPick,
   pickerOpen,
   setPickerOpen,
   disabled,
 }: {
+  onRight: boolean;
+  onMenu: (button: HTMLButtonElement) => void;
   onReply: () => void;
   onPick: (emoji: string) => void;
   pickerOpen: boolean;
@@ -2158,6 +2325,20 @@ function Actions({
         className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
       >
         <CornerUpLeft className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        title={t("meshDrive.moreActions")}
+        aria-label={t("meshDrive.moreActions")}
+        data-testid="message-more"
+        className={cn(
+          "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-11 [@media(hover:hover)_and_(min-width:900px)]:absolute",
+          onRight ? "right-full" : "left-full",
+        )}
+        onClick={(event) => onMenu(event.currentTarget)}
+      >
+        <Ellipsis className="size-4" />
       </button>
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
         <PopoverAnchor asChild>

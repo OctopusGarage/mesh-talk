@@ -24,7 +24,10 @@ export function useCopyFeedback() {
     };
   }, []);
 
-  const copy = async (write: () => Promise<boolean | void>) => {
+  const copy = async (
+    write: () => Promise<boolean | void>,
+    onFailure?: () => void,
+  ) => {
     reset();
     const request = generation.current;
     try {
@@ -37,7 +40,9 @@ export function useCopyFeedback() {
         timeout.current = null;
       }, 1200);
     } catch {
-      if (request === generation.current) setStatus("failed");
+      if (request !== generation.current) return;
+      setStatus("failed");
+      onFailure?.();
     }
   };
 

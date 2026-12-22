@@ -2116,9 +2116,9 @@ try {
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
   // Exercise the gesture state machine in both engines without OS touch synthesis.
-  const swipe = (dy, cancel = false) =>
+  const swipe = (dy, cancel = false, reverse = false) =>
     incomingBubble.evaluate(
-      (node, { dy, cancel }) => {
+      (node, { dy, cancel, reverse }) => {
         function emit(type, x, y) {
           const event = new Event(type, { bubbles: true, cancelable: true });
           const points = [{ clientX: x, clientY: y }];
@@ -2129,13 +2129,15 @@ try {
           node.dispatchEvent(event);
         }
         emit("touchstart", 140, 100);
-        emit("touchmove", 60, 100 + dy);
+        emit("touchmove", reverse ? 24 : 60, 100 + dy);
         if (cancel) emit("touchcancel", 60, 100);
         emit("touchend", 60, 100 + dy);
       },
-      { dy, cancel },
+      { dy, cancel, reverse },
     );
   await swipe(42);
+  assert.ok(await page.locator("#quote").isHidden());
+  await swipe(0, false, true);
   assert.ok(await page.locator("#quote").isHidden());
   await swipe(0, true);
   assert.ok(await page.locator("#quote").isHidden());
@@ -2153,6 +2155,22 @@ try {
   await page.locator("#discard").click();
   await incomingBubble.tap();
   await capture("actions");
+  const sheetHandle = page.locator("#actions-title");
+  for (const distance of [30, 88]) {
+    await page.locator("#message-actions").evaluate(async (sheet) => {
+      await Promise.all(sheet.getAnimations().map((animation) => animation.finished));
+    });
+    const box = await sheetHandle.boundingBox();
+    assert.ok(box);
+    await page.mouse.move(box.x + 28, box.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 28, box.y + 6 + distance, { steps: 4 });
+    await page.mouse.up();
+    assert.equal(await sheetHandle.isVisible(), distance === 30);
+  }
+  await page.waitForFunction(() => !history.state?.sheet);
+  assert.ok(await incomingBubble.evaluate((el) => el === document.activeElement));
+  await incomingBubble.tap();
   await page.goBack();
   await page.locator("#message-actions").waitFor({ state: "hidden" });
   await page.waitForFunction(
@@ -2272,10 +2290,10 @@ try {
     await translated.waitForFunction(() => history.state?.view === "chat");
     await translated.evaluate(() => {
       document.documentElement.dataset.standalone = "";
-      const swipe = (node, dy) => {
+      const swipe = (node, dy, reverse = false) => {
         for (const [type, x, y] of [
           ["touchstart", 22, 280],
-          ["touchmove", 98, 280 + dy],
+          ["touchmove", reverse ? 182 : 98, 280 + dy],
           ["touchend", 128, 280 + dy],
         ]) {
           const event = new Event(type, { bubbles: true });
@@ -2289,6 +2307,7 @@ try {
       };
       swipe(document.querySelector("#message-text"), 0);
       swipe(document.querySelector("#history"), 108);
+      swipe(document.querySelector("#history"), 0, true);
       if (history.state.view !== "chat")
         throw Error("Swipe consumed editing or scroll");
       swipe(document.querySelector("#history"), 0);

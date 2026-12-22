@@ -12,12 +12,14 @@ export function useImageViewport(
   active: boolean,
   imageRef: RefObject<HTMLImageElement | null>,
   closeLightbox: () => void,
+  flight: RefObject<Animation | null>,
 ) {
   const stageRef = useRef<HTMLDivElement>(null);
   const backdropPointerDown = useRef(false);
   const viewRef = useRef({ scale: 1, x: 0, y: 0 });
   const [view, setView] = useState(viewRef.current);
   const spaceHeld = useRef(false);
+  const panConsumedSpace = useRef(false);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const updateView = useCallback(
@@ -46,6 +48,7 @@ export function useImageViewport(
   );
   const zoom = useCallback(
     (scale: number, clientX?: number, clientY?: number) => {
+      if (flight.current?.playState === "running") flight.current.cancel();
       const bounds = stageRef.current?.getBoundingClientRect();
       const current = viewRef.current;
       const next = Math.max(1, Math.min(8, scale));
@@ -64,10 +67,14 @@ export function useImageViewport(
         y - (y - current.y) * ratio,
       );
     },
-    [stageRef, updateView],
+    [stageRef, updateView, flight],
   );
   useEffect(() => {
-    if (!active) return;
+    // Clear the old view while closed so the next layout pass measures a fitted image.
+    if (!active) {
+      updateView(1);
+      return;
+    }
     drag.current = null;
     setDragging(false);
     updateView(1);
@@ -109,12 +116,19 @@ export function useImageViewport(
           !stage.querySelector("[data-image-text]"))
       )
         return;
-      if (!(event.target instanceof Element && event.target.closest("button")))
+      // Preserve ordinary keyboard button activation. Once a drag starts,
+      // focus belongs to the stage and Space release must not click a button.
+      if (
+        panConsumedSpace.current ||
+        !(event.target instanceof Element && event.target.closest("button"))
+      )
         event.preventDefault();
       spaceHeld.current = event.type === "keydown";
+      if (!spaceHeld.current) panConsumedSpace.current = false;
     };
     const release = () => {
       spaceHeld.current = false;
+      panConsumedSpace.current = false;
     };
     document.addEventListener("keydown", space, true);
     document.addEventListener("keyup", space, true);
@@ -155,7 +169,10 @@ export function useImageViewport(
       )
         return;
       event.preventDefault();
-      if (spaceHeld.current) event.currentTarget.focus({ preventScroll: true });
+      if (spaceHeld.current) {
+        panConsumedSpace.current = true;
+        event.currentTarget.focus({ preventScroll: true });
+      }
       event.currentTarget.setPointerCapture(event.pointerId);
       drag.current = {
         id: event.pointerId,

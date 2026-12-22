@@ -165,11 +165,13 @@ it("cancels loading, releases blocked playback and retries initial and resume er
     .spyOn(HTMLMediaElement.prototype, "play")
     .mockImplementation(() => new Promise<void>(() => {}));
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  document.body.append(host);
   const render = async (waiting = false, unavailable = false) =>
     act(async () =>
       root.render(
         createElement(VoiceMessage, {
           fileConv: "waiting",
+          size: 256,
           seconds: 4,
           mime: "audio/mp4",
           onRight: false,
@@ -196,9 +198,14 @@ it("cancels loading, releases blocked playback and retries initial and resume er
     await click();
     expect(host.querySelector("audio")).toBeNull();
     expect(host.querySelector("audio")).toBeNull();
+    const primary = host.querySelector("button")!;
+    primary.focus();
     await render(false, true);
     expect(host.innerHTML).toContain("recovery.mediaUnavailable");
     await render();
+    expect(host.querySelector("[data-voice-caption]")).toBeTruthy();
+    expect(document.activeElement).toBe(primary);
+    expect(host.querySelector("button")).toBe(primary);
     expect(host.querySelector("audio")).toBeNull();
     await click();
     await act(async () => {
@@ -218,5 +225,6 @@ it("cancels loading, releases blocked playback and retries initial and resume er
     expect(host.innerHTML).toContain("voiceCapture.playFailed");
   } finally {
     await act(async () => root.unmount());
+    host.remove();
   }
 });

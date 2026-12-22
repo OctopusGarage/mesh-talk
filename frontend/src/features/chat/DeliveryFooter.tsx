@@ -1,3 +1,5 @@
+import { animateIndicator } from "@/lib/motion";
+import { useLayoutEffect, useRef } from "react";
 import { DeliveryDetails, MessageTimes } from "./DeliveryDetails";
 import { useAuth } from "@/store/auth";
 import {
@@ -82,6 +84,25 @@ export function DeliveryFooter({
     !!message.id
       ? message.delivery
       : undefined;
+  const receipt = useRef<SVGSVGElement>(null);
+  const prior = useRef({ detailsKey, delivery });
+  useLayoutEffect(() => {
+    const before = prior.current;
+    prior.current = { detailsKey, delivery };
+    const icon = receipt.current;
+    if (
+      before.detailsKey !== detailsKey ||
+      before.delivery !== "awaiting" ||
+      delivery !== "delivered" ||
+      !icon
+    )
+      return;
+    return animateIndicator(
+      icon,
+      [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0)" }],
+      { duration: 160 },
+    );
+  }, [detailsKey, delivery]);
   const label = delivery
     ? t(
         `message.delivery.${message.file ? (delivery === "delivered" ? "fileDelivered" : "fileAwaiting") : delivery}`,
@@ -246,7 +267,7 @@ export function DeliveryFooter({
           key={`${detailsKey}:delivered`}
           label={label}
           delivery={delivery}
-          icon={<Check className="h-3 w-3" aria-hidden="true" />}
+          icon={<Check ref={receipt} className="h-3 w-3" aria-hidden="true" />}
         >
           {() => (
             <>

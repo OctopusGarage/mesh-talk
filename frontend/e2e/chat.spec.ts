@@ -505,6 +505,28 @@ test.describe("Mesh-Talk UI flow", () => {
     await openBobDm(page);
 
     const firstBubble = page.getByTestId("message-bubble").first();
+    const menuTarget = firstBubble.locator("[data-context-menu]").first();
+    await menuTarget.focus();
+    await menuTarget.press("Shift+F10");
+    await expect(page.getByTestId("message-context-menu")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menuTarget).toBeFocused();
+    await firstBubble.hover();
+    const moreActions = firstBubble.getByTestId("message-more");
+    await moreActions.click();
+    await expect(page.getByTestId("msg-copy")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(moreActions).toBeFocused();
+    const text = firstBubble.locator("[data-selection-source]").first();
+    await text.evaluate((node) => {
+      const leaf = node.firstChild!;
+      window.getSelection()!.setBaseAndExtent(leaf, 0, leaf, 3);
+    });
+    await menuTarget.press("Shift+F10");
+    await page.getByTestId("msg-copy-selection").click({ timeout: 5000 });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      "hey",
+    );
     // Right-click the bubble → our custom in-app menu opens (not the browser menu).
     await firstBubble
       .getByText("hey, welcome to the mesh")
@@ -526,8 +548,14 @@ test.describe("Mesh-Talk UI flow", () => {
     await firstBubble
       .getByText("hey, welcome to the mesh")
       .click({ button: "right" });
+    const composer = page.getByTestId("composer-input");
     await page.getByTestId("msg-reply").click();
     await expect(page.getByTestId("composer-reply-banner")).toBeVisible();
+    await expect(composer).toBeFocused();
+    await composer.fill("Keep the draft");
+    await page.getByRole("button", { name: "Cancel reply" }).click();
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue("Keep the draft");
   });
 
   test("@-mention autocomplete inserts a mention", async ({ page }) => {

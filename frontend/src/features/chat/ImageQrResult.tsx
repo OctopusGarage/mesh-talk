@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { focusWithoutScroll } from "@/components/ui/focus-restoration";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
@@ -57,6 +58,48 @@ export function ImageQrResult({
   const [copyState, setCopyState] = useState<
     "idle" | "copying" | "copied" | "failed"
   >("idle");
+  useEffect(() => {
+    if (copyState !== "copied") return;
+    const timer = window.setTimeout(() => setCopyState("idle"), 1600);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
+  const decoded = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    const node = decoded.current;
+    if (!node) return;
+    const copy = (event: ClipboardEvent) => {
+      const selection = window.getSelection();
+      if (
+        !selection?.rangeCount ||
+        !selection.getRangeAt(0).intersectsNode(node)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (
+        !current() ||
+        copyState === "copying" ||
+        !node.contains(selection.anchorNode) ||
+        !node.contains(selection.focusNode)
+      )
+        return;
+      const text = selection.toString();
+      if (!text) return;
+      setCopyState("copying");
+      void copySensitiveText(text, t("settings.confirmCopyPrompt"), (value) => {
+        if (!event.clipboardData) throw new Error("Clipboard unavailable");
+        event.clipboardData.setData("text/plain", value);
+      })
+        .then((copied) => {
+          if (current()) setCopyState(copied ? "copied" : "idle");
+        })
+        .catch(() => {
+          if (current()) setCopyState("failed");
+        });
+    };
+    document.addEventListener("copy", copy, true);
+    return () => document.removeEventListener("copy", copy, true);
+  }, [current, result, copyState, t]);
   const [opening, setOpening] = useState(false);
   const peers = useChat((state) => state.peers);
   const myAccountId = useChat((state) => state.myAccountId);
@@ -65,12 +108,15 @@ export function ImageQrResult({
     (result.value === myAccountId ||
       !!rosterProjection(peers).contactForAccount(result.value));
 
+  // Keep a decoded result stable when a larger source arrives mid-inspection.
+  const inspected = !!result && "value" in result;
   useEffect(() => {
-    if (!current()) return;
+    if (!current() || inspected) return;
     if (unavailable) {
       setResult({ kind: "error" });
       return;
     }
+    setResult(undefined);
     let cancelled = false;
     let worker: Worker | undefined;
     const finish = (next: ScanResult) => {
@@ -117,7 +163,7 @@ export function ImageQrResult({
       clearTimeout(timeout);
       worker?.terminate();
     };
-  }, [url, current, attempt, unavailable]);
+  }, [url, current, attempt, unavailable, inspected]);
 
   const openChat = () => {
     if (!current() || result?.kind !== "account") return;
@@ -149,7 +195,12 @@ export function ImageQrResult({
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="font-semibold">{t("files.recognizeQr")}</h2>
-        <Button autoFocus variant="ghost" size="sm" onClick={onClose}>
+        <Button
+          ref={focusWithoutScroll}
+          variant="ghost"
+          size="sm"
+          onClick={onClose}
+        >
           {t("common.close")}
         </Button>
       </div>
@@ -164,15 +215,23 @@ export function ImageQrResult({
         )}
         {result && "value" in result && (
           <p
-            className="select-text whitespace-pre-wrap [overflow-wrap:anywhere]"
+            ref={decoded}
+            role="region"
+            tabIndex={0}
+            aria-label={t("files.recognizeQr")}
+            onDragStart={(event) => event.preventDefault()}
+            className="max-h-[28vh] overflow-y-auto select-text whitespace-pre-wrap [overflow-wrap:anywhere] focus-visible:outline-2 focus-visible:outline-ring"
             dir="ltr"
           >
             {"raw" in result ? result.raw : result.value}
-            {result.kind === "link" && result.raw !== result.value && (
-              <span className="block mt-2 font-medium">
-                {t("files.qrOpenLink")} → {result.value}
-              </span>
-            )}
+          </p>
+        )}
+        {result?.kind === "link" && result.raw !== result.value && (
+          <p
+            dir="ltr"
+            className="mt-2 select-none font-medium [overflow-wrap:anywhere]"
+          >
+            {t("files.qrOpenLink")} → {result.value}
           </p>
         )}
       </div>
@@ -184,7 +243,7 @@ export function ImageQrResult({
             e.currentTarget
               .closest("section")
               ?.querySelector("button")
-              ?.focus();
+              ?.focus({ preventScroll: true });
             setResult(undefined);
             retry((value) => value + 1);
           }}
@@ -201,7 +260,8 @@ export function ImageQrResult({
         <Button
           size="sm"
           className="mt-3"
-          disabled={opening}
+          aria-disabled={opening}
+          aria-busy={opening}
           onClick={() => {
             if (!current() || opening) return;
             setOpening(true);
@@ -228,7 +288,8 @@ export function ImageQrResult({
           className="mt-3 ml-2"
           size="sm"
           variant="ghost"
-          disabled={copyState === "copying"}
+          aria-disabled={copyState === "copying"}
+          aria-busy={copyState === "copying"}
           onClick={() => {
             if (!current() || copyState === "copying") return;
             setCopyState("copying");
@@ -244,8 +305,13 @@ export function ImageQrResult({
               });
           }}
         >
-          {t(copyState === "copied" ? "common.copied" : "common.copy")}
+          {t("common.copy")}
         </Button>
+      )}
+      {copyState === "copied" && (
+        <span role="status" className="ml-2 text-sm">
+          {t("common.copied")}
+        </span>
       )}
       {copyState === "failed" && <p role="alert">{t("common.copyFailed")}</p>}
     </section>

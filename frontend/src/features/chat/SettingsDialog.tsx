@@ -1,3 +1,4 @@
+import { useNavigationMarker } from "@/lib/motion";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Settings,
@@ -110,6 +111,7 @@ export function SettingsDialog({
   const [presetDraft, setPresetDraft] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
+  useNavigationMarker(navigation, open ? category : null);
   const focusTarget = useRef<string | null>(null);
   const controller = useSettingsController(open);
   const initialCategory =

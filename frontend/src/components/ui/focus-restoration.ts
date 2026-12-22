@@ -42,3 +42,8 @@ export function preserveNewerFocusOnClose(event: Event) {
     if (restoring.get(ownerDocument) === event) restoring.delete(ownerDocument);
   });
 }
+
+/** Stable mount ref. Updating panel contents must not reclaim focus. */
+export function focusWithoutScroll(node: HTMLElement | null) {
+  node?.focus({ preventScroll: true });
+}
