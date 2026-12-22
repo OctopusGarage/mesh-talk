@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share only the durable part of repeated consent reads
+
+Qualify the last manifest decision under the current participant owner and
+the same committed database source. Never retain a combined authorization
+result across network operations. Keep each database admission observable.
+See [performance requirements](performance-requirements.md).
+
 ## Separate legacy custody migration from live holder checks
 
 A complete journal revision with a signed head for every mapped observation

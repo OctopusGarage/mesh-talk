@@ -1260,6 +1260,15 @@ separately on a populated profile.
    optional file generation per reservation and parked retry, even after
    exhausting all candidates and releasing the socket.
    A changed generation, new endpoint or due retry must recheck consent.
+   Within live transfer checks, the consent store may retain the last durable
+   decision (including absence) for one manifest under the same committed
+   MAIN version and source epoch. Check the live participant owner under
+   the database guard every time. Discard on recapture, failure or replacement.
+   Unknown version evidence runs the query. Volatile responses, destination
+   and route checks remain live. For each of absent, accepted and declined
+   decisions, 64 unchanged checks require zero additional decision statement
+   VM steps. The guard count remains unchanged. See
+   `relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
    During a clean transfer, keep at most one optional file generation per
    admitted destination between steps. Compare current eligibility and the
    complete retry route set before reuse. Require zero scheduler decision

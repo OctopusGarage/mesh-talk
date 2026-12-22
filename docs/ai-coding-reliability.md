@@ -1178,6 +1178,11 @@ preparation; its owning scan handles expiry and accepted-consent release. The
 actual route preparation during holds, repeated queued and running selections,
 and fresh admission after release. An empty queue ignores unrelated roster
 changes; durable demand and its missed-wake repair still wake the owner.
+For consent reads around network exchanges, count statement steps separately
+from connection admissions. Exercise a second writer, a manifest switch and
+account adoption after warming the exact lookup. Keep the owner check and
+any volatile fallback live. See
+`relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
 Count database callbacks as well as worker starts during backoff. Capture
 the file generation before the consent read and carry it across completion.
 A changed generation or failed observation must force fresh evidence.

@@ -10,6 +10,7 @@ use crate::{
         transcript_repository::{FILE_CONSENT, publication::PublishedHistorySource},
     },
     storage::{
+        database::CommittedSource,
         profile::{
             context::ProfileStorage,
             manifest,
@@ -29,6 +30,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+const REMOTE_DECISION_SQL: &str = "SELECT decision,direct_override FROM file_consent_decisions
+                 WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
+                 AND NOT EXISTS (SELECT 1 FROM file_consent_received
+                     WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)";
 const OFFER_SCAN_RUNTIME_LIMIT: usize = 512;
 const OFFER_SCAN_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -214,12 +219,20 @@ pub(in crate::node) struct PublishedControl {
     pub action_sequence: Option<u64>,
 }
 
+#[derive(Clone, Copy)]
+struct RemoteDecisionRead {
+    source: CommittedSource,
+    manifest: EventId,
+    decision: Option<ReceiveDecision>,
+}
+
 pub(crate) struct IndexedFileConsentStore {
     source: PublishedHistorySource,
     owner: Option<ParticipantEventOwner>,
     limit: usize,
     offer_scans: HashMap<[u8; 32], OfferScanProgress>,
     verified_controls: RefCell<VerifiedControls>,
+    last_remote: std::cell::Cell<Option<RemoteDecisionRead>>,
     #[cfg(test)]
     fail_writes: bool,
     #[cfg(test)]
@@ -449,6 +462,7 @@ impl IndexedFileConsentStore {
             limit,
             offer_scans: HashMap::new(),
             verified_controls: RefCell::default(),
+            last_remote: Default::default(),
             #[cfg(test)]
             fail_writes: false,
             #[cfg(test)]
@@ -462,6 +476,7 @@ impl IndexedFileConsentStore {
         Ok(store)
     }
     fn capture(&mut self, migration: bool) -> Result<(), LogError> {
+        self.last_remote.set(None);
         self.owner = self.source.profile().database().transaction(|c| {
             let account = active_on(c)?;
             initialize_on(c, &account.account_id())?;
@@ -640,17 +655,40 @@ impl IndexedFileConsentStore {
     }
     #[track_caller]
     pub(crate) fn remote_decision(&self, id: EventId) -> Result<Option<ReceiveDecision>, LogError> {
-        self.source.profile().database().read(|c| {
+        let database = self.source.profile().database();
+        // Never retain a decision through a failed read or owner transition.
+        let prior = self.last_remote.take();
+        database.read(|c| {
             #[cfg(test)]
-            self.remote_decision_reads.set(self.remote_decision_reads.get() + 1);
-            let account = self.check_on(c)?.namespace();
-            let decision: Option<(i64, Option<i64>)> = c.prepare_cached(
-                "SELECT decision,direct_override FROM file_consent_decisions
-                 WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
-                 AND NOT EXISTS (SELECT 1 FROM file_consent_received
-                     WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)"
-            )?.query_row(params![account, id.as_bytes().as_slice()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-            decision.map(|(value, _)| decision_value(value)).transpose()
+            self.remote_decision_reads
+                .set(self.remote_decision_reads.get() + 1);
+            let owner = self.check_on(c)?;
+            let source = database.committed_source_on(c)?;
+            // The active transfer rechecks consent around each network exchange.
+            // Only the durable row can be shared. The caller still resolves
+            // any volatile fallback, live destination and route on every check.
+            if let Some(read) = prior
+                && read.manifest == id
+                && source == Some(read.source)
+            {
+                self.last_remote.set(Some(read));
+                return Ok(read.decision);
+            }
+            let row: Option<(i64, Option<i64>)> = c
+                .prepare_cached(REMOTE_DECISION_SQL)?
+                .query_row(
+                    params![owner.namespace(), id.as_bytes().as_slice()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let decision = row.map(|(value, _)| decision_value(value)).transpose()?;
+            self.last_remote
+                .set(source.map(|source| RemoteDecisionRead {
+                    source,
+                    manifest: id,
+                    decision,
+                }));
+            Ok(decision)
         })
     }
     fn received_decoded_on(
@@ -1894,6 +1932,10 @@ mod tests {
         assert!(a.advance_offer_scan(&peer, 91, 92).is_err());
         a.fail_writes = false;
         assert_eq!(a.offer_scan_position(&peer).unwrap(), 91);
+        assert_eq!(
+            a.remote_decision(payload.manifest).unwrap(),
+            Some(ReceiveDecision::Accepted)
+        );
         let first = Account::from_secret_bytes([89; 32]);
         let second = Account::generate();
         participant::prepare_adoption(profile.database(), &first.public(), &second.public())
@@ -2026,6 +2068,57 @@ mod tests {
                 .eq(expected[16..].iter().cloned())
         );
         assert!(end.is_none());
+    }
+
+    #[test]
+    fn relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("controls");
+        let store = IndexedFileConsentStore::open(&path, "pw").unwrap();
+        let profile = store.source.profile().clone();
+        let mut writer =
+            IndexedFileConsentStore::from_profile(profile.clone(), &path, "pw").unwrap();
+        let recipient = DeviceIdentity::generate();
+        let mut decision = payload(&recipient, 5);
+        let manifest = decision.manifest;
+        let steps = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(REMOTE_DECISION_SQL)?
+                        .get_status(rusqlite::StatementStatus::VmStep))
+                })
+                .unwrap()
+        };
+        let check = |expected| {
+            assert_eq!(store.remote_decision(manifest).unwrap(), expected);
+            let before = steps();
+            assert!(before > 0);
+            for _ in 0..64 {
+                assert_eq!(store.remote_decision(manifest).unwrap(), expected);
+            }
+            assert_eq!(steps(), before, "unchanged manifest repeated decision SQL");
+        };
+        check(None);
+        assert!(
+            writer
+                .receive_control(decision.event(&recipient, 1).unwrap())
+                .unwrap()
+        );
+        check(Some(ReceiveDecision::Accepted));
+        let before = steps();
+        assert_eq!(store.remote_decision(EventId::new([99; 32])).unwrap(), None);
+        assert!(steps() > before);
+        let other = steps();
+        check(Some(ReceiveDecision::Accepted));
+        assert!(steps() > other);
+        decision.decision = ReceiveDecision::Declined;
+        assert!(
+            writer
+                .receive_direct_control(decision.event(&recipient, 1).unwrap())
+                .unwrap()
+        );
+        check(Some(ReceiveDecision::Declined));
     }
 
     #[test]
