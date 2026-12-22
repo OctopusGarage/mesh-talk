@@ -182,6 +182,11 @@ See the [receive cache budget](performance-requirements.md).
 
 ## Keep repeated consent scans within the existing budget
 
+Keep the first eight offer identities for each of at most 16 authors under
+the file book's existing revision checks. Only a short first page proves
+completeness. Read one bounded manifest snapshot under the owner check and
+release the connection before scalar decoding and integrity checks.
+
 Use dispersed eviction ranks when confirmed offers fill the quiet consent
 cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
 each next offer before reuse. Keep the same expiry and authorization fences.

@@ -2834,6 +2834,10 @@ regressions hold unrelated owners to check lookup isolation, then verify target
 revocation, cached ordering and missing results.
 Progress in one mailbox must not invalidate every settled consent offer merely
 because both happen to share the same encrypted database.
+A full cached page proves only its own range. Test an overlapping cursor
+and one at the last returned row before reusing a cached prefix. The
+[file book regression](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
+also checks invalidation after removal.
 
 Treat derived-index cache retirement as a storage mutation when its destructor
 marks/deletes SQL rows. Fully version-qualified plans must not expire only because

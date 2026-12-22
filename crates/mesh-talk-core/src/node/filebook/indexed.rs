@@ -107,7 +107,8 @@ pub(crate) struct FileOffer {
     pub parent: ConversationId,
     pub author: crate::eventlog::Author,
 }
-// A short first page proves the author's complete offer range for this source.
+// A short page covers the entire range. A full page covers only the first
+// request and cannot answer any continuation, even at its last ordinal.
 struct AuthorOffers {
     author: crate::eventlog::Author,
     epoch: u64,
@@ -326,7 +327,7 @@ impl IndexedFileBook {
         let limit = page_limit(rows, bytes, 144)?;
         self.profile.database().read(|c| {
             self.check(c)?;
-            let source = if file.is_none() && limit == 8 && c.is_autocommit() {
+            let source = if file.is_none() && author.is_some() && limit == 8 && c.is_autocommit() {
                 author.zip(crate::storage::database::EncryptedDatabase::main_data_version_on(c)?)
                     .map(|(author, version)| (author, self.profile.database().source_epoch(), version))
             } else {
@@ -335,6 +336,7 @@ impl IndexedFileBook {
             if let Some((author, epoch, version)) = source
                 && let Some(page) = self.consent_offers.lock().expect("consent offer cache").iter()
                     .find(|page| page.author == author && page.epoch == epoch && page.version == version)
+                && (page.offers.len() < 8 || after.unwrap_or(0) == 0)
             {
                 return Ok(page.offers.iter().filter(|offer| offer.ordinal > after.unwrap_or(0)).copied().collect());
             }
@@ -352,7 +354,7 @@ impl IndexedFileBook {
             let mut result = Vec::new();
             while let Some(row)=rows.next()? { result.push(FileOffer { ordinal:row.get(0)?,event:EventId::new(blob(row,1)?),file:ConversationId::new(blob(row,2)?),parent:ConversationId::new(blob(row,3)?),author:crate::eventlog::Author::from_ed25519(blob(row,4)?) }); }
             if let Some((author, epoch, version)) = source
-                && after.unwrap_or(0) == 0 && result.len() < 8
+                && after.unwrap_or(0) == 0
             {
                 let mut pages = self.consent_offers.lock().expect("consent offer cache");
                 pages.retain(|page| page.author != author && page.epoch == epoch && page.version == version);
@@ -467,15 +469,19 @@ impl IndexedFileBook {
             Err(LogError::StaleCursor)
         }
     }
+    #[track_caller]
     pub(crate) fn manifest(
         &self,
         file: impl std::borrow::Borrow<ConversationId>,
     ) -> Result<Option<AnyManifest>, LogError> {
         let file = *file.borrow();
-        self.profile.database().read(|c| {
+        // Capture one bounded, owned snapshot under the owner fence. No
+        // connection is needed to hash, decode or verify the file binding.
+        let snapshot = self.profile.database().read(|c| {
             self.check(c)?;
-            manifest_on(c, &self.account, file)
-        })
+            manifest_snapshot_on(c, &self.account, file)
+        })?;
+        snapshot.map(ManifestSnapshot::validate).transpose()
     }
     /// Pure keyset projection of existing pending work. Bound file rows before
     /// reading any manifest body; never rotate tickets or acknowledge work.
@@ -498,7 +504,10 @@ impl IndexedFileBook {
             let next = (files.len() == limit).then(|| *files.last().expect("nonempty bounded page"));
             let mut manifests = Vec::new();
             for file in files {
-                if let Some(manifest) = manifest_on(c, &self.account, file)? { manifests.push(manifest); }
+                // Validate one body at a time to keep the page memory bound.
+                if let Some(snapshot) = manifest_snapshot_on(c, &self.account, file)? {
+                    manifests.push(snapshot.validate()?);
+                }
             }
             Ok((manifests,next))
         })
@@ -522,11 +531,18 @@ thread_local! {
     pub(in crate::node) static MANIFEST_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn manifest_on(
+struct ManifestSnapshot {
+    file: ConversationId,
+    body: Vec<u8>,
+    source_digest: [u8; 32],
+    expected_binding: [u8; 32],
+}
+
+fn manifest_snapshot_on(
     c: &Connection,
     account: &[u8; 32],
     file: ConversationId,
-) -> Result<Option<AnyManifest>, LogError> {
+) -> Result<Option<ManifestSnapshot>, LogError> {
     let mut statement=c.prepare_cached("SELECT o.ordinal,r.body_bytes,length(b.plaintext),r.plaintext_sha256,f.digest FROM file_book_offers o JOIN transcript_rows r ON r.ordinal=o.ordinal JOIN transcript_bodies b ON b.ordinal=o.ordinal JOIN file_book_bindings f ON f.account=o.account AND f.file=o.file WHERE o.account=?1 AND o.file=?2 ORDER BY o.ordinal LIMIT 1")?;
     let mut rows = statement.query(params![account.as_slice(), file.as_bytes().as_slice()])?;
     let Some(row) = rows.next()? else {
@@ -551,18 +567,35 @@ fn manifest_on(
     let body: Vec<u8> = c
         .prepare_cached(MANIFEST_BODY_SQL)?
         .query_row([ordinal], |r| r.get(0))?;
-    if <[u8; 32]>::from(Sha256::digest(&body)) != source_digest {
-        return Err(invalid("file binding disagrees with retained body"));
+    Ok(Some(ManifestSnapshot {
+        file,
+        body,
+        source_digest,
+        expected_binding,
+    }))
+}
+
+impl ManifestSnapshot {
+    fn validate(self) -> Result<AnyManifest, LogError> {
+        let Self {
+            file,
+            body,
+            source_digest,
+            expected_binding,
+        } = self;
+        if <[u8; 32]>::from(Sha256::digest(&body)) != source_digest {
+            return Err(invalid("file binding disagrees with retained body"));
+        }
+        let manifest = crate::node::files::validated_manifest(&body)
+            .ok_or_else(|| invalid("invalid file transfer binding"))?;
+        if binding_digest(&manifest)? != expected_binding {
+            return Err(invalid("file binding disagrees with retained body"));
+        }
+        if manifest.file_conv() != file {
+            return Err(invalid("file binding changed conversation"));
+        }
+        Ok(manifest)
     }
-    let manifest = crate::node::files::validated_manifest(&body)
-        .ok_or_else(|| invalid("invalid file transfer binding"))?;
-    if binding_digest(&manifest)? != expected_binding {
-        return Err(invalid("file binding disagrees with retained body"));
-    }
-    if manifest.file_conv() != file {
-        return Err(invalid("file binding changed conversation"));
-    }
-    Ok(Some(manifest))
 }
 pub(crate) fn mark_processed_on(c: &Connection, event: EventId) -> Result<(), LogError> {
     let account = active(c)?;
@@ -1549,7 +1582,16 @@ mod tests {
         }
         let first = page(None);
         assert_eq!(first.len(), 8);
-        assert_eq!(page(Some(first[7].ordinal)).len(), 2);
+        let before = OFFER_PAGE_QUERIES.get();
+        for _ in 0..32 {
+            assert_eq!(page(None), first);
+        }
+        assert_eq!(OFFER_PAGE_QUERIES.get(), before);
+        let overlap = page(Some(first[1].ordinal));
+        assert_eq!(overlap.len(), 8);
+        assert_eq!(&overlap[..6], &first[2..]);
+        assert_eq!(page(Some(first[7].ordinal)), overlap[6..]);
+        assert_eq!(OFFER_PAGE_QUERIES.get(), before + 2);
         f.book
             .profile
             .database()

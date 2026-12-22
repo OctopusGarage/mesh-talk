@@ -2138,6 +2138,19 @@ the forward MRF/MRA exchange and reports Limited rather than cycling through Mor
 
 ### Group evidence and direct offer reads
 
+Count zero-apply rounds by outcome before tuning recovery. Compare completed
+rounds separately from continuation, limit and rejection counts. Exercise
+`zero_apply_turns_partition_the_total_once_even_when_flags_overlap`.
+
+For an unchanged author with ten offers, 32 repeated first-page requests
+must execute zero additional offer selects. Continue checking the owner and
+source on every request. Overlapping and trailing pages must see the suffix.
+Exercise `consent_offer_scan_reuses_small_author_window_and_observes_changes`.
+Single manifest reads copy at most one bounded body and its digests inside
+the guard. Verify and decode the owned bytes after release. Keep page reads
+bounded to one raw body at a time. Exercise
+`manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
+
 When comparing a group frontier, receipt or source proof, collect up to 32
 IDs outside the connection lock. Check them in order under one read guard
 per page. A missing ID stops the check. A foreign ID still requires its own

@@ -3192,7 +3192,7 @@ across the same fixed owners with saturating 32-bit counts. These are
 subsets of the totals. Up to three additional `mailbox_site` entries rank
 watched mailbox callbacks outside the global call leaders by mailbox count
 alone. Reuse the same bounded window and basename filter. Event body and scope reads,
-channel authority fact lookups and checkpoint writes propagate their static caller to distinguish
+channel authority fact lookups, scalar file manifest reads and checkpoint writes propagate their static caller to distinguish
 the business operations behind a common storage helper. For comparison with older windows, sum custody,
 control, target, sweep, retry and recovery once to reconstruct the former
 recovery total. Never include paths, SQL, arguments, identities or message
@@ -3262,8 +3262,13 @@ retried probes. They do not establish failed message delivery.
 `rejection_paused` counts skipped duplicate retries and `rejection_repeated`
 counts unchanged rejections that renew an extended pause.
 `rejection_busy` counts due retries of unchanged rejections deferred because
-another request already owns the exact mailbox body. `group_complete_zero`
-counts complete zero-apply rounds without rejection within `group_empty`.
+another request already owns the exact mailbox body. Each successful group
+round applying zero events contributes once to `group_empty`. A rejection
+takes precedence (`group_rejected_zero`), followed by clean completion
+(`group_complete_zero`), an incomplete limited turn (`group_limited_zero`)
+and other continuations (`group_more_zero`). An unfinished comparison may
+advance without applying events. The total and breakdown derive from the
+same counters so a window boundary cannot split them.
 `group_probe_retry` counts closed probes selected for fresh retry within
 transport failures. None of these counts identifies individual messages.
 

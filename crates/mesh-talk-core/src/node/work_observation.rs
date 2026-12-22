@@ -440,7 +440,7 @@ impl Node {
             reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
             reason::GET_RETRY => activity(Activity::Retry),
             reason::ADMISSION_POLICY => activity(Activity::Rejected),
-            reason::CHANNEL_SYNC_OK_ZERO => activity(Activity::Empty),
+            // Zero-apply turns are classified once where the full report is available.
             reason::CHANNEL_SYNC_OK_APPLIED => activity(Activity::Applied),
             reason::CHANNEL_SYNC_TRANSPORT_FAILED => activity(Activity::GroupExchangeFailed),
             reason::CHANNEL_SYNC_TIMEOUT => activity(Activity::GroupAttemptTimeout),

@@ -303,7 +303,7 @@ impl fmt::Display for Summary {
             misses,
             retries,
             rejected,
-            empty,
+            more_zero,
             applied,
             exchange_failed,
             ipc,
@@ -312,6 +312,10 @@ impl fmt::Display for Summary {
             timeout,
             ..,
         ] = w.work;
+        let empty = more_zero
+            .saturating_add(w.work[Activity::GroupCompleteZero as usize])
+            .saturating_add(w.work[Activity::GroupLimitedZero as usize])
+            .saturating_add(w.work[Activity::GroupRejectedZero as usize]);
         let publication_probes = w.work[Activity::PublicationProbe as usize];
         let file_probes = w.work[Activity::FileProbe as usize];
         let probes = duplex_probes
@@ -437,6 +441,15 @@ impl fmt::Display for Summary {
             (
                 "group_complete_zero",
                 w.work[Activity::GroupCompleteZero as usize],
+            ),
+            ("group_more_zero", more_zero),
+            (
+                "group_limited_zero",
+                w.work[Activity::GroupLimitedZero as usize],
+            ),
+            (
+                "group_rejected_zero",
+                w.work[Activity::GroupRejectedZero as usize],
             ),
             (
                 "group_probe_retry",
@@ -714,7 +727,7 @@ pub(crate) enum Activity {
     Miss,
     Retry,
     Rejected,
-    Empty,
+    GroupMoreZero,
     Applied,
     GroupExchangeFailed,
     Ipc,
@@ -764,6 +777,8 @@ pub(crate) enum Activity {
     RejectionRepeated,
     RejectionBusy,
     GroupCompleteZero,
+    GroupLimitedZero,
+    GroupRejectedZero,
     GroupDialDeferred,
     HistoryMissing,
     HistoryUnknown,
@@ -808,6 +823,19 @@ pub(crate) enum Activity {
     PublicationProbe,
     FileProbe,
     ViewRetained,
+}
+impl Activity {
+    pub(crate) fn group_zero(complete: bool, limited: bool, rejected: bool) -> Self {
+        if rejected {
+            Self::GroupRejectedZero
+        } else if complete {
+            Self::GroupCompleteZero
+        } else if limited {
+            Self::GroupLimitedZero
+        } else {
+            Self::GroupMoreZero
+        }
+    }
 }
 const ACTIVITY_COUNT: usize = Activity::ViewRetained as usize + 1;
 /// Observe one successful participant SQL page, never the keys or digests.
@@ -926,6 +954,24 @@ impl Measurement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zero_apply_turns_partition_the_total_once_even_when_flags_overlap() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for complete in [false, true] {
+            for limited in [false, true] {
+                for rejected in [false, true] {
+                    w.work[Activity::group_zero(complete, limited, rejected) as usize] += 1;
+                }
+            }
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("group_empty=8 group_applied=0"));
+        assert!(text.contains(
+            "group_complete_zero=2 group_more_zero=1 group_limited_zero=1 group_rejected_zero=4"
+        ));
+    }
+
     #[test]
     fn slow_hold_keeps_one_operation_together_and_resets() {
         let now = Instant::now();

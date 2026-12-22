@@ -5571,10 +5571,12 @@ impl Node {
                         super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
                     }
                     Ok(report) => {
-                        if report.complete && report.rejected.is_empty() {
-                            use crate::storage::work_summary::{Activity, activity};
-                            activity(Activity::GroupCompleteZero);
-                        }
+                        use crate::storage::work_summary::{Activity, activity};
+                        activity(Activity::group_zero(
+                            report.complete,
+                            report.limited,
+                            !report.rejected.is_empty(),
+                        ));
                         super::work_observation::reason::CHANNEL_SYNC_OK_ZERO
                     }
                     Err(super::session::SessionError::NoProgress) => {
