@@ -470,36 +470,44 @@ impl ChannelCheckpointStore {
     /// Ordinary messages do not invalidate current policy/permission summaries.
     /// Every control that can change membership or history does invalidate them.
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {
+        self.profile
+            .database()
+            .read(|c| self.control_stamp_on(c, source))
+    }
+
+    pub(super) fn control_stamp_on(
+        &self,
+        c: &Connection,
+        source: &ChannelSource,
+    ) -> Result<i64, LogError> {
         use crate::eventlog::event::EventKind::*;
-        self.profile.database().read(|c| {
-            self.check_source_on(c, source)?;
-            let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
-            let mut stamp = -1;
-            for kind in [
-                MembershipChange,
-                ChannelRename,
-                ChannelDissolve,
-                ChannelOwnerTransfer,
-                ChannelLeave,
-                ChannelAccept,
-                ChannelHistoryPolicy,
-                ChannelJoinHistory,
-                ChannelAccountAuthority,
-                ChannelDeviceInheritance,
-            ] {
-                let rank: Option<i64> = rank_for_kind
-                    .query_row(
-                        params![
-                            source.job.as_slice(),
-                            source.channel.as_bytes().as_slice(),
-                            kind as i64
-                        ],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                stamp = stamp.max(rank.unwrap_or(-1));
-            }
-            Ok(stamp)
-        })
+        self.check_source_on(c, source)?;
+        let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
+        let mut stamp = -1;
+        for kind in [
+            MembershipChange,
+            ChannelRename,
+            ChannelDissolve,
+            ChannelOwnerTransfer,
+            ChannelLeave,
+            ChannelAccept,
+            ChannelHistoryPolicy,
+            ChannelJoinHistory,
+            ChannelAccountAuthority,
+            ChannelDeviceInheritance,
+        ] {
+            let rank: Option<i64> = rank_for_kind
+                .query_row(
+                    params![
+                        source.job.as_slice(),
+                        source.channel.as_bytes().as_slice(),
+                        kind as i64
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            stamp = stamp.max(rank.unwrap_or(-1));
+        }
+        Ok(stamp)
     }
 }

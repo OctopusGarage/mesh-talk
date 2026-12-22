@@ -4414,6 +4414,7 @@
         "crates/mesh-talk-core/src/node/channel_projection_cache.rs",
         "crates/mesh-talk-core/src/node/session/backend.rs",
         "crates/mesh-talk-core/src/eventlog/sync/network.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/presentation.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/current.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/replay.rs",
         "crates/mesh-talk-core/src/node/channel/graph/preparing.rs",

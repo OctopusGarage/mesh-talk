@@ -107,6 +107,13 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Check channel presentation ranks together
+
+The checkpoint owner reads control and replica ranks under one current
+source check. Keep their values separate so replica activity cannot change
+the control stamp. Revalidate at publication and retain no result across
+calls. See the [read budget](performance-requirements.md#channel-presentation-ranks).
+
 ## Save channel predicate progress only when replay needs to resume
 
 A channel checkpoint reduction owns the answers for one event. Stage bounded

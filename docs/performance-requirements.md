@@ -2229,6 +2229,16 @@ the published job after reconstruction. The two-member fixture in
 four guards, one source revision query, append invalidation and owner turnover.
 No new cache, background wake or durable mutation is needed.
 
+### Channel presentation ranks
+
+When checking or rebuilding channel metadata, use one checked read guard
+for the ten control kind probes and one replica probe. Reuse the indexed
+rank statement. Missing ranks remain -1. Startup, background refresh and
+active changes share this bound and schedule no additional work. Check
+`presentation_stamps_share_one_checked_read_and_reject_stale_sources`.
+This is a connection budget. It leaves the indexed probes and separate
+publication check in place.
+
 ### Channel decision replacement
 
 Within one header reduction, keep at most eight predicate keys with at most
