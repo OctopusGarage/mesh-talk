@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Bound local compiler memory across independent builds
+
+Cargo jobs apply to one invocation. Independent target directories can still
+run several multi-gigabyte compilers at once. Share two [compiler slots](development/build-retention.md#compiler-memory-budget)
+per macOS user for managed builds. Tie each slot to the compiler lifetime
+so cancelled jobs release capacity without manual recovery.
+
 ## Coordinate playback through durable chunk publication
 
 When a signed download overlaps a [playback read](architecture/attachment-transfer.md),

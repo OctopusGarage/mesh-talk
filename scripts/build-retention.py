@@ -613,7 +613,12 @@ def run_build(args, state):
         raise ValueError("run requires a command after --")
     with managed_cancellation(), lock(state, name=worktree_lock_name(args.root)):
         started = time.time()
-        result = subprocess.run(command, cwd=args.root)
+        env = os.environ.copy()
+        if sys.platform == "darwin" and not env.get("CI"):
+            env.setdefault(
+                "RUSTC_WORKSPACE_WRAPPER", str(Path(__file__).resolve().with_name("limit-rustc.py"))
+            )
+        result = subprocess.run(command, cwd=args.root, env=env)
         mark_build_use(args.root)
         if result.returncode:
             return (

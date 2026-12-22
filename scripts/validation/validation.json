@@ -407,6 +407,7 @@
         "scripts/validation/libtest-timing.mjs",
         "scripts/diagnostics/libtest-timing.test.mjs",
         "docs/development/build-retention.md",
+        "scripts/limit-rustc.py",
         "scripts/build-retention.py",
         "scripts/test_build_retention.py",
         "scripts/validation/feedback.mjs",

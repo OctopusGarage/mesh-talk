@@ -35,7 +35,7 @@ export function buildStaticChecks(plan) {
   }
   const shells = plan.files.filter(file => !plan.deleted?.includes(file) && /^(?:scripts\/.*\.sh|hooks\/[^/]+)$/u.test(file));
   if (shells.length) add("shell-lint", ["shellcheck", "--severity=warning", "--", ...shells]);
-  if (plan.files.some(file => ["scripts/build-retention.py", "scripts/test_build_retention.py"].includes(file))) {
+  if (plan.files.some(file => ["scripts/limit-rustc.py", "scripts/build-retention.py", "scripts/test_build_retention.py"].includes(file))) {
     add("build-retention-tests", ["python3", "-m", "unittest", "discover", "-s", "scripts", "-p", "test_build_retention.py", "-v"]);
     checks.at(-1).kind = "test";
   }

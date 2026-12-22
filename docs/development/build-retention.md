@@ -6,6 +6,24 @@ newly generated native bundles. Keep the latest **five successful build sets**
 across all registered checkouts and worktrees. Each set includes its commit,
 branch, dirty-worktree status, source path, and timestamp.
 
+## Compiler memory budget
+
+Cargo defaults to two jobs per invocation. On macOS outside CI, managed
+commands also share two slots per user for the core, desktop and node
+crates across worktrees and target directories. Each compiler holds one
+file lock under `~/.cache/mesh-talk/rustc-slots` until it exits. Leave the
+lock files in place. A waiting compiler holds no slot. Test execution,
+dependency builds and unrelated workspace crates do not use these slots.
+
+For a direct Cargo or Tauri command outside the managed runner, opt in
+from the repository root with
+`RUSTC_WORKSPACE_WRAPPER="$PWD/scripts/limit-rustc.py" cargo build`.
+An explicit workspace wrapper (including an empty value) takes precedence.
+The separate Cargo `RUSTC_WRAPPER` remains available to build tools.
+mbx can bypass its workspace cache when a workspace wrapper is active.
+
+## Checkout leases and cleanup
+
 After dependency bootstrap, the local health gate holds a managed checkout
 lease across all build/test execution, including browser execution and the intervals between Cargo phases. Cargo's own compiler
 lock ends before its test executables finish; it cannot protect a long test run

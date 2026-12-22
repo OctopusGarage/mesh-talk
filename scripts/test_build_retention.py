@@ -68,6 +68,51 @@ class RetentionTests(unittest.TestCase):
             "fixture",
         )
 
+    @unittest.skipUnless(sys.platform == "darwin", "local macOS compiler budget")
+    def test_managed_compiler_slots_survive_exec_and_release_after_kill(self):
+        self.env.pop("CI", None)
+        self.env.pop("RUSTC_WORKSPACE_WRAPPER", None)
+        self.env["HOME"] = str(self.base)
+        output = subprocess.check_output(
+            [sys.executable, SCRIPT.resolve(), "run", "--", sys.executable, "-c",
+             "import os; print(os.environ['RUSTC_WORKSPACE_WRAPPER'])"],
+            cwd=self.root, env=self.env, text=True,
+        )
+        wrapper = SCRIPT.resolve().with_name("limit-rustc.py")
+        self.assertIn(str(wrapper), output.splitlines())
+
+        def launch(name, crate):
+            directory = self.base / name
+            directory.mkdir()
+            child = subprocess.Popen(
+                [wrapper, sys.executable, "-c",
+                 "import time; open('ready', 'w').close(); time.sleep(60)",
+                 "--crate-name", crate],
+                cwd=directory, env=self.env,
+            )
+            self.addCleanup(child.wait, timeout=5)
+            self.addCleanup(child.kill)
+            return child
+
+        def ready(name):
+            deadline = time.monotonic() + 10
+            while not (self.base / name / "ready").exists():
+                self.assertLess(time.monotonic(), deadline, name)
+                time.sleep(0.05)
+
+        first = launch("first", "mesh_talk")
+        launch("second", "mesh_talk_core")
+        ready("first")
+        ready("second")
+        waiting = launch("third", "mesh_talk_node")
+        launch("other", "unrelated")
+        ready("other")
+        self.assertIsNone(waiting.poll())
+        self.assertFalse((self.base / "third/ready").exists())
+        first.kill()
+        first.wait(timeout=5)
+        ready("third")
+
     def git(self, *args):
         return subprocess.check_output(
             ["git", "-C", str(self.root), *args], text=True
