@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     eventlog::{EventId, LogError, event::ConversationId},
     identity::device::PublicIdentity,
-    node::media_store::MediaStore,
+    node::media_store::{LocatorPage, MediaStore, PRESENCE_BATCH},
     storage::record_log::EncryptedRecordLog,
 };
 use std::{
@@ -443,43 +443,7 @@ impl AccountDocumentStore {
                 store.install_record(row.meta, receipt, row.source_authenticated);
             }
         }
-        // The journal already authenticated each key. Custody observations for
-        // many events can reference one immutable blob. Share successful byte
-        // checks only during this private open, never across live observations.
-        {
-            let mut verified = HashSet::new();
-            for (key, meta) in &store.current {
-                let custody = matches!(key, AccountDocumentKey::ChannelCustody { .. })
-                    && !meta.tombstone
-                    && meta.content_len != 0;
-                let blob = (meta.content_hash, meta.content_len);
-                if custody && verified.contains(&blob) {
-                    continue;
-                }
-                match store.get(key) {
-                    Err(_) => {
-                        store.incomplete.insert(key.clone());
-                    }
-                    Ok(Some(_)) if custody && verified.len() < 256 => {
-                        verified.insert(blob);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let personal_keys: Vec<_> = store
-            .current
-            .keys()
-            .filter(|key| matches!(key, AccountDocumentKey::ConversationPersonal { .. }))
-            .cloned()
-            .collect();
-        for key in personal_keys {
-            if let Some(doc) = store.get(&key)?
-                && let Some(control) = super::personal::decode(&doc.meta, doc.payload())
-            {
-                store.index_personal_control(doc.meta.clone(), control);
-            }
-        }
+        store.verify_open_documents()?;
         if indexed {
             store.media.schedule_gc().map_err(LogError::Io)?;
         } else {
@@ -1144,13 +1108,80 @@ impl AccountDocumentStore {
         INVENTORY_BODY_READS.with(|reads| reads.get())
     }
 
+    // The journal already authenticated the keys. The map stays private
+    // until all derived indexes have been restored and no page is retained.
+    fn verify_open_documents(&mut self) -> Result<(), LogError> {
+        let current = std::mem::take(&mut self.current);
+        let mut pending = current.values().filter(|meta| !meta.tombstone);
+        let mut verified = HashSet::new();
+        let mut archive_changed = false;
+        let mut batch = Vec::with_capacity(PRESENCE_BATCH);
+        let mut files = Vec::with_capacity(PRESENCE_BATCH);
+        loop {
+            batch.clear();
+            files.clear();
+            for meta in pending.by_ref() {
+                let custody = matches!(meta.key, AccountDocumentKey::ChannelCustody { .. })
+                    && meta.content_len != 0;
+                let blob = (meta.content_hash, meta.content_len);
+                if custody && verified.contains(&blob) {
+                    continue;
+                }
+                if meta.content_len != 0 {
+                    files.push(ConversationId::new(meta.content_hash));
+                }
+                batch.push((meta, custody, blob));
+                if batch.len() == PRESENCE_BATCH {
+                    break;
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            let page = self.media.unique_locators(&files);
+            for &(meta, custody, blob) in &batch {
+                // A prior row in this page may have verified the same custody bytes.
+                if custody && verified.contains(&blob) {
+                    continue;
+                }
+                let result = self.read_document(meta, page.as_ref());
+                if matches!(meta.key, AccountDocumentKey::ConversationPersonal { .. }) {
+                    // Personal history floors must fail closed on unreadable bytes.
+                    let doc = result?;
+                    if let Some(control) = super::personal::decode(meta, doc.payload()) {
+                        archive_changed |= self.restore_personal_control(meta.clone(), control);
+                    }
+                } else if result.is_err() {
+                    self.incomplete.insert(meta.key.clone());
+                } else if custody && verified.len() < 256 {
+                    verified.insert(blob);
+                }
+            }
+        }
+        self.current = current;
+        if archive_changed {
+            self.refresh_personal_archive_digest();
+        }
+        Ok(())
+    }
+
+    #[track_caller]
     pub(super) fn get(
         &self,
         key: &AccountDocumentKey,
     ) -> Result<Option<AccountDocument>, LogError> {
-        let Some(meta) = self.current.get(key).filter(|m| !m.tombstone).cloned() else {
+        let Some(meta) = self.current.get(key).filter(|m| !m.tombstone) else {
             return Ok(None);
         };
+        self.read_document(meta, None).map(Some)
+    }
+
+    #[track_caller]
+    fn read_document(
+        &self,
+        meta: &AccountDocumentMeta,
+        page: Option<&LocatorPage>,
+    ) -> Result<AccountDocument, LogError> {
         let payload = if meta.content_len == 0 {
             Vec::new()
         } else {
@@ -1181,11 +1212,11 @@ impl AccountDocumentStore {
             self.body_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "fast-test-kdf")]
-            if matches!(key, AccountDocumentKey::GroupInventory { .. }) {
+            if matches!(meta.key, AccountDocumentKey::GroupInventory { .. }) {
                 INVENTORY_BODY_READS.with(|reads| reads.set(reads.get() + 1));
             }
             self.media
-                .copy_decrypted(ConversationId::new(meta.content_hash), &mut output)
+                .copy_from_page(ConversationId::new(meta.content_hash), &mut output, page)
                 .map_err(LogError::Io)?;
             std::mem::take(&mut *output.bytes)
         };
@@ -1193,7 +1224,10 @@ impl AccountDocumentStore {
         {
             return Err(corrupt());
         }
-        Ok(Some(AccountDocument { meta, payload }))
+        Ok(AccountDocument {
+            meta: meta.clone(),
+            payload,
+        })
     }
     pub(super) fn put(
         &mut self,
@@ -2374,6 +2408,116 @@ mod tests {
             store.digest_scope(AccountDocumentDomain::GroupControl, false),
             expected
         );
+    }
+
+    #[test]
+    fn indexed_document_open_batches_locators_and_rechecks_live_bytes() {
+        use crate::identity::device::DeviceIdentity;
+        use crate::node::media_store::PRESENCE_READS;
+        use crate::storage::profile::{ProfileStorageLease, context::ProfileStorage};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let account = Account::generate();
+        let profile = ProfileStorage::open_participant(
+            ProfileStorageLease::acquire(root).unwrap(),
+            &DeviceIdentity::generate().public(),
+            &account.public(),
+            &root.join("events.log"),
+            &root.join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        profile.complete_participant("pw", None).unwrap();
+        let open = || {
+            AccountDocumentStore::open_profile(
+                profile.clone(),
+                root,
+                "pw",
+                &account.public().ed25519_pub,
+            )
+            .unwrap()
+        };
+        let mut store = open();
+        let mut rows = Vec::new();
+        for i in 0..65 {
+            let payload = format!("draft {i}");
+            let meta = AccountDocumentMeta::new(
+                &account,
+                "a".repeat(32),
+                AccountDocumentKey::Draft {
+                    conversation: DocumentConversation::Account(format!("{i:032x}")),
+                },
+                1,
+                payload.as_bytes(),
+                false,
+            );
+            assert!(store.merge(meta.clone(), payload.as_bytes()).unwrap());
+            rows.push(meta);
+        }
+        drop(store);
+        PRESENCE_READS.set(0);
+        let store = open();
+        assert_eq!(PRESENCE_READS.get(), 3);
+        assert_eq!(store.body_read_count(), 65);
+        assert!(store.incomplete.is_empty());
+        let meta = &rows[1];
+        let path = store
+            .media
+            .path(ConversationId::new(meta.content_hash))
+            .unwrap();
+        std::fs::write(&path, b"damaged").unwrap();
+        assert!(store.get(&meta.key).is_err());
+        drop(store);
+        let mut store = open();
+        assert_eq!(store.incomplete.len(), 1);
+        assert!(store.incomplete.contains(&meta.key));
+        store.merge(meta.clone(), b"draft 1").unwrap();
+        drop(store);
+        let store = open();
+        assert!(store.incomplete.is_empty());
+        assert_eq!(store.get(&meta.key).unwrap().unwrap().payload(), b"draft 1");
+    }
+
+    #[test]
+    fn personal_reopen_reads_once_and_preserves_the_archive_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let node = super::super::tests::node(dir.path(), &account);
+        for peer in ["a", "b", "c"] {
+            node.delete_account_contact_if(
+                &account.account_id(),
+                &peer.repeat(32),
+                true,
+                |commit| commit(),
+            )
+            .unwrap();
+        }
+        let store = node.account_documents.lock().unwrap();
+        let digest = store.personal_archive_digest;
+        let count = store
+            .current
+            .values()
+            .filter(|meta| !meta.tombstone && meta.content_len > 0)
+            .count();
+        assert_ne!(digest, [0; 32]);
+        let personal = store.personal.len();
+        assert!(personal >= 3);
+        let path = store
+            .media
+            .path(ConversationId::new(
+                store.personal.values().next().unwrap().0.content_hash,
+            ))
+            .unwrap();
+        drop(store);
+        drop(node);
+        let open = || AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub);
+        let store = open().unwrap();
+        assert_eq!(store.body_read_count(), count);
+        assert_eq!(store.personal.len(), personal);
+        assert_eq!(store.personal_archive_digest, digest);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+        assert!(open().is_err());
     }
 
     #[test]

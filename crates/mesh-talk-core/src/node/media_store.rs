@@ -44,6 +44,10 @@ pub(in crate::node) const INLINE_IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
 const MAGIC: &[u8; 8] = b"MTMEDIA1";
 const CHUNK: usize = 64 * 1024;
 pub(super) const PRESENCE_BATCH: usize = 32;
+
+/// Short-lived hints for a private store open. Contains no plaintext or open handles.
+pub(super) struct LocatorPage(Vec<indexed::MediaEntry>);
+
 #[cfg(test)]
 std::thread_local! { pub(super) static PRESENCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -227,6 +231,12 @@ pub(in crate::node) struct PreparedMediaWrite {
     owner_id: String,
 }
 
+enum MediaRead {
+    Full,
+    Inline,
+    Playback(u64, std::ops::Range<u64>),
+}
+
 impl MediaStore {
     #[cfg(test)]
     pub(in crate::node) fn before_prepare_for_test(&self, hook: Box<dyn FnOnce() + Send + Sync>) {
@@ -367,22 +377,12 @@ impl MediaStore {
                 .filter(|&file| self.contains(file))
                 .collect()
         };
-        if files.len() < 2 || files.len() > PRESENCE_BATCH {
-            return fallback();
-        }
-        let Some(index) = &self.index else {
-            return fallback();
-        };
         let Ok(root) = self.checked_root() else {
             return fallback();
         };
-        let Ok(Some(entries)) = index.presence_page(files) else {
+        let Some(LocatorPage(entries)) = self.unique_locators(files) else {
             return fallback();
         };
-        let mut seen = HashSet::new();
-        if entries.iter().any(|e| !seen.insert(e.file)) {
-            return fallback();
-        }
         entries
             .into_iter()
             .filter(|e| {
@@ -391,6 +391,20 @@ impl MediaStore {
             })
             .map(|e| e.file)
             .collect()
+    }
+
+    /// Only complete, unambiguous pages can replace ordered exact selection.
+    #[track_caller]
+    pub(super) fn unique_locators(&self, files: &[ConversationId]) -> Option<LocatorPage> {
+        if !(2..=PRESENCE_BATCH).contains(&files.len()) {
+            return None;
+        }
+        let entries = self.index.as_ref()?.presence_page(files).ok()??;
+        let mut seen = HashSet::new();
+        entries
+            .iter()
+            .all(|e| seen.insert(e.file))
+            .then_some(LocatorPage(entries))
     }
 
     pub fn migration_warning(&self) -> bool {
@@ -682,34 +696,46 @@ impl MediaStore {
     /// Refuses to load a file larger than [`MAX_INLINE_MEDIA_BYTES`] fully into memory — an
     /// oversized media file (up to the transfer size limit) would OOM the process; the UI gates
     /// previews well under this, so a `None` here just means "no inline preview".
+    #[track_caller]
     pub fn read(&self, file_conv: ConversationId) -> Option<Vec<u8>> {
         let (path, eligible) = self.selected_file(file_conv).ok()??;
-        let legacy = Self::plaintext_source(&path, eligible).ok()?;
-        let size = if legacy {
-            std::fs::metadata(&path).ok()?.len()
-        } else {
-            self.declared_size(&path).ok()?
-        };
-        if size > MAX_INLINE_MEDIA_BYTES {
-            return None;
-        }
-        let mut bytes = Vec::with_capacity(size as usize);
-        self.copy_decrypted(file_conv, &mut bytes).ok()?;
+        let mut bytes = Vec::new();
+        self.read_into(file_conv, &path, eligible, &mut bytes, MediaRead::Inline)
+            .ok()?;
         Some(bytes)
     }
 
+    #[track_caller]
     pub fn copy_decrypted(
         &self,
         file_conv: ConversationId,
         writer: &mut impl Write,
     ) -> std::io::Result<u64> {
+        self.copy_from_page(file_conv, writer, None)
+    }
+
+    #[track_caller]
+    pub(super) fn copy_from_page(
+        &self,
+        file_conv: ConversationId,
+        writer: &mut impl Write,
+        page: Option<&LocatorPage>,
+    ) -> std::io::Result<u64> {
+        // The profile guard is gone. Recheck the file, and let exact selection
+        // resolve any missing, changed, partial or legacy locator.
+        if let Some(entry) = page.and_then(|page| page.0.iter().find(|e| e.file == file_conv))
+            && !entry.partial
+            && !entry.legacy
+        {
+            let path = self.checked_root()?.join(&entry.name);
+            if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+                return self.read_into(file_conv, &path, false, writer, MediaRead::Full);
+            }
+        }
         let (path, eligible) = self
             .selected_file(file_conv)?
             .ok_or_else(|| invalid("media missing"))?;
-        if Self::plaintext_source(&path, eligible)? {
-            return std::io::copy(&mut std::fs::File::open(path)?, writer);
-        }
-        self.decrypt_into(file_conv, &path, writer, None)
+        self.read_into(file_conv, &path, eligible, writer, MediaRead::Full)
     }
 
     /// Only decrypt authenticated chunks intersecting the authorized playback range.
@@ -726,35 +752,65 @@ impl MediaStore {
             .selected_file(file)?
             .ok_or_else(|| invalid("media missing"))?;
         let mut bytes = Vec::new();
-        self.decrypt_into(file, &path, &mut bytes, Some((size, range)))?;
+        self.read_into(
+            file,
+            &path,
+            false,
+            &mut bytes,
+            MediaRead::Playback(size, range),
+        )?;
         Ok(bytes)
     }
 
-    fn decrypt_into(
+    fn read_into(
         &self,
         file_conv: ConversationId,
         path: &Path,
+        legacy_eligible: bool,
         writer: &mut impl Write,
-        selection: Option<(u64, std::ops::Range<u64>)>,
+        selection: MediaRead,
     ) -> std::io::Result<u64> {
         let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
         let mut magic = [0; 8];
-        file.read_exact(&mut magic)?;
-        if &magic != MAGIC {
-            return Err(invalid("unencrypted media"));
+        let encrypted = match file.read_exact(&mut magic) {
+            Ok(()) => &magic == MAGIC,
+            Err(e) if legacy_eligible && e.kind() == std::io::ErrorKind::UnexpectedEof => false,
+            Err(e) => return Err(e),
+        };
+        if !encrypted {
+            if !legacy_eligible {
+                return Err(invalid("unencrypted media"));
+            }
+            file.rewind()?;
+            if matches!(selection, MediaRead::Inline) {
+                let size = file.get_ref().metadata()?.len();
+                if size > MAX_INLINE_MEDIA_BYTES {
+                    return Err(invalid("oversized inline media"));
+                }
+                // A concurrent append cannot lift the allocation bound.
+                let copied = std::io::copy(&mut file.by_ref().take(size), writer)?;
+                if copied != size || file.read(&mut [0u8; 1])? != 0 {
+                    return Err(invalid("legacy media size changed"));
+                }
+                return Ok(copied);
+            }
+            return std::io::copy(&mut file, writer);
         }
         let mut prefix = [0; 8];
         file.read_exact(&mut prefix)?;
         let mut size_bytes = [0; 8];
         file.read_exact(&mut size_bytes)?;
         let total = u64::from_le_bytes(size_bytes);
+        let range = match selection {
+            MediaRead::Playback(size, range) if size == total => range,
+            MediaRead::Playback(..) => return Err(invalid("media size mismatch")),
+            MediaRead::Inline if total > MAX_INLINE_MEDIA_BYTES => {
+                return Err(invalid("oversized inline media"));
+            }
+            MediaRead::Inline | MediaRead::Full => 0..total,
+        };
         let file_conv = self.context_id(file_conv, prefix)?;
         let cipher = Aes256Gcm::new(self.key.as_bytes().into());
-        let range = match selection {
-            Some((size, range)) if size == total => range,
-            Some(_) => return Err(invalid("media size mismatch")),
-            None => 0..total,
-        };
         let mut index =
             u32::try_from(range.start / CHUNK as u64).map_err(|_| invalid("media too large"))?;
         if index != 0 {
@@ -1094,14 +1150,6 @@ impl MediaStore {
             }
         }
         Ok(None)
-    }
-    fn plaintext_source(path: &Path, eligible: bool) -> std::io::Result<bool> {
-        if !eligible {
-            return Ok(false);
-        }
-        let mut file = std::fs::File::open(path)?;
-        let mut magic = [0; 8];
-        Ok(file.read(&mut magic)? != 8 || &magic != MAGIC)
     }
     fn indexed_name<'a>(&self, path: &'a Path) -> std::io::Result<&'a str> {
         if path.parent() != Some(self.root().as_path()) {
@@ -1502,6 +1550,34 @@ mod tests {
         let both = store.present_files(&ids[..2]);
         assert_eq!(PRESENCE_READS.get(), 3);
         assert_eq!(both, HashSet::from([ids[0]]));
+    }
+
+    #[test]
+    fn indexed_inline_read_selects_once_and_enforces_the_open_file_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = indexed_store(directory.path());
+        let id = indexed_id(10);
+        let path = store.store_bytes(id, "image.png", b"preview").unwrap();
+        PRESENCE_READS.set(0);
+        assert_eq!(store.read(id).unwrap(), b"preview");
+        assert_eq!(PRESENCE_READS.get(), 1);
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes[16..24].copy_from_slice(&(MAX_INLINE_MEDIA_BYTES + 1).to_le_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        let mut output = Vec::new();
+        let error = store
+            .read_into(id, &path, false, &mut output, MediaRead::Inline)
+            .unwrap_err();
+        assert_eq!(error.to_string(), "oversized inline media");
+        assert!(output.is_empty());
+        let legacy = std::fs::File::create(&path).unwrap();
+        legacy.set_len(MAX_INLINE_MEDIA_BYTES + 1).unwrap();
+        assert!(
+            store
+                .read_into(id, &path, true, &mut output, MediaRead::Inline)
+                .is_err()
+        );
+        assert!(output.is_empty());
     }
 
     #[test]

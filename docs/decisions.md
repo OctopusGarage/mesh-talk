@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep document locator batches private to account open
+
+The media index can resolve a bounded page of filenames while the account
+document store is unpublished. Each body still requires filesystem and
+integrity checks. Restore history floors from the same verified bytes.
+Live reads select again so replacements and damage remain observable.
+See [performance requirements](performance-requirements.md).
+
 ## Share identity mechanisms while preserving application domains
 
 Keep one compile-time identity profile per wire protocol. Foundation computes

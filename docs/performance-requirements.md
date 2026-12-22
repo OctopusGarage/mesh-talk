@@ -1056,6 +1056,16 @@ separately on a populated profile.
    Native reception alerts follow the core UI-generation watch and reserve a
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
+   Batch document locators only during private open. In
+   `indexed_document_open_batches_locators_and_rechecks_live_bytes`, 65
+   distinct healthy drafts require three index reads and 65 body checks.
+   Release SQLite before touching files. Retry ambiguous, incomplete or
+   stale pages through exact selection. Keep no hints after the batch.
+   Restore personal controls from those same verified reads and compute the
+   archive digest once before publication. Unreadable personal floors
+   prevent opening the store. Ordinary damaged blobs remain eligible for repair.
+   Inline previews select once and bound bytes from that same open file.
+   These changes add no idle timer or live readability cache.
    Account document open may share successful custody blob checks across
    signed rows for the same bytes. Retain at most 256 hash and length pairs
    during open only. Excess distinct blobs take normal reads. Exercise 32

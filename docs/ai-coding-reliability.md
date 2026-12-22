@@ -2928,6 +2928,11 @@ across a full page and a short tail. The attachment selector checks 257
 missing manifests in nine media index reads. Keep filesystem checks outside
 the database guard and exercise stale and ambiguous locators in
 `indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names`.
+During private replay, derive projections from the verified body before
+dropping it and defer whole-set digests until the last row. Verify that a
+missing history floor still stops startup and a live read sees subsequent
+damage. See `personal_reopen_reads_once_and_preserves_the_archive_cut` and
+`indexed_document_open_batches_locators_and_rechecks_live_bytes`.
 
 When a decision needs both valid rows and evidence that none were unreadable,
 derive both from one guarded traversal before filtering. Count durable body

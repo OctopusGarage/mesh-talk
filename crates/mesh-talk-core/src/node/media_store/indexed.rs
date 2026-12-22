@@ -210,6 +210,7 @@ impl MediaIndex {
             .map_err(io)
     }
     /// Fetch a bounded set of locators. Never infer absence from a truncated page.
+    #[track_caller]
     pub(super) fn presence_page(
         &self,
         files: &[ConversationId],
