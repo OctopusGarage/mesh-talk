@@ -492,6 +492,38 @@ impl fmt::Display for Summary {
                 "publication_write_error",
                 w.work[Activity::PublicationWriteError as usize],
             ),
+            (
+                "range_source_ids",
+                w.work[Activity::RangeSourceIds as usize],
+            ),
+            (
+                "range_receiver_ids",
+                w.work[Activity::RangeReceiverIds as usize],
+            ),
+            ("range_starts", w.work[Activity::RangeStarts as usize]),
+            (
+                "range_extended_pages",
+                w.work[Activity::RangeExtendedPages as usize],
+            ),
+            ("range_ends", w.work[Activity::RangeEnds as usize]),
+            ("range_reset", w.work[Activity::RangeReset as usize]),
+            ("view_new", w.work[Activity::ViewNew as usize]),
+            ("view_absent", w.work[Activity::ViewAbsent as usize]),
+            ("view_scope_miss", w.work[Activity::ViewScopeMiss as usize]),
+            ("view_stamp_miss", w.work[Activity::ViewStampMiss as usize]),
+            ("view_invalid", w.work[Activity::ViewInvalid as usize]),
+            ("view_reused", w.work[Activity::ViewReused as usize]),
+            ("view_not_cached", w.work[Activity::ViewNotCached as usize]),
+            ("view_changed", w.work[Activity::ViewChanged as usize]),
+            ("view_ineligible", w.work[Activity::ViewIneligible as usize]),
+            (
+                "view_resume_miss",
+                w.work[Activity::ViewResumeMiss as usize],
+            ),
+            ("view_resumed", w.work[Activity::ViewResumed as usize]),
+            ("view_pressure", w.work[Activity::ViewPressure as usize]),
+            ("view_displaced", w.work[Activity::ViewDisplaced as usize]),
+            ("view_retained", w.work[Activity::ViewRetained as usize]),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -704,8 +736,63 @@ pub(crate) enum Activity {
     PublicationRefused,
     PublicationReserved,
     PublicationWriteError,
+    RangeSourceIds,
+    RangeReceiverIds,
+    RangeStarts,
+    RangeExtendedPages,
+    RangeEnds,
+    RangeReset,
+    ViewNew,
+    ViewAbsent,
+    ViewScopeMiss,
+    ViewStampMiss,
+    ViewInvalid,
+    ViewReused,
+    ViewNotCached,
+    ViewChanged,
+    ViewIneligible,
+    ViewResumeMiss,
+    ViewResumed,
+    ViewPressure,
+    ViewDisplaced,
+    ViewRetained,
 }
-const ACTIVITY_COUNT: usize = Activity::PublicationWriteError as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::ViewRetained as usize + 1;
+/// Observe one successful participant SQL page, never the keys or digests.
+pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| w.range_page(lane, prior, ids, more));
+    }
+}
+
+impl Window {
+    fn range_page(&mut self, lane: u8, prior: u64, ids: usize, more: bool) {
+        let direction = match lane {
+            0 => Activity::RangeSourceIds,
+            1 => Activity::RangeReceiverIds,
+            _ => return,
+        };
+        let mut add = |event: Activity, amount: u64| {
+            let counter = &mut self.work[event as usize];
+            *counter = counter.saturating_add(amount);
+        };
+        if ids != 0 {
+            add(direction, ids as u64);
+            add(
+                if prior == 0 {
+                    Activity::RangeStarts
+                } else {
+                    Activity::RangeExtendedPages
+                },
+                1,
+            );
+        }
+        if !more {
+            add(Activity::RangeEnds, 1);
+        }
+    }
+}
+
 pub(crate) fn activity(event: Activity) {
     if let Some(collector) = COLLECTOR.get() {
         collector.update(|w| {
@@ -961,6 +1048,25 @@ mod tests {
         assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
         assert!(!text.contains("group_dial_timeout="));
         assert!(!text.contains("group_attempt_timeout="));
+    }
+
+    #[test]
+    fn range_pages_separate_committed_ids_from_sql_changes_and_view_counts() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.range_page(0, 0, 32, true);
+        w.range_page(0, 32, 7, false);
+        w.range_page(1, 0, 3, true);
+        w.range_page(1, 3, 0, false);
+        w.range_page(2, 0, 4, false);
+        w.work[Activity::ViewReused as usize] = 5;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("range_source_ids=39 range_receiver_ids=3 range_starts=2 range_extended_pages=1 range_ends=2 view_reused=5"));
+        assert!(!text.contains("view_absent="));
+        w.range_page(0, 0, 0, false);
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains("range_ends=1"));
+        assert!(!text.contains("range_source_ids=") && !text.contains("range_starts="));
     }
 
     #[test]

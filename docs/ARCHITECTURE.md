@@ -3124,6 +3124,21 @@ recipient delivery requires separate evidence.
 The desktop also admits Info on `mesh_talk::host_work` by default. The first
 observed activity after 30 seconds closes the current window. No timer runs.
 One background job at a time writes `host_work_v1` to the normal rotating sink.
+Sparse `range_source_ids` and `range_receiver_ids` count IDs on committed SQL
+pages by direction. A nonempty page starts a lane at revision zero
+(`range_starts`) or extends it (`range_extended_pages`). Terminal pages,
+including empty pages, add to `range_ends`. A failed build entering cleanup
+adds to `range_reset`. Counts describe work, including retries across builds.
+They retain no keys, digests or identities. SQL row changes include derived
+nodes and cannot establish message counts.
+
+The `view_` counters describe participant view creation, checkout and return.
+A missing ordinary cache scope (`not_cached`) can also yield an `absent`
+checkout. A changed binding (`changed`) can be `ineligible`, fail a resume
+check (`resume_miss`) or pass that check (`resumed`) before final validation.
+`displaced` counts range insertions retiring at least one prior entry, including
+same-scope replacement. `pressure` counts explicit pressure eviction batches.
+These best-effort counters overlap and may straddle window boundaries.
 Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale
 evidence (`rejected`) and `read_error`. Optional writes distinguish `accepted`

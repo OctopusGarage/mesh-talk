@@ -282,6 +282,7 @@ impl SqlIndex {
             }
             self.insert_sorted_page(tx, ids, computed.as_mut())
         })?;
+        crate::storage::work_summary::range_page(self.lane[15], self.revision, ids.len(), more);
         // Publish only after commit. A failed page cannot displace earlier hits.
         if !more {
             self.release_scratch();

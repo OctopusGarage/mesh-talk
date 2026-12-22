@@ -19,6 +19,7 @@ use crate::eventlog::{
     },
 };
 use crate::node::work_observation::reason as query_reason;
+use crate::storage::work_summary::{Activity, activity};
 use std::sync::{Mutex, atomic::Ordering};
 
 pub(in crate::node) struct RetainedSelection {
@@ -239,6 +240,9 @@ impl GuardedSyncStore<'_> {
         // SQL selection retirement and last Arc index reservations run outside
         // the cache lock. Active views/snapshots are never forcibly retired.
         drop(retired);
+        if evicted {
+            activity(Activity::ViewPressure);
+        }
         evicted
     }
     fn park_sync_preparation(
@@ -331,6 +335,9 @@ impl GuardedSyncStore<'_> {
                 },
                 std::time::Instant::now(),
             );
+        if !retired.is_empty() {
+            activity(Activity::ViewDisplaced);
+        }
         drop(retired);
         Ok(None)
     }
@@ -485,6 +492,9 @@ impl GuardedSyncStore<'_> {
             .expect("prepared sync cache lock")
             .contains_scope(&scope)
         {
+            if purpose == Purpose::Ordinary {
+                activity(Activity::ViewNotCached);
+            }
             return Ok(None);
         }
         // Reacquire before observing the current cut or checking out an idle plan.
@@ -549,6 +559,7 @@ impl GuardedSyncStore<'_> {
                 },
             };
             if value.view.metadata_stamp.as_ref() != Some(&stamp) {
+                activity(Activity::ViewChanged);
                 let old_count = value
                     .view
                     .preparation
@@ -557,6 +568,7 @@ impl GuardedSyncStore<'_> {
                     .history_generation()
                     .map(|g| g.count);
                 let Some(old_count) = old_count else {
+                    activity(Activity::ViewIneligible);
                     return Ok(None);
                 };
                 let source_complete = value
@@ -594,6 +606,7 @@ impl GuardedSyncStore<'_> {
                         || receiver_complete
                         || value.view.recent_ready.load(Ordering::Acquire));
                 if !eligible {
+                    activity(Activity::ViewIneligible);
                     return Ok(None);
                 }
                 let old_have_end = value.view.repository.have_end_cursor();
@@ -609,8 +622,10 @@ impl GuardedSyncStore<'_> {
                     export_ready: Mutex::new(true),
                 };
                 if !self.resume_history_upload(&mut upload)? {
+                    activity(Activity::ViewResumeMiss);
                     return Ok(None);
                 }
+                activity(Activity::ViewResumed);
                 if source_complete {
                     upload
                         .view

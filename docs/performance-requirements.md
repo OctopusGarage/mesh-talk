@@ -1776,6 +1776,14 @@ with a quiet member, a stalled member, fresh input and bounded overflow.
 
 ### Indexed range preparation and continuation
 
+Use [committed range ID and view counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+to distinguish initial preparation from extension. Compare source and receiver
+lanes separately. Correlate retries with dropped samples and checkout outcomes
+before attributing repeated work to eviction. Never infer distinct messages
+or network traffic from SQLite changes. Check
+`range_pages_separate_committed_ids_from_sql_changes_and_view_counts` alongside
+the SQL rollback and reconnection regressions.
+
 The new range profile owns no timer or perpetual task. Existing group recovery,
 delivery, metadata and network-input owners schedule its explicit More/Limited
 results. Source and receiver preparation each admit at most four pages with 250

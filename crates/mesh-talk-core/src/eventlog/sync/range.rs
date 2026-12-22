@@ -191,6 +191,10 @@ impl<C> RangeBuild<C> {
             .is_err_and(|error| !is_index_capacity_error(error))
         {
             if self.owned.sql.is_some() {
+                if !self.resetting {
+                    use crate::storage::work_summary::{Activity, activity};
+                    activity(Activity::RangeReset);
+                }
                 self.resetting = true;
                 self.ready = false;
                 self.cursor = None;

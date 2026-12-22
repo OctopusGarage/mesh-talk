@@ -1623,6 +1623,10 @@ Cross-repository acceptance uses committed consumer and Foundation revisions wit
 verified temporary Cargo patches. The release gate uses coordinated registry pins.
 See [consumer acceptance](sdk-business-boundary.md#cross-repository-consumer-acceptance).
 
+Count committed range IDs at the application SQL page boundary. Keep
+[view lifecycle observations](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+separate from row changes so a rebuilt tree does not look like new traffic.
+
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
 application repository; a canonical summary does not establish custody.

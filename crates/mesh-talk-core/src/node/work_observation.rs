@@ -402,6 +402,13 @@ impl Node {
     ) {
         use crate::storage::work_summary::{Activity, activity};
         match class {
+            reason::QUERY_VIEW_NEW => activity(Activity::ViewNew),
+            reason::QUERY_VIEW_ABSENT => activity(Activity::ViewAbsent),
+            reason::QUERY_SCOPE_MISS => activity(Activity::ViewScopeMiss),
+            reason::QUERY_STAMP_MISS => activity(Activity::ViewStampMiss),
+            reason::QUERY_VIEW_INVALID => activity(Activity::ViewInvalid),
+            reason::QUERY_VIEW_REUSED => activity(Activity::ViewReused),
+            reason::QUERY_VIEW_RETAINED => activity(Activity::ViewRetained),
             reason::RECEIVE_DRAIN_START => activity(Activity::Drain),
             reason::RECEIVE_DRAIN_YIELDED => activity(Activity::Yielded),
             reason::RECEIVE_DRAIN_SUCCESS => activity(Activity::Success),
