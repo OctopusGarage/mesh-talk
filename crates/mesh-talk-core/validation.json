@@ -3988,6 +3988,10 @@
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
           {
+            "name": "After the publication barrier, retained hint preflights check only distinct unconfirmed mailbox and outer ID pairs. Overflow retires one group of 128 from at most 4096 confirmed keys. Repeated alternating mailbox sweeps retain useful hits without granting retention or delivery.",
+            "reference": "docs/performance-requirements.md"
+          },
+          {
             "name": "Repeated sealed wrapper reads share bounded exact hits and misses only within one unchanged database revision. Rotation retains every hit and miss in the last validated page, including older batch hits. Repeated capacity refusals scan protected usage once per supported unchanged MAIN revision. Fresh capacity must restore publication admission. Only completed outgoing receipts may use the separate encrypted 128-entry, 2 MiB reserve after primary refusal. The primary defers eviction when a completed receipt fits the reserve without displacement. Its FIFO cannot displace receive cursors and reuse still requires current qualification. Session fallback excludes durable queries. Warm open decodes no historical hints; only retained inner events qualify durable hints, session progress uses bounded memory-backed TEMP tables with UUID isolation and atomic cleanup/accounting, never renews persistent session tables, and cannot survive restart; TEMP failure or non-memory configuration remains a cache miss, and corrupt or foreign optional sources remain preserved without blocking login. Primary and reserve lookup share one guard. Equal final charges skip accounting updates without skipping payload changes or reserve cleanup. Reads and proven no-ops validate the fresh publication barrier without directory synchronization; changed writes retain durability checks and failed-sync retry.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }

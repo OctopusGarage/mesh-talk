@@ -9,7 +9,7 @@ use crate::storage::{profile::context::ProfileStorage, record_log::EncryptedReco
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -46,6 +46,40 @@ CREATE TEMP TABLE IF NOT EXISTS opaque_runtime_session_usage(singleton INTEGER P
 INSERT OR IGNORE INTO temp.opaque_runtime_session_usage(singleton) VALUES(1);
 ";
 
+const RETAINED_PAGE: usize = 128;
+const RECORDED_GROUPS: usize = 32;
+const RECORDED_LIMIT: usize = RETAINED_PAGE * RECORDED_GROUPS;
+
+// Only confirmed append-only keys from this open profile. The tag groups
+// consecutive admissions so one overflow costs one bounded eviction, not
+// another preflight of every mailbox. No second copy of the keys is kept.
+#[derive(Default)]
+struct RecordedHints {
+    keys: HashMap<(ConversationId, EventId), u8>,
+    group: u8,
+    rotation: u32,
+}
+
+impl RecordedHints {
+    fn insert(&mut self, mailbox: ConversationId, outer: EventId) {
+        // The caller supplies distinct keys that were cold at page entry.
+        if self.keys.len() == RECORDED_LIMIT {
+            // FIFO can evict exactly the next page on every sweep. Advance
+            // by the golden ratio and fold high and low bits so the victim
+            // sequence does not repeat after one pass over the groups.
+            self.rotation = self.rotation.wrapping_add(0x9e37_79b9);
+            const { assert!(RECORDED_GROUPS == 32) };
+            self.group = ((self.rotation >> 27) ^ (self.rotation & 31)) as u8;
+            self.keys.retain(|_, tag| *tag != self.group);
+            debug_assert_eq!(self.keys.len(), RECORDED_LIMIT - RETAINED_PAGE);
+        } else if self.keys.len().is_multiple_of(RETAINED_PAGE) {
+            self.group = (self.keys.len() / RETAINED_PAGE) as u8;
+        }
+        let old = self.keys.insert((mailbox, outer), self.group);
+        debug_assert!(old.is_none());
+    }
+}
+
 pub(super) struct OpaqueReceiveCache {
     profile: Option<Arc<ProfileStorage>>,
     source: Option<PublishedHistorySource>,
@@ -56,7 +90,7 @@ pub(super) struct OpaqueReceiveCache {
     publication_reserve_ready: bool,
     // Append-only SQL keys, scoped to this open owner. This only suppresses
     // duplicate inserts, never a retention check, a relay probe or delivery.
-    recorded: HashSet<(ConversationId, EventId)>,
+    recorded: RecordedHints,
     #[cfg(test)]
     retained_preflights: usize,
     #[cfg(test)]
@@ -90,7 +124,7 @@ impl OpaqueReceiveCache {
             session_cleaned: false,
             checkpoints_ready: false,
             publication_reserve_ready: false,
-            recorded: HashSet::new(),
+            recorded: RecordedHints::default(),
             #[cfg(test)]
             retained_preflights: 0,
             #[cfg(test)]
@@ -310,14 +344,14 @@ impl OpaqueReceiveCache {
         }
         let persisted: Result<bool, LogError> = if let Some(source) = &self.source {
             (|| {
-                for page in pairs.chunks(128) {
+                for page in pairs.chunks(RETAINED_PAGE) {
                     source.check_barrier()?;
                     // A mixed page needs SQL only for keys not yet confirmed
                     // by this append-only owner. Keep the barrier above even
                     // when every key is warm.
                     let mut ids: Vec<_> = page
                         .iter()
-                        .filter(|(outer, _)| !self.recorded.contains(&(mailbox, *outer)))
+                        .filter(|(outer, _)| !self.recorded.keys.contains_key(&(mailbox, *outer)))
                         .map(|(outer, _)| outer.as_bytes())
                         .collect();
                     if ids.is_empty() {
@@ -352,7 +386,7 @@ impl OpaqueReceiveCache {
                             .database()
                             .transport_hint_transaction(|c| {
                                 for &(outer, inner) in page {
-                                    if self.recorded.contains(&(mailbox, outer)) {
+                                    if self.recorded.keys.contains_key(&(mailbox, outer)) {
                                         continue;
                                     }
                                     if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
@@ -365,12 +399,11 @@ impl OpaqueReceiveCache {
                             return Ok(false);
                         }
                     }
-                    // Retire the advisory set as a unit. At most 256 KiB of key bytes.
-                    if self.recorded.len() + ids.len() > 4096 {
-                        self.recorded.clear();
+                    // Admit only the deduplicated preflight keys after
+                    // success. Hits and duplicates consume no new slots.
+                    for outer in ids {
+                        self.recorded.insert(mailbox, EventId::new(*outer));
                     }
-                    self.recorded
-                        .extend(page.iter().map(|(outer, _)| (mailbox, *outer)));
                 }
                 Ok(true)
             })()
@@ -1072,6 +1105,77 @@ mod tests {
     }
 
     #[test]
+    fn retained_hint_rotation_keeps_alternating_mailboxes_warm() {
+        let root = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let owner = profile(root.path(), &device, &account);
+        let mut cache = OpaqueReceiveCache::open(
+            owner.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let mailboxes = [ConversationId::new([1; 32]), ConversationId::new([2; 32])];
+        // Adjacent pages reuse outer IDs under different mailboxes.
+        let pages: Vec<_> = (0..64)
+            .map(|page| {
+                let start = (page / 2) * 128;
+                (
+                    mailboxes[page as usize % 2],
+                    (start..start + 128)
+                        .map(|n| (id(n), id(n + 1)))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let sweep = |cache: &mut OpaqueReceiveCache, limit: usize| {
+            let before = (cache.retained_preflights, cache.retained_preflight_keys);
+            for (mailbox, page) in &pages[..limit] {
+                cache.remember(*mailbox, page);
+                assert!(cache.recorded.keys.len() <= 4096);
+            }
+            (
+                cache.retained_preflights - before.0,
+                cache.retained_preflight_keys - before.1,
+            )
+        };
+        assert_eq!(sweep(&mut cache, 32), (32, 4096));
+        assert_eq!(sweep(&mut cache, 32), (0, 0));
+        assert_eq!(sweep(&mut cache, 33), (1, 128));
+        let count = || {
+            owner
+                .database()
+                .read(|c| {
+                    Ok(
+                        c.query_row("SELECT count(*) FROM opaque_retained_hints", [], |r| {
+                            r.get::<_, i64>(0)
+                        })?,
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(count(), 4224);
+        let observed: Vec<_> = (0..4).map(|_| sweep(&mut cache, 33)).collect();
+        println!("33-page replay (preflights, keys): {observed:?}");
+        assert!(
+            observed
+                .iter()
+                .all(|&(pages, keys)| pages <= 3 && keys <= 384),
+            "replaying one extra page discarded confirmed keys: {observed:?}"
+        );
+        assert_eq!(count(), 4224);
+        // Even a working set twice as large must not evict every next page.
+        sweep(&mut cache, 64);
+        for _ in 0..3 {
+            let (reads, keys) = sweep(&mut cache, 64);
+            assert!(reads < 64 && keys < 8192);
+        }
+        assert_eq!(count(), 8192);
+    }
+
+    #[test]
     fn hints_require_retained_inner_and_exact_owner() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("events");
@@ -1096,17 +1200,23 @@ mod tests {
         assert_eq!(cache.retained_preflights, reads + 1);
         // A single new key must not make an otherwise warm page cold.
         // Simulate unrelated warm entries with one free slot left.
-        cache.recorded.extend((100..4193).map(|n| (mailbox, id(n))));
-        assert_eq!(cache.recorded.len(), 4095);
+        for n in 100..4193 {
+            cache.recorded.insert(mailbox, id(n));
+        }
+        assert_eq!(cache.recorded.keys.len(), 4095);
         let keys = cache.retained_preflight_keys;
         let mixed = [(id(10), event.id), (id(12), event.id), (id(12), event.id)];
         cache.remember(mailbox, &mixed);
         assert_eq!(cache.retained_preflight_keys, keys + 1);
-        assert_eq!(cache.recorded.len(), 4096);
+        assert_eq!(cache.recorded.keys.len(), 4096);
         cache.remember(mailbox, &mixed);
         assert_eq!(cache.retained_preflights, reads + 2);
         cache.remember(mailbox, &[(id(13), event.id)]);
-        assert_eq!(cache.recorded.len(), 1, "clear only on actual overflow");
+        assert_eq!(
+            cache.recorded.keys.len(),
+            4096 - 128 + 1,
+            "evict one group only on actual overflow"
+        );
         assert!(cache.seen(mailbox, &log).unwrap().is_empty());
         log.append_durable(event).unwrap();
         assert!(cache.seen(mailbox, &log).unwrap().contains(&id(10)));

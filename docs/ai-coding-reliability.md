@@ -2885,7 +2885,10 @@ independent result, as in
 `sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch`.
 Check useful reuse alongside invalidation and expiry,
 as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
-in the incremental mailbox control owner.
+in the incremental mailbox control owner. For batched SQL, count both
+preflight calls and distinct keys when alternating owners exceed capacity
+by one page, as in `retained_hint_rotation_keeps_alternating_mailboxes_warm` in
+the opaque receive cache.
 
 When reusing a paginated observation, require one valid domain revision
 from the first through the terminal page. A resumed suffix alone cannot

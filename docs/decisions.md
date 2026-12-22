@@ -121,6 +121,15 @@ Only completed answers need the current cutoff for independent reuse.
 Legacy preparation still requires an exact stamp at admission. See the
 [participant preparation budget](performance-requirements.md).
 
+## Preserve confirmed mailbox keys across overflow
+
+Retire one dispersed group of 128 keys when the open profile reaches
+4,096 retained hint confirmations and another key arrives. Clearing the
+set or retiring the next page in scan order can force every mailbox to
+repeat SQL preflights. Only successful preflights or committed writes
+admit keys. Publication barriers and inner retention checks still apply.
+See the [receive cache budget](performance-requirements.md).
+
 ## Keep repeated consent scans within the existing budget
 
 Use dispersed eviction ranks when confirmed offers fill the quiet consent

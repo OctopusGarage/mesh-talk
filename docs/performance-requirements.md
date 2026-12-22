@@ -1035,8 +1035,13 @@ separately on a populated profile.
    append-only mailbox and outer ID pairs. On mixed pages, preflight only
    distinct unconfirmed keys after the publication barrier. Charge only these
    keys against remaining capacity. Verify replay and overflow with
-   `hints_require_retained_inner_and_exact_owner`. Clear the set before exceeding
-   4,096 keys (256 KiB of key data). Verify a different mailbox still queries
+   `hints_require_retained_inner_and_exact_owner`. Keep at most 4,096 confirmed
+   keys (256 KiB of key data plus 4 KiB of tags, excluding table overhead).
+   When full, retire one dispersed group of 128 in a single table pass
+   outside the SQL guard. In
+   `retained_hint_rotation_keeps_alternating_mailboxes_warm`, require zero
+   repeat preflights at 32 pages, at most three per replay across the next
+   four 33-page sweeps and some reuse at 64 pages. Verify a different mailbox still queries
    storage, and recheck inner retention on reads. Compare completed history
    skips with missing, unknown and changed stamps before attributing probes
    to idle retries. Count local admission pressure separately from group
