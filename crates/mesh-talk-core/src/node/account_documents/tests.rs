@@ -10299,6 +10299,8 @@ fn group_control_repeated_access_reuses_intrinsic_validation() {
             .len(),
         1
     );
+    let reads = || source.account_documents.lock().unwrap().body_read_count();
+    let start = reads();
     let before = control_head_body_validations();
     let first = source.account_group_access(group).unwrap();
     for _ in 0..8 {
@@ -10307,6 +10309,11 @@ fn group_control_repeated_access_reuses_intrinsic_validation() {
         assert_eq!(current.execution, first.execution);
         assert_eq!(current.sources.len(), first.sources.len());
     }
+    assert_eq!(
+        reads() - start,
+        9,
+        "each decision must read the one durable head exactly once"
+    );
     assert_eq!(
         control_head_body_validations() - before,
         1,

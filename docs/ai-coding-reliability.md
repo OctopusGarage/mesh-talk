@@ -2891,6 +2891,11 @@ missing manifests in nine media index reads. Keep filesystem checks outside
 the database guard and exercise stale and ambiguous locators in
 `indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names`.
 
+When a decision needs both valid rows and evidence that none were unreadable,
+derive both from one guarded traversal before filtering. Count durable body
+reads independently of cache hits and decode counts, as in
+`group_control_repeated_access_reuses_intrinsic_validation`.
+
 For filtered ordered scans, distinguish examined rows from acknowledged work.
 Test an excluded first row, eviction, append and later eligibility of the gap.
 The publication owner must avoid repeating acknowledged rows without losing

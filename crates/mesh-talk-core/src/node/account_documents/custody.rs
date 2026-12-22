@@ -294,6 +294,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custody_reopen_shares_verified_bytes_but_not_live_readability() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let observer = DeviceIdentity::generate().public();
+        let holder = DeviceIdentity::generate().public();
+        let payload = serde_json::to_vec(&Observation {
+            observer: AccountDevice {
+                public: observer.clone(),
+                certificate: account.certify(&observer.ed25519_pub),
+            },
+            holder: holder.clone(),
+            holder_certificate: None,
+            post_office: false,
+        })
+        .unwrap();
+        let open = || {
+            store::AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub)
+                .unwrap()
+        };
+        let mut store = open();
+        let rows: Vec<_> = (0..32)
+            .map(|event| {
+                let key = AccountDocumentKey::ChannelCustody {
+                    channel: "1".repeat(64),
+                    event: format!("{event:064x}"),
+                    holder: holder.user_id(),
+                };
+                let meta =
+                    AccountDocumentMeta::new(&account, observer.user_id(), key, 1, &payload, false);
+                assert!(store.merge(meta.clone(), &payload).unwrap());
+                meta
+            })
+            .collect();
+        let domain = AccountDocumentDomain::ChannelCustody;
+        let digest = store.digest(domain);
+        assert_ne!(digest, [0; 32]);
+        drop(store);
+        let store = open();
+        assert_eq!(store.digest(domain), digest);
+        assert_eq!(store.body_read_count(), 1);
+        store.remove_blob_for_test(rows[0].content_hash);
+        assert!(store.get(&rows[1].key).is_err());
+        drop(store);
+        let mut store = open();
+        assert_eq!(store.digest(domain), [0; 32]);
+        assert_eq!(store.body_read_count(), rows.len());
+        assert!(store.merge(rows[0].clone(), &payload).unwrap());
+        drop(store);
+        let store = open();
+        assert_eq!(store.body_read_count(), 1);
+        assert_eq!(store.digest(domain), digest);
+        assert!(store.get(&rows[1].key).unwrap().is_some());
+    }
+
+    #[test]
     fn channel_custody_witness_binds_observer_holder_account_and_role() {
         let account = Account::generate();
         let observer = DeviceIdentity::generate();

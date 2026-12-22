@@ -848,7 +848,8 @@
             "queued_recovery_observes_retirement_before_its_deadline_between_periodic_checks",
             "queued_functional_recovery_keeps_all_predicates_after_the_receipt_budget",
             "queued_functional_recovery_fails_without_actual_pair_retirement",
-            "group_control_repeated_access_reuses_intrinsic_validation"
+            "group_control_repeated_access_reuses_intrinsic_validation",
+            "custody_reopen_shares_verified_bytes_but_not_live_readability"
           ]
         }
       ],
@@ -985,7 +986,7 @@
             "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
-            "name": "Inventory references and control heads share one bounded intrinsic memo. Every hit first validates current durable bytes and full metadata; current bindings, log authority and receipt-derived publication frontiers remain fresh. Missing or corrupt data cannot reuse prior validation.",
+            "name": "One control-head pass establishes readability and completeness per access decision. Inventory references and control heads share one bounded intrinsic memo. Every hit first validates current durable bytes and full metadata; current bindings, log authority and receipt-derived publication frontiers remain fresh. Missing or corrupt data cannot reuse prior validation.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           }
         ]
@@ -1165,7 +1166,7 @@
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
           },
           {
-            "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Local held-peer reads cover up to 16 keys under a checked custody revision. Overflow beyond 256 held rows or a changed revision requires exact reads. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
+            "name": "Private open shares up to 256 successful custody blob checks by exact hash and length, never live authority or failed reads. One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Local held-peer reads cover up to 16 keys under a checked custody revision. Overflow beyond 256 held rows or a changed revision requires exact reads. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {

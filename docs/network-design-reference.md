@@ -1664,6 +1664,9 @@ The account-document store may retain intrinsically validated decoded group
 inventory and group-control heads for a shared total of at most 128 records and
 2 MiB of conservative logical charge. Head accounting includes nested decoded
 allocations; the inventory estimate is not a separate allowance for heads.
+An access decision obtains readable control heads and the completeness of
+the same set in one pass under the document guard. Any unreadable row keeps
+the decision unresolved, including rows later excluded by binding checks.
 Every lookup still reads and integrity-checks the durable blob before comparing
 complete signed metadata. Missing or corrupt data cannot reuse a cached result.
 Replacement and tombstones invalidate the matching entry only after durable
@@ -1680,6 +1683,13 @@ it does not persist permission decisions. Each observation still reads its curre
 document and checks current holder binding, tombstones, membership and replica
 policy. Unknown counts remain distinct from confirmed zero, and own-account
 copies and post-office copies remain separate from member-copy targets.
+
+During private account document open, authenticate every metadata row.
+Multiple custody observations can reference a single content-addressed
+blob. Reuse a successful integrity read only for its exact hash and length
+within that open. Retain at most 256 such pairs, discard them before the
+store becomes available, and mark each failed key incomplete independently.
+This never certifies a live holder, permission or delivery.
 
 Each bounded 128-row custody repair turn shares the same intrinsic verifier
 across its count and missing-principal decisions. The turn retains the same

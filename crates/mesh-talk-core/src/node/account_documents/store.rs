@@ -443,9 +443,28 @@ impl AccountDocumentStore {
                 store.install_record(row.meta, receipt, row.source_authenticated);
             }
         }
-        for key in store.current.keys() {
-            if store.get(key).is_err() {
-                store.incomplete.insert(key.clone());
+        // The journal already authenticated each key. Custody observations for
+        // many events can reference one immutable blob. Share successful byte
+        // checks only during this private open, never across live observations.
+        {
+            let mut verified = HashSet::new();
+            for (key, meta) in &store.current {
+                let custody = matches!(key, AccountDocumentKey::ChannelCustody { .. })
+                    && !meta.tombstone
+                    && meta.content_len != 0;
+                let blob = (meta.content_hash, meta.content_len);
+                if custody && verified.contains(&blob) {
+                    continue;
+                }
+                match store.get(key) {
+                    Err(_) => {
+                        store.incomplete.insert(key.clone());
+                    }
+                    Ok(Some(_)) if custody && verified.len() < 256 => {
+                        verified.insert(blob);
+                    }
+                    _ => {}
+                }
             }
         }
         let personal_keys: Vec<_> = store

@@ -594,12 +594,12 @@ impl Node {
             sources: Vec::new(),
         };
         let proofs = self.account_group_proof_snapshot();
-        let heads: Vec<_> = self
-            .group_control_heads(group)
-            .into_iter()
-            .filter(|head| proofs.binding_current(&head.proof))
-            .collect();
-        if heads.len() > MAX_OBSERVED_SOURCES || self.group_control_has_unreadable_head(group) {
+        let (mut heads, complete) = self.group_control_snapshot(group);
+        if !complete {
+            return Ok((access, false));
+        }
+        heads.retain(|head| proofs.binding_current(&head.proof));
+        if heads.len() > MAX_OBSERVED_SOURCES {
             return Ok((access, false));
         }
         let own = self.identity.public();

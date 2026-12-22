@@ -1032,6 +1032,15 @@ separately on a populated profile.
    Native reception alerts follow the core UI-generation watch and reserve a
    one-shot delay only when a pending change arrives before the next allowed
    observation. Durable reception remains independent.
+   Account document open may share successful custody blob checks across
+   signed rows for the same bytes. Retain at most 256 hash and length pairs
+   during open only. Excess distinct blobs take normal reads. Exercise 32
+   observations sharing one blob, missing bytes and repair with
+   `custody_reopen_shares_verified_bytes_but_not_live_readability`.
+   For background and interactive group access, read each current control
+   head once per decision, even when its decoded representation is cached.
+   `group_control_repeated_access_reuses_intrinsic_validation` checks nine
+   decisions against one head. Neither path introduces recurring work.
    Count SQL statement executions separately from indexed key lookups.
    Exact media lookups seek by namespace, file ID and filename using
    `media_file_ids`. With 2,048 unrelated names, keep a miss below 100 SQLite
