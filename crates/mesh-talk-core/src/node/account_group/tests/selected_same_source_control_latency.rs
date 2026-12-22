@@ -1998,17 +1998,22 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         endpoints.push(address);
         listeners.push((target.clone(), listener));
     }
-    for (_, left) in &devices {
+    // No discovery worker runs in this fixture. Renew only the existing live
+    // edges at phase boundaries so setup cannot consume the next phase's lease.
+    let refresh_presence = || {
         for ((_, right), address) in devices.iter().zip(&endpoints) {
-            if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Same-source fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+            let announce = right.signed_announce("Same-source fixture", address.port());
+            for (_, left) in &devices {
+                if left.user_id() != right.user_id() {
+                    left.roster
+                        .lock()
+                        .unwrap()
+                        .update(&announce, address.ip(), &left.user_id());
+                }
             }
         }
-    }
+    };
+    refresh_presence();
     let mut servers = tokio::task::JoinSet::new();
     for (target, listener) in listeners {
         servers.spawn(async move {
@@ -2865,6 +2870,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .iter()
             .any(|phase| phase.starts_with("control_dispatch protected=false"))
     );
+    refresh_presence();
     let id = reference
         .new_account_group_operation_id(&account.account_id())
         .unwrap();
@@ -2973,6 +2979,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let mut executor_boundary = None;
     let other_receipt = if let Some(other) = &other {
         if receipt.is_ok() && executor_preparation_failure.is_none() {
+            refresh_presence();
             let needs_independent_scope = matches!(scenario, SameSourceScenario::OtherSelected);
             if needs_independent_scope {
                 // This variant measures the requester's selected-B preemption.
@@ -3554,6 +3561,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .into(),
         );
     }
+    refresh_presence();
     let aborts_before_release = aborts.load(std::sync::atomic::Ordering::Relaxed);
     let held_abort_counts = held_pages.lock().unwrap().clone();
     let effects = owner

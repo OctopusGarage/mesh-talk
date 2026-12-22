@@ -4018,6 +4018,10 @@ For manually driven recovery without discovery, renew signed presence on the
 original live edges before each bounded recovery window. Exclude stopped bridges
 and outsiders. The three-LAN group chain tests check exact message arrival, a
 sharing barrier and partition recovery without creating extra routes.
+In `selected_same_source_control_latency`, renew the same signed endpoints
+before A admission, B preparation and held-page release. The 15-second
+presence lease can expire within the 30-second setup budget. Keep the
+8-second receipt bound and require current Control settlement.
 The
 growing-history fixture measures exact durable originals during continuation,
 then checks the full public
