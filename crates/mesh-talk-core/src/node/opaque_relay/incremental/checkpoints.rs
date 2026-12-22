@@ -1,6 +1,6 @@
 //! Optional signed transport hints on the existing encrypted profile.
 use super::*;
-use crate::storage::work_summary::{Activity, activity};
+use crate::storage::work_summary::{Activity, PublicationRejection, activity};
 use bincode::Options;
 
 #[cfg(test)]
@@ -175,13 +175,22 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
         })
 }
 
-fn receipt_valid(
+fn validate_receipt(
     receipt: &Receipt,
     conv: ConversationId,
     epoch: i64,
     source: i64,
     runtime: [u8; 16],
-) -> bool {
+) -> Result<(), PublicationRejection> {
+    if receipt.epoch != epoch {
+        return Err(PublicationRejection::Epoch);
+    }
+    if receipt.source_floor > source || receipt.source_floor < 0 {
+        return Err(PublicationRejection::Source);
+    }
+    if receipt.session_only && receipt.runtime != runtime {
+        return Err(PublicationRejection::Session);
+    }
     let pages_valid = receipt.repair.as_ref().is_none_or(|repair| {
         let upper = repair
             .captured
@@ -204,7 +213,7 @@ fn receipt_valid(
                     && page.complete == page.cursor.window.is_none()
             })
     });
-    pages_valid
+    let valid = pages_valid
         && (receipt.repair.as_ref().is_none_or(|repair| {
             let c = &repair.captured;
             c.conversation == conv
@@ -213,20 +222,30 @@ fn receipt_valid(
                 && c.revision >= 0
                 && c.window
                     .is_none_or(|(upper, revision)| upper >= c.after && revision >= 0)
-        }) && receipt.epoch == epoch
-            && receipt.source_floor <= source
-            && receipt.source_floor >= 0
-            && receipt.pending.len() <= MAX_PENDING
+        }) && receipt.pending.len() <= MAX_PENDING
             && receipt.completed.as_ref().is_none_or(|completed| {
                 completed.remote.conversation == conv
                     && completed.remote.epoch >= 0
                     && completed.upper >= 0
                     && completed.revision >= 0
             })
-            && (!receipt.session_only || receipt.runtime == runtime)
             && receipt.cursor.as_ref().is_none_or(|c| {
                 c.conversation == conv && c.after >= 0 && c.epoch >= 0 && c.revision >= 0
-            }))
+            }));
+    valid.then_some(()).ok_or(PublicationRejection::Shape)
+}
+
+fn checked_receipt(
+    body: Option<Vec<u8>>,
+    conv: ConversationId,
+    epoch: i64,
+    source: i64,
+    runtime: [u8; 16],
+) -> Result<Receipt, PublicationRejection> {
+    let body = body.ok_or(PublicationRejection::Envelope)?;
+    let receipt = receipt_body(&body).ok_or(PublicationRejection::Body)?;
+    validate_receipt(&receipt, conv, epoch, source, runtime)?;
+    Ok(receipt)
 }
 
 impl Node {
@@ -531,7 +550,7 @@ impl Node {
             .session_epoch();
         if let Some(receipt) = hot
             && receipt.runtime == runtime
-            && receipt_valid(&receipt, conv, epoch, source, runtime)
+            && validate_receipt(&receipt, conv, epoch, source, runtime).is_ok()
         {
             self.observe_mailbox_work(reason::RECEIPT_HOT, None);
             return Ok(receipt);
@@ -544,12 +563,14 @@ impl Node {
             .expect("opaque cache")
             .get_checkpoint(key);
         if let Ok(Some(bytes)) = bytes {
-            if let Some(body) = self.open_receipt_hint(key, &bytes)
-                && let Some(receipt) = receipt_body(&body)
-            {
-                let valid = receipt_valid(&receipt, conv, epoch, source, runtime);
-                if valid {
-                    let mut receipt = receipt;
+            let rejection = match checked_receipt(
+                self.open_receipt_hint(key, &bytes),
+                conv,
+                epoch,
+                source,
+                runtime,
+            ) {
+                Ok(mut receipt) => {
                     // Heavy-owner eviction is not new work. Only a finished
                     // attempt recorded by this Node, for this exact signed repair
                     // and policy, may retain its spent bitmap. Restart, expiry,
@@ -581,9 +602,10 @@ impl Node {
                     self.observe_mailbox_work(reason::RECEIPT_DURABLE, None);
                     return Ok(receipt);
                 }
-            }
+                Err(reason) => reason,
+            };
             if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
-                activity(Activity::PublicationRejected);
+                rejection.observe();
             }
             self.observe_mailbox_work(reason::RECEIPT_REJECTED, None);
             let _ = self
@@ -972,6 +994,45 @@ mod tests {
         assert!(decoded.completed.is_none());
         let upgraded = receipt_body(&bincode::serialize(&decoded).unwrap()).unwrap();
         assert!(upgraded == decoded);
+    }
+
+    #[test]
+    fn publication_rejection_distinguishes_stale_proof_from_unreadable_bytes() {
+        use PublicationRejection::*;
+        let proof = fixture_certificate();
+        let conv = proof.remote.conversation;
+        let mut receipt = Receipt {
+            cursor: None,
+            pending: Vec::new(),
+            epoch: 2,
+            source_floor: 7,
+            runtime: [1; 16],
+            session_only: false,
+            completed: Some(proof),
+            dispatched: Some(DispatchedRanks {
+                job: [3; 16],
+                last: 4,
+            }),
+            repair: None,
+        };
+        let check = |body| checked_receipt(body, conv, 2, 7, [2; 16]).err();
+        let classify = |r: &Receipt| check(Some(receipt_bytes(r).unwrap()));
+        assert_eq!(check(None), Some(Envelope));
+        assert_eq!(check(Some(vec![255])), Some(Body));
+        assert_eq!(classify(&receipt), None);
+        receipt.session_only = true;
+        assert_eq!(classify(&receipt), Some(Session));
+        receipt.source_floor = 8;
+        assert_eq!(classify(&receipt), Some(Source));
+        receipt.epoch = 1;
+        assert_eq!(classify(&receipt), Some(Epoch));
+        receipt.epoch = 2;
+        receipt.source_floor = -1;
+        assert_eq!(classify(&receipt), Some(Source));
+        receipt.source_floor = 6;
+        receipt.session_only = false;
+        receipt.completed.as_mut().unwrap().remote.conversation = ConversationId::new([9; 32]);
+        assert_eq!(classify(&receipt), Some(Shape));
     }
 
     fn fixture_certificate() -> CompletedUpload {

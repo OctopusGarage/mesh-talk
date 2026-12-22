@@ -3141,7 +3141,15 @@ same-scope replacement. `pressure` counts explicit pressure eviction batches.
 These best-effort counters overlap and may straddle window boundaries.
 Sparse `publication_` counters cover outgoing history and file checkpoint
 operations. Cold reads distinguish absent rows (`missing`), invalid or stale
-evidence (`rejected`) and `read_error`. Optional writes distinguish `accepted`
+evidence (`rejected`) and `read_error`. Each cold rejection contributes once
+to `publication_rejected` through a sparse `publication_reject_` bucket.
+In priority order these are `envelope` (opening or signature verification),
+`body` (decoding or proof bounds), `epoch` (destructive revision mismatch),
+`source` (invalid or future source floor), `session` (expired runtime-only
+proof) and `shape` (remaining cursor, repair, pending or completion checks).
+They exclude hot misses, absent rows and storage errors. A stale receipt
+alone does not establish corruption or a failed delivery.
+Optional writes distinguish `accepted`
 (including an identical row), capacity `refused` and `write_error`. They count
 local storage outcomes, never relay custody. A primary refusal includes
 preserving a publication when the reserve has room. After a primary refusal,

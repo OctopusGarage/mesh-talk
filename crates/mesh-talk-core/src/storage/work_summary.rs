@@ -167,6 +167,7 @@ struct Window {
     overflow: u64,
     unknown: u64,
     work: [u64; ACTIVITY_COUNT],
+    publication_rejections: [u64; REJECTION_LABELS.len()],
     phases: [[u64; PHASE_COUNT]; 2],
 }
 impl Window {
@@ -182,6 +183,7 @@ impl Window {
             overflow: 0,
             unknown: 0,
             work: [0; ACTIVITY_COUNT],
+            publication_rejections: Default::default(),
             phases: [[0; PHASE_COUNT]; 2],
         }
     }
@@ -470,7 +472,10 @@ impl fmt::Display for Summary {
             ),
             (
                 "publication_rejected",
-                w.work[Activity::PublicationRejected as usize],
+                w.publication_rejections
+                    .iter()
+                    .copied()
+                    .fold(0, u64::saturating_add),
             ),
             (
                 "publication_read_error",
@@ -527,6 +532,11 @@ impl fmt::Display for Summary {
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
+            }
+        }
+        for (label, count) in REJECTION_LABELS.iter().zip(w.publication_rejections) {
+            if count != 0 {
+                write!(f, " publication_reject_{label}={count}")?;
             }
         }
         if let Some(h) = &w.slow_hold {
@@ -654,6 +664,31 @@ pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
     }
 }
 
+/// One outcome per rejected cold publication read. Derive the aggregate
+/// from these buckets so a dropped observation cannot split the two.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PublicationRejection {
+    Envelope,
+    Body,
+    Epoch,
+    Source,
+    Session,
+    Shape,
+}
+const REJECTION_LABELS: [&str; PublicationRejection::Shape as usize + 1] =
+    ["envelope", "body", "epoch", "source", "session", "shape"];
+
+impl PublicationRejection {
+    pub(crate) fn observe(self) {
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| {
+                let count = &mut w.publication_rejections[self as usize];
+                *count = count.saturating_add(1);
+            });
+        }
+    }
+}
+
 pub(crate) enum Activity {
     Drain,
     Failed,
@@ -730,7 +765,6 @@ pub(crate) enum Activity {
     GroupDialIo,
     GroupAttemptTimeout,
     PublicationMissing,
-    PublicationRejected,
     PublicationReadError,
     PublicationAccepted,
     PublicationRefused,
@@ -1129,7 +1163,8 @@ mod tests {
         w.work[Activity::HistoryMissing as usize] = 2;
         w.work[Activity::SlowHandshake as usize] = 1;
         w.work[Activity::PublicationMissing as usize] = 1;
-        w.work[Activity::PublicationRejected as usize] = 2;
+        w.publication_rejections[PublicationRejection::Envelope as usize] = 1;
+        w.publication_rejections[PublicationRejection::Epoch as usize] = 1;
         w.work[Activity::PublicationReadError as usize] = 3;
         w.work[Activity::PublicationAccepted as usize] = 4;
         w.work[Activity::PublicationRefused as usize] = 5;
@@ -1139,6 +1174,8 @@ mod tests {
         assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
         assert!(!text.contains("group_probe_retry="));
         assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_reserved=7 publication_write_error=6"));
+        assert!(text.contains("publication_reject_envelope=1 publication_reject_epoch=1"));
+        assert!(!text.contains("publication_reject_body="));
         assert!(text.contains("history_missing=2 slow_handshake=1"));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
