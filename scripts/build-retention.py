@@ -444,6 +444,19 @@ def custom_cargo_output(root, command):
     return False
 
 
+def check_macos_install(root, app, records):
+    """Compare a local candidate with the checkout intended for installation."""
+    commit = (records / "commit").read_text().strip()
+    head = git(root, "rev-parse", "HEAD")
+    if commit != head:
+        raise ValueError(f"Candidate source {commit} differs from checkout {head}")
+    checksum = (records / "sha").read_text().split()
+    with (app / "Contents/MacOS/mesh-talk").open("rb") as binary:
+        digest = hashlib.file_digest(binary, "sha256").hexdigest()
+    if not checksum or checksum[0] != digest:
+        raise ValueError("Candidate executable differs from the recorded build")
+
+
 def archive_macos_app(source, destination):
     """Keep rollback copies out of Launch Services, including in hidden folders."""
     if destination.exists() or destination.is_symlink():
@@ -651,6 +664,9 @@ def main():
         "--root", type=Path, default=Path(__file__).resolve().parent.parent
     )
     subparsers = parser.add_subparsers(dest="action", required=True)
+    install = subparsers.add_parser("check-macos-install")
+    install.add_argument("--app", type=Path, required=True)
+    install.add_argument("--records", type=Path, required=True)
     for name in ("clean", "run"):
         sub = subparsers.add_parser(name)
         sub.add_argument("--checkout", type=Path, action="append", default=[])
@@ -678,6 +694,9 @@ def main():
     args.root = args.root.expanduser().resolve()
     if not project(args.root):
         parser.error("--root must be a verified Mesh Talk checkout")
+    if args.action == "check-macos-install":
+        check_macos_install(args.root, args.app, args.records)
+        return 0
     if (
         not math.isfinite(args.budget_gb)
         or args.budget_gb < 0

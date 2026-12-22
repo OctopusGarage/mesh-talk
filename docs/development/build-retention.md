@@ -171,6 +171,22 @@ stores each app as a checked `.app.rollback.zip` using `ditto` with its parent
 and resource metadata. The build output and any signed updater ZIP stay intact.
 The existing five-set retention limit still applies to managed packages.
 
+For a local build intended to replace the app with the current checkout,
+record the full source commit at build start in `commit` and the final signed
+executable SHA-256 in `sha` in the same build-specific directory. Use the
+source revision from the build, never the checkout tip at install time.
+Run this read-only check from the intended checkout before staging and repeat
+against the staged app before quitting the running copy.
+
+```sh
+python3 scripts/build-retention.py check-macos-install --app "$candidate" --records "$records"
+```
+
+A mismatch requires a fresh build for this checkout. The check compares the
+recorded revision and executable bytes only. Verify the source cleanliness,
+signature and bundled resources separately. Explicit rollback and published
+Stable installs use their own expected release identities.
+
 For a local install, verify the incoming build and the currently installed
 identity. Save the old bundle as a private ZIP outside Applications before
 swapping it. Verify the archive and keep the current executable digest with it.

@@ -1,6 +1,7 @@
 """Exercise retention against real disposable worktrees and subprocesses."""
 
 import json
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -403,6 +404,21 @@ class RetentionTests(unittest.TestCase):
         self.run_cli("clean", "--budget-gb", str((total - reclaimed + 1) / 2**30))
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
+
+    def test_local_install_checks_source_and_executable_before_swap(self):
+        app = self.base / "mesh-talk.app"
+        binary = app / "Contents/MacOS/mesh-talk"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"candidate")
+        args = ("check-macos-install", "--app", app, "--records", self.base)
+        (self.base / "sha").write_text(hashlib.sha256(b"candidate").hexdigest() + "  mesh-talk")
+        commit = self.base / "commit"
+        commit.write_text("0" * 40)
+        self.assertNotEqual(self.run_cli(*args, check=False).returncode, 0)
+        commit.write_text(RETENTION.git(self.root, "rev-parse", "HEAD"))
+        self.run_cli(*args)
+        binary.write_bytes(b"replacement")
+        self.assertNotEqual(self.run_cli(*args, check=False).returncode, 0)
 
     def test_bundle_archive_is_complete_and_original_is_preserved(self):
         bundle = self.root / "target/release/bundle/macos/mesh-talk.app/Contents"

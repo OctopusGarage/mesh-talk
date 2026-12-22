@@ -454,7 +454,7 @@
         "guide": "docs/testing-feedback-loop.md#completion-and-retirement-evidence",
         "invariants": [
           {
-            "name": "Retain macOS rollback bundles as checked archives without replacing the original build or signed updater payload.",
+            "name": "Check local checkout installs against the recorded source and executable before replacement. Retain macOS rollback bundles as checked archives without replacing the original build or signed updater payload.",
             "reference": "docs/development/build-retention.md#macos-rollback-copies"
           },
           {
