@@ -36,6 +36,12 @@ Once the parents arrive, a fresh page can commit the child. See the
 [group history dialog](../help/topics/history.md#load-older-group-messages) for user actions and its
 local display limit.
 
+After sending a ready page with no continuation, release its selection to
+the existing bounded range cache before waiting for another frame. This lets
+a range request reuse an already prepared index while the connection stays
+open. Keep the original snapshot for older-page cursors, including gaps.
+A new first page still rechecks the current history and authorization.
+
 ## Stored ranges and repair
 
 The derived range tree now uses the encrypted scratch SQLite pager. Retained
@@ -73,6 +79,7 @@ make test-focused TEST_PACKAGE=mesh-talk-core TEST_FILTER=range_production_group
 | Test filter | Behavior exercised |
 | --- | --- |
 | `range_production_group_turns_converge_both_directions_and_refresh_pooled_view` | Two peers repair a 201-message chain, accept concurrent appends and resume synchronization on a reused connection. |
+| `exhausted_recent_page_returns_warm_range_before_disconnect` | After the final page, an independent range checkout returns the original ready token on the open connection. |
 | `recent_production_pages_stop_before_full_history_and_backfill_pinned_snapshot` | The foreground request stops after one page and an explicit continuation reads older records from the pinned snapshot. |
 | `saturated_blocked_frontier_never_claims_completion_or_exceeds_bounds` | Saturating the blocked frontier keeps navigation bounded and leaves repair incomplete. |
 | `sql_range_rebind_with_live_snapshot_preserves_binding_and_summary` | Rebinding the same index preserves its live snapshot and rejects a conflicting binding. |

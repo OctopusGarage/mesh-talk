@@ -525,6 +525,11 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+A pooled connection can outlive its last page. Keep the selection pinned
+while a cursor still needs it. After the final reply, test that a second
+consumer can check out the same qualified work before disconnect, as in
+`exhausted_recent_page_returns_warm_range_before_disconnect`.
+
 A hold shortcut survives focus moving from its trigger to the active control.
 The input owner should observe key release and actual window deactivation.
 A capturing window blur listener also sees descendant focus changes and can

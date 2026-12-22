@@ -115,6 +115,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     };
     let reset = page.status == RecentStatus::Reset;
     let preparing = page.status == RecentStatus::More;
+    let exhausted = page.status == RecentStatus::Ready && page.next.is_none();
     state.completed = matches!(page.status, RecentStatus::Ready | RecentStatus::Blocked);
     let payload = bincode::serialize(&Response { scope, page })
         .map_err(|e| SessionError::Serialization(e.to_string()))?;
@@ -126,6 +127,13 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
         .await?;
     if reset {
         state.retire(store);
+    } else if exhausted {
+        // No remaining cursor pins this selection. Return it before the
+        // pooled connection waits, so a range probe can reuse its SQL index.
+        // A fresh recent request still needs the independent freshness check
+        // even if it checks out a different, partially prepared range.
+        state.retire(store);
+        state.completed = true;
     } else if preparing {
         // Share eligible partial work with the existing recovery owner. If an
         // idle-cache budget declines it, keep the active admitted view so large
@@ -349,6 +357,75 @@ mod production_tests {
         identity::{account::Account, device::DeviceIdentity},
     };
     use std::sync::Arc;
+    #[tokio::test]
+    async fn exhausted_recent_page_returns_warm_range_before_disconnect() {
+        use crate::eventlog::sync::range::RangeProgress;
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let li = DeviceIdentity::generate();
+        let ri = DeviceIdentity::generate();
+        let la = Account::generate();
+        let ra = Account::generate();
+        let lp = Announce::new_with_account(&li, &la, "Left", 9);
+        let rp = Announce::new_with_account(&ri, &ra, "Right", 9);
+        let (left, _, _) = crate::node::test_support::node_with_files(dirs[0].path(), li, la, &rp);
+        let (right, _, _) = crate::node::test_support::node_with_files(dirs[1].path(), ri, ra, &lp);
+        left.cached_peer_snapshot_async().await.unwrap();
+        right.cached_peer_snapshot_async().await.unwrap();
+        let group = left
+            .create_channel("Shared range", vec![right.identity.public()])
+            .await
+            .unwrap();
+        left.await_channel_metadata(group).await.unwrap();
+        let source = left.serve_sync_store(&right.identity.public());
+        let token = {
+            let mut store = source.lock().unwrap();
+            store.bind_session_peer(&right.identity.public());
+            let view = store.open_view(&group).unwrap();
+            let token = (0..512)
+                .find_map(|_| match store.range_prepare(&view).unwrap() {
+                    RangeProgress::Ready { token, count, .. } => {
+                        assert!(count > 0);
+                        Some(token)
+                    }
+                    RangeProgress::More => None,
+                    RangeProgress::Unsupported => panic!("group range unsupported"),
+                })
+                .unwrap();
+            assert!(store.retain_range_view(view).unwrap().is_none());
+            token
+        };
+        let (a, b) = tokio::io::duplex(256 * 1024);
+        let expected_peer = left.identity.public();
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &right.identity, Some(&expected_peer)),
+            SecureChannel::accept(b, &left.identity)
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        let sink = right.pull_sync_store(client.peer_identity());
+        let mut state = Service::default();
+        let (reply, ()) = tokio::join!(request(&mut client, &sink, group, None), async {
+            for _ in 0..2 {
+                let bytes = server.recv().await.unwrap();
+                serve(&mut server, &source, &mut state, &bytes)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        });
+        let reply = reply.unwrap();
+        assert_eq!(reply.status, RecentStatus::Ready);
+        assert!(reply.next.is_none());
+        let mut store = source.lock().unwrap();
+        let view = store
+            .take_custody_view(&group)
+            .unwrap()
+            .expect("completed history must release the prepared range before disconnect");
+        assert!(
+            matches!(store.range_prepare(&view).unwrap(), RangeProgress::Ready {token: reused, ..} if reused == token)
+        );
+    }
+
     #[tokio::test]
     async fn recent_production_pages_stop_before_full_history_and_backfill_pinned_snapshot() {
         exercise_recent_pages(false).await;

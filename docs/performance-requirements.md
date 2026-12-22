@@ -1896,6 +1896,10 @@ must serve the complete outgoing set in one call without building a second SQL
 tree, including after an ordinary append. Release the lease with the snapshot.
 Incomplete coverage, pending IDs and in-progress receiver builds keep their
 own bounded preparation path.
+In `exhausted_recent_page_returns_warm_range_before_disconnect`, a ready
+recent page without a cursor must allow the next same-scope range checkout
+to reuse its original token without rebuilding any pages. Retain the
+snapshot for outstanding older-page cursors. Add no cache slots or timers.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
 unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise
