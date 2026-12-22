@@ -180,6 +180,14 @@ In `settled_channel_custody_waits_for_semantic_change_instead_of_three_second_sc
 16 same-proof heartbeats across known routes must admit zero projection
 reads before the deadline. Recheck on a new route, changed proof or message.
 Retain one deadline per roster identity until the next snapshot or shutdown.
+Dropping a fully reclaimed participant selection must emit zero maintenance
+or network wakes. Share one 512-row retirement allowance across tables and
+leave a continuation when another view or a partial page remains. Cover the
+last row, startup migration and cancellation with
+`participant_selection_retirement_shares_one_limit_across_all_tables`,
+`legacy_and_runtime_selection_retirement_share_one_allowance` and
+`selection_retirement_wakes_local_cleanup_without_network_source_change`.
+
 For ranked headers, both parent membership checks and the per-row retention
 check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.

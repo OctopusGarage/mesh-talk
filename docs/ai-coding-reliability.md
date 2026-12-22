@@ -500,6 +500,12 @@ Include first and retry GETs after local binding checks. Verify zero remote
 body reads on expiry and one on recovery in
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
 
+Distinguish a consumed cleanup budget from remaining work. A producer may
+need to yield after its final mutation even when the maintenance consumer
+can go idle. Check exact budget boundaries and rollback of the retirement
+marker with `selection_retirement_wakes_local_cleanup_without_network_source_change`
+and `selection_retirement_recovers_when_cleanup_rolls_back`.
+
 Separate an idle deadline from a fairness cap when validated work can span
 multiple exchanges. Report accepted progress at its owner before any later
 await, including when a batch replaces individual reads. Exercise both

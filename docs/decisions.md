@@ -98,6 +98,15 @@ when IDs share a prefix. Grow the [bounded scratch](performance-requirements.md#
 only after successful nonterminal pages. Keep it local to the SQL lane.
 Every hit still requires the full ID, live edges and the stored leaf.
 
+## Separate selection retirement progress from pending work
+
+Admission yields after any reclamation page, including the final page.
+Local maintenance continues only for unresolved work. The selection owner
+checks both scratch schemas inside the cleanup transaction and notifies
+after releasing the connection. A failed cleanup can roll back its own
+retirement marker, so try marking the same owned view once without deleting
+rows. Reopening the runtime reconstructs scratch if the database is faulted.
+
 ## Qualify a retained selection once per independent checkout
 
 An exact reuse result already verifies readiness, current authority and the

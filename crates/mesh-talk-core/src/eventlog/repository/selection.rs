@@ -121,13 +121,27 @@ impl Selection {
 }
 impl Drop for Selection {
     fn drop(&mut self) {
-        let result = self.database.selection_work_transaction(|tx| {
-            tx.execute(
+        let retire = |c: &rusqlite::Transaction<'_>| {
+            c.execute(
                 "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1 AND owner=?2",
                 params![self.id.as_slice(), self.owner.as_slice()],
             )?;
-            cleanup_on(tx, self.domain, self.owner, STEP)
+            Ok::<_, LogError>(())
+        };
+        let result = self.database.selection_work_transaction(|tx| {
+            retire(tx)?;
+            cleanup_on(tx, self.domain, self.owner, STEP)?.needs_follow_up(
+                tx,
+                self.domain,
+                self.owner,
+            )
         });
+        // A failed delete rolls back the retirement marker too. Make one
+        // independent attempt to leave the view visible to maintenance. A
+        // faulted connection still rejects work until the scratch DB reopens.
+        if result.is_err() {
+            let _ = self.database.selection_work_transaction(retire);
+        }
         // Only deferred reclamation needs another local turn. This must never
         // publish a network source change, and runs after the SQL guard retires.
         if !matches!(&result, Ok(false)) {
@@ -198,12 +212,44 @@ fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     Ok(())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cleanup {
+    Idle,
+    Partial,
+    RemovedView,
+}
+
+// Admission yields after any mutation. Maintenance only continues if there
+// is work left, including another view or a different scratch schema.
+impl Cleanup {
+    fn needs_follow_up(
+        self,
+        c: &Connection,
+        domain: EventDomainId,
+        owner: [u8; 16],
+    ) -> Result<bool, LogError> {
+        match self {
+            Self::Idle => Ok(false),
+            Self::Partial => Ok(true),
+            Self::RemovedView => cleanup_pending_on_connection(c, domain, owner),
+        }
+    }
+}
+
+fn cleanup_pending_on_connection(
+    c: &Connection,
+    domain: EventDomainId,
+    owner: [u8; 16],
+) -> Result<bool, LogError> {
+    Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE domain=?1 AND (retired=1 OR owner<>?2) UNION ALL SELECT 1 FROM main.participant_sync_views WHERE domain=?1 AND (retired=1 OR owner<>?2))", params![domain.0.as_slice(),owner.as_slice()], |r|r.get::<_,bool>(0))?)
+}
+
 fn cleanup_on(
     c: &Connection,
     domain: EventDomainId,
     owner: [u8; 16],
     limit: usize,
-) -> Result<bool, LogError> {
+) -> Result<Cleanup, LogError> {
     cleanup_storage_on(c, SelectionStorage::Runtime, domain, owner, limit)
 }
 
@@ -212,13 +258,13 @@ fn cleanup_pending_on(
     domain: EventDomainId,
     owner: [u8; 16],
     limit: usize,
-) -> Result<bool, LogError> {
+) -> Result<Cleanup, LogError> {
     // Legacy and live scratch retirement share one allowance. A large old
     // index yields between slices instead of blocking startup or being orphaned.
-    if cleanup_storage_on(c, SelectionStorage::LegacyMain, domain, owner, limit)? {
-        return Ok(true);
+    match cleanup_storage_on(c, SelectionStorage::LegacyMain, domain, owner, limit)? {
+        Cleanup::Idle => cleanup_on(c, domain, owner, limit),
+        progress => Ok(progress),
     }
-    cleanup_on(c, domain, owner, limit)
 }
 
 fn cleanup_storage_on(
@@ -227,12 +273,12 @@ fn cleanup_storage_on(
     domain: EventDomainId,
     owner: [u8; 16],
     limit: usize,
-) -> Result<bool, LogError> {
+) -> Result<Cleanup, LogError> {
     crate::eventlog::sync::network::scan_limit(limit)?;
     let schema = storage.schema();
     let id: Option<Vec<u8>> = c.query_row(&format!("SELECT id FROM {schema}.participant_sync_views WHERE domain=?1 AND (retired=1 OR owner<>?2) LIMIT 1"), params![domain.0.as_slice(),owner.as_slice()], |r|r.get(0)).optional()?;
     let Some(id) = id else {
-        return Ok(false);
+        return Ok(Cleanup::Idle);
     };
     let mut remaining = limit;
     for (table, key) in [
@@ -248,7 +294,7 @@ fn cleanup_storage_on(
         let removed = c.execute(&format!("DELETE FROM {schema}.{table} WHERE view=?1 AND ({key}) IN (SELECT {key} FROM {schema}.{table} WHERE view=?1 LIMIT ?2)"), params![&id, remaining as i64])?;
         remaining -= removed;
         if remaining == 0 {
-            return Ok(true);
+            return Ok(Cleanup::Partial);
         }
     }
     if matches!(storage, SelectionStorage::Runtime) {
@@ -257,23 +303,27 @@ fn cleanup_storage_on(
             [&id],
         )?;
         if remaining == 0 {
-            return Ok(true);
+            return Ok(Cleanup::Partial);
         }
     }
     for (table, key) in [
         ("participant_sync_export_work", "view"),
         ("participant_sync_progress", "view"),
-        ("participant_sync_views", "id"),
     ] {
         remaining -= c.execute(
             &format!("DELETE FROM {schema}.{table} WHERE {key}=?1"),
             [&id],
         )?;
         if remaining == 0 {
-            return Ok(true);
+            return Ok(Cleanup::Partial);
         }
     }
-    Ok(true)
+    // The final parent consumes the last available row even on an exact fit.
+    c.execute(
+        &format!("DELETE FROM {schema}.participant_sync_views WHERE id=?1"),
+        [&id],
+    )?;
+    Ok(Cleanup::RemovedView)
 }
 
 impl EventRepository {
@@ -328,13 +378,16 @@ impl EventRepository {
             return Ok(false);
         }
         self.database.selection_work_transaction(|tx| {
-            cleanup_pending_on(tx, self.domain, self.selection_owner, STEP)
+            cleanup_pending_on(tx, self.domain, self.selection_owner, STEP)?.needs_follow_up(
+                tx,
+                self.domain,
+                self.selection_owner,
+            )
         })
     }
     pub(crate) fn selection_cleanup_pending(&self) -> Result<bool, LogError> {
-        self.database.read(|c| {
-            Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM participant_work.participant_sync_views WHERE domain=?1 AND (retired=1 OR owner<>?2) UNION ALL SELECT 1 FROM main.participant_sync_views WHERE domain=?1 AND (retired=1 OR owner<>?2))", params![self.domain.0.as_slice(),self.selection_owner.as_slice()], |r|r.get::<_,bool>(0))?)
-        })
+        self.database
+            .read(|c| cleanup_pending_on_connection(c, self.domain, self.selection_owner))
     }
     pub(crate) fn activate_cached_selection(
         &self,
@@ -693,6 +746,17 @@ mod retirement_tests {
         repository.append(&message).unwrap();
         let view = NetworkSyncStore::open_view(&repository, &message.conversation_id).unwrap();
         let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let maintenance = db.subscribe_maintenance_changes();
+        let source = db.subscribe_source_changes();
+        drop(selection);
+        assert!(!repository.selection_cleanup_pending().unwrap());
+        assert!(
+            !maintenance.has_changed().unwrap(),
+            "completed cleanup woke maintenance"
+        );
+        assert!(!source.has_changed().unwrap());
+
+        let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
         db.selection_work_transaction(|c| {
             for index in 0..STEP+1 {
                 let mut id=[0xffu8;32];id[..8].copy_from_slice(&(index as u64).to_le_bytes());
@@ -707,11 +771,53 @@ mod retirement_tests {
         assert!(!source.has_changed().unwrap());
         assert!(repository.selection_cleanup_pending().unwrap());
         for _ in 0..8 {
-            if !repository.cleanup_selections().unwrap() {
+            let more = repository.cleanup_selections().unwrap();
+            assert_eq!(more, repository.selection_cleanup_pending().unwrap());
+            if !more {
                 break;
             }
         }
         assert!(!repository.selection_cleanup_pending().unwrap());
+    }
+
+    #[test]
+    fn selection_retirement_recovers_when_cleanup_rolls_back() {
+        use super::super::tests::{database, event};
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repository.initialize_selections().unwrap();
+        let message = event(
+            &crate::identity::device::DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repository.append(&message).unwrap();
+        let view = NetworkSyncStore::open_view(&repository, &message.conversation_id).unwrap();
+        let selection = repository.begin_selection(&view, 1, 512).unwrap().unwrap();
+        db.transaction(|c| {
+            c.execute_batch("CREATE TRIGGER participant_work.reject_view_delete BEFORE DELETE ON participant_sync_views BEGIN SELECT RAISE(ABORT,'injected cleanup failure'); END;")?;
+            Ok(())
+        }).unwrap();
+        let maintenance = db.subscribe_maintenance_changes();
+        let source = db.subscribe_source_changes();
+        drop(selection);
+        assert!(maintenance.has_changed().unwrap());
+        assert!(!source.has_changed().unwrap());
+        assert!(repository.selection_cleanup_pending().unwrap());
+        assert_eq!(repository.active_selection_count(), 0);
+        db.transaction(|c| {
+            c.execute_batch("DROP TRIGGER participant_work.reject_view_delete")?;
+            Ok(())
+        })
+        .unwrap();
+        // Admission still yields after doing the final page of cleanup.
+        assert!(repository.begin_selection(&view, 1, 512).unwrap().is_none());
+        assert!(!repository.selection_cleanup_pending().unwrap());
+        assert!(repository.begin_selection(&view, 1, 512).unwrap().is_some());
     }
 
     #[test]
@@ -961,17 +1067,25 @@ mod retirement_tests {
         let mut retired = 0;
         while retired < 7 {
             let before = c.total_changes();
-            assert!(cleanup_pending_on(&c, domain, current, 2).unwrap());
+            let progress = cleanup_pending_on(&c, domain, current, 2).unwrap();
+            assert_ne!(progress, Cleanup::Idle);
             let removed = c.total_changes() - before;
             assert!(
                 (1..=2).contains(&removed),
                 "the two schemas share one row allowance"
             );
             retired += removed;
+            assert_eq!(
+                progress.needs_follow_up(&c, domain, current).unwrap(),
+                retired < 7
+            );
         }
         assert_eq!(retired, 7);
         let before = c.total_changes();
-        assert!(!cleanup_pending_on(&c, domain, current, 2).unwrap());
+        assert_eq!(
+            cleanup_pending_on(&c, domain, current, 2).unwrap(),
+            Cleanup::Idle
+        );
         assert_eq!(
             c.total_changes(),
             before,
@@ -1048,10 +1162,18 @@ mod retirement_tests {
             let mut turns = 0;
             while remaining > 0 {
                 let before = c.total_changes();
-                assert!(cleanup_on(&c, domain, owner, limit).unwrap());
+                let progress = cleanup_on(&c, domain, owner, limit).unwrap();
                 let removed = c.total_changes() - before;
                 assert_eq!(removed, remaining.min(limit as u64));
                 remaining -= removed;
+                assert_eq!(
+                    progress,
+                    if remaining == 0 {
+                        Cleanup::RemovedView
+                    } else {
+                        Cleanup::Partial
+                    }
+                );
                 turns += 1;
                 let exists: bool = c
                     .query_row(
@@ -1063,7 +1185,7 @@ mod retirement_tests {
                 assert_eq!(exists, remaining != 0);
             }
             assert_eq!(turns, 22usize.div_ceil(limit));
-            assert!(!cleanup_on(&c, domain, owner, limit).unwrap());
+            assert_eq!(cleanup_on(&c, domain, owner, limit).unwrap(), Cleanup::Idle);
             let mut retained = 0i64;
             for (table, key) in [
                 ("participant_work.participant_sync_cache_charge", "view"),
@@ -1656,7 +1778,10 @@ mod cache_charge_tests {
         )
         .unwrap();
         let before = c.total_changes();
-        assert!(cleanup_on(&c, EventDomainId([3; 16]), [2; 16], 1).unwrap());
+        assert_eq!(
+            cleanup_on(&c, EventDomainId([3; 16]), [2; 16], 1).unwrap(),
+            Cleanup::Partial
+        );
         assert_eq!(c.total_changes() - before, 1);
         let charges: i64 = c
             .query_row(

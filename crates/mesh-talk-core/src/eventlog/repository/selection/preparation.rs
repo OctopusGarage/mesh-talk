@@ -67,7 +67,7 @@ impl EventRepository {
         if pending
             && self.database.selection_work_transaction(|c| {
                 cleanup_pending_on(c, self.domain, self.selection_owner, rows)
-            })?
+            })? != Cleanup::Idle
         {
             return Ok(None);
         }
