@@ -554,7 +554,7 @@ to check that both can obtain allocations from the shared pool.
 
 For the dual NAT variant, use a disposable Linux Docker environment and
 set `MESH_TALK_TEST_NAT_IMAGE` to a trusted, locally built image containing
-`sleep`, `ip` (iproute2) and `iptables` with conntrack and SNAT support.
+`sh`, `sleep`, `ip` (iproute2) and `iptables` with conntrack, DNAT and SNAT support.
 The image must run as root in the test namespaces. Only the two gateway
 containers and one short-lived route helper per client need `NET_ADMIN`.
 The fixture uses internal networks only, with no host port publishing.
@@ -571,7 +571,11 @@ npx playwright test e2e/call-media-turn.spec.ts --workers=1
 ```
 
 Both TURN servers attach only to transit. Each browser has a route to
-its own listener through a separate gateway. Only the selected transport
+its own listener through a separate gateway. Docker can drop packets with
+off-subnet destinations on internal bridges. For the selected TURN endpoint,
+the route helper maps the destination to the gateway’s LAN address and the
+gateway restores the original listener before filtering and source NAT.
+Only the selected transport
 to that listener and established replies may cross the gateway. Check
 the `nat-counters` attachment for distinct translated source addresses and
 positive flow and return packet counts on **both** gateways. Without ICE

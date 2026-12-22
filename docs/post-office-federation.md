@@ -1613,7 +1613,7 @@ loopback exercise does not establish connectivity through two physical NATs.
 
 For isolated PWA media, use the internal Docker networks and locally available
 images described in [remote control testing](remote-control-requirements.md).
-The gateway image needs iproute2, iptables with conntrack and SNAT, and sleep.
+The gateway image needs sh, sleep, iproute2 and iptables with conntrack, DNAT and SNAT.
 The browser image must include Node and Chromium. Run from the repository
 root with Node 24 after building the PWA, public Worker and native office.
 

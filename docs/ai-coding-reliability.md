@@ -872,6 +872,11 @@ candidate within the original deadline. Require a candidate and verify the
 selected pair, advancing audio in both directions and track cleanup with
 TURN blocked in `scripts/validation/pwa-live-call.mjs` using `PWA_TEST_TURN=1`.
 
+In isolated browser LANs, prove the [gateway path](../frontend/e2e/helpers/turn-network.ts)
+with translated flows and return packets on both sides. A route in the client
+and a listening TURN process do not prove that an internal bridge passes
+traffic. Compare the zero-flow direct attempt with the relay-only call.
+
 ### Admission and retry deadlines
 
 When a fixture drives recovery without its scheduler, count eligible

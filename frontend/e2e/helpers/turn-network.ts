@@ -87,6 +87,28 @@ export function installGateway(
     "--to-source",
     outside,
   );
+  // Internal Docker bridges can drop off-subnet destinations before the
+  // gateway sees them, even with a /32 route. Keep that first hop on the
+  // LAN and restore the TURN destination before the FORWARD/SNAT checks.
+  const local = address(gateway, lan);
+  rule(
+    "-t",
+    "nat",
+    "-A",
+    "PREROUTING",
+    "-s",
+    inside,
+    "-d",
+    local,
+    "-p",
+    protocol,
+    "--dport",
+    "3478",
+    "-j",
+    "DNAT",
+    "--to-destination",
+    listener,
+  );
   docker(
     "run",
     "--rm",
@@ -95,13 +117,15 @@ export function installGateway(
     "container:" + client,
     "--cap-add=NET_ADMIN",
     "--entrypoint",
-    "ip",
+    "sh",
     image,
-    "route",
-    "add",
-    listener + "/32",
-    "via",
-    address(gateway, lan),
+    "-ec",
+    'ip route add "$1/32" via "$2"\n' +
+      'iptables -t nat -A OUTPUT -d "$1" -p "$3" --dport 3478 -j DNAT --to-destination "$2"',
+    "turn-route",
+    listener,
+    local,
+    protocol,
   );
   // Docker may prepend its own DNS rules. Match the actual test flow
   // rather than assuming stable positions in either chain.
