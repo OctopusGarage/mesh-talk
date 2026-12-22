@@ -2199,6 +2199,18 @@ retirement check. Keep no permission memo across guards. The indexed test
 65 scalar guards with three page guards and checks that no bodies are read.
 Each ID still needs a scope lookup.
 
+Account custody migration may stop following projection changes only after
+a complete journal revision maps every observation to a signed head without
+a known missing blob. Revocations also supersede the legacy observation.
+Retain only a revision and a coverage flag for settled work. Across 16
+document invalidations require zero migration pages, certificate builds
+and body reads. If event history is missing, keep following projection
+changes and publish only uncovered rows when history arrives. Retain the
+independent five-minute, one-page repair deadline across projection changes.
+Changed journal revisions, restart, live observations and integrity repair
+still take the normal validation path. See
+`migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+
 During account custody migration, select scopes for at most 32 journal rows
 under one read guard. Preserve missing IDs and repeated holders in position.
 Check retirement once per distinct scope under that guard. A failed selection

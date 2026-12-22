@@ -876,6 +876,7 @@
             "queued_functional_recovery_keeps_all_predicates_after_the_receipt_budget",
             "queued_functional_recovery_fails_without_actual_pair_retirement",
             "group_control_repeated_access_reuses_intrinsic_validation",
+            "migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history",
             "indexed_document_open_batches_locators_and_rechecks_live_bytes",
             "personal_reopen_reads_once_and_preserves_the_archive_cut",
             "indexed_inline_read_selects_once_and_enforces_the_open_file_limit",

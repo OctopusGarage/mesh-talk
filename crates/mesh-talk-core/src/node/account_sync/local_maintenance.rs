@@ -4,11 +4,8 @@ use crate::node::account_group::operations::AccountGroupDataWorkTurn;
 
 #[derive(Default)]
 pub(super) struct LocalMaintenance {
-    custody: Option<(EventId, String)>,
     custody_input: Option<CustodyInput>,
-    custody_selected: Option<CustodyInput>,
-    custody_active: bool,
-    custody_repair_page: bool,
+    custody_pass: Option<CustodyPass>,
     custody_repair_cursor: Option<(EventId, String)>,
     custody_repair_at: Option<std::time::Instant>,
     custody_retry: Option<(Option<CustodyInput>, std::time::Instant)>,
@@ -40,17 +37,35 @@ impl PublicationInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CustodyInput {
-    projection: [u8; 32],
+    // None only after an entire journal revision has signed heads. No
+    // projection can supply a missing mapping until the journal changes.
+    projection: Option<[u8; 32]>,
     journal: u64,
 }
+enum CustodyPass {
+    Repair,
+    Migration {
+        selected: CustodyInput,
+        projection_only: bool,
+        unresolved: bool,
+        after: Option<(EventId, String)>,
+    },
+}
+
 impl CustodyInput {
-    fn capture(node: &Node) -> Result<Self, crate::eventlog::LogError> {
-        let projection = node.channel_custody_projection_revision()?;
+    fn capture(node: &Node, completed: Option<Self>) -> Result<Self, crate::eventlog::LogError> {
         let journal = node
             .channel_custody
             .lock()
             .expect("custody mutex")
             .revision();
+        let covered =
+            completed.is_some_and(|prior| prior.journal == journal && prior.projection.is_none());
+        let projection = if covered {
+            None
+        } else {
+            Some(node.channel_custody_projection_revision()?)
+        };
         Ok(Self {
             projection,
             journal,
@@ -164,61 +179,87 @@ impl LocalMaintenance {
     }
 
     fn maintain_custody(&mut self, node: &Node) -> (bool, bool) {
-        let input = CustodyInput::capture(node).ok();
+        let input = CustodyInput::capture(node, self.custody_input).ok();
         let now = std::time::Instant::now();
         let retry_due = self
             .custody_retry
             .is_none_or(|(previous, at)| previous != input || at <= now);
-        let dirty = self.custody_active
-            || input.is_none()
-            || self.custody_input != input
-            || self.custody_repair_at.is_none_or(|at| at <= now);
-        if !retry_due || !dirty {
+        if !retry_due {
             return (false, false);
         }
-        if input.is_none() {
-            self.custody_repair_at = None;
+        let Some(input) = input else {
             self.custody_retry = Some((None, now + PUBLICATION_FAILURE_RETRY));
             return (false, false);
-        }
-        if !self.custody_active {
-            self.custody_selected = input;
-            self.custody_repair_page = self.custody_input == input;
-            self.custody_active = true;
-        }
-        self.custody_retry = None;
-        self.custody_repair_at = None;
-        let result = if self.custody_repair_page {
-            node.migrate_channel_custody(&mut self.custody_repair_cursor)
-        } else {
-            node.migrate_channel_custody(&mut self.custody)
         };
-        match result {
-            Ok(_) if self.custody_repair_page => {
-                // Integrity repair rotates one page per sparse deadline; a
-                // timer alone must never drain the entire historical journal.
-                self.custody_selected = None;
-                self.custody_active = false;
-                self.custody_repair_at =
-                    Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
-                (false, true)
+        self.custody_retry = None;
+        if self.custody_pass.is_none() {
+            let due = self.custody_repair_at.is_none_or(|at| at <= now);
+            if self.custody_input == Some(input) && !due {
+                return (false, false);
             }
-            Ok(false) => (true, false),
-            Ok(true) => {
-                self.custody_input = self.custody_selected.take();
-                self.custody_active = false;
-                self.custody_repair_cursor = None;
-                self.custody_repair_at =
-                    Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
-                (false, true)
-            }
+            let same_journal = self
+                .custody_input
+                .is_some_and(|prior| prior.journal == input.journal);
+            // Preserve the sparse cursor and deadline across projection churn.
+            self.custody_pass = Some(if same_journal && due {
+                self.custody_repair_at = None;
+                CustodyPass::Repair
+            } else {
+                if !same_journal {
+                    self.custody_repair_at = None;
+                }
+                CustodyPass::Migration {
+                    selected: input,
+                    projection_only: same_journal,
+                    unresolved: false,
+                    after: None,
+                }
+            });
+        }
+        let result = match self.custody_pass.as_mut().expect("selected custody work") {
+            CustodyPass::Repair => node.migrate_channel_custody(&mut self.custody_repair_cursor),
+            CustodyPass::Migration {
+                after,
+                projection_only,
+                unresolved,
+                ..
+            } => node.migrate_channel_custody_page(after, *projection_only, unresolved),
+        };
+        let done = match result {
+            Ok(done) => done,
             Err(error) => {
                 log::debug!("custody migration awaits recovery: {error}");
-                self.custody_retry =
-                    Some((input, std::time::Instant::now() + PUBLICATION_FAILURE_RETRY));
-                (false, false)
+                self.custody_retry = Some((
+                    Some(input),
+                    std::time::Instant::now() + PUBLICATION_FAILURE_RETRY,
+                ));
+                return (false, false);
+            }
+        };
+        if let Some(CustodyPass::Migration {
+            selected,
+            projection_only,
+            unresolved,
+            ..
+        }) = &self.custody_pass
+        {
+            if !done {
+                return (true, false);
+            }
+            let mut completed = *selected;
+            if !unresolved {
+                completed.projection = None;
+            }
+            self.custody_input = Some(completed);
+            if !projection_only {
+                self.custody_repair_cursor = None;
             }
         }
+        // A repair always stops after one page, including a nonterminal one.
+        self.custody_pass = None;
+        self.custody_repair_at
+            .get_or_insert_with(|| std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
+        (false, true)
     }
 
     fn maintain_profiles(&mut self, node: &Node) -> bool {
@@ -346,7 +387,8 @@ impl LocalMaintenance {
             turn
         });
         if custody_complete {
-            more_inventory |= CustodyInput::capture(&node).ok() != self.custody_input;
+            more_inventory |=
+                CustodyInput::capture(&node, self.custody_input).ok() != self.custody_input;
         }
         if publication_complete {
             // Only the selected stamp was acknowledged. Observe newer inputs
@@ -851,6 +893,69 @@ mod tests {
             .confirm(event, &node.user_id())
             .unwrap();
         (directory, node, channel, event)
+    }
+
+    #[tokio::test]
+    async fn migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history() {
+        use crate::eventlog::{Author, Event, EventKind};
+        use crate::node::account_documents::AccountDocumentDomain;
+        let (_directory, node, channel, _) = custody_fixture().await;
+        let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        let builds = node.custody_certificate_builds();
+        let bodies = || node.account_documents.lock().unwrap().body_read_count();
+        let reads = bodies();
+        let repair = state.custody_repair_at;
+        for _ in 0..16 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            assert_eq!(state.maintain_custody(&node), (false, false));
+        }
+        assert_eq!(node.custody_certificate_builds(), builds);
+        assert_eq!(bodies(), reads);
+        assert_eq!(state.custody_repair_at, repair);
+        state.custody_repair_at = Some(std::time::Instant::now());
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(bodies() > reads);
+        let pending = {
+            let log = node.log.lock().unwrap();
+            let author = Author::from_ed25519(node.identity.public().ed25519_pub);
+            let (parents, lamport) = log.prepare(&channel).unwrap();
+            let sequence = log.next_sequence(&channel, &author).unwrap();
+            Event::new(
+                &node.identity,
+                channel,
+                sequence,
+                parents,
+                lamport,
+                1,
+                EventKind::Message,
+                vec![1],
+            )
+        };
+        let event = pending.id;
+        let key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(event.as_bytes()),
+            holder: node.user_id(),
+        };
+        node.channel_custody
+            .lock()
+            .unwrap()
+            .confirm(event, &node.user_id())
+            .unwrap();
+        assert_eq!(state.maintain_custody(&node), (true, false));
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(node.account_document_meta(&key).is_none());
+        let before = node.custody_certificate_builds();
+        node.log.lock().unwrap().append_durable(pending).unwrap();
+        assert_eq!(state.maintain_custody(&node), (true, false));
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(node.account_document(&key).unwrap().is_some());
+        assert_eq!(
+            node.custody_certificate_builds() - before,
+            1,
+            "only the newly mapped event needs a witness"
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
     }
 
     #[tokio::test]

@@ -2928,6 +2928,12 @@ across a full page and a short tail. The attachment selector checks 257
 missing manifests in nine media index reads. Keep filesystem checks outside
 the database guard and exercise stale and ambiguous locators in
 `indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names`.
+Separate completed migration from integrity repair. An independent change
+in a projection may fill a missing mapping. After a complete scan proves
+every source row has a superseding head, keep the repair deadline and stop
+restarting migration for that projection. Never use migration coverage as
+live delivery evidence. Exercise later history arrival and changed journal
+inputs in `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
 During private replay, derive projections from the verified body before
 dropping it and defer whole-set digests until the last row. Verify that a
 missing history floor still stops startup and a live read sees subsequent

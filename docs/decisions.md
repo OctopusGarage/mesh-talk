@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate legacy custody migration from live holder checks
+
+A complete journal revision with a signed head for every mapped observation
+needs no further projection wake. Continue observing projections while any
+row lacks a scope or complete head. Keep rotating repair independent and
+validate current bytes on live observations. Coverage cannot grant custody.
+See [performance requirements](performance-requirements.md).
+
 ## Keep document locator batches private to account open
 
 The media index can resolve a bounded page of filenames while the account

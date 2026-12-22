@@ -1378,6 +1378,14 @@ impl AccountDocumentStore {
     ) -> Result<bool, LogError> {
         self.merge_record(meta, payload, None)
     }
+    /// A signed head (including a revocation) supersedes the legacy row.
+    /// This scheduling check says nothing about live holder authority or bytes.
+    pub(super) fn custody_migrated(&self, key: &AccountDocumentKey) -> bool {
+        matches!(key, AccountDocumentKey::ChannelCustody { .. })
+            && self.current.contains_key(key)
+            && !self.incomplete.contains(key)
+    }
+
     pub(super) fn has_readable_custody_payload(
         &self,
         key: &AccountDocumentKey,

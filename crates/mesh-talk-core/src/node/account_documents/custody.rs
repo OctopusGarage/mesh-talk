@@ -165,6 +165,18 @@ impl Node {
         &self,
         after: &mut Option<(EventId, String)>,
     ) -> Result<bool, NodeError> {
+        let mut unresolved = false;
+        self.migrate_channel_custody_page(after, false, &mut unresolved)
+    }
+
+    /// On a projection-only change, revisit gaps without republishing signed
+    /// observations. Journal changes and the rotating repair still check bytes.
+    pub(in crate::node) fn migrate_channel_custody_page(
+        &self,
+        after: &mut Option<(EventId, String)>,
+        projection_only: bool,
+        unresolved: &mut bool,
+    ) -> Result<bool, NodeError> {
         let rows = self
             .channel_custody
             .lock()
@@ -182,6 +194,21 @@ impl Node {
             .event_conversation_page(&ids)?;
         for (((event, holder), held), channel) in rows.into_iter().zip(scopes) {
             if let Some(channel) = channel {
+                let key = AccountDocumentKey::ChannelCustody {
+                    channel: hex::encode(channel.as_bytes()),
+                    event: hex::encode(event.as_bytes()),
+                    holder: holder.clone(),
+                };
+                let migrated = || {
+                    self.account_documents
+                        .lock()
+                        .expect("documents mutex")
+                        .custody_migrated(&key)
+                };
+                if projection_only && migrated() {
+                    *after = Some((event, holder));
+                    continue;
+                }
                 let current = self
                     .channels
                     .lock()
@@ -218,6 +245,11 @@ impl Node {
                         )?;
                     }
                 }
+                if !*unresolved && !migrated() {
+                    *unresolved = true;
+                }
+            } else {
+                *unresolved = true;
             }
             *after = Some((event, holder));
         }
