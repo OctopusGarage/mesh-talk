@@ -1687,7 +1687,7 @@ export function Composer({
             aria-label={placeholder}
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
-              "min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-6 outline-none placeholder:text-muted-foreground",
+              "min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[0.9375rem] leading-6 outline-none placeholder:text-muted-foreground",
               voice.review && "basis-40",
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}

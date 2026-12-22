@@ -280,7 +280,7 @@ export function ConversationRow({
             <span
               title={conv.name}
               className={cn(
-                "min-w-0 flex-1 truncate text-[13px] leading-5",
+                "min-w-0 flex-1 truncate text-sm leading-5",
                 unread || isActive ? "font-semibold" : "font-medium",
               )}
             >
@@ -296,32 +296,33 @@ export function ConversationRow({
             </span>
             {channel && <GroupVoiceInviteIndicator group={conv.id} />}
             {lastTime && (
-              <span className="sidebar-row-time shrink-0 text-[11px] tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+              <span className="sidebar-row-time shrink-0 text-xs tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
                 {lastTime}
               </span>
             )}
           </div>
           {(showDraft || summary || mentioned || newAnnouncement) && (
             <div
-              className="flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-muted-foreground"
+              className="flex min-w-0 items-baseline gap-1 text-xs leading-4 text-muted-foreground"
               title={[
                 mentioned ? t("sidebar.mentionedYou") : null,
+                newAnnouncement ? t("groupMetadata.newAnnouncement") : null,
                 showDraft ? `${t("drafts.label")} ${draftPreview}` : summary,
               ]
                 .filter(Boolean)
                 .join(" ")}
             >
               {mentioned && (
-                <span className="shrink-0 font-medium text-destructive">
+                <span className="truncate font-medium text-destructive">
                   {t("sidebar.mentionedYou")}
                 </span>
               )}
               {newAnnouncement && (
-                <span className="shrink-0 font-medium text-signal">
+                <span className="truncate font-medium text-signal">
                   {t("groupMetadata.newAnnouncement")}
                 </span>
               )}
-              <span className="truncate">
+              <span className="min-w-0 flex-1 truncate">
                 {showDraft ? (
                   <>
                     <span className="text-destructive">

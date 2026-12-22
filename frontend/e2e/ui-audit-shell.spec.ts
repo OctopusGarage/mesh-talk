@@ -1,8 +1,8 @@
 import { selectSettingsCategory } from "./helpers/settings";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
-import { enterChat, BOB, CAROL } from "./helpers/session";
+import { enterChat, BOB, CAROL, CHANNEL } from "./helpers/session";
 import {
   expectElementsWithin,
   expectMinTargetSize,
@@ -42,6 +42,159 @@ async function expectStageBadges(page: Page) {
     expect(bounds.offset).toBeLessThan(1);
   }
 }
+
+async function expectReadingSize(text: Locator, pixels: number) {
+  await expect(text).toHaveCSS("font-size", `${pixels}px`);
+  await expect(text).toHaveCSS("line-height", `${pixels * 1.5}px`);
+}
+
+for (const [option, pixels] of [
+  ["Standard", 15],
+  ["Large", 16],
+  ["Larger", 18],
+] as const) {
+  test(`reading size ${option} matches the preview and leaves the composer stable`, async ({
+    page,
+  }) => {
+    const route = "/?data=chat-layout";
+    await enterChat(page, "tester", route);
+    const direct = page.getByTestId(`conversation-row-${BOB.account}`);
+    await direct.click();
+    const input = page.getByTestId("composer-input");
+    await input.fill("Unsent draft");
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    await selectSettingsCategory(page, "appearance");
+    const dialog = page.getByTestId("settings-dialog");
+    const group = dialog.getByRole("group", {
+      name: "Message text size",
+      exact: true,
+    });
+    const radio = group.getByRole("radio", { name: option, exact: true });
+    const samples = dialog.locator("#chat-layout-preview p");
+    await expect(samples).toHaveCount(3);
+    if (option === "Large") {
+      await page.evaluate(() =>
+        (
+          window as unknown as { __mockFailNext: (command: string) => void }
+        ).__mockFailNext("set_app_settings"),
+      );
+      const standard = group.getByRole("radio", { name: "Standard" });
+      await standard.focus();
+      await standard.press("ArrowRight");
+      await expect(radio).toBeFocused();
+      await expect(radio).toHaveCSS("outline-style", "solid");
+      await expect(group.getByRole("alert")).toContainText(
+        "Couldn’t save the change: Message text size · Large",
+      );
+      await expect(
+        group.getByRole("radio", { name: "Standard" }),
+      ).toBeChecked();
+      await expectReadingSize(samples.first(), 15);
+      await radio.press("Space");
+    }
+    if (option !== "Large") await radio.check();
+    await expect(radio).toBeChecked();
+    await expect(radio).toBeEnabled();
+    await expect(group.getByRole("alert")).toHaveCount(0);
+    for (const sample of await samples.all())
+      await expectReadingSize(sample, pixels);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(input).toHaveValue("Unsent draft");
+    const log = page.getByRole("log");
+    await expectReadingSize(log.getByText("hey, welcome to the mesh"), pixels);
+    await expect(input).toHaveCSS("font-size", "15px");
+    await expect(input).toHaveCSS("line-height", "24px");
+    await enterChat(page, "tester", route);
+    await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
+    await expectReadingSize(log.getByText("channel kickoff"), pixels);
+    await expect(input).toHaveCSS("font-size", "15px");
+  });
+}
+
+test("compact rows keep long names, mentions and announcements inside the unread row", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("mesh-talk-sidebar-width", "230"),
+  );
+  await enterChat(page);
+  const name = "产品体验 Design review and release planning";
+  await page.evaluate(
+    async ({ id, name }) => {
+      const path = "/src/store/chat.ts";
+      const { useChat } = await import(/* @vite-ignore */ path);
+      const { channels, ledger, unread } = useChat.getState();
+      const key = `channel:${id}`;
+      useChat.setState({
+        channels: channels.map((c: { channel_id: string }) =>
+          c.channel_id === id
+            ? {
+                ...c,
+                name,
+                metadata: {
+                  announcement: {
+                    content: "Schedule",
+                    author: "bob",
+                    revision: "r1",
+                  },
+                },
+              }
+            : c,
+        ),
+        ledger: {
+          ...ledger,
+          [key]: {
+            mention: { seen: false, suppressed: false, mentioned: true },
+          },
+        },
+        unread: { ...unread, [key]: 42 },
+      });
+    },
+    { id: CHANNEL.id, name },
+  );
+  const row = page.getByTestId(`conversation-row-${CHANNEL.id}`);
+  await expect(
+    row.locator("..").getByText("42", { exact: true }),
+  ).toBeVisible();
+  const labels = [
+    row.getByText(name, { exact: true }),
+    row.getByText("[Mentioned you]", { exact: true }),
+    row.getByText("New announcement", { exact: true }),
+  ];
+  for (const label of labels) {
+    await expect(label).toBeVisible();
+    await expect(label).toHaveCSS("text-overflow", "ellipsis");
+    expect(await label.evaluate((el) => el.clientWidth)).toBeGreaterThan(20);
+  }
+  await expect(
+    row.locator("div[title]").filter({ hasText: "New announcement" }),
+  ).toHaveAttribute("title", /Mentioned you.*New announcement/);
+  expect(
+    await row.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(1);
+});
+
+test("enlarged sign-in controls fit a short desktop window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 760, height: 520 });
+  await page.goto("/");
+  await page.evaluate(() => (document.documentElement.style.fontSize = "20px"));
+  await page.getByTestId("login-tab-signin").click();
+  for (const id of ["login-username", "login-password", "login-submit"]) {
+    const control = page.getByTestId(id);
+    await control.scrollIntoViewIfNeeded();
+    await expect(control).toBeInViewport({ ratio: 1 });
+    expect(
+      await control.evaluate((el) =>
+        Math.max(
+          el.scrollWidth - el.clientWidth,
+          el.scrollHeight - el.clientHeight,
+        ),
+      ),
+    ).toBeLessThanOrEqual(1);
+  }
+});
 
 test("app shell stays fixed while inner panes retain their scroll areas", async ({
   page,
@@ -648,6 +801,8 @@ test("Appearance keeps long choices, pending layout and preview distinct", async
   await expect(feedback).toContainText("Saving Align my outgoing");
   await expect(feedback).toContainText("Current setting is Keep my own");
   const preview = dialog.locator("#chat-layout-preview");
+  await expect(preview.locator("p").first()).toHaveCSS("font-size", "15px");
+  await expect(preview.locator("p").first()).toHaveCSS("line-height", "22.5px");
   for (const item of [
     feedback,
     preview,

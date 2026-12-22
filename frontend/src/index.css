@@ -468,9 +468,6 @@ html[data-windows-emoji="true"] {
     font-feature-settings:
       "rlig" 1,
       "calt" 1;
-    /* Crisper text rendering for a premium feel. */
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
   html,

@@ -75,7 +75,7 @@ import { PresenceAvailability } from "./PresenceAvailability";
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-x-1 px-2.5 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground">
       <span>{children}</span>
     </div>
   );
@@ -590,7 +590,7 @@ export function Sidebar({
               cancelPendingFocus();
               setCollapsedScope(directOpen ? sessionScope : null);
             }}
-            className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md ps-2.5 pe-0.5 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex min-h-8 min-w-0 flex-1 items-center gap-1 rounded-md ps-2.5 pe-0.5 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <span
               title={t("sidebar.directMessages")}

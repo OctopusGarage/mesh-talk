@@ -109,7 +109,7 @@ export function ChatLayoutSettings({
             type="button"
             ref={jump}
             aria-controls="chat-layout-preview"
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => {
               preview.current?.focus({ preventScroll: true });
               preview.current?.scrollIntoView({ block: "nearest" });
@@ -119,7 +119,7 @@ export function ChatLayoutSettings({
             <ArrowDown aria-hidden="true" className="size-3.5" />
           </button>
         </div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
           {t("settings.chatLayout.scope")}
         </p>
       </div>
@@ -144,7 +144,7 @@ export function ChatLayoutSettings({
                       checked={layout[field] === value}
                       onChange={() => void choose(field, value)}
                     />
-                    <span className="min-w-0 break-words text-xs font-medium text-muted-foreground peer-checked:text-foreground">
+                    <span className="min-w-0 break-words text-[13px] font-medium text-muted-foreground peer-checked:text-foreground">
                       {t(`settings.chatLayout.${value}`)}
                     </span>
                   </label>
@@ -154,7 +154,7 @@ export function ChatLayoutSettings({
                 {layoutErrors?.[label] && (
                   <p
                     role="alert"
-                    className="mt-1 text-xs text-destructive [overflow-wrap:anywhere]"
+                    className="mt-1 text-[13px] text-destructive [overflow-wrap:anywhere]"
                   >
                     {t("settings.saveFailed", {
                       error: layoutErrors[label].detail,
@@ -164,7 +164,7 @@ export function ChatLayoutSettings({
                 {saved[field]?.patch[field] === confirmed[field] && (
                   <p
                     role="status"
-                    className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                    className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]"
                   >
                     {t("settings.saved")} ·{" "}
                     {t(`settings.chatLayout.${confirmed[field]}`)}
@@ -173,7 +173,7 @@ export function ChatLayoutSettings({
                 {pending.some((edit) => edit.field === field) && (
                   <p
                     role="status"
-                    className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                    className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]"
                   >
                     {t("settings.layoutPending", {
                       pending: t(`settings.chatLayout.${layout[field]}`),
@@ -194,20 +194,20 @@ export function ChatLayoutSettings({
         >
           <figcaption
             id="chat-preview-caption"
-            className="mb-3 text-xs font-medium text-muted-foreground"
+            className="mb-3 text-[13px] font-medium text-muted-foreground"
           >
             {t("settings.chatLayout.preview")}
           </figcaption>
           <button
             type="button"
-            className="mb-2 text-xs text-primary underline"
+            className="mb-2 text-[13px] text-primary underline"
             onClick={() => jump.current?.focus()}
           >
             {t("common.back")} · {t("settings.chatLayout.title")}
           </button>
           <div
             className={cn(
-              "flex flex-col leading-[1.55]",
+              "flex flex-col leading-normal",
               layout.chat_message_spacing === "compact" ? "gap-1" : "gap-3",
               chatTextClass[layout.chat_text_size],
             )}
@@ -222,7 +222,7 @@ export function ChatLayoutSettings({
                     onRight ? "self-end items-end" : "self-start items-start",
                   )}
                 >
-                  <span className="px-1 text-xs font-medium text-muted-foreground">
+                  <span className="px-1 text-[13px] font-medium text-muted-foreground">
                     {t(`settings.chatLayout.${sender}`)}
                   </span>
                   <p

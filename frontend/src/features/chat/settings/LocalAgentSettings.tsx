@@ -234,12 +234,15 @@ export function LocalAgentSettings({
         }
       />
       {loading && !access && (
-        <p role="status" className="py-2 text-xs text-muted-foreground">
+        <p role="status" className="py-2 text-[13px] text-muted-foreground">
           {t("common.loading")}
         </p>
       )}
       {error && (
-        <div role="alert" className="my-2 space-y-2 text-xs text-destructive">
+        <div
+          role="alert"
+          className="my-2 space-y-2 text-[13px] text-destructive"
+        >
           <p className="break-words">{error}</p>
           <Button
             size="sm"
@@ -255,7 +258,7 @@ export function LocalAgentSettings({
       {access && (
         <div className="space-y-3 py-2">
           <p
-            className="flex items-center gap-2 text-xs text-muted-foreground"
+            className="flex items-center gap-2 text-[13px] text-muted-foreground"
             role="status"
             aria-live="polite"
             data-testid="agent-access-status"
@@ -284,7 +287,7 @@ export function LocalAgentSettings({
                 {access.error && (
                   <p
                     role="alert"
-                    className="break-words text-xs text-destructive"
+                    className="break-words text-[13px] text-destructive"
                   >
                     {access.error}
                   </p>
@@ -299,10 +302,10 @@ export function LocalAgentSettings({
                 </Button>
               </div>
             )}
-          <div className="space-y-2 text-xs">
+          <div className="space-y-2 text-[13px]">
             <label
               htmlFor="agent-access-duration"
-              className="block font-medium"
+              className="block text-sm font-medium"
             >
               {t("agentAccess.duration")}
             </label>
@@ -373,12 +376,12 @@ export function LocalAgentSettings({
               void save(access.enabled && destinations.length > 0, destinations)
             }
           />
-          <p className="text-xs leading-relaxed text-muted-foreground">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t("agentAccess.scopeHint")}
           </p>
           <div
             data-testid="agent-access-activity"
-            className="space-y-2 border-t pt-3 text-xs"
+            className="space-y-2 border-t pt-3 text-[13px]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-medium">{t("agentAccess.activityTitle")}</h3>
@@ -446,7 +449,7 @@ export function LocalAgentSettings({
               <h3 id="agent-setup-heading" className="text-[13px] font-medium">
                 {t("agentAccess.setupTitle")}
               </h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {t("agentAccess.setupHint")}
               </p>
               <Button
@@ -467,22 +470,22 @@ export function LocalAgentSettings({
                 {copyState === "copied" ? t("agentAccess.copied") : ""}
               </span>
               {copyState === "failed" && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-[13px] text-destructive">
                   {t("agentAccess.copyFailed")}
                 </p>
               )}
               <details
                 data-testid="agent-instructions"
-                className="min-w-0 text-xs"
+                className="min-w-0 text-[13px]"
                 key={access.instructions}
               >
                 <DisclosureSummary className="cursor-pointer rounded-sm py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {t("agentAccess.showInstructions")}
                 </DisclosureSummary>
-                <pre className="my-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-xs leading-relaxed">
+                <pre className="my-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-[13px] leading-relaxed">
                   {access.instructions}
                 </pre>
-                <p className="break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                   {t("agentAccess.fileHint", {
                     path: access.instructions_path,
                   })}

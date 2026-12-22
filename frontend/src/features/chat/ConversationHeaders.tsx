@@ -31,7 +31,7 @@ export function PersonalHeader() {
         <Bookmark className="h-5 w-5" />
       </span>
       <div className="min-w-0">
-        <div className="truncate font-display font-semibold tracking-tight">
+        <div className="truncate font-display text-[1.0625rem] font-semibold leading-6">
           {t("personal.title")}
         </div>
         <div className="text-xs text-muted-foreground">
@@ -134,7 +134,7 @@ export function DmHeader({ id, name }: { id: string; name: string }) {
           hideId
           status={status}
           statusLabel={statusLabel}
-          variant="compact"
+          variant="header"
         />
       </button>
       <MemberProfileDialog
@@ -240,7 +240,7 @@ export function ChannelHeader({
       </div>
       <div className="min-w-0">
         <div
-          className="truncate font-display font-semibold tracking-tight"
+          className="truncate font-display text-[1.0625rem] font-semibold leading-6"
           title={name}
         >
           {temporary && (

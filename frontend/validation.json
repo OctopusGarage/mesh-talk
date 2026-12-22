@@ -4020,9 +4020,10 @@
         "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/useConversationViewport.ts",
-        "frontend/e2e/chat-layout.spec.ts"
+        "frontend/e2e/chat-layout.spec.ts",
+        "frontend/e2e/ui-audit-shell.spec.ts"
       ],
-      "browser": ["e2e/chat-layout.spec.ts"]
+      "browser": ["e2e/chat-layout.spec.ts", "e2e/ui-audit-shell.spec.ts"]
     },
     {
       "id": "frontend-windows-country-flags-acceptance",

@@ -338,7 +338,7 @@ function AttachmentReceipts({
             !loading && <p>{t("files.groupReceiptsEmpty")}</p>
           )}
           {checkedAt && page.entries.length > 0 && (
-            <p className="mt-1 text-[11px] tabular-nums">
+            <p className="mt-1 text-xs tabular-nums">
               {t("files.receiptsChecked", {
                 time: checkedAt.toLocaleTimeString(i18n.language, {
                   hour: "2-digit",
@@ -769,7 +769,7 @@ function FileBubble({
               }
             />
           ) : (
-            <div className="font-mono text-[11px] tabular-nums opacity-70">
+            <div className="font-mono text-xs tabular-nums opacity-70">
               {failed && metadataPending
                 ? t(
                     failReason === "file-too-large"
@@ -803,7 +803,7 @@ function FileBubble({
               <PostOfficeCustodyDeadline status={custody} />
               {confirmed && (
                 <p
-                  className="mt-1 text-[11px] opacity-80"
+                  className="mt-1 text-xs opacity-80"
                   data-testid="file-custody-confirmed"
                 >
                   {t("files.custodyConfirmed")}
@@ -811,7 +811,7 @@ function FileBubble({
               )}
               {pending && (
                 <p
-                  className="mt-1 text-[11px] opacity-80"
+                  className="mt-1 text-xs opacity-80"
                   data-testid="group-file-custody-pending"
                 >
                   {t("files.groupCustodyPending")}
@@ -856,7 +856,7 @@ function FileBubble({
         </div>
       )}
       {savedPath && (
-        <div className="mt-1 truncate text-[11px] opacity-70" title={savedPath}>
+        <div className="mt-1 truncate text-xs opacity-70" title={savedPath}>
           {t("files.savedTo", { path: savedPath })}
         </div>
       )}
@@ -1334,7 +1334,7 @@ export function MessageBubble({
               type="button"
               onClick={onViewAuthor}
               className={cn(
-                "mb-1 rounded px-1 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                "mb-1 rounded px-1 text-left text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1343,7 +1343,7 @@ export function MessageBubble({
           ) : (
             <span
               className={cn(
-                "mb-1 px-1 text-xs font-medium text-muted-foreground",
+                "mb-1 px-1 text-[13px] font-medium text-muted-foreground",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1362,7 +1362,7 @@ export function MessageBubble({
           </span>
         )}
         {mentioned && !mine && (
-          <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
+          <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-xs font-medium text-signal">
             {t("message.mentionedYou")}
           </span>
         )}
@@ -1420,7 +1420,7 @@ export function MessageBubble({
                   );
                 }}
                 className={cn(
-                  "min-w-0 leading-[1.55] focus-visible:outline-2 focus-visible:outline-ring",
+                  "min-w-0 leading-normal focus-visible:outline-2 focus-visible:outline-ring",
                   chatTextClass[layout.chat_text_size],
                   // Stickers retain their original unframed artwork stage.
                   isSticker
@@ -2038,7 +2038,7 @@ export function MessageBubble({
                   )}
                 >
                   <span>{r.emoji}</span>
-                  <span className="font-mono text-[11px] tabular-nums">
+                  <span className="font-mono text-xs tabular-nums">
                     {r.count}
                   </span>
                 </button>

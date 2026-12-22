@@ -145,7 +145,7 @@ export function DeliveryFooter({
     return null;
   return (
     <div
-      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-[11px] tabular-nums text-muted-foreground ${onRight ? "justify-end" : ""}`}
+      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-xs tabular-nums text-muted-foreground ${onRight ? "justify-end" : ""}`}
     >
       {seconds !== null && (
         <span

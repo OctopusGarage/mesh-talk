@@ -311,7 +311,7 @@ export function SettingsDialog({
               >
                 <p
                   id={`settings-group-${group.id}`}
-                  className="mb-1 px-2.5 text-[11px] font-medium text-muted-foreground max-[700px]:sr-only"
+                  className="mb-1 px-2.5 text-xs font-medium text-muted-foreground max-[700px]:sr-only"
                 >
                   {t(`settings.groups.${group.id}`)}
                 </p>
@@ -360,10 +360,10 @@ export function SettingsDialog({
               className="min-w-0 space-y-3 pb-2"
             >
               <div>
-                <h2 className="text-[15px] font-semibold">
+                <h2 className="text-base font-semibold">
                   {t(`settings.categories.${category}`)}
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                   {t(
                     category === "appearance"
                       ? "settings.appearanceSyncHint"
@@ -393,7 +393,7 @@ export function SettingsDialog({
                 }}
               />
               {!controller.settings && !controller.loadError && (
-                <p role="status" className="text-xs text-muted-foreground">
+                <p role="status" className="text-[13px] text-muted-foreground">
                   {t("common.loading")}
                 </p>
               )}
@@ -428,7 +428,7 @@ export function SettingsDialog({
               ? undefined
               : 0
           }
-          className="min-h-5 max-h-14 overflow-y-auto [overflow-wrap:anywhere] text-xs text-muted-foreground"
+          className="min-h-5 max-h-14 overflow-y-auto [overflow-wrap:anywhere] text-[13px] text-muted-foreground"
         >
           {category === "appearance" &&
             !!controller.layoutEdits?.[0].length && (

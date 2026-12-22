@@ -176,7 +176,7 @@ export function AppearanceSettings({
             {t("packs.browseThemes")}
           </button>
         </div>
-        <p className="mb-3 mt-1 text-xs text-muted-foreground">
+        <p className="mb-3 mt-1 text-[13px] text-muted-foreground">
           {t("settings.themeDesc")}
         </p>
         <ThemePicker />

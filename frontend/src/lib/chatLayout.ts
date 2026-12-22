@@ -23,7 +23,7 @@ export function readChatLayout(settings: Partial<ChatLayout>): ChatLayout {
 }
 
 export const chatTextClass = {
-  standard: "text-[0.875rem]",
+  standard: "text-[0.9375rem]",
   large: "text-[1rem]",
   larger: "text-[1.125rem]",
 } satisfies Record<ChatLayout["chat_text_size"], string>;
