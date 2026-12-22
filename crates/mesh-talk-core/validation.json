@@ -1355,6 +1355,7 @@
             "live_payload_resumes_after_same_peer_capacity_returns",
             "claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence",
             "claimed_destination_more_returns_exact_event_to_admission",
+            "immediate_flush_returns_busy_payload_to_worker_once",
             "first_send_interrupts_only_the_matching_background_owner",
             "accepted_destination_precedes_repair_and_interruption_restores_exact_trigger",
             "node::privacy_runtime::tests::tcp_pressure_",

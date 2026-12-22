@@ -704,6 +704,9 @@ payload retry for that event. Use the existing peer schedule with a
 one-second delay on unchanged inputs. A queued relay-only pass yields to
 this combined attempt. A speculative receipt failure cannot request a
 payload retry. The retry cannot rearm itself or regain first-send priority.
+An immediate flush that won the same claim hands busy or unfinished work
+to the worker's ready map on unchanged endpoints and policy. The worker
+owns subsequent admission. A completed envelope cannot be reinserted.
 
 Retained original-message retries back off on an unchanged route when no
 eligible route exists, an admitted TCP/Noise dial times out, or the complete

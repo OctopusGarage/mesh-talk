@@ -4258,9 +4258,32 @@ impl Node {
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
     ) -> (bool, Option<DeliveryRecoveryReason>) {
-        let (held, reason, _, _) = self
+        let immediate = (context == DeliveryAttemptContext::ImmediateFlush)
+            .then(|| self.control_routes(&destination.device));
+        let (held, reason, continuation, fresh_hold) = self
             .retry_one_destination_outcome(destination, context)
             .await;
+        // flush_delivery claimed Accepted outside the worker. Preserve the
+        // same bounded continuation without giving it first-send priority.
+        if let Some(routes) = immediate {
+            let next = match continuation {
+                TransferContinuation::PeerBusy => Some(SendTrigger::RetryPayload),
+                TransferContinuation::More => SendTrigger::Accepted.continuation(fresh_hold),
+                _ => None,
+            };
+            if let Some(next) = next {
+                let current = self.control_routes(&destination.device);
+                if routes.same_endpoints(&current)
+                    && routes.policy_generation == current.policy_generation
+                {
+                    self.delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .restore_interrupted_destination(destination.event.id, next);
+                    self.delivery_notify.notify_one();
+                }
+            }
+        }
         (held, reason)
     }
 
@@ -6687,6 +6710,57 @@ mod diagnostic_tests {
         assert!(aborted.is_cancelled());
         assert!(owners.finished(aborted.id()).is_none());
         jobs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn immediate_flush_returns_busy_payload_to_worker_once() {
+        use super::super::test_support::node_with_files;
+        use super::SendTrigger;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &account, "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let occupied: Vec<_> = (0..4)
+            .map(|_| node.sessions.peer_socket(&peer.public(), false).unwrap())
+            .collect();
+        let id = node
+            .enqueue_to_account(&account.account_id(), b"busy", None)
+            .await
+            .unwrap();
+        let event = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .event
+            .id;
+        node.flush_delivery(id).await;
+        node.flush_delivery(id).await;
+        drop(occupied);
+        let mut store = node.delivery.lock().unwrap();
+        assert!(!store.has_first_attempt(id));
+        let next = store.next_ready_destination(None, super::super::node::now_millis());
+        assert_eq!(
+            next.map(|(logical, dest, trigger)| (logical, dest.event_id, trigger)),
+            Some((id, event, SendTrigger::RetryPayload))
+        );
+        assert!(store.claim_destination(event, SendTrigger::RetryPayload));
+        assert!(
+            store
+                .next_ready_destination(None, super::super::node::now_millis())
+                .is_none()
+        );
     }
 
     #[tokio::test]
