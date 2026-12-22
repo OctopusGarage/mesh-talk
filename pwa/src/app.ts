@@ -1204,6 +1204,8 @@ $("settings").onclick = $("forwarding").onclick = (event) =>
       ? event.currentTarget
       : undefined,
   );
+// The header is visible while the first device keys are still loading.
+$("settings").disabled = false;
 $("close").onclick = () => dialog.close();
 dialog.onclose = () => {
   if (!$("network-welcome").hidden) dismissWelcome();

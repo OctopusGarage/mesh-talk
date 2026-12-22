@@ -3564,6 +3564,12 @@ send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
 
+Keep visible startup controls disabled until their handlers are installed.
+Hold a real startup dependency and check both sides of readiness. The
+[phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs) pauses device key
+creation, checks the disabled settings button, then opens the dialog with one
+click after releasing the key operation.
+
 For asynchronous browser evidence, await each read and test its resolved
 value. A pending Promise can satisfy a synchronous polling predicate before
 a transaction commits. Keep alternate writers blocked until the expected

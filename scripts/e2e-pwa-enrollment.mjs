@@ -439,7 +439,20 @@ try {
   const damaged = await browser.newContext(contextOptions);
   try {
     const page = await damaged.newPage();
+    await page.addInitScript(() => {
+      const generate = SubtleCrypto.prototype.generateKey;
+      SubtleCrypto.prototype.generateKey = async function (...args) {
+        SubtleCrypto.prototype.generateKey = generate;
+        await new Promise((resolve) => {
+          window.resumeKeyCreation = resolve;
+        });
+        return generate.apply(this, args);
+      };
+    });
     await page.goto(origin + "/mesh-talk/pwa/");
+    await page.waitForFunction(() => !!window.resumeKeyCreation);
+    assert.equal(await page.locator("#settings").isDisabled(), true);
+    await page.evaluate(() => window.resumeKeyCreation());
     await page.locator("#settings").click();
     await page.getByText("Ready to open offline.", { exact: true }).waitFor();
     await page.evaluate(async () => {
