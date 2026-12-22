@@ -124,6 +124,7 @@ export function PermissionLink({
 }) {
   const { t, i18n } = useTranslation();
   const [state, setState] = useState<"busy" | "failed">();
+  const [screenAttempted, setScreenAttempted] = useState(false);
   const opening = useRef(false);
   const mac = isMacOverlay();
   const inline = mac && !supplied && !speechAction && !compact;
@@ -133,21 +134,32 @@ export function PermissionLink({
   // A missing camera track can also mean no camera or a busy device.
   if (onlyWhenDenied && status !== "denied") return null;
   const label = speechAction?.label ?? t(deviceLabel(target));
-  const request = status === "prompt";
+  // Only the settings list starts a screen request. Capture recovery
+  // already tried it, and a boolean preflight cannot identify a prior denial.
+  const settings = mac && supplied !== undefined;
+  const screenRequest =
+    settings &&
+    target === "screen" &&
+    status === "unconfirmed" &&
+    !screenAttempted;
+  const checkInput = settings && target === "input" && status === "unconfirmed";
+  const request = status === "prompt" || screenRequest || checkInput;
+  const managed = status === "granted" || status === "limited";
 
   const guided =
     mac &&
+    !settings &&
     !speechAction &&
     target !== "keyboard" &&
-    status !== "granted" &&
-    status !== "limited" &&
+    !managed &&
     status !== "restricted" &&
     (dragGuide ?? allowed?.drag_targets?.includes(target));
   const action = guided
     ? t("permissions.dragGuide")
-    : request || status === "unconfirmed"
+    : request ||
+        (settings && target === "accessibility" && status === "unconfirmed")
       ? t("permissions.enable")
-      : status === "granted" || status === "limited"
+      : managed
         ? t("permissions.manage")
         : t("notificationPermission.openSettings");
   const windows = isTauri() && /Windows NT/i.test(navigator.userAgent);
@@ -205,11 +217,13 @@ export function PermissionLink({
           ...(request ? { request: true } : {}),
           zh: /^(zh|yue)/i.test(i18n.language),
         });
+      if (screenRequest || checkInput) recheck();
       setState(undefined);
     } catch {
       speechAction?.failed();
       setState("failed");
     } finally {
+      if (screenRequest) setScreenAttempted(true);
       opening.current = false;
     }
   }
@@ -219,9 +233,7 @@ export function PermissionLink({
         type="button"
         size="sm"
         id={supplied ? "permission-" + target : undefined}
-        variant={
-          guided ? "default" : status === "granted" ? "ghost" : "outline"
-        }
+        variant={guided ? "default" : managed ? "ghost" : "outline"}
         className={
           guided
             ? "h-auto min-h-8 max-w-full whitespace-normal py-1.5 leading-snug"
@@ -345,7 +357,6 @@ export function DevicePermissions() {
                         target={target}
                         compact
                         status={status ?? "unknown"}
-                        dragGuide={allowed?.drag_targets?.includes(target)}
                       />
                     )
                   }

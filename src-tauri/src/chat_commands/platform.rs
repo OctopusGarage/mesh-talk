@@ -411,29 +411,8 @@ pub(super) async fn linux_screenshot_backend<R: tauri::Runtime>(
     .await
 }
 
-/// Platform-specific capture, returning PNG bytes (empty = user cancelled).
-/// macOS Screen Recording permission (TCC) check + request, via CoreGraphics. Without this
-/// permission, `screencapture` silently returns only the DESKTOP wallpaper (window content is
-/// blanked) — so we must verify it up front rather than hand back a confusing desktop shot.
 #[cfg(target_os = "macos")]
-mod screen_recording {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> bool;
-        fn CGRequestScreenCaptureAccess() -> bool;
-    }
-    /// Whether this app currently holds the Screen Recording permission.
-    pub fn has_access() -> bool {
-        unsafe { CGPreflightScreenCaptureAccess() }
-    }
-    /// Register the app in (and prompt for) System Settings → Screen Recording. A fresh
-    /// grant only takes effect for capture after the app is restarted.
-    pub fn request_access() {
-        unsafe {
-            let _ = CGRequestScreenCaptureAccess();
-        }
-    }
-}
+use crate::permissions::screen_recording;
 
 /// Sentinel error message the frontend matches to show the "grant Screen Recording" hint.
 #[cfg(target_os = "macos")]

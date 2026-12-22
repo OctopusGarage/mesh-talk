@@ -198,6 +198,10 @@ When a user asks for the same macOS version as production, install the published
 Stable artifact for their architecture. A locally rebuilt app with the same
 bundle identifier can have a different executable signature and entitlements.
 Identify local development builds explicitly before replacing an installed release.
+Follow [macOS rollback handling](docs/development/build-retention.md#macos-rollback-copies)
+for local installs and experiments. Keep rollback copies as verified archives.
+After a swap or rollback, verify that macOS resolves the bundle identifier to
+the installed app. Hidden directories can still expose old apps to Launch Services.
 
 ## Commit & Pull Request Guidelines
 

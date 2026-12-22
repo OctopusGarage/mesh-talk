@@ -144,3 +144,28 @@ not remove it, and captures the current configuration and PATH. Reinstall after
 changing these settings or updating the runner. It operates on the same shared
 registry as post-build cleanup. Logs go to
 `~/Library/Logs/mesh-talk-target-gc.log`.
+
+## macOS rollback copies
+
+A second runnable bundle with the same identifier can become the preferred
+application even inside a hidden folder. For macOS builds the package archive
+stores each app as a checked `.app.rollback.zip` using `ditto` with its parent
+and resource metadata. The build output and any signed updater ZIP stay intact.
+The existing five-set retention limit still applies to managed packages.
+
+For a local install, verify the incoming build and the currently installed
+identity. Save the old bundle as a private ZIP outside Applications before
+swapping it. Verify the archive and keep the current executable digest with it.
+Use a unique staging directory, check for concurrent changes before the swap,
+and keep the old bundle available until the replacement passes signature and
+launch checks. On failure restore the verified original to its original path.
+Remove only task-owned staging copies after success or verified restoration.
+Never leave runnable rollback copies such as `previous.app` or `backup-*.app`.
+
+Use `NSWorkspace.urlForApplication(withBundleIdentifier:)` to check that
+`com.mesh-talk.desktop` resolves to `/Applications/mesh-talk.app` after either
+outcome. Compare the running executable separately. If they differ, inspect
+registered URLs and unregister only identified stale copies. Re-register the
+installed app and repeat the lookup. Preserve unrelated fixtures and user data.
+Permission grants require separate checks in the running application. Do not
+reset privacy decisions to correct a name or a registration.

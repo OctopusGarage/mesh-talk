@@ -116,9 +116,15 @@ it("reviews missing access without requesting the next device or equating AX wit
   expect(document.activeElement?.id).toBe("permission-input");
   expect(host.textContent).toContain("permissions.remoteInput");
   expect(host.textContent).toContain("permissions.skip");
+  invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
+    accessibility: "granted",
+    input: "unconfirmed",
+    microphone: "prompt",
+  });
   await click("#permission-input");
-  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+  expect(invoke).toHaveBeenCalledWith("open_device_permission", {
     target: "input",
+    request: true,
     zh: true,
   });
   invoke.mockResolvedValueOnce({
@@ -134,7 +140,7 @@ it("reviews missing access without requesting the next device or equating AX wit
   )!;
   await act(async () => next.click());
   expect(document.activeElement?.id).toBe("permission-microphone");
-  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke).toHaveBeenCalledTimes(4);
   await act(async () => root.unmount());
   host.remove();
 });
@@ -235,6 +241,7 @@ it("includes notifications in review without requesting them on skip", async () 
       .click(),
   );
   expect(document.activeElement?.id).toBe("permission-notifications");
+  expect(document.activeElement?.textContent).toBe("permissions.enable");
   expect(invoke).toHaveBeenCalledTimes(1);
   await act(async () => root.unmount());
   useNotificationPermission.setState(previous);
@@ -276,7 +283,7 @@ it("opens the selection guide once and replaces the action after grant", async (
   useSelectionOverlayPermission.setState(previous);
 });
 
-it("offers the native drag guide only on supported ungranted rows and inline actions", async () => {
+it("keeps drag guidance in supported recovery actions, not settings rows", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   const snapshot = {
@@ -301,11 +308,11 @@ it("offers the native drag guide only on supported ungranted rows and inline act
   );
   const action = (target: string) =>
     host.querySelector("#permission-" + target)?.textContent;
-  expect(action("screen")).toContain("permissions.dragGuide");
-  expect(action("input")).toContain("permissions.dragGuide");
+  expect(action("screen")).toBe("permissions.enable");
+  expect(action("input")).toBe("permissions.enable");
   expect(action("accessibility")).toContain("permissions.manage");
   expect(action("camera")).not.toContain("permissions.dragGuide");
-  expect(host.textContent?.match(/permissions\.dragGuide/g)).toHaveLength(3);
+  expect(host.textContent?.match(/permissions\.dragGuide/g)).toHaveLength(1);
   invoke.mockResolvedValueOnce(snapshot);
   await act(async () => events.changed());
   expect(host.textContent).not.toContain("permissions.dragGuide");
@@ -411,3 +418,66 @@ it.each([
     await act(async () => root.unmount());
   },
 );
+
+it.each(["granted", "unconfirmed"])(
+  "requests screen once and follows the refreshed %s status",
+  async (screen) => {
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    invoke
+      .mockReset()
+      .mockResolvedValueOnce({
+        screen: "unconfirmed",
+        accessibility: "unconfirmed",
+        drag_targets: ["screen", "accessibility"],
+      })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce({ screen });
+    await act(async () => root.render(createElement(DevicePermissions)));
+    const button = host.querySelector<HTMLButtonElement>("#permission-screen")!;
+    expect(host.querySelector("#permission-accessibility")?.textContent).toBe(
+      "permissions.enable",
+    );
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    expect(invoke.mock.calls).toEqual([
+      ["device_permissions"],
+      ["open_device_permission", { target: "screen", zh: true, request: true }],
+      ["device_permissions"],
+    ]);
+    expect(button.textContent).toBe(
+      screen === "granted"
+        ? "permissions.manage"
+        : "notificationPermission.openSettings",
+    );
+    await act(async () => button.click());
+    expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+      target: "screen",
+      zh: true,
+    });
+    await act(async () => root.unmount());
+  },
+);
+
+it("keeps manual settings recovery available after a failed screen request", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  invoke
+    .mockReset()
+    .mockResolvedValueOnce({ screen: "unconfirmed" })
+    .mockRejectedValueOnce(Error("unavailable"));
+  await act(async () => root.render(createElement(DevicePermissions)));
+  const button = host.querySelector<HTMLButtonElement>("#permission-screen")!;
+  await act(async () => button.click());
+  expect(host.textContent).toContain("notificationPermission.openFailed");
+  expect(button.textContent).toBe("notificationPermission.openSettings");
+  await act(async () => button.click());
+  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+    target: "screen",
+    zh: true,
+  });
+  expect(host.textContent).not.toContain("notificationPermission.openFailed");
+  await act(async () => root.unmount());
+});

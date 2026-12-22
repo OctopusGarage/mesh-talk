@@ -98,6 +98,7 @@ export function NotificationPermissionHelp({
         type="button"
         size="sm"
         id={id}
+        variant={standalone ? "outline" : "default"}
         disabled={busy}
         onClick={() => {
           setAttempted(true);
@@ -107,7 +108,9 @@ export function NotificationPermissionHelp({
         {t(
           requesting
             ? "notificationPermission.requesting"
-            : "notificationPermission.allow",
+            : standalone
+              ? "permissions.enable"
+              : "notificationPermission.allow",
         )}
       </Button>
     ) : (

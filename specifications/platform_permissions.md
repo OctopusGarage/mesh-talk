@@ -78,10 +78,15 @@ not a denial. Screen capture, event posting and selection accessibility
 have separate native probes. Boolean probes do not distinguish denial from
 first use. Only packaged apps can offer the application bundle for dragging.
 The native guide reports supported targets with the permission snapshot.
-Show **Open drag guide** for missing Screen Recording, Accessibility and
-remote input access only when supported. The same rule applies to inline
-recovery, screenshots and cross-app selection. An absent capability falls
-back to ordinary settings navigation. The guide opens on click. Drag the
+Use **Enable** for initial requests and unconfirmed device rows in Settings,
+including notifications when promptable. Use **Manage** for granted or limited
+access. Screen Recording tries the native request once per mounted settings
+row. Recheck after the request and offer **Open Settings** if still unconfirmed.
+Do not navigate automatically after refusal. Recheck event posting before
+navigating for remote input. If Accessibility is already trusted, suppress
+bundle drag and replacement and suggest restarting without inferring a grant.
+Reserve **Open drag guide** for supported inline recovery, screenshot and
+cross-app selection actions. An absent capability falls back to settings. The guide opens on click. Drag the
 native row inside System Settings, keeping the initial grab point under
 the pointer as the preview shrinks.
 

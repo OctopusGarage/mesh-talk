@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 
@@ -376,13 +377,29 @@ class RetentionTests(unittest.TestCase):
             f"from pathlib import Path; Path({str(bundle / 'app')!r}).write_text('application')",
         )
         archive = next((self.state / "packages").iterdir())
-        self.assertEqual(
-            (archive / "bundle/macos/mesh-talk.app/Contents/app").read_text(),
-            "application",
-        )
+        retained = archive / "bundle/macos/mesh-talk.app"
+        if sys.platform == "darwin":
+            self.assertFalse(retained.exists())
+            with zipfile.ZipFile(retained.with_suffix(".app.rollback.zip")) as saved:
+                self.assertEqual(saved.read("mesh-talk.app/Contents/app"), b"application")
+        else:
+            self.assertEqual((retained / "Contents/app").read_text(), "application")
         self.assertTrue((bundle / "app").exists())
         self.assertFalse((archive / "bundle/old.dmg").exists())
         self.assertFalse((archive / "mesh-talk-node").exists())
+
+    def test_invalid_rollback_archive_is_reported_as_archive_failure(self):
+        destination = self.base / "incomplete.zip"
+        with patch.object(subprocess, "run", side_effect=lambda *a, **kw: destination.touch()):
+            with self.assertRaisesRegex(ValueError, "Invalid app archive"):
+                RETENTION.archive_macos_app(self.root, destination)
+
+    def test_rollback_archive_never_overwrites_an_existing_file(self):
+        existing = self.base / "mesh-talk.app.rollback.zip"
+        existing.write_bytes(b"preserve")
+        with self.assertRaises(FileExistsError):
+            RETENTION.archive_macos_app(self.root, existing)
+        self.assertEqual(existing.read_bytes(), b"preserve")
 
     def test_archive_failure_does_not_prune_or_change_success(self):
         cache = self.cache(self.root)

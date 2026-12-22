@@ -19,6 +19,7 @@ import sys
 import time
 import tomllib
 import uuid
+import zipfile
 
 
 REPOSITORY = "https://github.com/OctopusGarage/mesh-talk"
@@ -443,6 +444,25 @@ def custom_cargo_output(root, command):
     return False
 
 
+def archive_macos_app(source, destination):
+    """Keep rollback copies out of Launch Services, including in hidden folders."""
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    subprocess.run(
+        [
+            "/usr/bin/ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
+            "--zlibCompressionLevel", "0", source, destination,
+        ],
+        check=True,
+    )
+    try:
+        with zipfile.ZipFile(destination) as archive_file:
+            if not archive_file.namelist() or archive_file.testzip() is not None:
+                raise ValueError(f"Damaged app archive: {destination}")
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid app archive: {destination}") from error
+
+
 def archive(root, state, mode, started):
     target = root / "target"
     if not safe_directory(target, root):
@@ -498,7 +518,13 @@ def archive(root, state, mode, started):
                 raise ValueError(f"Unsafe release path: {path}")
             destination = staging / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if path.is_dir():
+            if sys.platform == "darwin" and path.suffix == ".app" and path.is_dir():
+                # A release may already include a separately signed .app.zip.
+                rollback = destination.with_suffix(".app.rollback.zip")
+                if any(item == rollback.relative_to(staging) for _, item in outputs):
+                    raise ValueError(f"Bundle output conflicts with {rollback.name}")
+                archive_macos_app(path, rollback)
+            elif path.is_dir():
                 shutil.copytree(path, destination, symlinks=True)
             else:
                 shutil.copy2(path, destination)

@@ -112,7 +112,7 @@ static NSUInteger languageIndex(NSString *tag) {
 }
 
 typedef NS_ENUM(NSUInteger, GuideText) {
-    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideDragRepair, GuideAgain
+    GuideDrop, GuideEnable, GuideDrag, GuideAllow, GuideRestart, GuideInstructions, GuideBack, GuideClose, GuideFinder, GuideShort, GuideLimitedToast, GuideSuccessToast, GuideRepair, GuideManual, GuideDragRepair, GuideAgain, GuideInputRetry
 };
 
 static NSString *guideText(NSUInteger language, GuideText key) {
@@ -136,6 +136,7 @@ static NSString *guideText(NSUInteger language, GuideText key) {
             @[@"Remove the old entry with −, then drag again", @"Elimina la entrada con − y vuelve a arrastrar", @"Remova com − e arraste de novo", @"古い項目を − で削除し再度ドラッグ", @"−로 기존 항목을 지운 후 다시 드래그하세요", @"选中旧条目点 − 移除，再重新拖入", @"選取舊項目按 − 移除，再重新拖入", @"揀舊項目撳 − 移除，再拖入"],
             @[@"Already on? Drag Replace old entry ↑", @"¿Ya está activo? Arrastra Reemplazar ↑", @"Já ativo? Arraste Substituir ↑", @"オンでも使えない場合は「古い項目を置換」を上へ ↑", @"이미 켜져 있나요? 기존 항목 교체를 위로 드래그 ↑", @"开关已开仍不可用？向上拖动「替换旧项」", @"已開啟仍無法使用？向上拖移「替換舊項目」", @"開咗都用唔到？向上拖「替換舊項目」"],
             @[@"Allow Mesh Talk", @"Permite Mesh Talk", @"Permita o Mesh Talk", @"Mesh Talk を許可", @"Mesh Talk 허용", @"请允许 Mesh Talk", @"請允許 Mesh Talk", @"請允許 Mesh Talk"],
+            @[@"Accessibility is on. Try restarting Mesh Talk.", @"Accesibilidad activa. Reinicia Mesh Talk.", @"Acessibilidade ativa. Reinicie o Mesh Talk.", @"アクセシビリティは許可済みです。Mesh Talk を再起動してください。", @"손쉬운 사용이 켜져 있습니다. Mesh Talk을 재시작하세요.", @"辅助功能已开启，请尝试重启 Mesh Talk", @"輔助使用已開啟，請嘗試重新啟動 Mesh Talk", @"輔助使用已開啟，試下重新啟動 Mesh Talk"],
         ];
     });
     return strings[key][language];
@@ -216,7 +217,9 @@ static BOOL packagedApp(void) {
     return [NSBundle.mainBundle.bundleURL.pathExtension isEqualToString:@"app"];
 }
 static BOOL dragTarget(int kind) {
-    return kind == 1 || kind == 2 || kind == 3;
+    // Input shares the Accessibility entry. Never suggest adding or replacing
+    // it when AX is already trusted, even if event posting still fails.
+    return kind == 1 || kind == 3 || (kind == 2 && statusFor(3) != Allowed);
 }
 bool mesh_can_drag_permission(int kind) {
     return dragTarget(kind) && packagedApp();
@@ -255,7 +258,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
 @end
 
 @interface MeshAppDrag : NSView <NSDraggingSource>
-@property BOOL hover, pressed, dragging, switchOnly, repairing, hasRepair;
+@property BOOL hover, pressed, dragging, switchOnly, inputRetry, repairing, hasRepair;
 @property NSUInteger language;
 @property NSPoint start;
 @property NSRect destination;
@@ -312,7 +315,7 @@ static BOOL shouldDrag(NSPoint start, NSPoint current) {
     [@"Mesh Talk" drawAtPoint:NSMakePoint(51,14) withAttributes:@{
         NSFontAttributeName:[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold],
         NSForegroundColorAttributeName:NSColor.whiteColor}];
-    if (preview) return;
+    if (preview || self.inputRetry) return;
     NSString *action = guideText(self.language,self.switchOnly ? GuideEnable : GuideDrag);
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
         NSForegroundColorAttributeName:highlight ? blue : NSColor.lightGrayColor};
@@ -512,15 +515,16 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     BOOL screenRequest = self.resetDone && self.kind == 1 && !self.repairDrag;
     GuideText key = self.manual ? GuideManual :
         screenRequest ? GuideAgain :
-        !dragTarget(self.kind) ? GuideAllow :
+        self.row.inputRetry ? GuideInputRetry :
+        self.row.switchOnly ? GuideAllow :
         self.row.hasRepair && !self.row.repairing ? GuideDragRepair :
         self.dropped ? GuideRestart : GuideInstructions;
     self.hint.stringValue = [guideText(self.language,key) stringByReplacingOccurrencesOfString:@"%@" withString:permissionName(self.language,self.kind)];
     self.hint.toolTip = self.hint.stringValue;
     CGFloat textHeight = [self.hint.cell cellSizeForBounds:NSMakeRect(0,0,NSWidth(self.hint.frame),36)].height;
     self.hint.frame = NSMakeRect(40,round(78-MIN(36,textHeight)/2),NSWidth(self.hint.frame),MIN(36,textHeight));
-    if (!self.manual && !screenRequest && key != GuideDragRepair && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
-        self.hint.stringValue = !dragTarget(self.kind) ? permissionName(self.language,self.kind) :
+    if (!self.manual && !screenRequest && key != GuideDragRepair && key != GuideInputRetry && self.hint.intrinsicContentSize.width > NSWidth(self.hint.frame))
+        self.hint.stringValue = self.row.switchOnly ? permissionName(self.language,self.kind) :
             guideText(self.language,self.dropped ? GuideEnable : GuideShort);
 }
 - (void)finishRepair:(BOOL)success {
@@ -651,12 +655,13 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     self.hint.alignment = NSTextAlignmentCenter;
     self.hint.font = [NSFont systemFontOfSize:12];
     self.hint.textColor = NSColor.whiteColor;
-    [self instructions];
     [surface addSubview:self.hint];
     self.row = [[MeshAppDrag alloc] initWithFrame:NSMakeRect(14,12,width-28,44)];
     self.row.autoresizingMask = NSViewWidthSizable;
     self.row.language = self.language;
     self.row.switchOnly = !dragTarget(self.kind);
+    self.row.inputRetry = self.row.switchOnly && self.kind == 2;
+    [self instructions];
     if (!self.row.switchOnly) {
         NSMenu *menu = [[NSMenu alloc] init];
         [menu addItemWithTitle:guideText(self.language,GuideFinder)
@@ -879,7 +884,7 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     [self follow];
     // Local Network has no read-only grant query. Never infer it from discovery.
     if (self.kind != 9) {
-        self.check = [NSTimer scheduledTimerWithTimeInterval:dragTarget(self.kind) ? .75 : 1.5 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
+        self.check = [NSTimer scheduledTimerWithTimeInterval:self.row.switchOnly ? 1.5 : .75 repeats:YES block:^(__unused NSTimer *t) { [weak probe]; }];
         [self probe];
     }
 }

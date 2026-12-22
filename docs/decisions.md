@@ -298,9 +298,12 @@ Read system permissions on demand and on return to the visible permission
 view. Visible device controls share one observation and discard it when the
 last control closes. Keep one primary action per permission and reveal manual
 recovery on failure. Notification review uses the existing notification owner.
-Use the native guide's bundle and pane checks for the drag action on every
-surface. Only a packaged Mac app offers a bundle drag for Screen Recording
-and Accessibility, including remote input. Arm the same guide before native prompts and on explicit
+Keep Settings rows action-oriented with Enable and Manage. Try the native
+screen request once per visit before offering explicit settings recovery.
+Reserve drag labels for recovery surfaces. Use the native guide's bundle and
+pane checks and suppress input drag when Accessibility is already trusted.
+Only a packaged Mac app offers a bundle drag for Screen Recording and
+Accessibility, including remote input. Arm the same guide before native prompts and on explicit
 settings navigation. Track only the foreground Settings window geometry,
 with no additional permission request. Opening settings or completing a drag grants nothing.
 Keep media capture, linked-device approval and input authorization separate.

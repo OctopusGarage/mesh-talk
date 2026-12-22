@@ -406,6 +406,7 @@
         "scripts/diagnostics/selection-audit.test.mjs",
         "scripts/validation/libtest-timing.mjs",
         "scripts/diagnostics/libtest-timing.test.mjs",
+        "docs/development/build-retention.md",
         "scripts/build-retention.py",
         "scripts/test_build_retention.py",
         "scripts/validation/feedback.mjs",
@@ -451,6 +452,10 @@
         "summary": "Select affected checks and retain process ownership through completion or verified retirement before releasing validation resources.",
         "guide": "docs/testing-feedback-loop.md#completion-and-retirement-evidence",
         "invariants": [
+          {
+            "name": "Retain macOS rollback bundles as checked archives without replacing the original build or signed updater payload.",
+            "reference": "docs/development/build-retention.md#macos-rollback-copies"
+          },
           {
             "name": "Documented source setup fetches locked dependencies without compiling ungenerated frontend resources; desktop development and packaging use the installed local Tauri CLI without relying on an ambient Cargo subcommand.",
             "reference": "specifications/deployment_guide.md#gui-version-deployment"

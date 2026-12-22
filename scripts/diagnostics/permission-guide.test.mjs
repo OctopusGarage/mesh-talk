@@ -53,7 +53,8 @@ static void recordRequest(int kind) {
 #define AXIsProcessTrustedWithOptions(...) _Static_assert(0, "do not reopen Accessibility")
 #define CGPreflightScreenCaptureAccess() false
 #define CGPreflightPostEventAccess() false
-#define AXIsProcessTrusted() false
+static bool trusted;
+#define AXIsProcessTrusted() trusted
 #import "src-tauri/macos/PermissionGuide.m"
 #include <assert.h>
 static int repairs, drags;
@@ -116,6 +117,10 @@ int main(int argc, char **argv) {
             assert(dragTarget(kind) == (kind>=1 && kind<=3));
             assert(!mesh_can_drag_permission(kind)); // Standalone fixture, no .app.
         }
+        trusted = true;
+        assert(!dragTarget(2) && statusFor(2) == Unconfirmed);
+        assert(dragTarget(1) && dragTarget(3));
+        trusted = false;
         NSRect row = NSMakeRect(0,0,380,44);
         for (int x=0;x<=380;x+=20) for (int y=0;y<=44;y+=4) {
             NSRect chip = previewFrame(NSMakePoint(x,y),NSMakePoint(100,120),row);
@@ -246,13 +251,21 @@ int main(int argc, char **argv) {
         [guide.repair mouseUp:mouse(NSEventTypeLeftMouseUp,x,32)];
         assert(repairs==6 && !guide.repairDrag && drags==1);
         [guide close];
-        for (int kind=4; kind<=9; kind++) {
+        trusted = true;
+        for (int kind=2; kind<=9; kind++) {
+            if (kind == 3) continue;
             guide = [[MeshPermissionPanel alloc] initWithContentRect:NSMakeRect(0,0,width,height)
                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                 backing:NSBackingStoreBuffered defer:NO];
             guide.kind = kind;
             [guide build];
-            assert(guide.row.switchOnly && !guide.row.menu);
+            assert(guide.row.switchOnly && !guide.row.menu && !guide.repair);
+            assert(guide.row.inputRetry == (kind == 2));
+            if (kind == 2) {
+                guide.seenMissing = YES;
+                [guide instructions];
+                assert([guide.hint.stringValue isEqual:guideText(guide.language,GuideInputRetry)]);
+            }
             [guide close];
         }
     }

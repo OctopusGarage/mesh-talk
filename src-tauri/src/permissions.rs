@@ -1,4 +1,4 @@
-//! Read-only device capability checks and explicit privacy settings navigation.
+//! Device capability checks, explicit requests and privacy settings navigation.
 use crate::commands::CommandError;
 
 #[cfg(target_os = "macos")]
@@ -67,6 +67,29 @@ pub(crate) fn permission_guide_language<R: tauri::Runtime>(
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (window, language);
+}
+
+/// macOS Screen Recording permission (TCC) check + request, via CoreGraphics. Without this
+/// permission, `screencapture` silently returns only the DESKTOP wallpaper (window content is
+/// blanked) — so we must verify it up front rather than hand back a confusing desktop shot.
+#[cfg(target_os = "macos")]
+pub(crate) mod screen_recording {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+    /// Whether this app currently holds the Screen Recording permission.
+    pub fn has_access() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() }
+    }
+    /// Register the app in (and prompt for) System Settings → Screen Recording. A fresh
+    /// grant only takes effect for capture after the app is restarted.
+    pub fn request_access() {
+        unsafe {
+            let _ = CGRequestScreenCaptureAccess();
+        }
+    }
 }
 
 pub(crate) fn can_drag(target: &str) -> bool {
@@ -174,6 +197,32 @@ pub(crate) async fn open_device_permission<R: tauri::Runtime>(
     let (name, kind) = pane(&target)
         .filter(|_| cfg!(target_os = "macos"))
         .ok_or_else(|| CommandError::InvalidInput("unsupported permission".into()))?;
+    #[cfg(target_os = "macos")]
+    if request == Some(true) && matches!(kind, 1 | 2) {
+        let owner = app.clone();
+        let handled = tokio::task::spawn_blocking(move || {
+            crate::app_lock::reject_if_locked(&owner)?;
+            // The two Accessibility probes can disagree. Only event posting
+            // authorizes input. A stale row must not send users back to Settings.
+            if kind == 2 {
+                // SAFETY: read-only event posting preflight.
+                return Ok::<_, CommandError>(unsafe { mesh_permission_status(kind) } == 1);
+            }
+            if !screen_recording::has_access() {
+                crate::app_lock::reject_if_locked(&owner)?;
+                prepare_native_guide(false);
+                screen_recording::request_access();
+            }
+            // The caller refreshes the snapshot and offers explicit recovery.
+            Ok(true)
+        })
+        .await
+        .map_err(|_| CommandError::Internal("permission check failed".into()))??;
+        if handled {
+            return Ok(());
+        }
+        crate::app_lock::reject_if_locked(&app)?;
+    }
     #[cfg(target_os = "macos")]
     if request == Some(true) && (4..=7).contains(&kind) {
         let notify = app.clone();
