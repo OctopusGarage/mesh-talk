@@ -275,6 +275,15 @@ stable Settings bounds before presenting the guide, with a bounded fallback.
 A reset does not grant access or resume the original action.
 See [platform permissions](../specifications/platform_permissions.md).
 
+## Keep mobile identity independent of gateway location
+
+Keep the installed origin stable and authenticate changing routes separately.
+Scope a directory revision to the computer that answered the challenge.
+Re-fetch on owner changes even if two computers have the same content digest.
+Keep the paired client and independent offices as the text path. See
+[mobile architecture decisions](mobile-architecture-decisions.md) for the
+earlier full browser node, alternatives and evidence needed to revisit them.
+
 ## Build one PWA protocol layout
 
 Copy browser protocol modules directly from the shared package into the

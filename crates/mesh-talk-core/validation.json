@@ -71,6 +71,10 @@
             "reference": "docs/post-office-federation.md#pwa-app-lock"
           },
           {
+            "name": "Changing desktop origin or identity requires a fresh signed directory even at the same digest. Earlier message search reads retained local pages without advancing receipts.",
+            "reference": "docs/mobile-architecture-decisions.md#acceptance-matrix"
+          },
+          {
             "name": "Fresh browser launches share one committed device. Identity and ratchet checkpoints store wrapped exchange keys and reject raw or damaged records.",
             "reference": "docs/shared-client-office-architecture.md#typescript-wasm-and-device-continuity"
           },

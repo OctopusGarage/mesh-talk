@@ -1291,7 +1291,13 @@ try {
     const snapshot = await readGateways();
     if (!snapshot?.desktops?.length || !Array.isArray(snapshot.offices))
       throw Error("Missing independent gateway directory");
-    const again = await readGateways(snapshot.revision);
+    const moved = await readGateways({
+      owner: "another-desktop",
+      revision: snapshot.revision,
+    });
+    if (!moved?.desktops?.length || moved.owner !== snapshot.owner)
+      throw Error("A different desktop suppressed topology refresh");
+    const again = await readGateways(snapshot);
     if (again?.revision !== snapshot.revision || again.desktops || again.offices)
       throw Error("Unchanged directory returned a full snapshot");
   });

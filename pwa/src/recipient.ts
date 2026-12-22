@@ -293,7 +293,11 @@ async function desktopChallenge(enrolled: Binding, timeout?: number) {
     return { binding: next, ...(await gatewayChallenge(next, timeout)) };
   }
 }
-async function authorized(domain: string, payload: Bytes, timeout?: number) {
+async function authorized(
+  domain: string,
+  payload: Bytes | ((binding: Binding) => Bytes),
+  timeout?: number,
+) {
   const enrolled = await savedBinding();
   if (!enrolled) throw new Error("Link this phone first");
   const { binding, nonce, gatewayKey } = await desktopChallenge(
@@ -304,7 +308,12 @@ async function authorized(domain: string, payload: Bytes, timeout?: number) {
   const signature = await crypto.subtle.sign(
     "Ed25519",
     device.signing.privateKey,
-    join(utf8(domain), gatewayKey, nonce, payload),
+    join(
+      utf8(domain),
+      gatewayKey,
+      nonce,
+      typeof payload === "function" ? payload(binding) : payload,
+    ),
   );
   return {
     binding,
@@ -468,10 +477,22 @@ interface GatewayReply {
   signature: string;
 }
 
-export async function readGateways(revision = "") {
+export interface DirectoryVersion {
+  owner: string;
+  revision: string;
+}
+// Scope the conditional request to the desktop that answered the challenge,
+// including when a transport failure moved us to a different desktop.
+export async function readGateways(previous?: DirectoryVersion) {
+  let revision = "",
+    owner = "";
   const { binding, device, nonce, signature } = await authorized(
     "mesh-talk-browser-gateways-v1",
-    utf8(revision),
+    (source) => {
+      owner = source.gateway + "/" + hex(source.source.ed25519_pub);
+      revision = previous?.owner === owner ? previous.revision : "";
+      return utf8(revision);
+    },
     3000,
   );
   const reply = await post(binding.gateway, "/v1/gateways", {
@@ -498,7 +519,7 @@ export async function readGateways(revision = "") {
     ))
   )
     throw Error("Invalid desktop directory");
-  if (data === null && next === revision) return { revision };
+  if (data === null && next === revision) return { revision, owner };
   if (
     !Array.isArray(data) ||
     data.length !== 2 ||
@@ -510,6 +531,7 @@ export async function readGateways(revision = "") {
     throw Error("Invalid desktop directory");
   return {
     revision: next,
+    owner,
     desktops: parseDesktops(binding, data[0]),
     offices: data[1],
   };

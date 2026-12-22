@@ -59,6 +59,7 @@
       "name": "Find an earlier message",
       "subject_file": "pwa/src/chat-tools.ts",
       "context_files": [
+        "pwa/src/history-reader.ts",
         "pwa/src/app.ts",
         "site/pwa/index.html",
         "site/pwa/chat.css"
@@ -66,6 +67,7 @@
       "min_score": 0.85,
       "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
+        "Earlier local history searches decrypt bounded pages on submit. Closing the dialog clears results and invalidates in-flight reads.",
         "Search covers message bodies rather than timestamps, handles zero and multiple hits, and has labelled navigation.",
         "Incoming replies preserve the reading anchor and show a local count on compact screens. A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
         "Leaving the conversation clears the query. Search does not add a network request or durable index."
@@ -144,6 +146,7 @@
       "name": "Forwarding and delivery language",
       "subject_file": "pwa/src/routes.ts",
       "context_files": [
+        "pwa/src/recipient.ts",
         "pwa/src/directory.ts",
         "pwa/src/app.ts",
         "site/pwa/index.html"
@@ -151,6 +154,7 @@
       "min_score": 0.85,
       "scenario": "A contact is offline while a gateway is reachable. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
       "rubric": [
+        "A conditional directory read uses the authenticated responding origin and key. Changing either requires a full snapshot.",
         "The route separates computer and post office, network scope, checked status and selected route.",
         "Contact presence is separate from node reachability. Unknown status is not a success.",
         "Local queueing, computer acceptance, office custody and recipient delivery have distinct labels."

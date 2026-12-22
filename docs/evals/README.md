@@ -504,6 +504,9 @@ Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the co
 
 ## Mobile PWA acceptance inventory
 
+Use the [mobile acceptance matrix](../mobile-architecture-decisions.md#acceptance-matrix)
+for route changes, local history and physical device evidence.
+
 Use the [pinned playbook](https://github.com/Kingson4Wu/pwa-playbook/tree/07b72bb9b144d30072a4bcd4e0692d6538d7f41a)
 and the [screen scenarios](mobile-pwa-ai-eval-suite.json) together. Compare the
 upstream file list on revision changes. For every check record browser and OS,

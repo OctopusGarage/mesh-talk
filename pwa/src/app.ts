@@ -1,3 +1,4 @@
+import { historyReader } from "./history-reader.js";
 import {
   gatewayExchange,
   nearbyListeners,
@@ -26,7 +27,6 @@ import {
   pendingWork,
   pendingDestinations,
   temporaryDeliveryFailure,
-  olderMessages,
   openHistory,
   resumeSentHistory,
   verifySentHistory,
@@ -588,6 +588,7 @@ function show(next: string) {
   required(document.querySelector("main")).dataset.view = next;
   contactView++;
   $("contacts").replaceChildren();
+  $("recent-suffix").hidden = true;
   $("recent").hidden = !recipient;
   $("recent").classList.toggle(
     "draft",
@@ -1765,7 +1766,9 @@ async function applyDirectory(
   const original = hex(binding.source.ed25519_pub);
   // The original desktop owns the current sibling set. An isolated
   // standby can add routes but cannot retire the other desktops.
-  const primary = discovered[0]?.gateway === binding.gateway;
+  const primary =
+    discovered[0]?.gateway === binding.gateway &&
+    hex(discovered[0].source.ed25519_pub) === original;
   for (const route of primary ? discovered : [...discovered, ...desktops]) {
     const id = hex(route.source.ed25519_pub);
     if (
@@ -1909,9 +1912,19 @@ async function loadContacts() {
         "电脑离线 · 已保存的联系人",
       );
     const rows = document.createDocumentFragment();
-    const counts = new Map<string, number>();
-    for (const { name } of peers)
-      counts.set(name.trim(), (counts.get(name.trim()) ?? 0) + 1);
+    const label = (name: string) =>
+      name.trim().normalize("NFC").toLocaleLowerCase(locale);
+    const counts = new Map<string, Set<string>>();
+    for (const peer of recipient ? [recipient, ...peers] : peers) {
+      const key = label(peer.name);
+      if (!counts.has(key)) counts.set(key, new Set());
+      counts.get(key)!.add(peer.account);
+    }
+    const ambiguous = (peer: Contact) =>
+      (counts.get(label(peer.name))?.size ?? 0) > 1;
+    $("recent-suffix").textContent =
+      recipient && ambiguous(recipient) ? recipient.account.slice(-6) : "";
+    $("recent-suffix").hidden = !$("recent-suffix").textContent;
     for (const peer of peers) {
       const row = document.createElement("button");
       const initial = document.createElement("span");
@@ -1928,7 +1941,7 @@ async function loadContacts() {
       const summary = document.createElement("div");
       summary.append(name);
       row.append(initial, summary);
-      if ((counts.get(peer.name.trim()) ?? 0) > 1) {
+      if (ambiguous(peer)) {
         const suffix = document.createElement("small");
         suffix.textContent = peer.account.slice(-6);
         row.append(suffix);
@@ -2407,64 +2420,10 @@ function checkOnOpen() {
     } else check();
   }
 }
-const archiveDialog = $("older-history") as HTMLDialogElement;
-let archiveRefs: View["archive"],
-  archivePage = 0,
-  archiveVisit = 0;
-archiveDialog.onclose = () => {
-  archiveVisit++;
-  $("older-list").replaceChildren();
-};
-$("close-older").onclick = () => archiveDialog.close();
-$("close-older").setAttribute("aria-label", t("Close", "关闭"));
-$("read-older").onclick = () => {
-  const refs = archiveRefs,
-    owner = recipient;
-  if (!refs?.length || !owner) return;
-  archiveDialog.showModal();
-  const read = async (page: number) => {
-    const token = ++archiveVisit;
-    const end = refs.length - page * 32;
-    const list = $("older-list");
-    list.replaceChildren();
-    $("older-status").textContent = t("Loading…", "读取中…");
-    ($("older-page") as HTMLButtonElement).disabled = end <= 32;
-    ($("newer-page") as HTMLButtonElement).disabled = page === 0;
-    archivePage = page;
-    try {
-      const rows = await olderMessages(refs.slice(Math.max(0, end - 32), end));
-      if (token !== archiveVisit || recipient !== owner || !archiveDialog.open)
-        return;
-      for (const row of rows) {
-        const li = document.createElement("li"),
-          info = document.createElement("small");
-        info.textContent =
-          (row.own ? t("You", "我") : owner.name) +
-          " · " +
-          new Date(row.clock).toLocaleString();
-        li.append(info, document.createTextNode(row.text));
-        list.append(li);
-      }
-      list.scrollTop = list.scrollHeight;
-      $("older-status").textContent =
-        page + 1 + " / " + Math.ceil(refs.length / 32);
-    } catch {
-      if (token === archiveVisit)
-        $("older-status").textContent = t(
-          "Reopen history to retry.",
-          "请重新打开历史记录。",
-        );
-    }
-  };
-  $("older-page").onclick = () => void read(archivePage + 1);
-  $("newer-page").onclick = () => void read(archivePage - 1);
-  void read(0);
-};
+const archive = historyReader(t, () => recipient);
 function paint(rows: View, bottom = false, opening = false) {
   if (!recipient) return;
-  if (opening) archiveDialog.close();
-  archiveRefs = rows.archive;
-  $("read-older").hidden = !archiveRefs?.length;
+  archive.update(rows.archive, opening);
   const changed =
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;
@@ -3195,7 +3154,7 @@ let nearbySession = 0,
 const hintStatus = $("hint-status");
 const refreshOffices = $("refresh-offices");
 let hintSession = 0;
-let gatewayRevision: string | undefined;
+let gatewayRevision: import("./recipient.js").DirectoryVersion | undefined;
 let gatewayRead: Promise<number | undefined> | undefined;
 let gatewayDue = false;
 function refreshGateways(force = false): Promise<number | undefined> {
@@ -3225,7 +3184,7 @@ function refreshGateways(force = false): Promise<number | undefined> {
       if (result.desktops && result.offices) {
         await applyDirectory(owner, result.desktops, result.offices, guard);
         guard();
-        gatewayRevision = result.revision;
+        gatewayRevision = { owner: result.owner, revision: result.revision };
         await storeHints(owner, guard).catch(() => {});
       }
       return JSON.parse(shownHints ?? "[]").length;

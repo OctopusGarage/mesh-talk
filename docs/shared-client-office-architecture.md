@@ -177,6 +177,9 @@ the operations exercised by its endpoints.
 
 ## TypeScript, WASM and device continuity
 
+See [mobile architecture decisions](mobile-architecture-decisions.md)
+for the full WASM node and DataChannel trade-offs.
+
 Use strict TypeScript for browser I/O, WebAuthn, WebRTC, IndexedDB and
 lifecycle, with shared WASM bindings for portable decisions. Hash emitted
 assets for the offline shell. Batch WASM calls and measure initial download,

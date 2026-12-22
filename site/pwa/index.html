@@ -35,6 +35,16 @@
           </svg>
         </button>
       </header>
+      <form id="archive-search" role="search">
+        <input
+          type="search"
+          autocomplete="off"
+          maxlength="120"
+          id="archive-term"
+          aria-label="Search earlier messages"
+        />
+        <button data-zh="搜索">Search</button>
+      </form>
       <ol id="older-list"></ol>
       <footer>
         <button id="older-page" data-zh="更早">Older</button
@@ -355,7 +365,7 @@
         <button id="recent" hidden>
           <span class="avatar"></span
           ><span
-            ><strong></strong
+            ><strong></strong><small id="recent-suffix" hidden></small
             ><small id="preview" data-zh="继续上次对话"
               >Resume chat</small
             ></span

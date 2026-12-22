@@ -263,6 +263,33 @@ export async function phoneProfiles(browser, origin) {
         }
       });
       assert.deepEqual(pending, [true, true]);
+      const reader = pages[low];
+      await reader.addInitScript(() =>
+        Object.defineProperty(navigator, "onLine", { get: () => false }),
+      );
+      await reader.evaluate(() => history.replaceState({ view: "chat" }, ""));
+      await reader.reload();
+      await reader.locator("#read-older").click();
+      await reader.locator("#older-list li").first().waitFor();
+      await reader.locator("#archive-term").fill("HIGHER");
+      await reader.locator("#archive-term").press("Enter");
+      await reader.waitForFunction(
+        () => document.querySelectorAll("#older-list li").length === 2,
+      );
+      assert.ok(
+        (await reader.locator("#older-list li").allTextContents()).every(
+          (row) => row.includes("higher"),
+        ),
+      );
+      await reader.locator("#archive-term").fill("");
+      await reader.waitForFunction(
+        () => document.querySelectorAll("#older-list li").length === 5,
+      );
+      await reader.locator("#close-older").click();
+      await reader.locator("#older-history").waitFor({ state: "hidden" });
+      console.log(
+        "Passed offline archive search, clear and close after restart.",
+      );
       console.log(
         "Passed encrypted sent history retention after eviction and restart.",
       );

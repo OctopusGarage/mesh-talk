@@ -392,7 +392,7 @@ test("prerelease and public origins serve byte-identical PWA assets and trust th
     "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
     "office.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
     "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
-    "storage-worker.js", "storage-jobs.js", "storage-codec.js",
+    "history-reader.js", "storage-worker.js", "storage-jobs.js", "storage-codec.js",
     "message-storage.js", "directory.js", "outbox.js", "app.js",
   ]) {
     assert.match(precache[file], /^[0-9a-f]{64}$/);
