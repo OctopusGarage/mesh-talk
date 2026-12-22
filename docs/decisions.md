@@ -53,6 +53,14 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Read settled group operation inputs in projection order
+
+Use the existing paired source and destructive revisions. Read file headers,
+local suppression and recall marks once per owner for the selected result
+page. Preserve each event position even when its header is missing.
+The caller still compares inputs across materialization and verifies the
+published head. See [performance requirements](performance-requirements.md).
+
 ## Coalesce account-channel invalidations before observing state
 
 The timed maintenance owner reconciles current state for all trigger types.

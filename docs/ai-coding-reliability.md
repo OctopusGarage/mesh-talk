@@ -3299,6 +3299,10 @@ count actual EventRepository body fetches/decodes for real committed Text and Fi
 results as well as document reads and signatures; a Rename-only fixture or a
 document-store counter cannot detect repeated event preparation. They also cover
 changed inputs, File retirement, expiry, repair and replacement.
+Measure connection entries separately from body reads. For a bounded
+metadata page, vary each key independently and check missing positions
+so a batched lookup cannot transfer another row's suppression decision.
+See `settled_publication_batches_file_inputs_and_rechecks_each_key`.
 Explicit document reads continue to authenticate durable bytes; this scheduling
 qualification never serves a payload or grants permission.
 

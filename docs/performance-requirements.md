@@ -43,6 +43,16 @@ not regain a spent live admission. Test repeated local contention through
 the ceiling, a route change and progress. Include waits that defer before
 socket allocation when evaluating useful progress.
 
+For settled group operation publication, take one guard for the paired
+source revisions. For committed files in the existing 16-result limit,
+use one additional guard per owner for headers, suppression and recalls.
+Keep exact indexed lookups and release each owner before the next. No
+file page is needed for text alone. Discard all page buffers after computing
+the input. This adds no startup scan or idle schedule. Exercise
+`settled_publication_batches_file_inputs_and_rechecks_each_key` with
+four committed files and independent suppression changes. The guard
+budget drops from 14 to four while each file still gets three point checks.
+
 Automatic reaction summaries pace pending preparation across all batches
 of one demand. Start at 8 ms and double to 160 ms, leave native admission
 free between pages and recheck ownership before continuing. Under immediate

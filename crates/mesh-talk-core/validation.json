@@ -849,6 +849,10 @@
         "guide": "docs/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
+            "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
+            "reference": "docs/performance-requirements.md"
+          },
+          {
             "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
             "reference": "docs/scheduled-work.md#choose-an-existing-owner"
           },

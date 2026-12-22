@@ -225,17 +225,38 @@ impl IndexedRecallLog {
     pub(crate) fn contains(
         &self,
         conversation: ConversationId,
-        target: EventId,
+        id: EventId,
     ) -> Result<bool, LogError> {
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::contains_on(c, conversation, id))
+    }
+    fn contains_on(
+        c: &Connection,
+        conversation: ConversationId,
+        id: EventId,
+    ) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?2)",
+        )?
+        .query_row(
+            rusqlite::params![conversation.as_bytes().as_slice(), id.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?)
+    }
+    pub(in crate::node) fn contains_page(
+        &self,
+        conversation: ConversationId,
+        ids: &[EventId],
+    ) -> Result<Vec<bool>, LogError> {
+        if ids.len() > crate::node::transcript_repository::MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
         self.source.profile().database().read(|c| {
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?2)",
-                params![
-                    conversation.as_bytes().as_slice(),
-                    target.as_bytes().as_slice()
-                ],
-                |r| r.get(0),
-            )?)
+            ids.iter()
+                .map(|&id| Self::contains_on(c, conversation, id))
+                .collect()
         })
     }
     pub(crate) fn mark(

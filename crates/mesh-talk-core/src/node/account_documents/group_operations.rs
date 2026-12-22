@@ -722,6 +722,73 @@ mod input_tests {
     }
 
     #[tokio::test]
+    async fn settled_publication_batches_file_inputs_and_rechecks_each_key() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let fixture = settled_file_publication(None).await;
+        let source = &fixture.source;
+        let group = fixture.group;
+        for index in 1..4 {
+            let id = source
+                .new_account_group_operation_id(&source.account_id())
+                .unwrap();
+            let path = fixture
+                ._directory
+                .path()
+                .join(format!("additional-{index}.bin"));
+            std::fs::write(&path, [index as u8; 32]).unwrap();
+            source
+                .submit_account_group_file_if(
+                    &source.account_id(),
+                    id,
+                    group,
+                    &path,
+                    crate::file::FileKind::File,
+                    None,
+                    None,
+                    |_| {},
+                    |commit| commit(),
+                )
+                .await
+                .unwrap();
+            source.maintain_account_group_operation_effects();
+            source.maintain_account_group_operation_effects();
+        }
+        let projection = source.operation_projection(group).unwrap();
+        let events = projection
+            .results
+            .iter()
+            .map(|result| result.message_event.as_ref().unwrap().id)
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(events.len(), 4);
+        let observe = || {
+            let start = READ_GUARDS.get();
+            let input = source.operation_publication_input(group).unwrap().unwrap();
+            assert_eq!(
+                READ_GUARDS.get() - start,
+                4,
+                "one guard for each storage owner"
+            );
+            input
+        };
+        let mut last = observe();
+        assert_eq!(observe(), last);
+        for event in events {
+            source
+                .account_suppression
+                .lock()
+                .unwrap()
+                .suppress(group, event)
+                .unwrap();
+            let changed = observe();
+            assert_ne!(
+                changed, last,
+                "every file must retain its own suppression bit"
+            );
+            last = changed;
+        }
+    }
+
+    #[tokio::test]
     async fn settled_file_publication_rechecks_missing_rows_and_suppression() {
         for suppress in [false, true] {
             let fixture = settled_file_publication(None).await;
@@ -884,8 +951,10 @@ mod input_tests {
             .received_files
             .lock()
             .unwrap()
-            .header_in(&fixture.group, fixture.event)
+            .headers_in(&fixture.group, &[fixture.event])
             .unwrap()
+            .pop()
+            .flatten()
             .unwrap();
         let deadline = row
             .deadline

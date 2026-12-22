@@ -501,12 +501,12 @@ impl ReceivedStore {
             .map(decode)
             .transpose()
     }
-    pub(crate) fn header_in(
+    pub(crate) fn headers_in(
         &self,
         conversation: &ConversationId,
-        id: EventId,
-    ) -> Result<Option<TranscriptHeader>, LogError> {
-        self.repository.lookup_header(conversation, id.as_bytes())
+        ids: &[EventId],
+    ) -> Result<Vec<Option<TranscriptHeader>>, LogError> {
+        self.repository.lookup_headers(conversation, ids)
     }
     pub(crate) fn populated_file_hosts(
         &self,
