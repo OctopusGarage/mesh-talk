@@ -108,7 +108,7 @@ it("keeps a known image zero accessible without a visible percentage or ring", (
   const html = renderImage(receiving(0, 4));
   expect(html).toContain("Waiting for image");
   expect(html).toContain('aria-valuenow="0"');
-  expect(html).not.toMatch(/0%|animate-spin|stroke-dashoffset/);
+  expect(html).not.toMatch(/sr-only|0%|animate-spin|stroke-dashoffset/);
 });
 
 it("shows measured image progress with a ring and advertised size", () => {
@@ -147,7 +147,7 @@ it.each([4, 6])(
 it("prepares a ready image until the preview can be displayed", () => {
   const html = renderImage({ ...receiving(4, 4), ready: true });
   expect(html).toContain("Preparing image");
-  expect(html).not.toMatch(/role="progressbar"|complete|displaying/i);
+  expect(html).not.toMatch(/sr-only|role="progressbar"|complete|displaying/i);
 });
 
 it("prepares an available image when transfer status is still missing", () => {

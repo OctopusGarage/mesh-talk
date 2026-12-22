@@ -1228,6 +1228,8 @@ export function MediaPreview({
             video={false}
             inlineThumbnail={{
               request: requestThumbnail,
+              receiving:
+                !!status && status.done > 0 && status.done < status.total,
               onDisplay: () => setEarlyFile(fileConv),
             }}
           />

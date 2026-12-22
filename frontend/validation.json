@@ -3313,6 +3313,7 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/features/chat/earlyThumbnail.ts",
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/ProgressiveMedia.test.ts",
         "frontend/src/lib/imageDimensions.ts",

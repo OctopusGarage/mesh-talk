@@ -210,6 +210,14 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   per side. The receiver checks the echoed binding, bounds and re-encodes the
   image, then rechecks the offer. This trusts the authenticated author's
   depiction. It cannot prove what the completed original will look like.
+  The desktop queues up to 24 visible thumbnail requests per WebView and runs
+  three at once, leaving room for video. Excess demand falls back to normal
+  receipt. A same-owner roster change, network restoration or the start of
+  partial chunk progress can wake a failed request. Coalesce these hints with
+  250 and 500 ms delays, allowing two retries per continuous visible demand.
+  Withdrawal cancels queued work and timers. Outstanding IPC counts until it
+  settles and cannot publish after withdrawal or owner change. Waiting and
+  local preparation have distinct visible labels inside the reserved frame.
 - A WebView video reader serves bounded byte ranges for MP4, M4V, MOV and
   WebM. The decoder can request tail metadata independently of earlier bytes.
   Locally retained signed chunks take priority. For gaps the reader rotates
