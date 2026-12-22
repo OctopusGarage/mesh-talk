@@ -236,7 +236,7 @@ impl RelayMailbox {
     }
 
     fn wrap_record(&self, inner: &Event, segment: bool) -> Result<Event, MailboxError> {
-        if !inner.is_canonical() || !inner.verify_integrity() || !inner.verify_signature() {
+        if !inner.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         let mut serialized =
@@ -298,8 +298,7 @@ impl RelayMailbox {
             || outer.wall_clock != 0
             || outer.ciphertext.len() < 28
             || outer.ciphertext.len() > BUCKETS[5] + 28
-            || !outer.verify_integrity()
-            || !outer.verify_signature()
+            || !outer.verify_signed_event()
         {
             return Err(MailboxError::InvalidEnvelope);
         }
@@ -341,11 +340,7 @@ impl RelayMailbox {
             .deserialize(&plaintext[4..4 + length]);
         plaintext.zeroize();
         let inner = result.map_err(|_| MailboxError::InvalidEnvelope)?;
-        if self.nonce_for(&inner.id, segment) != nonce
-            || !inner.is_canonical()
-            || !inner.verify_integrity()
-            || !inner.verify_signature()
-        {
+        if self.nonce_for(&inner.id, segment) != nonce || !inner.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         Ok(inner)

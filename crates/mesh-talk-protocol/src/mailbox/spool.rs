@@ -104,10 +104,7 @@ fn encoded_size(event: &Event) -> Result<u64, SpoolError> {
 }
 
 fn valid_envelope(scope: ConversationId, event: &Event) -> bool {
-    event.conversation_id == scope
-        && envelope_shape(event)
-        && event.verify_integrity()
-        && event.verify_signature()
+    event.conversation_id == scope && envelope_shape(event) && event.verify_signed_event()
 }
 
 impl Spool {

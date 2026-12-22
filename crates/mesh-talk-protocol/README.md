@@ -6,11 +6,14 @@ discovery announcements and relay mailbox/spool encodings. These formats are not
 part of Mesh Foundation's generic replication or transport interfaces.
 
 - `legacy_event`, `legacy_wire`, `legacy_round`: signed chat event vocabulary and
-  existing bounded synchronization protocol.
+  existing bounded synchronization protocol. Use `Event::verify_signed_event`
+  after bounding input to check canonical parents, content and signature.
+  Enforce recipient scope and authorization separately.
 - `device` and `account`: existing Mesh Talk device/account identifiers,
-  certificate signing domains and account creation metadata. They delegate key
-  material, generation, signing and strict verification to Foundation; they do
-  not call its neutral ID/certificate profile for historical data.
+  certificate signing domains and account creation metadata. The local
+  Foundation SDK implements fingerprinting and certificate input construction
+  using the fixed Mesh Talk `IDENTITY` profile. Never fall back to a different
+  profile. The host controls trust, enrollment and revocation.
 - `discovery`: existing signed announcements, account certificates and relay role.
 - `mailbox`: existing recipient-pair envelopes and compatible delta/spool protocol.
 

@@ -255,6 +255,12 @@ impl Event {
         })
     }
 
+    /// Check canonical parents, content binding and author signature in that order.
+    /// Callers still enforce size, scope, issuer trust and membership.
+    pub fn verify_signed_event(&self) -> bool {
+        self.is_canonical() && self.verify_integrity() && self.verify_signature()
+    }
+
     /// True if `id` matches the hash of the content (tamper-evidence).
     /// Does not check parent canonicalization; see [`Event::is_canonical`].
     pub fn verify_integrity(&self) -> bool {
@@ -427,6 +433,7 @@ mod tests {
         let mut tampered = e.clone();
         tampered.sig[0] ^= 0xFF;
         assert!(!tampered.verify_signature());
+        assert!(!tampered.verify_signed_event());
     }
 
     #[test]
@@ -447,6 +454,15 @@ mod tests {
         let mut mutated = e.clone();
         mutated.ciphertext.push(0); // change content without recomputing id
         assert!(!mutated.verify_integrity());
+        assert!(e.verify_signed_event());
+        assert!(mutated.verify_signature());
+        assert!(!mutated.verify_signed_event());
+        let mut duplicate = e.clone();
+        duplicate.parents = vec![e.id, e.id];
+        duplicate.id = duplicate.recompute_id();
+        duplicate.sig = id.sign(&signing_input(&duplicate.id)).to_vec();
+        assert!(duplicate.verify_signature());
+        assert!(!duplicate.verify_signed_event());
     }
 
     #[test]

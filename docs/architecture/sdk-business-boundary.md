@@ -13,9 +13,9 @@ synchronization, pairwise relay envelopes and original mailbox wire/spool bytes.
 Adapters in mesh-talk-core import this crate; SDK primitives never depend on it.
 The historical device/account types are thin owners of profile and lifecycle
 metadata: Foundation owns secret material, key generation, cached public-key
-construction, signing and strict verification. Historical certificate input is
-constructed here and signed with the SDK primitive; neutral SDK certificate/ID
-profiles must never reinterpret existing application bytes.
+construction, signing and strict verification. The host selects all three
+historical prefixes in one constant. Foundation computes the fingerprints and
+certificate input under those exact prefixes.
 No existing identity, encrypted record or wire frame is silently reinterpreted
 under the SDK's neutral profiles.
 
@@ -31,6 +31,7 @@ regenerate the lockfile and verify the same consumer scenarios.
 
 | Foundation mechanism | Mesh Talk owner and evidence |
 | --- | --- |
+| Identity profile | [Protocol identity](../../crates/mesh-talk-protocol/src/lib.rs) pins the account, device and certificate domains. Run `identity_profile_preserves_wire_domains` to check historical IDs, signed bytes and rejection of a foreign certificate. |
 | Blob layout, byte ranges and packed progress | [Direct transfer](../../crates/mesh-talk-core/src/node/session/raw_file.rs) validates manifest limits and signed pages, persists progress after staged writes and publishes only verified bytes. Exercise interrupted single-source and parallel transfers. |
 | Blob streaming verification | [Drive exports](../../crates/mesh-talk-core/src/node/drive/objects.rs) supply authenticated length and digest, decrypt one frame at a time, reject trailing bytes and keep the destination private until verification. An empty object has zero stored frames. |
 | Connect latency, admission and retry history | [Session pool](../../crates/mesh-talk-core/src/node/session_pool.rs) selects endpoint keys, priorities, gate limits and wait budgets. [Delivery pacing](../../crates/mesh-talk-core/src/node/delivery_retry.rs) sets capacity, jitter and delays. Workers own cancellation and durable commits. Test route changes, stale completions and local contention separately. |

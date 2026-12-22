@@ -584,8 +584,7 @@ pub fn verify_envelope(wire: &[u8], mailbox: &[u8]) -> bool {
     event.conversation_id.as_bytes() == mailbox
         && RelayMailbox::is_federated_id(&event.conversation_id)
         && envelope_shape(&event)
-        && event.verify_integrity()
-        && event.verify_signature()
+        && event.verify_signed_event()
 }
 
 /// Verify account ownership only. The host still checks the authenticated
