@@ -23,22 +23,41 @@ Protocol regression tests pin these formats with independent golden vectors.
 
 ## Development checkout interfaces
 
-The integration uses a coordinated local Foundation patch. Published alpha.7
-lacks these additions. Generate the patch from the SDK checkout as described
-under [Updating the SDK](#updating-the-sdk). Before registry acceptance remove
+The full consumer requires a coordinated local Foundation patch. The package
+version alone cannot distinguish the checkout from crates.io alpha.7. Check
+the source paths with `cargo tree --locked --workspace -e normal -f '{p} {f}'`.
+The protocol adapter requires `mesh_identity::profile`, `mesh_mailbox::admission`
+and `mesh_mailbox::outbox`, which the published alpha.7 packages lack.
+
+Generate the patch from the SDK checkout as described under
+[Updating the SDK](#updating-the-sdk). Before registry acceptance remove
 local overrides, select a coordinated release containing the additions,
 regenerate the lockfile and verify the same consumer scenarios.
 
 | Foundation mechanism | Mesh Talk owner and evidence |
 | --- | --- |
 | Identity profile | [Protocol identity](../../crates/mesh-talk-protocol/src/lib.rs) pins the account, device and certificate domains. Run `identity_profile_preserves_wire_domains` to check historical IDs, signed bytes and rejection of a foreign certificate. |
-| Blob layout, byte ranges and packed progress | [Direct transfer](../../crates/mesh-talk-core/src/node/session/raw_file.rs) validates manifest limits and signed pages, persists progress after staged writes and publishes only verified bytes. Exercise interrupted single-source and parallel transfers. |
-| Blob streaming verification | [Drive exports](../../crates/mesh-talk-core/src/node/drive/objects.rs) supply authenticated length and digest, decrypt one frame at a time, reject trailing bytes and keep the destination private until verification. An empty object has zero stored frames. |
+| Blob byte ranges and packed progress (`BlobLayout::chunk_range` and `bitmap`) | [Direct transfer](../../crates/mesh-talk-core/src/node/session/raw_file.rs) validates manifest limits and signed pages, persists progress after staged writes and publishes only verified bytes. Exercise interrupted single-source and parallel transfers. |
 | Connect latency, admission and retry history | [Session pool](../../crates/mesh-talk-core/src/node/session_pool.rs) selects endpoint keys, priorities, gate limits and wait budgets. [Delivery pacing](../../crates/mesh-talk-core/src/node/delivery_retry.rs) sets capacity, jitter and delays. Workers own cancellation and durable commits. Test route changes, stale completions and local contention separately. |
 | Connect transient FIFO | [Call relay](../../crates/mesh-talk-core/src/node/relay_call.rs) verifies leases and neighbors, preserves the original deadline and sets payload and participant limits. No signal enters durable custody. |
 | Mailbox replay, quota and lease decisions | [Protocol adapter](../../crates/mesh-talk-protocol/src/mailbox/browser.rs) supplies per-account limits and notification policy. Native and Worker hosts authorize, read usage and commit in their own transactions. Test expiry equality and duplicate requests against both. |
 | Mailbox outbox | [Submission adapter](../../crates/mesh-talk-protocol/src/mailbox/outbox.rs) validates persisted route fields and sets the recovery threshold. The SDK checks the current pin and retry precedence. Test stale receipts after transfer, explicit retry during recovery and a restart after an ambiguous submission. |
 | E2EE header and skipped-key limits | [Browser binding](../../crates/mesh-talk-protocol/src/browser_ratchet.rs) handles public fields. Web Crypto owns non-extractable private keys. The PWA owns chain advancement and commits state with the outbox. Run [browser conformance](../../scripts/validation/pwa-wasm.mjs) against freshly generated assets as well as native interoperability. |
+
+### Released Blob verification
+
+Published alpha.7 already exposes `BlobLayout::chunk_len` and
+`BlobVerifier::for_layout`. [Drive exports](../../crates/mesh-talk-core/src/node/drive/objects.rs)
+decrypt each fixed-size frame and pass its plaintext to the verifier. For
+an empty object the adapter supplies one empty chunk without reading a
+stored frame. The adapter rejects trailing bytes and stages the destination
+until verification succeeds. Exercise `verified_export_preserves_empty_objects_and_rejects_bad_tails`.
+
+[Network downloads](../../crates/mesh-talk-core/src/node/drive/share.rs)
+receive a byte length and digest without a frame count. Keep variable frame
+validation separate from fixed chunk layouts. A future byte-stream verifier
+must allow empty input and arbitrary frame boundaries while rejecting overflow,
+truncation and digest mismatch. The host retains the publication guard.
 
 ### Applying the boundary by feature
 
