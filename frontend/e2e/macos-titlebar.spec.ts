@@ -331,6 +331,11 @@ test.describe("macOS overlay titlebar", () => {
     await expect(pane).toHaveAttribute("data-list", "closed");
     await show.click();
     await focus.focus();
+    // The keyboard hint owns the first Escape. The list still owns focus.
+    await expect(page.getByRole("tooltip")).toContainText("Enter focus mode");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(focus).toBeFocused();
     await expect(pane).toHaveAttribute("data-list", "overlay");
     await page.keyboard.press("Escape");
     await expect(show).toBeFocused();

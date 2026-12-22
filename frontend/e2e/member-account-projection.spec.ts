@@ -249,7 +249,7 @@ for (const allowed of [true, false]) {
     await page.getByTestId(`conversation-actions-${CHANNEL.id}`).click();
     await page.getByTestId(`conversation-rename-${CHANNEL.id}`).click();
     await expect(page.getByRole("dialog").getByRole("heading")).toHaveText(
-      allowed ? "Rename channel" : "Rename contact",
+      allowed ? "Rename channel" : "Personal channel alias",
     );
   });
 }

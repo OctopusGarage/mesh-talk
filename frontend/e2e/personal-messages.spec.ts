@@ -227,6 +227,31 @@ for (const enabled of [false, true]) {
           keyErrors.push(message.text());
       });
       await page.setViewportSize({ width: 760, height: 620 });
+      // Remote access is opt-in independently of the calls setting.
+      await page.addInitScript(() => {
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke(command: string, args: unknown): Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke.bind(api);
+        api.invoke = async (command, args) => {
+          const result = await invoke(command, args);
+          if (command !== "get_app_settings") return result;
+          const settings = result as {
+            optional_features?: Record<string, boolean>;
+          };
+          return {
+            ...settings,
+            optional_features: {
+              ...settings.optional_features,
+              remoteControl: true,
+            },
+          };
+        };
+      });
       await enterChat(page);
       await page.evaluate(() => {
         Object.defineProperty(window, "isTauri", {

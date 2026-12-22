@@ -70,8 +70,10 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       const SELF = { device: "device_self_0001", account: "acc_self_aaaa1111" };
       (window as unknown as Record<string, unknown>).__mockReplaceIdentity = (
         accountId: string,
+        deviceId?: string,
       ) => {
         SELF.account = accountId;
+        if (deviceId !== undefined) SELF.device = deviceId;
       };
 
       // --- Scenario: roster (one account DM + one channel) ------------------

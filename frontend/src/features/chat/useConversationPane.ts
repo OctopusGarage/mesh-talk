@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, useEffectEvent } from "react";
 import { useSettings } from "@/store/settings";
+import { restorePageFocus } from "@/components/ui/focus-restoration";
 import { convKey, useChat } from "@/store/chat";
 import { splitBounds } from "@/lib/chatLayout";
 
@@ -15,6 +16,9 @@ export function useConversationPane(
   const saving = useSettings(
     (s) => s.navigationSaving || s.preferenceState !== "loaded",
   );
+  const restoreTrigger = () => {
+    if (trigger.current) restorePageFocus(trigger.current);
+  };
   const [narrow, setNarrow] = useState(false);
   const [peek, setPeek] = useState(false);
   const [bounds, setBounds] = useState({ min: 38, max: 62 });
@@ -38,7 +42,7 @@ export function useConversationPane(
           .querySelector(".sidebar-container")
           ?.contains(document.activeElement)
       )
-        trigger.current?.focus({ preventScroll: true });
+        restoreTrigger();
       setNarrow(compact);
       if (!split) return;
       const other = node.parentElement?.querySelector<HTMLElement>(
@@ -94,7 +98,7 @@ export function useConversationPane(
       event.preventDefault();
       event.stopPropagation();
       setPeek(false);
-      trigger.current?.focus({ preventScroll: true });
+      restoreTrigger();
       return;
     }
     if (
@@ -114,7 +118,7 @@ export function useConversationPane(
         ".sidebar-container, .workspace-layout-controls .sidebar-brand",
       )
     )
-      trigger.current?.focus({ preventScroll: true });
+      restoreTrigger();
     toggle();
   });
   useLayoutEffect(() => {
@@ -158,7 +162,7 @@ export function useConversationPane(
             ?.querySelector(".sidebar-container")
             ?.contains(document.activeElement)
         )
-          trigger.current?.focus({ preventScroll: true });
+          restoreTrigger();
         setPeek(false);
       }
     });

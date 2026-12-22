@@ -64,6 +64,7 @@ async function settings(page: import("@playwright/test").Page) {
   await page.getByTestId("login-username").fill("tester");
   await page.getByTestId("login-password").fill("a strong password");
   await page.getByTestId("login-submit").click();
+  await waitForChatShell(page);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "connection");
 }

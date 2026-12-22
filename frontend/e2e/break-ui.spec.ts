@@ -2,6 +2,7 @@ import { interruptConnectionDetails } from "./helpers/connection-details";
 import {
   expandOfflineContacts,
   openSidebarMenuAction,
+  showConversationList,
 } from "./helpers/sidebar-actions";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./tauri-mock";
@@ -104,6 +105,7 @@ test("worst-case content remains usable at 200% browser zoom", async ({
   await page.evaluate(() => {
     document.body.style.zoom = "2";
   });
+  await showConversationList(page);
   await page.getByTestId(`conversation-row-${BOB}`).click();
   await expect(page.getByTestId("message-bubble").first()).toBeVisible();
   await expectElementsWithin(
@@ -172,6 +174,7 @@ test("search keyboard navigation keeps its input visible with many results", asy
   // A 760×520 desktop window at 200% browser zoom has this CSS viewport.
   await page.setViewportSize({ width: 380, height: 260 });
   await enter(page, "worst");
+  await showConversationList(page);
   await page.getByTestId("sidebar-action-search").click();
   const input = page.getByTestId("search-input");
   await input.fill("Release notes");

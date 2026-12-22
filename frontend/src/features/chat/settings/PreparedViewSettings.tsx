@@ -404,7 +404,7 @@ function AccessSetup({
       <h3
         id="setting-remote-view"
         tabIndex={-1}
-        className="flex flex-wrap items-center gap-2 font-medium"
+        className="flex scroll-mb-12 flex-wrap items-center gap-2 font-medium"
       >
         {t("linkedView.access")} <RemoteViewStage />
       </h3>

@@ -3,6 +3,7 @@ import { selectSettingsCategory } from "./helpers/settings";
 import {
   expandOfflineContacts,
   openSidebarMenuAction,
+  showConversationList,
 } from "./helpers/sidebar-actions";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
@@ -264,6 +265,7 @@ test("narrow settings management remains usable with keyboard and no overflow", 
   await login(page);
   await hideBob(page);
   await page.setViewportSize({ width: 390, height: 844 });
+  await showConversationList(page);
   await manage(page);
   const dialog = page.getByTestId("hidden-contacts-dialog");
   const bounds = await dialog.boundingBox();
@@ -340,6 +342,7 @@ test("maximum saved name stays inside narrow management and keyboard restore wor
   );
   await login(page);
   await page.setViewportSize({ width: 390, height: 844 });
+  await showConversationList(page);
   await manage(page);
   const dialog = page.getByTestId("hidden-contacts-dialog");
   const layout = await dialog.evaluate((element) => ({

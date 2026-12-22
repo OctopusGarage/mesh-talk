@@ -1,5 +1,25 @@
 import { expect, type Page } from "@playwright/test";
 
+export async function showConversationList(page: Page) {
+  const toggle = page.getByRole("button", {
+    name: "Show conversation list",
+    exact: true,
+  });
+  await toggle.click();
+  await expect(
+    page.getByRole("button", { name: "Hide conversation list", exact: true }),
+  ).toBeVisible();
+}
+
+export async function ensureConversationList(page: Page) {
+  if (
+    await page
+      .getByRole("button", { name: "Show conversation list", exact: true })
+      .isVisible()
+  )
+    await showConversationList(page);
+}
+
 export async function openSidebarMenuAction(
   page: Page,
   id:
@@ -8,6 +28,7 @@ export async function openSidebarMenuAction(
     | "sidebar-nav-help"
     | "sidebar-lock",
 ) {
+  await ensureConversationList(page);
   const trigger = page.getByTestId("sidebar-overflow");
   if ((await trigger.getAttribute("aria-expanded")) !== "true")
     await trigger.click();

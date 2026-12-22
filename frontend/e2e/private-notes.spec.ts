@@ -1,8 +1,25 @@
+import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect } from "./tauri-mock";
 import { enterChat, seedThemeBeforeLoad, BOB } from "./helpers/session";
 
 test.use({ reducedMotion: "reduce" });
+
+// Keep host identity refreshes consistent with the simulated device switch.
+function switchDevice(page: Page, device: string) {
+  return page.evaluate(async (next) => {
+    const path = "/src/store/chat.ts";
+    const { useChat } = await import(/* @vite-ignore */ path);
+    const { myId, myAccountId } = useChat.getState();
+    const host = window as unknown as {
+      __mockReplaceIdentity(account: string, device: string): void;
+    };
+    host.__mockReplaceIdentity(myAccountId, next);
+    useChat.setState({ myId: next });
+    return myId;
+  }, device);
+}
+
 for (const [theme, width, height] of [
   ["light", 1100, 760],
   ["dark", 720, 500],
@@ -346,14 +363,6 @@ test("a new device can close Notes while only the original device can recover it
   page,
 }) => {
   await enterChat(page);
-  const switchDevice = (device: string) =>
-    page.evaluate(async (next) => {
-      const path = "/src/store/chat.ts";
-      const { useChat } = await import(/* @vite-ignore */ path);
-      const previous = useChat.getState().myId;
-      useChat.setState({ myId: next });
-      return previous;
-    }, device);
   const trigger = page.getByTestId("open-private-notes");
   await trigger.click();
   const dialog = page.getByRole("dialog");
@@ -362,7 +371,7 @@ test("a new device can close Notes while only the original device can recover it
   await button("New note").click();
   await dialog.locator("textarea").fill("unfinished text");
   await button("Discard changes").click();
-  const original = await switchDevice("d".repeat(32));
+  const original = await switchDevice(page, "d".repeat(32));
   await expect(dialog).toHaveCount(0);
   await trigger.click();
   await expect(dialog.getByRole("searchbox")).toBeVisible();
@@ -372,7 +381,7 @@ test("a new device can close Notes while only the original device can recover it
   await trigger.click();
   await button("Close").click();
   await expect(dialog).toHaveCount(0);
-  await switchDevice(original);
+  await switchDevice(page, original);
   await trigger.click();
   await expect(dialog.locator("textarea")).toHaveValue("unfinished text");
 });
@@ -512,17 +521,9 @@ test("canceling protected draft recovery preserves it while ordinary notes stay 
   await verify("test-note-password");
   await body.fill("unsaved secret");
   await button("Discard changes").click();
-  const changeDevice = (device: string) =>
-    page.evaluate(async (next) => {
-      const path = "/src/store/chat.ts";
-      const { useChat } = await import(/* @vite-ignore */ path);
-      const was = useChat.getState().myId;
-      useChat.setState({ myId: next });
-      return was;
-    }, device);
-  const original = await changeDevice("d".repeat(32));
+  const original = await switchDevice(page, "d".repeat(32));
   await expect(dialog).toHaveCount(0);
-  await changeDevice(original);
+  await switchDevice(page, original);
   await trigger.click();
   const recover = dialog.getByRole("button", {
     name: /Protected note.*Unsaved/,
@@ -550,9 +551,9 @@ test("canceling protected draft recovery preserves it while ordinary notes stay 
   await expect(dialog.getByText("Saved locally")).toBeVisible();
   await body.fill("new draft");
   await button("Discard changes").click();
-  await changeDevice("d".repeat(32));
+  await switchDevice(page, "d".repeat(32));
   await expect(dialog).toHaveCount(0);
-  await changeDevice(original);
+  await switchDevice(page, original);
   await trigger.click();
   await expect(recover).toHaveCount(1);
   await recover.click();
@@ -600,18 +601,10 @@ test("interrupting the first protection write cannot auto-open the pending text"
   await dialog.locator("textarea").fill("sensitive unfinished text");
   await button("Require verification").click();
   await expect(button("Close")).toBeDisabled();
-  const switchDevice = (device: string) =>
-    page.evaluate(async (next) => {
-      const path = "/src/store/chat.ts";
-      const { useChat } = await import(/* @vite-ignore */ path);
-      const was = useChat.getState().myId;
-      useChat.setState({ myId: next });
-      return was;
-    }, device);
-  const original = await switchDevice("d".repeat(32));
+  const original = await switchDevice(page, "d".repeat(32));
   await expect(dialog).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("fail-protect")));
-  await switchDevice(original);
+  await switchDevice(page, original);
   await trigger.click();
   await expect(dialog.getByRole("searchbox")).toBeVisible();
   await expect(dialog.locator("textarea")).toHaveCount(0);

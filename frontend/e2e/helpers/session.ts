@@ -1,3 +1,4 @@
+import { ensureConversationList } from "./sidebar-actions";
 import type { Page } from "@playwright/test";
 import { expect } from "../tauri-mock";
 import type { Theme } from "@/lib/theme";
@@ -32,6 +33,7 @@ export async function enterChatShell(page: Page, user = "tester", path = "/") {
 
 export async function enterChat(page: Page, user = "tester", path = "/") {
   await enterChatShell(page, user, path);
+  await ensureConversationList(page);
   await expect(
     page.getByTestId(`conversation-row-${BOB.account}`),
   ).toBeVisible();

@@ -1,4 +1,7 @@
-import { expandOfflineContacts } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  showConversationList,
+} from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
@@ -68,12 +71,14 @@ test("offline deletion requires confirmation and erases history across restart a
   await expect(
     page.getByRole("log").getByText("private history to erase"),
   ).toBeVisible();
+  await showConversationList(page);
   await confirmCarol(page);
   await page.getByTestId("delete-contact-history").check();
   await page.getByTestId("delete-contact-confirm").click();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);
   await expect(page.getByRole("log")).toHaveCount(0);
   await login(page);
+  await showConversationList(page);
   await expect(page.getByTestId(`conversation-row-${bob}`)).toBeVisible();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);
   await setCarolOnline(page);

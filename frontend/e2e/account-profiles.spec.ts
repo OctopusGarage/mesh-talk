@@ -1,4 +1,7 @@
-import { expandOfflineContacts } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  showConversationList,
+} from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 test.use({ viewport: { width: 1100, height: 800 } });
@@ -44,6 +47,7 @@ test("edits an ordinary profile with one nickname and read-only creation metadat
     ),
   ).toBe(true);
   await page.keyboard.press("Escape");
+  await showConversationList(page);
   await page.getByTestId("open-profile").click();
   await expect(panel.getByLabel("About", { exact: true })).toHaveValue(
     "A public introduction",

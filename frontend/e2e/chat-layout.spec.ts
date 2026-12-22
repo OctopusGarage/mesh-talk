@@ -144,9 +144,11 @@ test("failed layout write leaves the chat and settings at the saved side", async
     ).__mockFailNext("set_app_settings"),
   );
   await choice(page, "My messages", "Left").click();
-  await expect(page.getByTestId("settings-error")).toContainText(
-    "Couldn’t save the change",
-  );
+  await expect(
+    page
+      .getByRole("group", { name: "My messages", exact: true })
+      .getByRole("alert"),
+  ).toContainText("Couldn’t save the change: My messages · Left");
   await expect(choice(page, "My messages", "Right")).toBeChecked();
   await closeLayout(page);
   await expect
