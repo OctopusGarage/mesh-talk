@@ -635,6 +635,7 @@ impl OpaqueReceiveCache {
         mailbox: ConversationId,
         ids: &[EventId],
         log: &PersistentEventLog,
+        scope_hint: &mut Option<ConversationId>,
     ) -> Result<usize, LogError> {
         let Some(source) = &self.source else {
             return Ok(0);
@@ -659,7 +660,7 @@ impl OpaqueReceiveCache {
         if inner_ids.is_empty() {
             return Ok(0);
         }
-        log.retained_prefix_len(&inner_ids)
+        log.retained_prefix_len(&inner_ids, scope_hint)
     }
 
     fn selected_hints(

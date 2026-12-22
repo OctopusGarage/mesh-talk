@@ -463,14 +463,18 @@ impl EventRepository {
         self.database.read(|c| self.has_on(c, id))
     }
 
-    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+    pub(crate) fn retained_prefix_len(
+        &self,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+    ) -> Result<usize, LogError> {
         self.database.read(|c| {
             // The exclusive connection guard covers the whole page. Consecutive
             // IDs in one conversation share its current retirement check.
             let mut active: Option<ConversationId> = None;
             let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
             for (index, id) in ids.iter().enumerate() {
-                if let Some(conv) = active {
+                if let Some(conv) = active.or(*scope_hint) {
                     // A covering index proves the exact ID without touching the
                     // signed body's table page. A miss may belong to another scope.
                     let present: bool = retained.query_row(
@@ -482,6 +486,12 @@ impl EventRepository {
                         |row| row.get(0),
                     )?;
                     if present {
+                        // A previous page suggests only an index key. Retirement
+                        // authority never survives the connection guard.
+                        if active.is_none() {
+                            self.require_active_on(c, &conv)?;
+                            active = Some(conv);
+                        }
                         continue;
                     }
                 }
@@ -490,6 +500,7 @@ impl EventRepository {
                 };
                 self.require_active_on(c, &conv)?;
                 active = Some(conv);
+                *scope_hint = active;
             }
             Ok(ids.len())
         })

@@ -913,6 +913,8 @@ pub(super) struct State {
     saved: Option<Receipt>,
     page: Option<MailboxDeltaPage>,
     incoming: VecDeque<EventId>,
+    // Index probe only. Never persisted with the receipt or used as proof.
+    retained_scope_hint: Option<ConversationId>,
     remote_done: bool,
     retry: Option<VecDeque<EventId>>,
     history_checked: bool,
@@ -1649,7 +1651,12 @@ impl Node {
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
             let log = self.log.lock().expect("log lock");
             cache
-                .retained_seen_prefix(p.mailbox.id(), &ids, &log)
+                .retained_seen_prefix(
+                    p.mailbox.id(),
+                    &ids,
+                    &log,
+                    &mut state_mut(p).retained_scope_hint,
+                )
                 .unwrap_or_default()
         };
         if retained == 0 {
@@ -2665,6 +2672,7 @@ impl Node {
                 saved,
                 page: None,
                 incoming: VecDeque::new(),
+                retained_scope_hint: None,
                 remote_done: false,
                 retry: None,
                 history_checked: false,

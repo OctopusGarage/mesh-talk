@@ -208,13 +208,17 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.has(id),
         }
     }
-    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+    pub(crate) fn retained_prefix_len(
+        &self,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+    ) -> Result<usize, LogError> {
         for id in ids {
             self.check_read(Some(id))?;
         }
         match &self.backend {
             Backend::Legacy(log) => Ok(ids.iter().take_while(|id| log.has(id)).count()),
-            Backend::Indexed(repository) => repository.retained_prefix_len(ids),
+            Backend::Indexed(repository) => repository.retained_prefix_len(ids, scope_hint),
         }
     }
 

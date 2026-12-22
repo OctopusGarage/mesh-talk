@@ -166,29 +166,61 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
     );
     repository.append(&third).unwrap();
     let missing = EventId::new([9; 32]);
+    let mut hint = None;
+    let scope_lookups = || {
+        repository
+            .database
+            .read(|c| {
+                Ok(c.prepare_cached(
+                    "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
+                )?
+                .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = scope_lookups();
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[first.id], &mut hint)
+            .unwrap(),
+        1
+    );
+    assert_eq!(scope_lookups(), 1);
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[second.id], &mut hint)
+            .unwrap(),
+        1
+    );
+    assert_eq!(scope_lookups(), 0, "warm page must use the covering index");
     repository.scope_queries.store(0, Ordering::Relaxed);
     assert_eq!(
         repository
-            .retained_prefix_len(&[first.id, second.id, missing])
+            .retained_prefix_len(&[first.id, second.id, missing], &mut hint)
             .unwrap(),
         2
     );
     assert_eq!(repository.scope_queries.load(Ordering::Relaxed), 1);
     assert_eq!(
         repository
-            .retained_prefix_len(&[first.id, third.id, second.id])
+            .retained_prefix_len(&[first.id, third.id, second.id], &mut hint)
             .unwrap(),
         3
     );
+    assert_eq!(hint, Some(first.conversation_id));
     repository.begin_retirement(&first.conversation_id).unwrap();
+    assert!(matches!(
+        repository.retained_prefix_len(&[second.id], &mut hint),
+        Err(LogError::ConversationRetiring)
+    ));
     assert_eq!(
         repository
-            .retained_prefix_len(&[missing, first.id])
+            .retained_prefix_len(&[missing, first.id], &mut hint)
             .unwrap(),
         0
     );
     assert!(matches!(
-        repository.retained_prefix_len(&[third.id, first.id]),
+        repository.retained_prefix_len(&[third.id, first.id], &mut hint),
         Err(LogError::ConversationRetiring)
     ));
 }

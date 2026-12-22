@@ -276,6 +276,13 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
+Across 16-ID retained prefix batches, the live mailbox operation may keep
+one conversation ID to probe the covering index for the next first ID.
+Never persist the hint or reuse retirement authority. Check the exact
+domain, conversation and event on every hit, recheck retirement under each
+new read guard and fall back to scope lookup on a miss. Check
+`retained_prefix_reuses_active_scope_only_within_one_read` and
+`incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
 A first or retry GET whose local preparation exhausts the live idle
 allowance must cost zero relay body reads. Leave the ID eligible for a
 fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late
