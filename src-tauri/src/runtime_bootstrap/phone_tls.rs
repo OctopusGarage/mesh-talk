@@ -1,18 +1,17 @@
 //! Register the shared LAN HTTPS listener with the desktop runtime.
 use mesh_talk_core::{
     browser_gateway::https_origin,
-    lan_https::{identity, serve},
+    lan_https::{bind_lan, identity, serve, valid_lan_host},
     node::NodeRuntime,
 };
-use std::{net::Ipv4Addr, path::Path};
-use tokio::{net::TcpListener, sync::watch};
+use std::path::Path;
+use tokio::sync::watch;
 
 pub(super) fn attach(
     runtime: &mut NodeRuntime,
     base: &Path,
     gateway: &str,
     app: &str,
-    ip: Ipv4Addr,
     installed: watch::Receiver<bool>,
 ) {
     let Ok(url) = https_origin(gateway) else {
@@ -21,19 +20,7 @@ pub(super) fn attach(
     let (Some(host), Some(port)) = (url.domain(), url.port()) else {
         return;
     };
-    let Some(label) = host.strip_suffix(".local") else {
-        return;
-    };
-    if !ip.is_private()
-        || port < 1024
-        || label.is_empty()
-        || label.len() > 63
-        || label.starts_with('-')
-        || label.ends_with('-')
-        || !label
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    if port < 1024 || !valid_lan_host(host) {
         return;
     }
     let host = host.to_owned();
@@ -44,7 +31,7 @@ pub(super) fn attach(
         app,
         installed,
         move |router, stopped| async move {
-            let listener = TcpListener::bind((ip, port)).await.ok()?;
+            let listener = bind_lan(port).await.ok()?;
             let (tls, root) = tokio::task::spawn_blocking(move || identity(&dir, &host))
                 .await
                 .ok()?

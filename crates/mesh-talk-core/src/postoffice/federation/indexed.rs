@@ -597,8 +597,7 @@ impl IndexedRelayEndpoint {
             let local = channel.tcp_local_addr()?.ip().to_canonical();
             let remote = channel.tcp_peer_addr()?.ip().to_canonical();
             if let Some(listener) = &self.lan_listener
-                && local == std::net::IpAddr::V4(listener.ip)
-                && matches!(remote, std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback())
+                && crate::lan_https::lan_pair(local, remote)
             {
                 send_frame(&mut channel, &listener.reply).await?;
             }

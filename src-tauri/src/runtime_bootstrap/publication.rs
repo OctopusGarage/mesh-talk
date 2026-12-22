@@ -55,31 +55,26 @@ pub(super) async fn install<R: tauri::Runtime>(
     if let (Ok(gateway), Ok(origin)) = (
         std::env::var("MESH_TALK_PWA_URL"),
         std::env::var("MESH_TALK_PWA_ORIGIN"),
-    ) {
-        let port =
-            std::env::var("MESH_TALK_PWA_PORT").map_or(8877, |value| value.parse().unwrap_or(0));
-        match std::env::var_os("MESH_TALK_PWA_LAN_IP") {
-            None => {
-                let _ = runtime.attach_phone_gateway(
-                    base_dir,
-                    &gateway,
-                    &origin,
-                    port,
-                    installation.clone(),
-                );
-            }
-            Some(ip) => {
-                if let Some(ip) = ip.to_str().and_then(|ip| ip.parse().ok()) {
-                    super::phone_tls::attach(
-                        &mut runtime,
-                        base_dir,
-                        &gateway,
-                        &origin,
-                        ip,
-                        installation.clone(),
-                    );
-                }
-            }
+    ) && let Ok(url) = mesh_talk_core::browser_gateway::https_origin(&gateway)
+    {
+        if url.domain().is_some_and(|host| host.ends_with(".local")) && url.port().is_some() {
+            super::phone_tls::attach(
+                &mut runtime,
+                base_dir,
+                &gateway,
+                &origin,
+                installation.clone(),
+            );
+        } else {
+            let port = std::env::var("MESH_TALK_PWA_PORT")
+                .map_or(8877, |value| value.parse().unwrap_or(0));
+            let _ = runtime.attach_phone_gateway(
+                base_dir,
+                &gateway,
+                &origin,
+                port,
+                installation.clone(),
+            );
         }
     }
     if let Ok(cursor) = receipt_head {

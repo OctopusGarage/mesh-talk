@@ -2026,7 +2026,12 @@ credentials and subscriptions to the actual request origin. Persist this
 origin on every record and preserve it in each signed snapshot. Reject
 untagged records even when only one origin is configured. The native
 installation owns one identity
-per local hostname across account sessions. Keep the server key private, discard
+per local hostname across account sessions. LAN offices and built-in desktop
+HTTPS use the machine’s mDNS name for invitations and certificates. A single
+IPv4 listener checks local and peer addresses per connection so renewing a
+DHCP lease cannot strand the service or its upstream connector. Discovery
+uses the same checks. No background DNS polling or certificate rotation is
+needed when only the address changes. Keep the server key private, discard
 the CA key after signing, and never silently replace a broken identity. Only the
 installed account serves the shared browser router. Limit native HTTPS to 16
 connections, four seconds for TLS and 30 seconds for one request per connection.

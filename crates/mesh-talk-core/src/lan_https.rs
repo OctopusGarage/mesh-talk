@@ -1,4 +1,4 @@
-//! Opt-in native HTTPS for one private LAN interface. Only the public root
+//! Opt-in native HTTPS for a stable local hostname. Only the public root
 //! leaves this installation. The issuing key exists only during provisioning.
 use axum::Router;
 use hyper_util::{rt::TokioIo, service::TowerToHyperService};
@@ -13,19 +13,42 @@ use tokio_rustls::{
 
 pub(crate) const OFFICE_QUERY: &[u8] = b"MTLANHTTPS1";
 
+/// The OS advertises this name via mDNS. Never pin a DNS answer at startup.
+pub fn valid_lan_host(host: &str) -> bool {
+    let label = host.strip_suffix(".local").unwrap_or_default();
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Both TLS and authenticated discovery check the actual endpoints on each
+/// connection. DHCP changes do not invalidate the listener or certificate.
+pub(crate) fn lan_pair(local: std::net::IpAddr, remote: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::V4;
+    matches!((local.to_canonical(), remote.to_canonical()), (V4(dst), V4(src))
+        if (dst.is_private() && (src.is_private() || src.is_loopback()))
+            || (dst.is_loopback() && src.is_loopback()))
+}
+
+pub async fn bind_lan(port: u16) -> io::Result<TcpListener> {
+    TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).await
+}
+
 /// Public listener information for authenticated clients on the bound LAN.
 #[derive(Clone)]
 pub struct OfficeListener {
-    pub(crate) ip: std::net::Ipv4Addr,
     pub(crate) reply: Arc<[u8]>,
 }
 
 impl OfficeListener {
-    pub fn new(ip: std::net::Ipv4Addr, host: &str, port: u16, root: &[u8]) -> Self {
+    pub fn new(host: &str, port: u16, root: &[u8]) -> Self {
         let mut reply = format!("https://{host}:{port}\n").into_bytes();
         reply.extend_from_slice(root);
         Self {
-            ip,
             reply: reply.into(),
         }
     }
@@ -40,16 +63,7 @@ const SHARED_CA: &str = "Mesh Talk Phone CA (managed LAN)";
 /// Generate one offline installation set. Never serialize the CA signing key.
 pub fn provision_group(dir: &Path, hosts: &[String]) -> io::Result<()> {
     if !(2..=8).contains(&hosts.len())
-        || hosts.iter().any(|host| {
-            let name = host.strip_suffix(".local").unwrap_or_default();
-            name.is_empty()
-                || name.len() > 63
-                || name.starts_with('-')
-                || name.ends_with('-')
-                || !name
-                    .bytes()
-                    .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
-        })
+        || hosts.iter().any(|host| !valid_lan_host(host))
         || hosts.iter().collect::<std::collections::HashSet<_>>().len() != hosts.len()
     {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -231,7 +245,7 @@ pub async fn serve(
             Some(_) = requests.join_next(), if !requests.is_empty() => {},
             accepted = listener.accept(), if requests.len() < 16 => {
                 let Ok((socket, peer)) = accepted else { break };
-                if !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || ip.is_loopback()) {continue}
+                if !socket.local_addr().is_ok_and(|local| lan_pair(local.ip(), peer.ip())) {continue}
                 let tls = tls.clone();
                 let service = TowerToHyperService::new(router.clone());
                 requests.spawn(async move {
@@ -271,6 +285,23 @@ mod tests {
         assert_eq!(fs::read_dir(&pc).unwrap().count(), 3);
     }
 
+    #[test]
+    fn lan_endpoint_follows_private_address_changes_and_rejects_public_interfaces() {
+        let ip = |s: &str| s.parse().unwrap();
+        for local in [
+            "192.168.0.2",
+            "192.168.0.156",
+            "10.0.0.12",
+            "::ffff:172.16.0.1",
+        ] {
+            assert!(lan_pair(ip(local), ip("192.168.0.55")));
+            assert!(!lan_pair(ip(local), ip("203.0.113.1")));
+        }
+        for local in ["0.0.0.0", "203.0.113.1", "100.64.0.1", "::1", "127.0.0.1"] {
+            assert!(!lan_pair(ip(local), ip("192.168.0.55")));
+        }
+    }
+
     #[tokio::test]
     async fn phone_tls_reuses_identity_and_rejects_wrong_hostname() {
         let root = tempfile::tempdir().unwrap();
@@ -298,8 +329,10 @@ mod tests {
             dir.join(KEY).metadata().unwrap().permissions().mode() & 0o777,
             0o600
         );
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let listener = bind_lan(0).await.unwrap();
+        let mut addr = listener.local_addr().unwrap();
+        assert!(addr.ip().is_unspecified());
+        addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
         let router = Router::new()
             .route("/v1/challenge", axum::routing::post(|| async { "ok" }))
             .route(

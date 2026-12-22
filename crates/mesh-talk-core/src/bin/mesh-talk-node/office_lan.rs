@@ -8,7 +8,6 @@ use mesh_talk_core::{
 };
 use std::{
     io::{self, Read, Write},
-    net::Ipv4Addr,
     path::{Path, PathBuf},
 };
 use tokio::sync::watch;
@@ -16,7 +15,6 @@ use tokio::sync::watch;
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
-    ip: Ipv4Addr,
     host: String,
     port: u16,
     origin: String,
@@ -63,7 +61,6 @@ impl Inbox {
 
 impl Settings {
     fn validate(&self) -> io::Result<()> {
-        let label = self.host.strip_suffix(".local").unwrap_or_default();
         if self.upstreams.len() > 4
             || self.upstreams.iter().any(|name| {
                 !name.ends_with(".json")
@@ -72,15 +69,8 @@ impl Settings {
                         .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
                     || !name.starts_with("upstream-")
             })
-            || !self.ip.is_private()
             || self.port < 1024
-            || label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || !lan_https::valid_lan_host(&self.host)
             || self
                 .request_account
                 .as_ref()
@@ -151,7 +141,7 @@ pub(super) async fn attach(
         inbox,
         None,
     )?;
-    let listener = tokio::net::TcpListener::bind((config.ip, config.port)).await?;
+    let listener = lan_https::bind_lan(config.port).await?;
     let (tls, root) = lan_https::identity(&base.join(&config.host), &config.host)?;
     let (stop, mut receiver) = watch::channel(false);
     background.office_http = Some((
@@ -165,7 +155,7 @@ pub(super) async fn attach(
     ));
     Ok(Some((
         office,
-        lan_https::OfficeListener::new(config.ip, &config.host, config.port, &root),
+        lan_https::OfficeListener::new(&config.host, config.port, &root),
         config
             .upstreams
             .iter()
@@ -181,7 +171,6 @@ mod tests {
     #[test]
     fn only_a_private_listener_and_exact_origin_are_valid() {
         let mut settings = Settings {
-            ip: Ipv4Addr::new(192, 168, 1, 10),
             host: "office.local".into(),
             port: 8878,
             origin: "https://chat.example".into(),
@@ -217,8 +206,15 @@ mod tests {
         assert!(settings.validate().is_err());
         settings.origin = "https://chat.example,https://preview.example".into();
         settings.validate().unwrap();
-        settings.ip = Ipv4Addr::UNSPECIFIED;
-        assert!(settings.validate().is_err());
+        let mut config = serde_json::json!({
+            "host": "office.local", "port": 8878, "origin": "https://chat.example"
+        });
+        serde_json::from_value::<Settings>(config.clone())
+            .unwrap()
+            .validate()
+            .unwrap();
+        config["ip"] = "192.168.0.2".into();
+        assert!(serde_json::from_value::<Settings>(config).is_err());
     }
 
     #[test]

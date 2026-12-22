@@ -451,7 +451,6 @@ mailbox. An empty array enables no access. Use a `config.json` like this:
 
 ```json
 {
-  "ip": "192.168.1.20",
   "port": 8878,
   "host": "office.local",
   "origin": "https://chat.example",
@@ -459,11 +458,19 @@ mailbox. An empty array enables no access. Use a `config.json` like this:
 }
 ```
 
-Use a reserved LAN address, a resolvable lowercase local hostname and the
-installed PWA's exact HTTPS origin. Restrict the firewall to the intended LAN.
-Restart the service. If the interface or configuration is unavailable, the
-native relay stays up and the LAN endpoint stays closed. Correct the settings
-and restart. Each listener limits work to 16 connections with four seconds for
+Set `host` to the machine’s lowercase mDNS name, such as `mac-mini.local`.
+Confirm the phone can resolve it on the intended Wi-Fi network. Specify the
+installed PWA’s exact HTTPS origin. Omit `ip`. The listener follows IPv4
+address changes without a DNS lookup at startup, a service restart or new
+certificates. The OS advertises the hostname. A host rename needs a matching
+certificate and a new trust check.
+
+Restrict the firewall to the intended LAN. The port listens on IPv4 interfaces
+and checks both socket addresses before TLS and before sharing the office URL
+and public root over authenticated discovery. Public interfaces are ineligible.
+Restart after changing the configuration. A malformed profile or occupied port
+leaves the native relay running without the LAN endpoint or its upstreams.
+Each listener limits work to 16 connections with four seconds for
 TLS and 30 seconds per HTTP connection. It starts no polling task.
 
 Transfer only the public `<host>/Mesh-Talk-Phone-CA.cer` and the verified

@@ -316,7 +316,7 @@ mod tests {
             .update(&announce, addr.ip(), &desktop.user_id());
         let (_, ca) = lan_https::identity(&dir.path().join("ca"), "lan.local").unwrap();
         let expected = encode_root(&ca);
-        let bad = OfficeListener::new(Ipv4Addr::LOCALHOST, "other.local", 8878, &ca);
+        let bad = OfficeListener::new("other.local", 8878, &ca);
         assert!(Candidate(pin.clone(), addr).parse(&bad.reply).is_none());
         let store = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(dir.path()).unwrap(),
@@ -325,9 +325,8 @@ mod tests {
             DeviceIdentity::generate(),
         )
         .unwrap();
-        let endpoint = IndexedRelayEndpoint::new(store, None, None).with_lan_listener(Some(
-            OfficeListener::new(Ipv4Addr::LOCALHOST, "lan.local", 8878, &ca),
-        ));
+        let endpoint = IndexedRelayEndpoint::new(store, None, None)
+            .with_lan_listener(Some(OfficeListener::new("lan.local", 8878, &ca)));
         let serving = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let channel = SecureChannel::accept(socket, &relay).await.unwrap();

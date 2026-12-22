@@ -282,12 +282,12 @@ Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separa
 - `MESH_TALK_PWA_ORIGIN` accepts one to eight exact HTTPS origins separated by commas, without spaces, paths or wildcards. Only list sites you trust. Enroll each installation separately.
 - `MESH_TALK_PWA_PORT` is the loopback port, default `8877`.
 
-For built-in LAN HTTPS on macOS, Windows or Linux, set `MESH_TALK_PWA_LAN_IP` to the
-computer’s private IPv4 address and use its resolvable local name with an
-explicit port, such as `https://desktop.local:8877`, for `MESH_TALK_PWA_URL`.
-The URL selects the port (1024 or higher). No loopback proxy is needed.
-If DHCP changes the address, update the bind address and restart. Leave
-the variable unset for the existing reverse proxy mode.
+For built-in LAN HTTPS on macOS, Windows or Linux, set `MESH_TALK_PWA_URL`
+to the machine’s resolvable mDNS name with an explicit port of 1024 or higher,
+such as `https://desktop.local:8877`. The OS publishes the name. No fixed
+address or restart is needed when DHCP changes the machine’s private IPv4
+address. Allow the port only on trusted LANs. For a reverse proxy, use its
+HTTPS origin with a regular DNS name or the default HTTPS port.
 
 The app provisions one identity per local hostname under
 `phone-tls/<hostname>/` in the native data directory. On Windows, keep this directory in your private user profile with restricted permissions. For manual transfer, copy only
