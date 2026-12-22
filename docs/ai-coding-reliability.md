@@ -1995,6 +1995,13 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Retain the initiating feature lease across resource retries. A host guard
+can retire the feature before invoking its commit callback. Recheck inside
+that callback before publishing the staged file. Exercise reactivation at
+publication and disabled access to a single-use link in
+[the Drive loopback test](../crates/mesh-talk-core/src/node/drive/tests.rs)
+(`loopback_lists_only_granted_files_and_rechecks_on_download`).
+
 Keep explicit navigation choices authoritative during asynchronous rendering.
 The public language owner in `site/i18n.js` carries the requested URL language
 through reader links while the first dictionary loads. The displayed language

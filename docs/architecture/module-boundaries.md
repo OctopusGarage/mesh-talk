@@ -112,6 +112,14 @@ active read holds one runtime permit. No task, timer or per-reader queue is
 created. Cancellation suppresses late results and cannot undo a committed
 write. Keep final authorization checks at the owning operation.
 
+A forum reader covers body reads, carrier fallback and saved revision
+refreshes. Drive catalog access grants no filesystem capability. The
+host supplies the destination and commit guard separately. Direct downloads,
+digest-pinned alternatives and temporary links share one activation and
+one transfer deadline per operation. A disabled reader must not claim a
+single-use link. A host rejection stops fallback. After a successful
+no-clobber publication, report the committed outcome.
+
 Use `Announce::participant_certificate` to bind a signed participant announcement
 to both authenticated peer keys. Direct links retain that account identity for
 the connection. Recheck network scope, privacy and resource grants before

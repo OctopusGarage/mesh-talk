@@ -160,6 +160,18 @@ impl Node {
         author: &str,
         id: [u8; 16],
     ) -> Result<NearbyEntry, NodeError> {
+        self.forum_reader()
+            .ok_or_else(|| NodeError::Authorization("Forum unavailable".into()))?
+            .read_author(author, id)
+            .await
+    }
+
+    pub(super) async fn read_author_entry(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        reader: &super::ForumReader<'_>,
+    ) -> Result<NearbyEntry, NodeError> {
         let missing = || NodeError::InvalidInput("Post body unavailable".into());
         if author == self.account_id() {
             return self
@@ -176,7 +188,7 @@ impl Node {
         }
         // Keep a slot for a reachable signed copy even with many sibling devices.
         // The live exchange still verifies the exact grant and network scope.
-        let eligible = self.forum_peers();
+        let eligible = reader.peers();
         let carrier = self
             .forum_store
             .carry_source(author, id)?
@@ -580,6 +592,13 @@ impl Node {
         self: &std::sync::Arc<Self>,
         device: &str,
     ) -> Result<(), NodeError> {
+        self.forum_reader()
+            .ok_or_else(|| NodeError::Authorization("Forum unavailable".into()))?
+            .refresh_favorites(device)
+            .await
+    }
+
+    pub(super) async fn read_favorites(&self, device: &str) -> Result<(), NodeError> {
         let certificate = {
             let roster = self.roster.lock().expect("roster lock");
             roster

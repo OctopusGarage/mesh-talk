@@ -519,12 +519,23 @@ impl Node {
         if known.len() > 256 {
             return Err(NodeError::InvalidInput("too many saved posts".into()));
         }
+        self.forum_reader()
+            .ok_or_else(unavailable)?
+            .saved_status(device, author, known)
+            .await
+    }
+
+    pub(super) async fn read_saved_status(
+        &self,
+        device: &str,
+        author: &str,
+        known: Vec<mesh_talk_protocol::forum::KnownRevision>,
+    ) -> Result<(), NodeError> {
         let _reader = self
             .forum_readers
             .acquire()
             .await
             .map_err(|_| unavailable())?;
-        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
             if link.direct.account_id() != author {
@@ -541,11 +552,14 @@ impl Node {
         device: &str,
         id: [u8; 16],
     ) -> Result<(), NodeError> {
-        self.fetch_forum_body_for(device, id, None, false).await
+        self.forum_reader()
+            .ok_or_else(unavailable)?
+            .fetch_body(device, id)
+            .await
     }
 
     pub(super) async fn fetch_forum_body_for(
-        self: &Arc<Self>,
+        &self,
         device: &str,
         id: [u8; 16],
         expected_account: Option<&str>,
@@ -556,7 +570,6 @@ impl Node {
             .acquire()
             .await
             .map_err(|_| unavailable())?;
-        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
             let cert = link.direct.certificate();

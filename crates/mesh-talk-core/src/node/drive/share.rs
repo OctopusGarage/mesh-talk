@@ -476,16 +476,17 @@ impl Node {
         path: &Path,
         guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
-        self.download_request(
-            source,
-            device,
-            Request::Get(id, revision),
+        self.download_sources(
+            std::iter::once((
+                source.to_owned(),
+                device.to_owned(),
+                Request::Get(id, revision),
+            )),
             path,
             None,
             guard,
         )
         .await
-        .map_err(Into::into)
     }
     /// Each alternate must independently authorize the same content. Local IO
     /// and session failures stop the transfer instead of contacting another host.
@@ -495,7 +496,7 @@ impl Node {
         alternatives: Vec<DriveSource>,
         sha256: Option<String>,
         path: &Path,
-        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         let digest = sha256
             .map(|hex| {
@@ -508,22 +509,45 @@ impl Node {
         if alternatives.len() > 7 || (!alternatives.is_empty() && digest.is_none()) {
             return Err(unavailable());
         }
+        let sources = std::iter::once(primary)
+            .chain(alternatives)
+            .map(|h| (h.source, h.device, Request::Get(h.id, h.revision)));
+        self.download_sources(sources, path, digest, guard).await
+    }
+
+    // One activation and one deadline for all attempts. The host may revoke
+    // access before invoking its callback, including during final publication.
+    pub(super) async fn download_sources(
+        &self,
+        sources: impl Iterator<Item = (String, String, Request)> + Send,
+        path: &Path,
+        digest: Option<[u8; 32]>,
+        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        let lease = self
+            .feature_lease(crate::node::OptionalFeature::Drive)
+            .ok_or_else(unavailable)?;
+        let _permit = self.runtime_work.admit().ok_or_else(unavailable)?;
+        let mut cancellation = lease.clone();
         let deadline = tokio::time::Instant::now() + TIME;
-        for host in std::iter::once(primary).chain(alternatives) {
-            guard(&mut || Ok(()))?;
-            let result = tokio::time::timeout_at(
-                deadline,
-                self.download_request(
-                    &host.source,
-                    &host.device,
-                    Request::Get(host.id, host.revision),
-                    path,
-                    digest,
-                    &mut guard,
-                ),
-            )
-            .await
-            .map_err(|_| unavailable())?;
+        let mut guarded = |commit: &mut dyn FnMut() -> Result<(), NodeError>| {
+            guard(&mut || {
+                if lease.has_changed().unwrap_or(true) {
+                    return Err(unavailable());
+                }
+                commit()
+            })
+        };
+        for (source, device, request) in sources {
+            guarded(&mut || Ok(()))?;
+            let work = self.download_request(&source, &device, request, path, digest, &mut guarded);
+            // Once persist_noclobber succeeds the result is committed. Do not
+            // turn it into a failure if the service closes on the same poll.
+            let result = tokio::select! {
+                biased;
+                _ = cancellation.changed() => return Err(unavailable()),
+                result = tokio::time::timeout_at(deadline, work) => result.map_err(|_| unavailable())?,
+            };
             match result {
                 Err(FetchError::Source) => continue,
                 other => return other.map_err(Into::into),
@@ -531,7 +555,7 @@ impl Node {
         }
         Err(unavailable())
     }
-    pub(super) async fn download_request(
+    async fn download_request(
         &self,
         source: &str,
         device: &str,

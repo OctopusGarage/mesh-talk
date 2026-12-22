@@ -241,7 +241,7 @@
             "reference": "docs/architecture/communication-channels.md#personal-moments"
           },
           {
-            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications. Retired forum readers cannot fetch bodies or refresh saved copies.",
             "reference": "docs/architecture/communication-channels.md#nearby-posts"
           }
         ]
@@ -275,7 +275,7 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
-            "name": "Paused publishers answer authenticated listings with status only. Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
+            "name": "Paused publishers answer authenticated listings with status only. Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads. Recheck the original Drive activation inside the host publication callback. Disabled downloads cannot consume a single-use link.",
             "reference": "docs/features/mesh-drive.md#sharing"
           },
           {

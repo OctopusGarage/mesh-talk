@@ -109,6 +109,43 @@ impl Node {
 }
 
 impl ForumReader<'_> {
+    pub(super) async fn saved_status(
+        &self,
+        device: &str,
+        author: &str,
+        known: Vec<mesh_talk_protocol::forum::KnownRevision>,
+    ) -> Result<(), NodeError> {
+        self.0
+            .read(Box::pin(
+                self.0.node.read_saved_status(device, author, known),
+            ))
+            .await
+    }
+
+    pub async fn fetch_body(&self, device: &str, id: [u8; 16]) -> Result<(), NodeError> {
+        self.0
+            .read(Box::pin(
+                self.0.node.fetch_forum_body_for(device, id, None, false),
+            ))
+            .await
+    }
+
+    pub async fn read_author(
+        &self,
+        author: &str,
+        id: [u8; 16],
+    ) -> Result<super::NearbyEntry, NodeError> {
+        self.0
+            .read(Box::pin(self.0.node.read_author_entry(author, id, self)))
+            .await
+    }
+
+    pub async fn refresh_favorites(&self, device: &str) -> Result<(), NodeError> {
+        self.0
+            .read(Box::pin(self.0.node.read_favorites(device)))
+            .await
+    }
+
     pub fn peers(&self) -> Vec<String> {
         self.0.peers()
     }

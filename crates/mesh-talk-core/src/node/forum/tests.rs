@@ -209,6 +209,14 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
     reader.set_optional_feature(OptionalFeature::Forum, true);
     assert!(old.peers().is_empty());
     assert!(old.refresh(&author_id).await.is_err());
+    assert!(old.fetch_body(&author_id, [1; 16]).await.is_err());
+    assert!(old.refresh_favorites(&author_id).await.is_err());
+    reader
+        .forum_reader()
+        .unwrap()
+        .refresh_favorites(&author_id)
+        .await
+        .unwrap();
     assert!(matches!(
         changes.recv().await,
         Err(tokio::sync::broadcast::error::RecvError::Closed)

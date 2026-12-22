@@ -405,12 +405,31 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     std::fs::remove_file(&target).unwrap();
+    // Observe the publication guard without depending on the chunk size.
+    let mut checkpoints = 0;
     charlie
-        .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+        .drive_download(&source, &device, public_id.clone(), 1, &target, |f| {
+            checkpoints += 1;
+            f()
+        })
         .await
         .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     std::fs::remove_file(&target).unwrap();
+    let mut observed = 0;
+    let stale = charlie
+        .drive_download(&source, &device, public_id.clone(), 1, &target, |commit| {
+            observed += 1;
+            if observed == checkpoints {
+                charlie.set_optional_feature(OptionalFeature::Drive, false);
+                charlie.set_optional_feature(OptionalFeature::Drive, true);
+            }
+            commit()
+        })
+        .await;
+    assert_eq!(observed, checkpoints);
+    assert!(stale.is_err());
+    assert!(!target.exists());
     unlocked.store(false, std::sync::atomic::Ordering::Release);
     assert!(
         charlie
@@ -478,6 +497,14 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .await
             .is_err()
     );
+    bob.set_optional_feature(OptionalFeature::Drive, false);
+    assert!(
+        bob.drive_open_link(&once, &destination, |_| panic!("disabled link attempted"))
+            .await
+            .is_err()
+    );
+    assert!(!destination.exists());
+    bob.set_optional_feature(OptionalFeature::Drive, true);
     bob.drive_open_link(&once, &destination, |commit| commit())
         .await
         .unwrap();

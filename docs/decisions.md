@@ -17,6 +17,8 @@ a service admits new requests without reviving old ones. Pass a
 [read-only resource handle](architecture/module-boundaries.md#built-in-resource-services)
 to each trusted consumer. Bind catalog subscriptions and page requests to
 that same activation. Keep network and publication authority with the node.
+Carry that activation through body retrieval and retries. A Drive transfer
+also requires the host guard at publication, including after source fallback.
 
 ## Bound local compiler memory across independent builds
 
