@@ -190,6 +190,11 @@ authority lookups reuse one parameterized statement in the connection cache.
 Each lookup checks the current source under the same guard. Exercise a miss,
 a subsequent insert and a stale revision in
 `legacy_member_pages_preserve_sparse_facts_and_source_guards`.
+While preparing legacy membership, read up to eight grant revocations and
+eight distinct member lifetimes per source guard. Page these sets independently.
+Seventeen grants with seventeen lifetimes or with no lifetimes require three
+guards. Reject malformed revocation facts and stale sources without trusting
+partial results.
 
 After complete watched mailbox coverage, a change for one of 64 otherwise
 stable peers should schedule one peer exchange. Keep at most one bounded

@@ -158,7 +158,17 @@ impl AuthorityHistory {
     ) -> Result<Option<T>, LogError> {
         self.profile.database().read(|c| {
             self.guard_on(c)?;
-            let bytes: Option<Vec<u8>> = c
+            self.get_on(c, kind, key)
+        })
+    }
+    // The caller validates the source on this connection before reading any facts.
+    fn get_on<T: serde::de::DeserializeOwned>(
+        &self,
+        c: &Connection,
+        kind: i64,
+        key: Vec<u8>,
+    ) -> Result<Option<T>, LogError> {
+        let bytes: Option<Vec<u8>> = c
                 .prepare_cached(
                     "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4",
                 )?
@@ -167,8 +177,7 @@ impl AuthorityHistory {
                     |r| r.get(0),
                 )
                 .optional()?;
-            bytes.as_deref().map(decode).transpose()
-        })
+        bytes.as_deref().map(decode).transpose()
     }
     fn put_on<T: Serialize>(
         &self,
@@ -579,11 +588,22 @@ impl AccountAuthority {
         self.legacy_seen.retain(|key, _| keys.contains(key));
         self.legacy_candidate_lifetimes.clear();
         self.legacy_revoked.clear();
-        for id in self.initial_legacy.keys() {
-            if history.get::<EventId>(REVOKED, encode(id)?)?.is_some() {
-                self.legacy_revoked.insert(*id);
+        // Grants and lifetimes have different cardinalities. Advance both
+        // independently under one source check per page, even for empty cohorts.
+        let mut grants = self.initial_legacy.keys();
+        let mut read_revocations = |c: &Connection| -> Result<bool, LogError> {
+            history.guard_on(c)?;
+            for id in grants.by_ref().take(8) {
+                if history
+                    .get_on::<EventId>(c, REVOKED, encode(id)?)?
+                    .is_some()
+                {
+                    self.legacy_revoked.insert(*id);
+                }
             }
-        }
+            Ok(grants.len() != 0)
+        };
+        let mut more_grants = !self.initial_legacy.is_empty();
         // Bound the connection hold and recheck the source between pages.
         // Explicit slots preserve the identity of sparse facts in any row order.
         let mut remaining = keys.into_iter();
@@ -591,7 +611,7 @@ impl AccountAuthority {
             let page: Vec<_> = remaining.by_ref().take(8).collect();
             let encoded = page.iter().map(encode).collect::<Result<Vec<_>, _>>()?;
             let facts = history.profile.database().read(|c| {
-                history.guard_on(c)?;
+                more_grants = read_revocations(c)?;
                 let mut query = c.prepare_cached(
                     "WITH requested(slot,lifetime) AS (VALUES
                        (0,?5),(1,?6),(2,?7),(3,?8),(4,?9),(5,?10),(6,?11),(7,?12))
@@ -637,7 +657,7 @@ impl AccountAuthority {
         // A single lifetime needs neither page allocation nor padded slots.
         if let Some(key) = remaining.next() {
             let (seen, candidate) = history.profile.database().read(|c| {
-                history.guard_on(c)?;
+                more_grants = read_revocations(c)?;
                 let mut query = c.prepare_cached(
                     "SELECT (SELECT value FROM channel_authority_facts
                                WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
@@ -663,6 +683,9 @@ impl AccountAuthority {
             if candidate {
                 self.legacy_candidate_lifetimes.insert(key);
             }
+        }
+        while more_grants {
+            more_grants = history.profile.database().read(&mut read_revocations)?;
         }
         Ok(())
     }
@@ -1019,6 +1042,68 @@ mod tests {
         assert_eq!(
             history.get::<EventId>(LEGACY_SEEN, key.clone()).unwrap(),
             Some(EventId::new([0; 32]))
+        );
+        let original = Announce::new_with_account(&device, &Account::generate(), "legacy", 1);
+        let mut revoked = HashSet::new();
+        for i in 0..17 {
+            let grant = AccountGrant {
+                incarnation: [i; 16],
+                pending: false,
+                original: original.clone(),
+                membership_event: members[usize::from(i)].membership_event,
+                acceptance_event: None,
+            };
+            let id = grant.id().unwrap();
+            authority.initial_legacy.insert(
+                id,
+                InitialLegacyCohort {
+                    grant,
+                    originals: vec![members[usize::from(i)].clone()],
+                },
+            );
+            if i % 3 == 0 {
+                profile
+                    .database()
+                    .transaction(|c| {
+                        history.put_on(
+                            c,
+                            REVOKED,
+                            encode(&id)?,
+                            Some(id.account_pub),
+                            &EventId::new([i; 32]),
+                        )?;
+                        Ok(())
+                    })
+                    .unwrap();
+                revoked.insert(id);
+            }
+            if matches!(i, 0 | 7 | 8 | 16) {
+                let before = READ_GUARDS.get();
+                authority
+                    .prepare_legacy_members(std::iter::empty(), true)
+                    .unwrap();
+                assert_eq!(authority.legacy_revoked, revoked);
+                assert_eq!(READ_GUARDS.get() - before, usize::from(i) / 8 + 1);
+            }
+        }
+        for cohort in authority.initial_legacy.values_mut() {
+            cohort.originals.clear();
+        }
+        let before = READ_GUARDS.get();
+        authority
+            .prepare_legacy_members(std::iter::empty(), false)
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 3);
+        assert_eq!(authority.legacy_revoked, revoked);
+        let id = *revoked.iter().next().unwrap();
+        profile.database().transaction(|c| {
+            c.execute("UPDATE channel_authority_facts SET value=?1 WHERE job=?2 AND channel=?3 AND kind=?4 AND key=?5", params![vec![1u8], job.as_slice(),channel.as_bytes().as_slice(),REVOKED,encode(&id)?])?;
+            Ok(())
+        }).unwrap();
+        assert!(
+            authority
+                .prepare_legacy_members(members.iter(), true)
+                .is_err()
         );
         drop(history);
         Arc::get_mut(authority.history.as_mut().unwrap())
