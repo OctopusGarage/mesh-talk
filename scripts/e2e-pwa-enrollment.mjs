@@ -1388,13 +1388,26 @@ try {
   assert.equal(await page.locator("#contacts button").count(), 0);
   assert.match(await page.locator("#recipient-status").textContent(), /Invalid desktop directory/);
   alteredReplies.delete("/v1/contacts");
-  await page.locator("#reload-contacts").click();
   const recipientUrl = gateway + "/v1/recipient";
+  // Directory refreshes also challenge this gateway. Corrupt the response
+  // only while recipient selection has locked the list, even if it rerenders.
+  await page.evaluate((url) => {
+    const original = window.fetch;
+    const contacts = document.querySelector("#contacts");
+    window.fetch = async (input, init) => {
+      if (String(input) !== url || !contacts.inert) return original(input, init);
+      window.fetch = original;
+      const response = await original(input, init);
+      if (!response.ok) return response;
+      return Response.json({
+        ...(await response.json()),
+        signature: "00".repeat(64),
+      });
+    };
+  }, gateway + "/v1/challenge");
+  await page.locator("#reload-contacts").click();
+  await page.locator("#reload-contacts:enabled").waitFor();
   await contact.waitFor();
-  alteredReplies.set("/v1/challenge", (result) => ({
-    ...result,
-    signature: "00".repeat(64),
-  }));
   let recipientRequests = 0;
   page.on("request", (request) => {
     if (request.url() === recipientUrl) recipientRequests++;
@@ -1402,7 +1415,6 @@ try {
   await contact.click();
   await page.getByText("Gateway identity changed", { exact: true }).waitFor();
   assert.equal(recipientRequests, 0);
-  alteredReplies.delete("/v1/challenge");
   missingRecipient = true;
   await contact.click();
   await page
