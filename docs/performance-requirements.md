@@ -108,6 +108,12 @@ and checks the resulting observation and policy again after preparation.
 An ordered repair page on a completed export validates before and after
 reading. Exercise `range_preparation_reuses_entry_check_and_revalidates_after_work`
 including retirement after a successful read.
+With a ready selection, constructing a three-page index over 96 IDs requires
+two live view checks for the source and three for the receiver (including its
+metadata read). Bound the synchronous turn with entry and exit checks. Keep
+selection ownership and finite-cut checks on each SQL page. A standalone
+inventory or have page still needs its own entry and exit checks. Never
+reuse the turn's validation across a yield or a network wait.
 For a history sync stamp, take two independent observations of the conversation
 binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.

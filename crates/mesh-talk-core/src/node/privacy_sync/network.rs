@@ -353,6 +353,90 @@ impl GuardedSyncStore<'_> {
             fingerprint: sha2::Sha256::digest(bytes).into(),
         })
     }
+    // Only for pages inside one synchronous, validated operation. The
+    // repository still checks selection ownership and the captured cut per
+    // page. Callers recheck live policy before publishing any result.
+    fn validated_have_page(
+        &self,
+        view: &ParticipantView,
+        after: Option<&ParticipantHaveCursor>,
+        budget: IdPageBudget,
+    ) -> Result<SyncPage<EventId, ParticipantHaveCursor>, LogError> {
+        if let Some(ParticipantHaveCursor::Pending(start)) = after {
+            if *start > view.pending.len() {
+                return Err(LogError::StaleCursor);
+            }
+            let end = start
+                .saturating_add(budget.ids.min(budget.examined))
+                .min(view.pending.len());
+            let result = SyncPage {
+                items: view.pending[*start..end].to_vec(),
+                examined: end - start,
+                next: (end < view.pending.len()).then_some(ParticipantHaveCursor::Pending(end)),
+            };
+            return Ok(result);
+        }
+        let retained_after = match after {
+            Some(ParticipantHaveCursor::Retained(cursor)) => Some(cursor),
+            None => None,
+            Some(ParticipantHaveCursor::Pending(_)) => unreachable!(),
+        };
+        let page = {
+            let preparation = view.preparation.lock().expect("view preparation lock");
+            if !preparation.ready() {
+                return Err(LogError::StaleCursor);
+            }
+            self.node
+                .log
+                .lock()
+                .expect("log lock")
+                .repository()?
+                .selected_have_page(
+                    preparation.selection()?,
+                    &view.repository,
+                    retained_after,
+                    budget,
+                )?
+        };
+        let next = page
+            .next
+            .map(ParticipantHaveCursor::Retained)
+            .or_else(|| (!view.pending.is_empty()).then_some(ParticipantHaveCursor::Pending(0)));
+        Ok(SyncPage {
+            items: page.items,
+            examined: page.examined,
+            next,
+        })
+    }
+
+    fn validated_inventory_page(
+        &self,
+        view: &ParticipantView,
+        after: Option<i64>,
+        budget: IdPageBudget,
+    ) -> Result<SyncPage<EventId, i64>, LogError> {
+        let preparation = view.preparation.lock().expect("view preparation lock");
+        let (ids, next, complete) = self
+            .node
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .selected_upload_id_rank_page(
+                preparation.selection()?,
+                &view.repository,
+                after.unwrap_or(-1),
+                i64::MAX as u64,
+                budget,
+                |_| {},
+            )?;
+        Ok(SyncPage {
+            items: ids,
+            next: (!complete).then_some(next),
+            examined: budget.examined,
+        })
+    }
+
     fn requested_prepare(
         &self,
         view: &ParticipantView,
@@ -2072,53 +2156,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<SyncPage<EventId, ParticipantHaveCursor>, LogError> {
         budget.validate()?;
         self.validate_view(view)?;
-        if let Some(ParticipantHaveCursor::Pending(start)) = after {
-            if *start > view.pending.len() {
-                return Err(LogError::StaleCursor);
-            }
-            let end = start
-                .saturating_add(budget.ids.min(budget.examined))
-                .min(view.pending.len());
-            let result = SyncPage {
-                items: view.pending[*start..end].to_vec(),
-                examined: end - start,
-                next: (end < view.pending.len()).then_some(ParticipantHaveCursor::Pending(end)),
-            };
-            self.validate_view(view)?;
-            return Ok(result);
-        }
-        let retained_after = match after {
-            Some(ParticipantHaveCursor::Retained(cursor)) => Some(cursor),
-            None => None,
-            Some(ParticipantHaveCursor::Pending(_)) => unreachable!(),
-        };
-        let page = {
-            let preparation = view.preparation.lock().expect("view preparation lock");
-            if !preparation.ready() {
-                return Err(LogError::StaleCursor);
-            }
-            self.node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selected_have_page(
-                    preparation.selection()?,
-                    &view.repository,
-                    retained_after,
-                    budget,
-                )?
-        };
-        let next = page
-            .next
-            .map(ParticipantHaveCursor::Retained)
-            .or_else(|| (!view.pending.is_empty()).then_some(ParticipantHaveCursor::Pending(0)));
+        let page = self.validated_have_page(view, after, budget)?;
         self.validate_view(view)?;
-        Ok(SyncPage {
-            items: page.items,
-            examined: page.examined,
-            next,
-        })
+        Ok(page)
     }
     fn reusable_export(
         &self,
@@ -2336,28 +2376,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         if !work.ready {
             return Ok(None);
         }
-        let preparation = view.preparation.lock().expect("view preparation lock");
-        let (ids, next, complete) = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .selected_upload_id_rank_page(
-                preparation.selection()?,
-                &view.repository,
-                after.unwrap_or(-1),
-                i64::MAX as u64,
-                budget,
-                |_| {},
-            )?;
-        drop(preparation);
+        let page = self.validated_inventory_page(view, after, budget)?;
         self.validate_view(view)?;
-        Ok(Some(SyncPage {
-            items: ids,
-            next: (!complete).then_some(next),
-            examined: budget.examined,
-        }))
+        Ok(Some(page))
     }
     fn recent_page(
         &self,
@@ -2401,8 +2422,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             4
         };
         let result = range.advance_with_page_limit(None, pages, |cursor, budget| {
-            self.requested_inventory_page(view, cursor.copied(), budget)?
-                .ok_or(LogError::StaleCursor)
+            self.validated_inventory_page(view, cursor.copied(), budget)
         });
         drop(range);
         let result = match result {
@@ -2482,7 +2502,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         )?;
         let progress =
             build.advance_with_page_limit(None, if charged { 3 } else { 4 }, |cursor, budget| {
-                self.have_page(view, cursor, budget)
+                self.validated_have_page(view, cursor, budget)
             });
         if progress
             .as_ref()

@@ -111,6 +111,47 @@ fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
         (1, 1, 2),
         "partial preparation also checks the post-step observation; ordered reads bracket the page"
     );
+    // Three pages of 32 IDs fit in one synchronous turn. Each standalone
+    // page still brackets its read, even after the index is ready.
+    use crate::eventlog::sync::range::{RangeProgress, RangeReceiverProgress};
+    store.prepare_range_selection_for_test(&receiver).unwrap();
+    let before = VIEW_CHECKS.get();
+    assert!(matches!(
+        store.range_prepare(&upload).unwrap(),
+        RangeProgress::Ready { count: 96, .. }
+    ));
+    let source_checks = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    let RangeReceiverProgress::Ready(snapshot) = store.range_receiver_prepare(&receiver).unwrap()
+    else {
+        panic!("receiver exceeded one bounded turn");
+    };
+    assert_eq!(snapshot.index().revision(), 96);
+    let receiver_checks = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    let budget = IdPageBudget {
+        ids: 32,
+        examined: 250,
+    };
+    assert_eq!(
+        store
+            .requested_inventory_page(&upload, None, budget)
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        32
+    );
+    assert_eq!(
+        store
+            .have_page(&receiver, None, budget)
+            .unwrap()
+            .items
+            .len(),
+        32
+    );
+    assert_eq!(VIEW_CHECKS.get() - before, 4);
+    assert_eq!((source_checks, receiver_checks), (2, 3));
     node.log
         .lock()
         .unwrap()
@@ -122,6 +163,7 @@ fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
         store.ordered_repair_page(&upload, -1, &[], upload_page_budget()),
         Err(LogError::StaleCursor | LogError::ConversationRetiring)
     ));
+    assert!(store.range_prepare(&upload).is_err());
     assert!(store.range_receiver_prepare(&receiver).is_err());
     assert!(
         store
