@@ -326,8 +326,7 @@ impl Node {
         };
         let mut asset_hash = Sha256::new();
         asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
-        let mut plaintext_hash = Sha256::new();
-        let mut plaintext_len = 0u64;
+        let mut verifier = mesh_blob::BlobStreamVerifier::new(payload.logical.size);
         let mut author = None;
         let mut index = 0u32;
         for header in self.file_headers(file)? {
@@ -364,8 +363,8 @@ impl Node {
                     .await
                     .map_err(|_| unavailable())?;
             }
-            plaintext_len += plaintext.len() as u64;
-            plaintext_hash.update(&plaintext);
+            verifier.push(&plaintext).map_err(|_| unavailable())?;
+
             asset_hash.update(u64::from(index).to_be_bytes());
             asset_hash.update((event.ciphertext.len() as u64).to_be_bytes());
             asset_hash.update(&event.ciphertext);
@@ -458,8 +457,8 @@ impl Node {
                                     .await
                                     .map_err(|_| unavailable())?;
                             }
-                            plaintext_len += plaintext.len() as u64;
-                            plaintext_hash.update(&plaintext);
+                            verifier.push(&plaintext).map_err(|_| unavailable())?;
+
                             asset_hash.update(u64::from(index).to_be_bytes());
                             asset_hash.update((buffer.len() as u64).to_be_bytes());
                             asset_hash.update(&buffer);
@@ -511,9 +510,7 @@ impl Node {
             }
         }
         let asset_digest: [u8; 32] = asset_hash.finalize().into();
-        let checksum: [u8; 32] = plaintext_hash.finalize().into();
-        if plaintext_len != payload.logical.size
-            || checksum != payload.logical.checksum
+        if verifier.finish(&payload.logical.checksum).is_err()
             || asset_digest != descriptor.asset_ciphertext_digest
         {
             return Err(unavailable());

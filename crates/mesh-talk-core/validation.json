@@ -251,6 +251,43 @@
       ]
     },
     {
+      "id": "core-blob-integrity",
+      "paths": [
+        "crates/mesh-talk-core/src/node/account_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/favorite_attachment.rs",
+        "crates/mesh-talk-core/src/node/account_sync/personal_pull.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation/assets.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "account_sync_attachment_receiver_rejects_off_on_revision_before_commit",
+            "account_plain_attachment_can_resume_from_a_certified_replica",
+            "favorite_sync_rejects_wrong_size_then_streams_past_64_mib",
+            "personal_pull_verifies_both_transports_and_refuses_recalled_cards",
+            "explicit_file_assets_resume_over_noise_with_optional_history_off_and_survive_restart",
+            "cancelled_file_intent_cannot_append_a_chunk_received_after_cancellation",
+            "surviving_native_sources_recover_another_lanes_page_and_publish_once"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Verify streamed and paged attachment bytes before authorized publication.",
+        "guide": "docs/architecture/sdk-business-boundary.md",
+        "invariants": [
+          {
+            "name": "Only authenticated page digests may validate ranges. Full stream verification never substitutes for a fresh publication grant.",
+            "reference": "docs/architecture/sdk-business-boundary.md#development-checkout-stream-verification"
+          }
+        ]
+      },
+      "escalation": [
+        "Run the Foundation consumer check on committed snapshots when changing the shared verifier."
+      ]
+    },
+    {
       "id": "core-drive",
       "paths": [
         "crates/mesh-talk-core/src/node/service_router.rs",

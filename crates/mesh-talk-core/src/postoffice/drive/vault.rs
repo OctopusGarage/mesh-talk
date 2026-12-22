@@ -115,7 +115,12 @@ impl Vault {
                     file.write_all(&block).await.ok()?;
                     verifier.push(&block).ok()?;
                 }
-                let trailer = ch.recv().await.ok()?;
+                // A fully retained prefix may still be undergoing the client scan.
+                // Otherwise apply the same idle limit as the next data frame.
+                let trailer = tokio::time::timeout(Duration::from_secs(wait), ch.recv())
+                    .await
+                    .ok()?
+                    .ok()?;
                 let Ok(hash) = verifier.finish(&trailer) else {
                     drop(file);
                     tokio::fs::remove_file(&partial).await.ok()?;
@@ -174,6 +179,63 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+    #[tokio::test(start_paused = true)]
+    async fn missing_trailer_releases_writer_and_allows_full_prefix_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault {
+            root: root.path().into(),
+            bytes_per_device: 10,
+            reserve_bytes: 64 << 20,
+            writer: Default::default(),
+        };
+        let office = DeviceIdentity::generate();
+        let client = DeviceIdentity::generate();
+        let id = Uuid::new_v4();
+        let path = vault
+            .directory(&client.public().user_id())
+            .unwrap()
+            .join(id.to_string());
+        let partial = path.with_extension("upload");
+        for retry in [false, true] {
+            let (a, b) = tokio::io::duplex(4096);
+            let public = office.public();
+            let (served, ()) = tokio::join!(
+                async {
+                    let mut ch = SecureChannel::accept(a, &office).await.unwrap();
+                    vault.serve(&mut ch, Request::Retain(id, 6)).await
+                },
+                async {
+                    let mut ch = SecureChannel::connect(b, &client, Some(&public))
+                        .await
+                        .unwrap();
+                    let first = ch.recv().await.unwrap();
+                    if retry {
+                        assert_eq!(first, 6u64.to_le_bytes());
+                        tokio::time::sleep(Duration::from_secs(12)).await;
+                        let hash: [u8; 32] = Sha256::digest(b"cipher").into();
+                        ch.send(&hash).await.unwrap();
+                        assert_eq!(ch.recv().await.unwrap(), hash);
+                    } else {
+                        assert_eq!(first, b"ready");
+                        ch.send(b"cipher").await.unwrap();
+                        assert!(vault.writer.try_lock().is_err());
+                        assert!(
+                            tokio::time::timeout(Duration::from_secs(20), ch.recv())
+                                .await
+                                .unwrap()
+                                .is_err()
+                        );
+                    }
+                }
+            );
+            assert!(vault.writer.try_lock().is_ok());
+            assert_eq!(served.is_some(), retry);
+            assert_eq!(path.exists(), retry);
+            assert_eq!(partial.exists(), !retry);
+        }
+        assert_eq!(std::fs::read(path).unwrap(), b"cipher");
+    }
+
     #[tokio::test]
     async fn resumed_receipt_requires_the_entire_ciphertext() {
         let root = tempfile::tempdir().unwrap();

@@ -1925,8 +1925,7 @@ impl Node {
         {
             return false;
         }
-        let mut hasher = Sha256::new();
-        let mut total = 0u64;
+        let mut verifier = mesh_blob::BlobStreamVerifier::new(manifest.size());
         let mut buffer = vec![0u8; MAX_CHUNK];
         loop {
             let Ok(read) = source.read(&mut buffer).await else {
@@ -1941,8 +1940,9 @@ impl Node {
             {
                 return false;
             }
-            total += read as u64;
-            hasher.update(&buffer[..read]);
+            if verifier.push(&buffer[..read]).is_err() {
+                return false;
+            }
             if self
                 .send_account_content_frame(
                     channel,
@@ -1960,9 +1960,7 @@ impl Node {
                 return false;
             }
         }
-        let actual: [u8; 32] = hasher.finalize().into();
-        if total == manifest.size()
-            && actual == manifest.checksum()
+        if verifier.finish(&manifest.checksum()).is_ok()
             && self
                 .select_attachment_for_sibling(file_conv, channel.peer_identity(), Some(&selected))
                 .is_ok_and(|value| value.is_some())
@@ -2069,8 +2067,7 @@ impl Node {
             .await?;
         let mut staging: Option<tempfile::TempDir> = None;
         let mut output: Option<tokio::fs::File> = None;
-        let mut hasher = Sha256::new();
-        let mut received = 0u64;
+        let mut verifier = mesh_blob::BlobStreamVerifier::new(manifest.size());
         loop {
             let bytes = tokio::time::timeout(READ_TIMEOUT, channel.recv())
                 .await
@@ -2175,11 +2172,9 @@ impl Node {
                     if bytes.is_empty() || bytes.len() > MAX_CHUNK {
                         return Err(NodeError::File("invalid attachment chunk".into()));
                     }
-                    received = received.saturating_add(bytes.len() as u64);
-                    if received > manifest.size() {
+                    if verifier.push(&bytes).is_err() {
                         return Err(NodeError::File("attachment exceeds manifest size".into()));
                     }
-                    hasher.update(&bytes);
                     use tokio::io::AsyncWriteExt;
                     output
                         .as_mut()
@@ -2189,8 +2184,7 @@ impl Node {
                         .map_err(|e| NodeError::File(format!("attachment staging: {e}")))?;
                 }
                 AccountHistoryFrame::AttachmentComplete if output.is_some() => {
-                    let actual: [u8; 32] = hasher.finalize().into();
-                    if received != manifest.size() || actual != manifest.checksum() {
+                    if verifier.finish(&manifest.checksum()).is_err() {
                         return Err(NodeError::File("attachment checksum mismatch".into()));
                     }
                     output

@@ -493,7 +493,10 @@ impl ReceiveIndex {
                         .chunk_range(index)
                         .map_err(|_| io::ErrorKind::InvalidData)?;
                     let len = len as usize;
-                    if chunk_hash(receiver.inspect(target, offset, len)?) == expected {
+                    if layout
+                        .verify_chunk(index, expected, receiver.inspect(target, offset, len)?)
+                        .is_ok()
+                    {
                         continue;
                     }
                 }
@@ -1055,7 +1058,7 @@ async fn receive_plain_payload(
     )
     .await
     .map_err(timeout_error)??;
-    if chunk_hash(bytes) != hash {
+    if layout.verify_chunk(index, hash, bytes).is_err() {
         return Err(SessionError::UnexpectedMessage.into());
     }
     Ok(())

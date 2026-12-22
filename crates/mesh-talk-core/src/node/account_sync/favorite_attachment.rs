@@ -205,8 +205,7 @@ impl Node {
                     })
                     .map_err(|_| unavailable())?;
                 }
-                let mut hash = Sha256::new();
-                let mut remaining = size;
+                let mut verifier = mesh_blob::BlobStreamVerifier::new(size);
                 let mut sink = ChunkWriter(|bytes: &[u8]| {
                     if tx.is_closed()
                         || !node.favorite_transfer_allowed(&peer, revision)
@@ -214,10 +213,9 @@ impl Node {
                     {
                         return Err(io::Error::other("favorite transfer stopped"));
                     }
-                    remaining = remaining
-                        .checked_sub(bytes.len() as u64)
-                        .ok_or_else(|| io::Error::other("oversized favorite attachment"))?;
-                    hash.update(bytes);
+                    verifier
+                        .push(bytes)
+                        .map_err(|_| io::Error::other("oversized favorite attachment"))?;
                     if sending {
                         for chunk in bytes.chunks(MAX_CHUNK) {
                             tx.blocking_send(AccountHistoryFrame::AttachmentChunk {
@@ -231,16 +229,15 @@ impl Node {
                 node.favorite_media
                     .copy_decrypted(file, &mut sink)
                     .map_err(file_error)?;
-                if remaining != 0 || !active.refresh(&node) {
+                if !active.refresh(&node) {
                     return Err(unavailable());
                 }
-                let digest: [u8; 32] = hash.finalize().into();
                 if sending {
-                    if checksum != Some(digest) {
-                        return Err(unavailable());
-                    }
+                    verifier
+                        .finish(&checksum.ok_or_else(unavailable)?)
+                        .map_err(|_| unavailable())?;
                 } else {
-                    checksum = Some(digest);
+                    checksum = Some(verifier.checksum().map_err(|_| unavailable())?);
                 }
             }
             Ok(())
@@ -409,19 +406,17 @@ impl Node {
                 .map_err(file_error)
         });
         let receive = async {
-            let mut remaining = size;
-            let mut hash = Sha256::new();
+            let mut verifier = mesh_blob::BlobStreamVerifier::new(size);
             loop {
                 match receive_frame(&mut channel, READ_TIMEOUT).await? {
-                    AccountHistoryFrame::AttachmentChunk { bytes }
-                        if remaining >= bytes.len() as u64 =>
-                    {
-                        remaining -= bytes.len() as u64;
-                        hash.update(&bytes);
+                    AccountHistoryFrame::AttachmentChunk { bytes } => {
+                        verifier.push(&bytes).map_err(|_| {
+                            NodeError::Channel("unexpected favorite attachment response".into())
+                        })?;
                         tx.send(bytes).await.map_err(|_| unavailable())?;
                     }
-                    AccountHistoryFrame::AttachmentComplete if remaining == 0 => {
-                        if <[u8; 32]>::from(hash.finalize()) != sha256 {
+                    AccountHistoryFrame::AttachmentComplete if verifier.remaining() == 0 => {
+                        if verifier.finish(&sha256).is_err() {
                             return Err(NodeError::Channel(
                                 "favorite attachment checksum mismatch".into(),
                             ));

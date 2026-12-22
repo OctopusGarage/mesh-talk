@@ -63,7 +63,18 @@ before sending and [retained ciphertext](../../crates/mesh-talk-core/src/postoff
 against a trailer after replaying any saved prefix. Empty streams require the
 empty digest. Overflow, truncation and digest mismatch prevent publication.
 Hosts retain frame limits, authorization, durable commit and receipt ordering.
-Run the `core-drive` consumer contract against both committed checkouts.
+Account attachments, Favorites, personal downloads and group file assets
+share the same stream check. Only legacy Favorites without a stored checksum
+use `checksum()` to announce a digest before streaming. Group asset ciphertext
+keeps its domain, index and length binding. For paged attachments, authenticate
+the page before calling `BlobLayout::verify_chunk` with the selected digest.
+Recheck the final object even when all progress bits are set.
+
+An office waits up to ten idle seconds for a trailer after a body frame.
+A fully retained prefix leaves the client its original scan budget under the
+absolute five-minute deadline. A disconnect or timeout preserves resumable
+bytes without issuing a receipt. A mismatched trailer discards the partial.
+Run `core-blob-integrity` and `core-drive` against both committed checkouts.
 
 ### Applying the boundary by feature
 

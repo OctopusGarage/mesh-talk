@@ -89,7 +89,11 @@ range selection. Keep the existing low-bit-first bytes, authenticated digest
 pages, staged writes and final publication in the [attachment owner](architecture/attachment-transfer.md).
 A progress bit cannot authorize a chunk or replace whole-object verification.
 The SDK sparse receiver needs a complete digest table, while this transport
-verifies bounded pages independently.
+verifies bounded pages independently. Pass each authenticated digest to
+`BlobLayout::verify_chunk` for both live and staged ranges. Keep signed page
+formats and whole-file publication checks in the host. Generate a checksum
+only for legacy sources without a prior commitment. Verify every received
+stream against its declared length and expected digest.
 
 ## Size range scratch by committed work
 
