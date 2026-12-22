@@ -4260,6 +4260,7 @@ async function send(text?: string, automatic = false) {
       true;
   retry.hidden = true;
   status.textContent = "";
+  $("send").setAttribute("aria-busy", "true");
   let queued = !text;
   try {
     if (text) {
@@ -4375,6 +4376,7 @@ async function send(text?: string, automatic = false) {
         "正在重连，消息已保存。",
       );
   } finally {
+    $("send").removeAttribute("aria-busy");
     sending =
       $("return").disabled =
       $("forwarding").disabled =

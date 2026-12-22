@@ -260,7 +260,7 @@ export function VerifyContactDialog({
               data-testid="verify-verified-banner"
               className="flex items-center gap-2 rounded-lg border border-verified/40 bg-verified/10 px-3 py-2 text-sm font-medium text-verified"
             >
-              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <ShieldCheck className="verified-mark h-4 w-4 shrink-0" />
               {t("verify.verifiedBanner", { name })}
             </div>
           ) : (

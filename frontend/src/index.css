@@ -1586,3 +1586,212 @@ select.app-select:disabled {
     background-image: none;
   }
 }
+
+/* Decorative marks only. The operation owns the status text and lifetime.
+   Long waits settle to a static mark without keeping the WebView animating. */
+.unlock-orbit::before,
+.unlock-orbit::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 50% 3px,
+    currentColor 3px,
+    transparent 3.5px
+  );
+  box-shadow: inset 0 0 0 1px hsl(var(--signal) / 0.21);
+}
+.unlock-orbit::after {
+  inset: 7px;
+  transform: rotate(135deg);
+  background: radial-gradient(
+    circle at 50% 2px,
+    currentColor 2px,
+    transparent 2.5px
+  );
+}
+.contact-skeleton {
+  height: 96px;
+  --placeholder: hsl(var(--muted-foreground) / 0.16);
+  background-image:
+    radial-gradient(
+      circle at 16px 24px,
+      var(--placeholder) 15px,
+      transparent 16px
+    ),
+    linear-gradient(
+      transparent 14px,
+      var(--placeholder) 14px 22px,
+      transparent 22px
+    ),
+    linear-gradient(
+      transparent 27px,
+      var(--placeholder) 27px 33px,
+      transparent 33px
+    );
+  background-size:
+    100% 48px,
+    36% 48px,
+    54% 48px;
+  background-position:
+    0 0,
+    42px 0,
+    42px 0;
+  background-repeat: repeat-y;
+}
+.history-skeleton {
+  display: grid;
+  width: min(76%, 19rem);
+  gap: 12px;
+  color: hsl(var(--muted-foreground) / 0.16);
+}
+.history-skeleton span {
+  width: 63%;
+  height: 26px;
+  border-radius: 12px 12px 12px 4px;
+  background: currentColor;
+}
+.history-skeleton span:nth-child(2) {
+  justify-self: end;
+  width: 44%;
+  border-radius: 12px 12px 4px;
+  color: hsl(var(--signal) / 0.14);
+}
+.history-skeleton span:last-child {
+  width: 76%;
+}
+/* The sweep represents a search, with no synthetic peer positions. */
+.discovery-radar {
+  border-radius: 50%;
+  border: 1px solid;
+  background: radial-gradient(
+    circle,
+    currentColor 1px,
+    transparent 1.5px 3px,
+    currentColor 3.5px,
+    transparent 4px
+  );
+}
+.discovery-radar::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: conic-gradient(
+    from -45deg,
+    transparent,
+    currentColor 43deg,
+    transparent 46deg
+  );
+}
+.connection-pulse {
+  position: relative;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline: 4px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.call-wave {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 14px;
+  margin-inline-end: 8px;
+  vertical-align: middle;
+}
+.call-wave i {
+  width: 2px;
+  height: 5px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.call-wave i:nth-child(even) {
+  height: 9px;
+}
+.call-wave i:nth-child(3) {
+  height: 13px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .unlock-orbit::before {
+    animation: mesh-turn 3s linear 4;
+  }
+  .unlock-orbit::after {
+    animation: mesh-turn 2.4s linear reverse 5;
+  }
+  .discovery-radar::before {
+    animation: mesh-turn 3s linear 3;
+  }
+  .contact-skeleton,
+  .history-wait {
+    animation: wait-reveal 160ms ease-out 200ms backwards;
+  }
+  .history-skeleton {
+    animation: wait-breathe 1.6s ease-in-out 360ms 3;
+  }
+  .connection-pulse::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid;
+    border-radius: inherit;
+    animation: connection-ring 1.6s ease-out 4 forwards;
+  }
+  .call-wave i {
+    animation: call-level 1s ease-in-out 6;
+  }
+  .call-wave i:nth-child(2) {
+    animation-delay: 90ms;
+  }
+  .call-wave i:nth-child(3) {
+    animation-delay: 180ms;
+  }
+  .call-wave i:nth-child(4) {
+    animation-delay: 270ms;
+  }
+  .call-wave i:nth-child(5) {
+    animation-delay: 360ms;
+  }
+  .verified-mark path:last-child,
+  .action-success path {
+    animation: confirm-action 300ms ease-out;
+  }
+}
+@keyframes mesh-turn {
+  to {
+    rotate: 1turn;
+  }
+}
+@keyframes wait-reveal {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes wait-breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+@keyframes connection-ring {
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+@keyframes call-level {
+  50% {
+    transform: scaleY(0.38);
+  }
+}
+@keyframes confirm-action {
+  from {
+    stroke-dasharray: 0 32;
+  }
+  to {
+    stroke-dasharray: 32 32;
+  }
+}

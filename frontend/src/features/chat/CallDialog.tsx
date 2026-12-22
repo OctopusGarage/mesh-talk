@@ -479,6 +479,15 @@ export function CallDialog() {
                     </p>
                   )}
                   <p className="text-sm text-white/70">
+                    {phase === "connecting" && (
+                      <span aria-hidden="true" className="call-wave">
+                        <i />
+                        <i />
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    )}
                     {t(
                       phase === "outgoing" && remoteRinging
                         ? "call.ringing"

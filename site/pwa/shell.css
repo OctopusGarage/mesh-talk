@@ -1192,3 +1192,128 @@ main header #avatar {
   display: block;
   padding: 0.75rem 1rem;
 }
+
+/* Keep placeholders outside the verified contact rows and their focus order. */
+#contacts[aria-busy="true"]:empty::before {
+  content: "";
+  display: block;
+  height: 204px;
+  --placeholder: color-mix(in srgb, var(--muted) 16%, transparent);
+  background-image:
+    radial-gradient(
+      circle at 32px 34px,
+      var(--placeholder) 18px,
+      transparent 19px
+    ),
+    linear-gradient(
+      transparent 20px,
+      var(--placeholder) 20px 31px,
+      transparent 31px
+    ),
+    linear-gradient(
+      transparent 38px,
+      var(--placeholder) 38px 46px,
+      transparent 46px
+    );
+  background-size:
+    100% 68px,
+    36% 68px,
+    55% 68px;
+  background-position:
+    0 0,
+    64px 0,
+    64px 0;
+  background-repeat: repeat-y;
+}
+#launch::before {
+  content: "";
+  display: block;
+  margin: 0 auto 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line);
+  background:
+    radial-gradient(circle, var(--accent) 5px, transparent 6px),
+    radial-gradient(circle at 50% 3px, var(--accent) 3px, transparent 3.5px),
+    radial-gradient(circle at 50% 45px, var(--accent) 2px, transparent 2.5px);
+}
+#pair[aria-busy="true"] ~ #pair-status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline: 5px 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#review-network strong::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 7px;
+  border: solid var(--accent);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-3px) rotate(-45deg);
+  margin-inline-end: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #launch::before {
+    animation: launch-orbit 3s linear 4;
+  }
+  #contacts[aria-busy="true"]:empty::before {
+    animation:
+      contact-reveal 160ms ease-out 200ms backwards,
+      contact-breathe 1.6s ease-in-out 360ms 3;
+  }
+  #pair[aria-busy="true"] ~ #pair-status::before {
+    animation: pairing-pulse 1.6s ease-out 4;
+  }
+  #review-network strong::before {
+    animation: link-confirm 300ms ease-out;
+  }
+  @keyframes launch-orbit {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @keyframes contact-reveal {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes contact-breathe {
+    50% {
+      opacity: 0.55;
+    }
+  }
+  @keyframes pairing-pulse {
+    from {
+      box-shadow: 0 0 0 0 var(--accent);
+    }
+    to {
+      box-shadow: 0 0 0 6px transparent;
+    }
+  }
+  @keyframes link-confirm {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+  }
+}
+
+#send[aria-busy="true"] svg {
+  display: none;
+}
+#send[aria-busy="true"]::before {
+  content: "";
+  width: 22px;
+  height: 6px;
+  background: radial-gradient(circle, currentColor 2px, transparent 2.5px)
+    center / 8px 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #send[aria-busy="true"]::before {
+    animation: contact-breathe 1.2s ease-in-out 200ms 3;
+  }
+}

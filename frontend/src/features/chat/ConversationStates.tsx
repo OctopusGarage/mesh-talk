@@ -1,7 +1,8 @@
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CircleAlert, Loader2, MessagesSquare } from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { CircleAlert, MessagesSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { obs } from "@/lib/api";
@@ -131,8 +132,11 @@ export function UnlockingState() {
       role="status"
       className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center"
     >
-      <div className="relative flex h-16 w-16 items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-signal" />
+      <div
+        aria-hidden="true"
+        className="unlock-orbit relative grid size-16 place-items-center text-signal"
+      >
+        <Logo size={34} />
       </div>
       <div>
         <p className="font-display text-lg font-semibold tracking-tight">

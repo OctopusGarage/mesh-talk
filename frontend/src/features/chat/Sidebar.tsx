@@ -23,7 +23,6 @@ import {
   ChevronsDown,
   ChevronDown,
   Network,
-  Radar,
   Wifi,
   WifiOff,
   X,
@@ -634,6 +633,9 @@ export function Sidebar({
                       ? "contactVisibility.loadError"
                       : "common.loading",
                   )}
+                  {!policyError && (
+                    <div aria-hidden="true" className="contact-skeleton" />
+                  )}
                   {policyError && (
                     <button
                       type="button"
@@ -850,10 +852,21 @@ export function Sidebar({
                 </span>
                 {connection !== "ready" && (
                   <span className="flex items-center gap-1.5">
-                    {connection === "starting" || connection === "searching" ? (
-                      <Radar
+                    {connection === "searching" ? (
+                      <span
                         aria-hidden="true"
-                        className="h-3.5 w-3.5 shrink-0 text-signal"
+                        className="discovery-radar size-4 shrink-0 text-signal"
+                      />
+                    ) : connection === "starting" ||
+                      connection === "reconnecting" ? (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "connection-pulse",
+                          connection === "reconnecting"
+                            ? "text-attention"
+                            : "text-signal",
+                        )}
                       />
                     ) : connection === "no-network" ||
                       connection === "failed" ? (

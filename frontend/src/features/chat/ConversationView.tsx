@@ -63,13 +63,7 @@ import {
 } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  ChevronDown,
-  CircleAlert,
-  Loader2,
-  MessagesSquare,
-  Upload,
-} from "lucide-react";
+import { ChevronDown, CircleAlert, MessagesSquare, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
@@ -961,12 +955,13 @@ export function ConversationView() {
           <div
             role="status"
             aria-busy="true"
-            className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+            className="history-wait flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
           >
-            <Loader2
-              className="h-5 w-5 animate-spin text-signal motion-reduce:animate-none"
-              aria-hidden="true"
-            />
+            <div aria-hidden="true" className="history-skeleton">
+              <span />
+              <span />
+              <span />
+            </div>
             {t("redesign.loadingHistory")}
           </div>
         )}

@@ -121,7 +121,7 @@ export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
           >
             <Check
               aria-hidden="true"
-              className="mt-0.5 h-5 w-5 shrink-0 text-verified"
+              className="action-success mt-0.5 h-5 w-5 shrink-0 text-verified"
             />
             <span className="min-w-0 flex-1">{t("linkDevice.linked")}</span>
             <button
@@ -776,7 +776,7 @@ function OwnedLinkDeviceDialog({
                     {code.replace(/(.{4})(?=.)/g, "$1 ")}
                   </span>
                   {copyStatus === "copied" ? (
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-verified" />
+                    <Check className="action-success mt-0.5 h-4 w-4 shrink-0 text-verified" />
                   ) : (
                     <Copy className="mt-0.5 h-4 w-4 shrink-0 opacity-40 group-hover:opacity-100" />
                   )}
@@ -958,12 +958,7 @@ function OwnedLinkDeviceDialog({
               aria-busy={busy}
               className="h-auto min-h-10 w-full whitespace-normal py-2"
             >
-              {busy && (
-                <Loader2
-                  aria-hidden="true"
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                />
-              )}
+              {busy && <span aria-hidden="true" className="connection-pulse" />}
               <span
                 aria-live="polite"
                 className="min-w-0 [overflow-wrap:anywhere]"

@@ -22,6 +22,7 @@ const { chatState, policyState } = vi.hoisted(() => ({
     favorites: {},
     peers: [] as PeerInfo[],
     members: [] as ChannelMemberInfo[],
+    loading: false,
     messages: {},
     historyError: null as string | null,
     historyFailure: null as string | null,
@@ -267,6 +268,7 @@ beforeEach(async () => {
     pending: {},
   });
   chatState.active = null;
+  chatState.loading = false;
   chatState.messages = {};
   chatState.historyError = null;
   chatState.historyFailure = null;
@@ -326,18 +328,34 @@ it("shows the unlock state while the node is starting", () => {
   chatState.ready = false;
   const html = renderToStaticMarkup(createElement(ConversationView));
 
+  expect(html).toContain("unlock-orbit");
   expect(html).toContain(i18n.t("conversation.unlockingTitle"));
   expect(html).not.toContain(i18n.t("redesign.connectionHelp"));
 });
 
-it("replaces the unlock spinner with recovery when startup fails", () => {
+it("replaces the unlock orbit with recovery when startup fails", () => {
   chatState.ready = false;
   chatState.bootFailed = true;
   const html = renderToStaticMarkup(createElement(ConversationView));
 
+  expect(html).not.toContain("unlock-orbit");
   expect(html).toContain("Couldn’t start Mesh-Talk");
   expect(html).toContain(i18n.t("diagnostics.revealLogs"));
   expect(html).not.toContain(i18n.t("conversation.unlockingTitle"));
+});
+
+it("only shows history placeholders until real messages are available", () => {
+  chatState.active = { kind: "channel", id: "group", name: "Group" };
+  chatState.loading = true;
+  const pending = renderToStaticMarkup(createElement(ConversationView));
+  expect(pending).toContain("history-skeleton");
+  expect(pending).toContain(i18n.t("redesign.loadingHistory"));
+  chatState.messages = {
+    "channel:group": [{ id: "kept", text: "Hello", at: 1 }],
+  };
+  const cached = renderToStaticMarkup(createElement(ConversationView));
+  expect(cached).not.toContain("history-skeleton");
+  expect(cached).toContain('role="log"');
 });
 
 it.each(["loading", "failed"] as const)(
