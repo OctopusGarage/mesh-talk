@@ -1939,6 +1939,15 @@ page of acknowledgements must allow later rows to progress. A changed view
 restarts selection. Explicit target confirmation still requires fresh custody.
 Keep one pending contiguous rank and authenticated remote binding with each
 existing upload owner or displaced prefix. Add no timers or per-event writes.
+For a sparse completed publication retain at most 64 inclusive runs (1,024
+bytes of endpoints) inside the existing 16 KiB receipt limit. Take ranks
+from the same selected rows, with no extra SQL or idle wake. Overflow may
+repeat work but must never bridge a gap. In
+`sparse_history_publication_reuses_only_acknowledged_selections`, eviction
+and one append after an excluded row and 48 acknowledged rows must produce
+zero repeated probes of those 48 rows. Recheck explicit targets and allow
+newly eligible rows. This bound covers probes, not selection scan time.
+
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one
 append. The new message must arrive with zero probes for the 37 older messages.

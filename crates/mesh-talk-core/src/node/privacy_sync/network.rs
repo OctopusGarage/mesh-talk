@@ -101,6 +101,7 @@ pub(in crate::node) struct HistoryUploadPage {
 }
 
 pub(in crate::node) struct HistoryUploadIdPage {
+    pub(in crate::node) ranks: Vec<i64>,
     pub(in crate::node) ids: Vec<EventId>,
     pub(in crate::node) next_rank: i64,
     pub(in crate::node) complete: bool,
@@ -771,6 +772,7 @@ impl GuardedSyncStore<'_> {
         if !*upload.export_ready.lock().expect("upload export lock") {
             return Err(LogError::StaleCursor);
         }
+        let mut ranks = Vec::new();
         let (ids, next_rank, complete) = {
             let preparation = upload
                 .view
@@ -793,10 +795,12 @@ impl GuardedSyncStore<'_> {
                         .history_generation()
                         .map_or(0, |generation| generation.count),
                     budget,
+                    |rank| ranks.push(rank),
                 )?
         };
         self.validate_history_upload(upload)?;
         Ok(HistoryUploadIdPage {
+            ranks,
             ids,
             next_rank,
             complete,
@@ -2345,6 +2349,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 after.unwrap_or(-1),
                 i64::MAX as u64,
                 budget,
+                |_| {},
             )?;
         drop(preparation);
         self.validate_view(view)?;

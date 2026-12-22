@@ -461,6 +461,14 @@ row of the open group. Keep the internal delivery wake and use the existing
 [desktop revisions](event-driven-design.md) for host notification. Unknown
 delivery changes retain the broader refresh. No extra timer or reader is needed.
 
+## Preserve acknowledged history across selection gaps
+
+An excluded early row can prevent a contiguous dispatch prefix from advancing.
+Keep bounded acknowledged runs in the existing signed publication receipt.
+Reapply current authorization and [mailbox qualification](network-design-reference.md)
+before reuse. Prefer extra probes on overflow to skipping an unknown rank.
+Only a fresh custody check can confirm an explicit target.
+
 ## Keep completed send work independent of receive checkpoint capacity
 
 When receive checkpoints occupy the optional store, a publication may lose

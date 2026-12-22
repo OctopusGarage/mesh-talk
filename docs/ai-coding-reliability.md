@@ -2880,6 +2880,12 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+For filtered ordered scans, distinguish examined rows from acknowledged work.
+Test an excluded first row, eviction, append and later eligibility of the gap.
+The publication owner must avoid repeating acknowledged rows without losing
+the newly eligible row, as in
+`sparse_history_publication_reuses_only_acknowledged_selections`.
+
 For repeated ordered scans, test a second and third sweep at capacity,
 capacity plus one and a larger working set. An entry bound alone can hide
 a complete miss cycle. For direct mapping, include distinct IDs that

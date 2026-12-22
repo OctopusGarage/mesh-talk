@@ -3713,8 +3713,13 @@ Legacy selection still requires a separate scope-matched custody request.
 For send-only background publication the signed mailbox checkpoint can also
 retain the logical-order job and last contiguous rank actually dispatched. A
 fresh remote binding and nonregressing floor qualify reuse across an ordinary
-local append. Selection gaps, replaced order jobs and missing checkpoints fall
-back to current authorized traversal. Skipping a dispatched prefix returns no
+local append. After a selection gap the sender still traverses the authorized
+selection. It can skip individual selected ranks covered by acknowledged runs
+in the same order job and within the current count. A signed MTHP2 envelope
+carries these runs only for completed background history publication. Plain
+and MTHP1 receipts retain their encodings. Unknown evidence, replaced order
+jobs, relay replacement or floor rollback require ordinary work. Neither
+duplex nor file transfers use these runs. Skipping prior dispatch returns no
 selected IDs and cannot confirm an explicit target. When cancellation splits
 a dense publication page, the exclusive upload owner may retain the last
 acknowledged rank, its order job and the observed relay binding and floors.

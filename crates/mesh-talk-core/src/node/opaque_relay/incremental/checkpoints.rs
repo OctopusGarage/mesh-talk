@@ -86,7 +86,13 @@ struct PreviousTargetReceipt {
 }
 
 const DISPATCH_RECEIPT_MARKER: &[u8] = b"MTHP1";
+const SPARSE_RECEIPT_MARKER: &[u8] = b"MTHP2";
 fn receipt_bytes(receipt: &Receipt) -> bincode::Result<Vec<u8>> {
+    if let Some(sparse) = &receipt.sparse {
+        let mut bytes = SPARSE_RECEIPT_MARKER.to_vec();
+        bincode::serialize_into(&mut bytes, &(receipt, receipt.dispatched, sparse))?;
+        return Ok(bytes);
+    }
     if let Some(prefix) = receipt.dispatched {
         let mut bytes = DISPATCH_RECEIPT_MARKER.to_vec();
         bincode::serialize_into(&mut bytes, &(receipt, prefix))?;
@@ -99,6 +105,23 @@ fn receipt_bytes(receipt: &Receipt) -> bincode::Result<Vec<u8>> {
 fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
     // Ordinary receipts keep their deployed encoding. Its leading Option tag
     // cannot collide with the ASCII marker on a dispatch-prefix envelope.
+    if let Some(body) = bytes.strip_prefix(SPARSE_RECEIPT_MARKER) {
+        let (mut receipt, prefix, sparse): (Receipt, Option<DispatchedRanks>, SparseDispatch) =
+            bounded(body)?;
+        if !sparse.valid()
+            || prefix.is_some_and(|p| p.job != sparse.job || p.last < 0)
+            || receipt.completed.as_ref()?.targets.len() > MAX_RESULTS
+            || receipt.session_only
+            || receipt.cursor.is_some()
+            || receipt.repair.is_some()
+            || !receipt.pending.is_empty()
+        {
+            return None;
+        }
+        receipt.dispatched = prefix;
+        receipt.sparse = Some(sparse);
+        return Some(receipt);
+    }
     if let Some(body) = bytes.strip_prefix(DISPATCH_RECEIPT_MARKER) {
         let (mut receipt, prefix): (Receipt, DispatchedRanks) = bounded(body)?;
         if prefix.last < 0
@@ -136,6 +159,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: old.completed,
+                sparse: None,
                 dispatched: None,
                 repair: None,
             })
@@ -155,6 +179,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: None,
+                sparse: None,
                 dispatched: None,
                 repair: None,
             })
@@ -169,6 +194,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: None,
+                sparse: None,
                 dispatched: None,
                 repair: None,
             })
@@ -631,6 +657,7 @@ impl Node {
             runtime,
             session_only: false,
             completed: None,
+            sparse: None,
             dispatched: None,
             repair: None,
         })
@@ -1009,6 +1036,7 @@ mod tests {
             runtime: [1; 16],
             session_only: false,
             completed: Some(proof),
+            sparse: None,
             dispatched: Some(DispatchedRanks {
                 job: [3; 16],
                 last: 4,
@@ -1033,6 +1061,40 @@ mod tests {
         receipt.session_only = false;
         receipt.completed.as_mut().unwrap().remote.conversation = ConversationId::new([9; 32]);
         assert_eq!(classify(&receipt), Some(Shape));
+    }
+
+    #[test]
+    fn sparse_dispatch_preserves_gaps_and_rejects_invalid_signed_shapes() {
+        let mut sparse = SparseDispatch {
+            job: [7; 16],
+            runs: Vec::new(),
+        };
+        for n in 0..=SparseDispatch::LIMIT {
+            sparse.acknowledge((n * 2) as i64);
+        }
+        assert_eq!(sparse.runs.len(), SparseDispatch::LIMIT);
+        assert!(!sparse.contains(1));
+        assert!(!sparse.contains((SparseDispatch::LIMIT * 2) as i64));
+        sparse.acknowledge(1);
+        assert_eq!(sparse.runs[0], (0, 2));
+        assert!(!sparse.contains(3));
+        let mut receipt = Receipt {
+            cursor: None,
+            pending: vec![],
+            epoch: 1,
+            source_floor: 1,
+            runtime: [1; 16],
+            session_only: false,
+            completed: Some(fixture_certificate()),
+            repair: None,
+            dispatched: None,
+            sparse: Some(sparse),
+        };
+        let bytes = receipt_bytes(&receipt).unwrap();
+        assert!(receipt_body(&bytes).unwrap() == receipt);
+        assert!(receipt_body(&bytes[..bytes.len() - 1]).is_none());
+        receipt.sparse.as_mut().unwrap().runs[1] = (2, 5);
+        assert!(receipt_body(&receipt_bytes(&receipt).unwrap()).is_none());
     }
 
     fn fixture_certificate() -> CompletedUpload {
@@ -1146,6 +1208,7 @@ mod tests {
             runtime: [0; 16],
             session_only: false,
             completed: Some(proof),
+            sparse: None,
             dispatched: None,
             repair: Some(Repair {
                 captured: MailboxCursor {
@@ -2166,6 +2229,7 @@ mod tests {
             runtime,
             session_only: false,
             completed: None,
+            sparse: None,
             dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),
@@ -2445,6 +2509,7 @@ mod tests {
             runtime,
             session_only: false,
             completed: None,
+            sparse: None,
             dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),
@@ -2655,6 +2720,7 @@ mod tests {
             runtime: old_runtime,
             session_only: false,
             completed: None,
+            sparse: None,
             dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),

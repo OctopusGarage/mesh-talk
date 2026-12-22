@@ -922,6 +922,8 @@ pub(super) struct State {
     history_ids: VecDeque<(EventId, Option<EventId>)>,
     history_hints: Vec<(EventId, EventId)>,
     dense_page: Option<DispatchedRanks>,
+    sparse: Option<SparseDispatch>,
+    pending_ranks: VecDeque<i64>,
     dispatched: Option<DispatchedRanks>,
     history_after: i64,
     history_complete: bool,
@@ -1004,8 +1006,57 @@ impl DispatchedRanks {
     }
 }
 
+/// Exact acknowledged logical ranks beyond a selection gap. Re-evaluate the
+/// current selection on every changed stamp. Never infer anything about a gap.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct SparseDispatch {
+    job: [u8; 16],
+    runs: Vec<(i64, i64)>,
+}
+
+impl SparseDispatch {
+    const LIMIT: usize = 64;
+
+    fn valid(&self) -> bool {
+        !self.runs.is_empty()
+            && self.runs.len() <= Self::LIMIT
+            && self
+                .runs
+                .iter()
+                .all(|&(first, last)| first >= 0 && first <= last)
+            && self.runs.windows(2).all(|pair| pair[0].1 < pair[1].0)
+    }
+
+    fn contains(&self, rank: i64) -> bool {
+        let i = self.runs.partition_point(|&(_, last)| last < rank);
+        self.runs.get(i).is_some_and(|&(first, _)| first <= rank)
+    }
+
+    fn acknowledge(&mut self, rank: i64) {
+        let i = self.runs.partition_point(|&(_, last)| last < rank);
+        if self.runs.get(i).is_some_and(|&(first, _)| first <= rank) {
+            return;
+        }
+        let left = i > 0 && self.runs[i - 1].1.checked_add(1) == Some(rank);
+        let right = self
+            .runs
+            .get(i)
+            .is_some_and(|&(first, _)| rank.checked_add(1) == Some(first));
+        match (left, right) {
+            (true, true) => self.runs[i - 1].1 = self.runs.remove(i).1,
+            (true, false) => self.runs[i - 1].1 = rank,
+            (false, true) => self.runs[i].0 = rank,
+            (false, false) if self.runs.len() < Self::LIMIT => self.runs.insert(i, (rank, rank)),
+            // Overflow may repeat work but cannot widen a run.
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Receipt {
+    #[serde(skip)]
+    sparse: Option<SparseDispatch>,
     #[serde(skip)]
     dispatched: Option<DispatchedRanks>,
     cursor: Option<MailboxCursor>,
@@ -2623,6 +2674,8 @@ impl Node {
                 history_ids: VecDeque::new(),
                 history_hints: Vec::new(),
                 dense_page: None,
+                sparse: None,
+                pending_ranks: VecDeque::new(),
                 dispatched: None,
                 history_after: -1,
                 history_complete: false,
@@ -2709,11 +2762,16 @@ impl Node {
             if p.intent == MailboxIntent::HistoryPublication {
                 if state(p).remote.is_none() {
                     let previous = &state(p).receipt;
-                    state_mut(p).dispatched = previous
+                    if previous
                         .completed
                         .as_ref()
-                        .filter(|proof| proof.accepts(&remote, floor))
-                        .and(previous.dispatched);
+                        .is_some_and(|proof| proof.accepts(&remote, floor))
+                    {
+                        let (dense, sparse) = (previous.dispatched, previous.sparse.clone());
+                        let active = state_mut(p);
+                        active.dispatched = dense;
+                        active.sparse = sparse;
+                    }
                 } else if !own_creation
                     && (state(p).remote.as_ref() != Some(&remote)
                         || state(p)
@@ -2721,6 +2779,8 @@ impl Node {
                             .is_some_and(|prior| floor.0 < prior.0 || floor.1 < prior.1))
                 {
                     state_mut(p).dispatched = None;
+                    state_mut(p).sparse = None;
+                    state_mut(p).pending_ranks.clear();
                     state_mut(p).dense_page = None;
                 }
             }
@@ -2890,6 +2950,8 @@ impl Node {
                 let targets = p.uploaded.clone();
                 let remote = remote.clone();
                 state_mut(p).receipt.dispatched = state(p).dispatched;
+                let active = state_mut(p);
+                active.receipt.sparse = active.sparse.take().filter(|s| !s.runs.is_empty());
                 state_mut(p).receipt.completed = Some(CompletedUpload {
                     local,
                     remote,
@@ -3046,7 +3108,7 @@ impl Node {
             return Ok(());
         }
         if state(p).history_ids.is_empty() {
-            let (page, dense_page) = {
+            let (mut page, dense_page, generation) = {
                 let owner = self.sync_store(&p.recipient);
                 let store = owner.lock().expect("projection");
                 let mut e = state(p).lease.0.lock().expect("upload entry");
@@ -3099,6 +3161,7 @@ impl Node {
                     && let Some(index) = page.ids.iter().position(|id| *id == last)
                 {
                     page.ids.drain(..=index);
+                    page.ranks.drain(..=index);
                 }
                 let dense_page = generation
                     .filter(|_| p.intent == MailboxIntent::HistoryPublication)
@@ -3111,12 +3174,53 @@ impl Node {
                             page.ids.len(),
                         )
                     });
-                (page, dense_page)
+                (page, dense_page, generation)
             };
-            state_mut(p).dense_page = dense_page;
+            if p.intent == MailboxIntent::HistoryPublication {
+                let active = state_mut(p);
+                if let Some(order) = generation {
+                    active.dispatched = active.dispatched.filter(|prefix| {
+                        prefix.job == order.job
+                            && prefix.last >= 0
+                            && (prefix.last as u64) < order.count
+                    });
+                    if active.sparse.as_ref().is_some_and(|s| {
+                        s.job != order.job
+                            || s.runs
+                                .last()
+                                .is_some_and(|&(_, last)| last as u64 >= order.count)
+                    }) {
+                        active.sparse = None;
+                    }
+                    if dense_page.is_none() || active.sparse.is_some() {
+                        let sparse = active.sparse.get_or_insert_with(|| SparseDispatch {
+                            job: order.job,
+                            runs: Vec::new(),
+                        });
+                        // Ranks and IDs originate in the same validated SQL rows.
+                        // Never use the cursor end as a proxy for a selected rank.
+                        let mut ranks = page.ranks.into_iter();
+                        page.ids.retain(|_| {
+                            let rank = ranks.next().expect("selected rank");
+                            if sparse.contains(rank) {
+                                return false;
+                            }
+                            active.pending_ranks.push_back(rank);
+                            true
+                        });
+                    }
+                } else {
+                    active.dispatched = None;
+                    active.sparse = None;
+                }
+            }
+            let active = state_mut(p);
+            active.dense_page = dense_page.filter(|_| active.sparse.is_none());
             state_mut(p).history_after = page.next_rank;
             state_mut(p).history_complete = page.complete;
-            state_mut(p).history_ids = self.history_wrapper_page(p.mailbox.id(), &page.ids);
+            if !page.ids.is_empty() {
+                state_mut(p).history_ids = self.history_wrapper_page(p.mailbox.id(), &page.ids);
+            }
         }
         if let Some((inner, known)) = state(p).history_ids.front().copied() {
             let outer = if let Some(outer) = known
@@ -3129,7 +3233,13 @@ impl Node {
                 self.upload_history_event(channel, p, inner, current)
                     .await?
             };
+            let rank = state_mut(p).pending_ranks.pop_front();
             if let Some(outer) = outer {
+                if let Some(rank) = rank
+                    && let Some(sparse) = state_mut(p).sparse.as_mut()
+                {
+                    sparse.acknowledge(rank);
+                }
                 self.record_mailbox_result(p, inner, outer);
             } else {
                 // This rank cannot fit the deployed envelope. Continue with later

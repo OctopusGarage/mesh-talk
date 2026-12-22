@@ -502,6 +502,7 @@ impl EventRepository {
         after_rank: i64,
         upper: u64,
         budget: IdPageBudget,
+        mut selected_rank: impl FnMut(i64),
     ) -> Result<(Vec<EventId>, i64, bool), LogError> {
         budget.validate()?;
         let upper = i64::try_from(upper).map_err(|_| LogError::RepositoryCounterExhausted)?;
@@ -516,8 +517,12 @@ impl EventRepository {
             let mut ids=Vec::new();let mut examined=0;let mut cursor=after_rank;
             while let Some(row)=rows.next()? {
                 if examined==budget.examined || ids.len()==budget.ids { return Ok((ids,cursor,false)); }
-                if row.get::<_,bool>(2)? {ids.push(EventId::new(blob(row,0)?));}
-                cursor=nonnegative(row.get(1)?)?;examined+=1;
+                cursor=nonnegative(row.get(1)?)?;
+                if row.get::<_,bool>(2)? {
+                    ids.push(EventId::new(blob(row,0)?));
+                    selected_rank(cursor);
+                }
+                examined+=1;
             }
             Ok((ids,upper-1,true))
         })

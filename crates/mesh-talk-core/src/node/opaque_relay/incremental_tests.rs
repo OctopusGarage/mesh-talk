@@ -3473,3 +3473,147 @@ async fn interrupted_publication_keeps_contiguous_dispatch_across_append() {
         0
     );
 }
+
+#[tokio::test]
+async fn sparse_history_publication_reuses_only_acknowledged_selections() {
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let peer = remote.public();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let relay = DeviceIdentity::generate();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &peer);
+    node.configure_privacy(
+        directory.path(),
+        "pw",
+        &node.signed_announce("Local", 47474),
+        std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
+    let relay_account = Account::generate();
+    let relay_proof = crate::discovery::Announce::new_post_office_with_account(
+        &relay,
+        &relay_account,
+        "Relay",
+        47476,
+    );
+    node.roster
+        .lock()
+        .unwrap()
+        .update(&relay_proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_allowed(&relay_account.account_id(), true)
+        .await
+        .unwrap();
+    node.set_allowed(&proof.account_id().unwrap(), true)
+        .await
+        .unwrap();
+    node.set_invisible(true).await.unwrap();
+    assert!(node.relay_send_allowed(&relay.public()));
+    // The first rank has an unrelated author. It is excluded until privacy changes.
+    let excluded = Event::new(
+        &DeviceIdentity::generate(),
+        conversation,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![7; 32],
+    );
+    let excluded_id = excluded.id;
+    node.log.lock().unwrap().append_durable(excluded).unwrap();
+    let mut previous = None;
+    let mut append = |seq| {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            previous.into_iter().collect(),
+            seq,
+            0,
+            EventKind::Message,
+            vec![9; 128],
+        );
+        previous = Some(event.id);
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        previous.unwrap()
+    };
+    let publish = || {
+        recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &peer,
+            conversation,
+            false,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+    };
+    for seq in 2..=49 {
+        append(seq);
+    }
+    let (_, _, first) = publish().await;
+    assert_eq!(first.len(), 48);
+    let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public())
+        .unwrap()
+        .id();
+    let old = office.mailbox_delta_page(&mailbox, None, 64).unwrap().ids;
+    assert_eq!(old.len(), 48);
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let added = append(50);
+    let (_, probes, selected) = publish().await;
+    assert!(selected.iter().any(|pair| pair.0 == added));
+    assert_eq!(
+        office
+            .mailbox_delta_page(&mailbox, None, 64)
+            .unwrap()
+            .ids
+            .len(),
+        49
+    );
+    assert_eq!(
+        probes
+            .iter()
+            .filter(|(_, outer, _)| old.contains(outer))
+            .count(),
+        0,
+        "an excluded rank must not force repeated HAVE for previously dispatched pages"
+    );
+    let (_, confirmed, _) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &peer,
+        conversation,
+        false,
+        Some(first[0].0),
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert!(confirmed.iter().any(|(_, id, _)| *id == first[0].1));
+    node.set_invisible(false).await.unwrap();
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let (_, _, revealed) = publish().await;
+    assert!(revealed.iter().any(|pair| pair.0 == excluded_id));
+}

@@ -4481,6 +4481,8 @@
             "outbound_wrapper_lookup_batches_only_known_single_shapes",
             "completed_publication_survives_view_and_checkpoint_eviction",
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
+            "sparse_history_publication_reuses_only_acknowledged_selections",
+            "sparse_dispatch_preserves_gaps_and_rejects_invalid_signed_shapes",
             "pending_dispatch_requires_same_relay_floors_and_order",
             "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
@@ -4568,6 +4570,10 @@
           {
             "name": "Cold publication rejections contribute exactly one fixed reason to the existing aggregate without an additional lookup, callback or key. Stale epoch, source and session evidence remain distinct from unreadable envelopes, invalid bodies and structural failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
+            "name": "Completed history publication skips only acknowledged ranks within the qualified order and relay floors. At most 64 runs survive gaps. Newly eligible rows and explicit custody requests retain their checks.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
             "name": "Optional progress observation uses fixed counters and a bounded exact recent-ID window, never logs identities or payloads, and cannot change transfer authority or persistence. Nonblocking hooks and reservation-qualified cursor publication keep observation outside owner guards; header-kind baselines skip history and retain finite upper cutoffs.",
