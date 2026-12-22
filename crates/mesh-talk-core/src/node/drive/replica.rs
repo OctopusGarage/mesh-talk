@@ -116,16 +116,11 @@ impl Node {
                         .map_err(io)?
                         .into_parts();
                     let mut output = tokio::fs::File::from_std(file);
-                    let mut left = len;
+                    let mut reader = crate::node::content::FrameReader::fixed(len, 32768);
                     let mut verify = Verifier::new(&object);
-                    while left > 0 {
-                        let part = channel.recv().await.map_err(|_| failed())?;
-                        if part.len() as u64 != left.min(32768) {
-                            return Err(failed());
-                        }
+                    while let Some(part) = reader.next(&mut channel).await.map_err(|_| failed())? {
                         guard(&mut || Ok(()))?;
                         output.write_all(&part).await.map_err(io)?;
-                        left -= part.len() as u64;
                         verify.push(&part)?;
                     }
                     verify.finish(&object)?;

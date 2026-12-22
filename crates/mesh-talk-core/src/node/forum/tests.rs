@@ -634,7 +634,7 @@ async fn physical_forum_exchange() {
         Arc::new(DiscoveryVisibility::new(true)),
     )
     .unwrap();
-    let physical = node.forum_physical_link(
+    let physical = node.direct_physical_link(
         socket.local_addr().unwrap(),
         SocketAddr::from((peer, other.tcp_port)),
     );

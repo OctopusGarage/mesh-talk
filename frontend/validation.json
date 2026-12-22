@@ -243,6 +243,8 @@
       "id": "frontend-nearby-posts",
       "paths": [
         "frontend/src/features/chat/nearby/",
+        "frontend/src/lib/resourceDirectory.ts",
+        "frontend/src/lib/resourceDirectory.test.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/src/features/chat/DesktopWorkspaces.tsx",
@@ -255,6 +257,7 @@
         "frontend/src/features/chat/Sidebar.tsx"
       ],
       "frontend": [
+        "src/lib/resourceDirectory.test.ts",
         "src/features/chat/nearby/NearbyDialog.test.ts",
         "src/features/chat/ChatAppIdle.test.ts",
         "src/features/chat/nearby/nearbyReader.test.ts",
@@ -305,9 +308,12 @@
       ],
       "paths": [
         "frontend/src/features/chat/drive/",
+        "frontend/src/lib/resourceDirectory.ts",
+        "frontend/src/lib/resourceDirectory.test.ts",
         "frontend/e2e/mesh-drive.spec.ts"
       ],
       "frontend": [
+        "src/lib/resourceDirectory.test.ts",
         "src/features/chat/drive/DriveDialog.test.ts",
         "src/features/chat/drive/DriveActions.test.ts",
         "src/features/chat/drive/driveScheduling.test.ts",

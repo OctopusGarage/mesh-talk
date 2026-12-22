@@ -95,7 +95,7 @@ impl Node {
     }
 
     pub(super) fn forum_host_available(&self) -> bool {
-        self.forum_host.get().is_some_and(|guard| guard())
+        self.direct_host_available()
     }
 
     #[cfg(test)]
@@ -507,8 +507,7 @@ impl Node {
         offset: usize,
     ) -> Result<(Vec<NearbyFavorite>, bool), NodeError> {
         let mut rows = self.forum_store.saved_posts(offset)?;
-        let more = rows.len() > 32;
-        rows.truncate(32);
+        let more = crate::node::catalog::take_page(&mut rows, 32);
         Ok((
             rows.into_iter()
                 .map(Self::nearby_saved_projection)

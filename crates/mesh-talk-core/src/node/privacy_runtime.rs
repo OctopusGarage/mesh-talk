@@ -2016,7 +2016,7 @@ impl Node {
                             stream.set_nodelay(true)?;
                             crate::transport::net::set_tcp_keepalive(&stream);
                             if let DialPurpose::Forum { serving } = purpose
-                                && (!self.forum_host_available() || !self.forum_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
+                                && (!self.forum_host_available() || !self.direct_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
                                 return Err(TransportError::AdmissionDenied);
                             }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);

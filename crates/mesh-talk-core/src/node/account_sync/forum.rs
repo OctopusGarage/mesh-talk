@@ -183,14 +183,16 @@ impl Node {
             }
             let mut images = Vec::new();
             for size in &record.sizes {
-                let mut image = Vec::with_capacity(*size as usize);
-                while image.len() < *size as usize {
-                    let chunk = channel.recv().await.map_err(transport)?;
-                    if chunk.len() != CHUNK.min(*size as usize - image.len()) {
-                        return Err(invalid());
-                    }
-                    image.extend_from_slice(&chunk);
-                }
+                use crate::node::content::{ReadError, receive_frames};
+                let image =
+                    receive_frames(&mut channel, *size as usize, MAX_IMAGE_BYTES, CHUNK, || {
+                        true
+                    })
+                    .await
+                    .map_err(|error| match error {
+                        ReadError::Transport(error) => transport(error),
+                        ReadError::Framing => invalid(),
+                    })?;
                 images.push(image);
             }
             // Carry the privacy admission lease into the actual database worker;

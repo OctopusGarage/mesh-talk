@@ -184,30 +184,26 @@ impl Node {
         let Some(reader) = self.authenticated_peer_account(ch) else {
             return;
         };
-        let Some(mut lease) = self.feature_lease(super::super::OptionalFeature::DriveSharing)
-        else {
+        let Some(lease) = self.feature_lease(super::super::OptionalFeature::DriveSharing) else {
             if matches!(req, Request::List(_) | Request::Group(_, _)) {
                 let _ = timeout(Duration::from_secs(1), ch.send(SHARING_OFF)).await;
             }
             return;
         };
-        tokio::select! {
-            biased;
-            _ = lease.changed() => {},
-            _ = self.serve_enabled_drive(ch, req, reader) => {},
-        }
+        crate::node::feature_registry::serve(lease, self.serve_enabled_drive(ch, req, reader))
+            .await;
     }
 
     async fn serve_enabled_drive(self: &Arc<Self>, ch: &mut Channel, req: Request, reader: String) {
-        let link = super::super::forum::ForumLink::new(self, ch, false).ok();
+        let link = super::super::direct_service::DirectLink::new(self, ch, false);
         let audience = || {
-            use super::super::ForumSharingScope;
+            use super::super::direct_service::DirectScope;
             let Some(link) = &link else {
                 return PublicAudience::default();
             };
             PublicAudience {
-                lan: link.permits_scope(self, ForumSharingScope::Lan),
-                reachable: link.permits_scope(self, self.forum_effective_scope(false)),
+                lan: link.permits_scope(self, DirectScope::Lan),
+                reachable: link.permits_scope(self, self.direct_scope(DirectScope::AllEligible)),
             }
         };
         let network = audience();
@@ -425,8 +421,7 @@ impl Node {
             {
                 return Err(unavailable());
             }
-            let more = entries.len() > 20;
-            entries.truncate(20);
+            let more = crate::node::catalog::take_page(&mut entries, 20);
             Ok(DrivePage {
                 entries,
                 more,
@@ -529,7 +524,7 @@ impl Node {
             .await
             .map_err(|_| unavailable())?
             .map_err(|_| unavailable())?;
-            let (mut left, expected): (u64, [u8; 32]) =
+            let (left, expected): (u64, [u8; 32]) =
                 serde_json::from_slice(&header).map_err(|_| unavailable())?;
             if pinned.is_some_and(|digest| digest != expected) {
                 return Err(unavailable());
@@ -545,18 +540,15 @@ impl Node {
                 .into_parts();
             let mut file = tokio::fs::File::from_std(file);
             let mut digest = Sha256::new();
-            while left > 0 {
-                let part = timeout(Duration::from_secs(10), ch.recv())
-                    .await
-                    .map_err(|_| unavailable())?
-                    .map_err(|_| unavailable())?;
-                if part.is_empty() || part.len() as u64 > left {
-                    return Err(unavailable());
-                }
+            let mut reader = crate::node::content::FrameReader::variable(left);
+            while let Some(part) = timeout(Duration::from_secs(10), reader.next(&mut ch))
+                .await
+                .map_err(|_| unavailable())?
+                .map_err(|_| unavailable())?
+            {
                 guard(&mut || Ok(()))?;
                 digest.update(&part);
                 file.write_all(&part).await.map_err(io)?;
-                left -= part.len() as u64;
             }
             if <[u8; 32]>::from(digest.finalize()) != expected {
                 return Err(unavailable());

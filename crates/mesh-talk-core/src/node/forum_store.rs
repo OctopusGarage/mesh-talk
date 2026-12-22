@@ -30,13 +30,7 @@ pub(super) use signing::{attest_account_original, verify_forum_body};
 mod tests;
 
 type Result<T> = std::result::Result<T, LogError>;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForumSharingScope {
-    Off,
-    Lan,
-    AllEligible,
-}
+pub use super::direct_service::DirectScope as ForumSharingScope;
 
 pub(crate) struct ForumStore {
     storage: Arc<ProfileStorage>,

@@ -778,9 +778,9 @@ impl MediaStore {
                     },
                 )
                 .map_err(|_| invalid("media authentication failed"))?;
-            let start = range.start.saturating_sub(done) as usize;
-            let end = (range.end - done).min(len as u64) as usize;
-            writer.write_all(&plain[start..end])?;
+            let selected = super::content::window(&range, done, &plain)
+                .ok_or_else(|| invalid("invalid media range"))?;
+            writer.write_all(selected)?;
             done += plain.len() as u64;
             index = index
                 .checked_add(1)

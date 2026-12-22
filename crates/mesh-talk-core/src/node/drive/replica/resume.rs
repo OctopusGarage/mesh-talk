@@ -19,14 +19,15 @@ impl Node {
         if channel.recv().await.map_err(|_| failed())? != len.to_le_bytes() {
             return Err(failed());
         }
-        let mut segment = Vec::with_capacity(len as usize);
-        while segment.len() < len as usize {
-            let frame = channel.recv().await.map_err(|_| failed())?;
-            if frame.len() != (len as usize - segment.len()).min(32768) {
-                return Err(failed());
-            }
-            segment.extend_from_slice(&frame);
-        }
+        let segment = crate::node::content::receive_frames(
+            &mut channel,
+            usize::try_from(len).map_err(|_| failed())?,
+            SEGMENT as usize,
+            32768,
+            || true,
+        )
+        .await
+        .map_err(|_| failed())?;
         let mut verify = Verifier::new(object);
         verify.remaining -= offset / FRAME * (256 << 10);
         // A readable but damaged range says nothing about other offsets.
@@ -46,7 +47,7 @@ impl Node {
         let _permit = REPAIR.try_lock().map_err(|_| NodeError::RequestConflict)?;
         let object = self.drive_object(id, revision)?;
         let len = object.size + object.size.div_ceil(256 << 10) * 28;
-        let mut sources=self.drive_read(|c,owner|{
+        let sources=self.drive_read(|c,owner|{
             let mut stmt=c.prepare("SELECT office FROM drive_replica_v1 WHERE owner=? AND id=? ORDER BY office LIMIT 16")?;
             Ok(stmt.query_map(params![owner,id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
         })?;
@@ -103,11 +104,11 @@ impl Node {
         }
         // Each holder gets at most one request per offset. Only advancing
         // through an authenticated segment can replenish the candidate list.
-        let mut damaged = Vec::new();
+        let mut sources = crate::node::content::Sources::new(sources);
         while offset < len {
             guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
             let n = SEGMENT.min(len - offset);
-            let Some(office) = sources.first() else {
+            let Some(office) = sources.current() else {
                 return Err(failed());
             };
             let request = self.fetch_segment(office, &object, offset, n);
@@ -118,12 +119,11 @@ impl Node {
                     file.write_all(&segment).await.map_err(io)?;
                     file.flush().await.map_err(io)?;
                     offset += n;
-                    sources.rotate_left(1);
-                    sources.append(&mut damaged);
+                    sources.advanced();
                 }
-                Ok(Ok(None)) => damaged.push(sources.remove(0)),
+                Ok(Ok(None)) => sources.reject_segment(),
                 _ => {
-                    sources.remove(0);
+                    sources.retire();
                 }
             }
         }

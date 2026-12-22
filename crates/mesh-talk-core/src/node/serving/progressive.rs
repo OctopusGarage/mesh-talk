@@ -203,17 +203,17 @@ impl Node {
         len: u64,
     ) -> Result<Vec<u8>, NodeError> {
         let binding = self.video_offer(file)?;
-        if binding.0 != offer
-            || !(1..=RANGE).contains(&len)
-            || start.checked_add(len).is_none_or(|end| end > binding.1)
-        {
+        let read = crate::node::content::ContentRead::new(offer, binding.1, start, len, RANGE)
+            .ok_or_else(unavailable)?;
+        if binding.0 != read.version {
             return Err(unavailable());
         }
         if self.media.contains(file) {
             let store = self.media.clone();
+            let range = read.bytes.clone();
             let permit = self.runtime_work.admit().ok_or_else(unavailable)?;
             let read = permit
-                .spawn_blocking(move || store.playback_range(file, binding.1, start..start + len))
+                .spawn_blocking(move || store.playback_range(file, binding.1, range))
                 .await
                 .map_err(|_| unavailable())?
                 .into_inner();
@@ -233,7 +233,7 @@ impl Node {
         let mut output = Vec::with_capacity(len as usize);
         let mut connection = None;
         let mut sources = None;
-        for index in start / stride..=(start + len - 1) / stride {
+        for index in start / stride..=(read.bytes.end - 1) / stride {
             let idx = u32::try_from(index).map_err(|_| unavailable())?;
             let open = |e: Event| {
                 if e.conversation_id != file
@@ -303,9 +303,10 @@ impl Node {
                 }
             }
             let bytes = body.unwrap();
-            let from = start.saturating_sub(index * stride) as usize;
-            let to = bytes.len().min((start + len - index * stride) as usize);
-            output.extend_from_slice(&bytes[from..to]);
+            output.extend_from_slice(
+                crate::node::content::window(&read.bytes, index * stride, &bytes)
+                    .ok_or_else(unavailable)?,
+            );
         }
         if self.video_offer(file)? != binding {
             return Err(unavailable());

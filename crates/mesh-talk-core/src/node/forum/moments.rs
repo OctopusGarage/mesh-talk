@@ -30,8 +30,8 @@ impl Node {
                 return Err(unavailable());
             }
             let key = (
-                link.announce.account_id().ok_or_else(unavailable)?,
-                link.announce.user_id.clone(),
+                link.direct.announce.account_id().ok_or_else(unavailable)?,
+                link.direct.announce.user_id.clone(),
             );
             let grant = self
                 .moment_grants
@@ -91,8 +91,8 @@ impl Node {
                 .map_err(|_| unavailable())?;
             let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
             let (link, mut channel) = self.forum_open(device, false).await?;
-            let author = link.announce.account_id().ok_or_else(unavailable)?;
-            if author == self.account_id() || device != link.announce.user_id {
+            let author = link.direct.announce.account_id().ok_or_else(unavailable)?;
+            if author == self.account_id() || device != link.direct.announce.user_id {
                 return Err(unavailable());
             }
             link.send(self, &mut channel, forum::MOMENTS_PROBE, false)
@@ -112,18 +112,15 @@ impl Node {
                 let size =
                     u32::from_be_bytes(header.as_slice().try_into().map_err(|_| unavailable())?)
                         as usize;
-                if size == 0 || size > MAX_ITEM {
-                    return Err(unavailable());
-                }
-                let mut bytes = Vec::with_capacity(size);
-                while bytes.len() < size {
-                    let data = channel.recv().await.map_err(|_| unavailable())?;
-                    if data.len() != CHUNK.min(size - bytes.len()) || !link.authorized(self, false)
-                    {
-                        return Err(unavailable());
-                    }
-                    bytes.extend(data);
-                }
+                let bytes = crate::node::content::receive_frames(
+                    &mut channel,
+                    size,
+                    MAX_ITEM,
+                    CHUNK,
+                    || link.authorized(self, false),
+                )
+                .await
+                .map_err(|_| unavailable())?;
                 if hex::encode(Sha256::digest(&bytes)) != id {
                     return Err(unavailable());
                 }

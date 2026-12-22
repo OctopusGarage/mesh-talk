@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share resource services across built-in features
+
+Use the [built-in resource services](architecture/module-boundaries.md#built-in-resource-services)
+for direct route eligibility, inbound probes, feature leases, catalog pages
+and bounded content reads. Keep protocol versions, access grants, integrity
+proofs and publication decisions with the feature. Drive can check a direct
+link without constructing a forum session. Preserve the historical host guard,
+network epoch and scope encoding. Only existing service requests drive work.
+
 ## Keep host authority across shared communication primitives
 
 Use the [Foundation development interfaces](architecture/sdk-business-boundary.md#development-checkout-interfaces)

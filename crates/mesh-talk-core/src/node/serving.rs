@@ -1100,59 +1100,54 @@ impl Node {
             .await;
             return;
         }
-        if let Some(request) = first.strip_prefix(super::account_sync::personal_pull::PREFIX) {
-            if !is_relay {
-                let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
+        use super::service_router::ServiceRequest;
+        if let Some(service) = ServiceRequest::decode(&first) {
+            match service {
+                ServiceRequest::PersonalPull(request) => {
+                    if !is_relay {
+                        let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
+                    }
+                }
+                ServiceRequest::LiveFile(request) => {
+                    if !is_relay {
+                        Box::pin(self.receive_direct_file(channel, request)).await;
+                    }
+                }
+                ServiceRequest::ForumReplica => {
+                    let _ = tokio::time::timeout(
+                        SERVE_IDLE_TIMEOUT,
+                        self.serve_forum_replica(&mut channel, &first),
+                    )
+                    .await;
+                }
+                ServiceRequest::ForumHint => {
+                    if self.feature_enabled(super::OptionalFeature::Forum) {
+                        self.receive_forum_catalog_hint(&channel);
+                    }
+                }
+                ServiceRequest::Moments => {
+                    self.serve_optional(
+                        super::OptionalFeature::Moments,
+                        self.serve_moments(&mut channel),
+                    )
+                    .await
+                }
+                ServiceRequest::Forum { v2 } => {
+                    self.serve_optional(
+                        super::OptionalFeature::Forum,
+                        self.serve_forum(&mut channel, v2),
+                    )
+                    .await
+                }
+                ServiceRequest::Drive(request) => self.serve_drive(&mut channel, request).await,
+                ServiceRequest::PeerMailbox => {
+                    let _ = tokio::time::timeout(
+                        SERVE_IDLE_TIMEOUT,
+                        self.serve_peer_mailbox(&mut channel, &first),
+                    )
+                    .await;
+                }
             }
-            return;
-        }
-        if let Some(request) = first.strip_prefix(super::direct_file::PREFIX) {
-            if !is_relay {
-                Box::pin(self.receive_direct_file(channel, request)).await;
-            }
-            return;
-        }
-        if first.starts_with(super::account_sync::forum::PROBE) {
-            let _ = tokio::time::timeout(
-                SERVE_IDLE_TIMEOUT,
-                self.serve_forum_replica(&mut channel, &first),
-            )
-            .await;
-            return;
-        }
-        if first == mesh_talk_protocol::forum::INDEX_CHANGED {
-            if self.feature_enabled(super::OptionalFeature::Forum) {
-                self.receive_forum_catalog_hint(&channel);
-            }
-            return;
-        }
-        if first == mesh_talk_protocol::forum::MOMENTS_PROBE {
-            self.serve_optional(
-                super::OptionalFeature::Moments,
-                self.serve_moments(&mut channel),
-            )
-            .await;
-            return;
-        }
-        if first == mesh_talk_protocol::forum::PROBE || first == mesh_talk_protocol::forum::PROBE_V2
-        {
-            self.serve_optional(
-                super::OptionalFeature::Forum,
-                self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2),
-            )
-            .await;
-            return;
-        }
-        if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
-            self.serve_drive(&mut channel, request).await;
-            return;
-        }
-        if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
-            let _ = tokio::time::timeout(
-                SERVE_IDLE_TIMEOUT,
-                self.serve_peer_mailbox(&mut channel, &first),
-            )
-            .await;
             return;
         }
         if first.starts_with(progressive::THUMBNAIL) {

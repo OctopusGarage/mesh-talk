@@ -1,3 +1,4 @@
+import { resourcePeers } from "@/lib/resourceDirectory";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
 import { displayIdentity } from "@/lib/displayIdentity";
@@ -59,16 +60,12 @@ export function prefetchCandidate(
 ) {
   if (attempts.size >= 2) return;
   const online = new Set(peers);
-  const accounts = new Set(
-    roster
-      .filter(
-        (peer) =>
-          !peer.post_office &&
-          peer.online !== false &&
-          online.has(peer.user_id),
-      )
-      .map((peer) => peer.account_id),
-  );
+  const accounts = new Set<string | null>();
+  for (const peer of resourcePeers(roster, {
+    kind: "service",
+    devices: online,
+  }))
+    accounts.add(peer.account_id);
   const eligible = posts.filter(
     (p) =>
       !p.owned &&

@@ -112,8 +112,7 @@ pub(super) fn list(
         })
     })?;
     let mut entries = rows.collect::<Result<Vec<_>, _>>()?;
-    let more = entries.len() > 100;
-    entries.truncate(100);
+    let more = crate::node::catalog::take_page(&mut entries, 100);
     // Resolve distinct parent names for this local page only (at most 100).
     let mut folders = std::collections::BTreeMap::new();
     if trash || shared_only || !query.is_empty() {
@@ -169,8 +168,7 @@ pub(super) fn access(
     let mut access = stmt
         .query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    let more = access.len() > 50;
-    access.truncate(50);
+    let more = crate::node::catalog::take_page(&mut access, 50);
     Ok(DrivePage {
         access,
         more,

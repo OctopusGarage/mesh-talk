@@ -1,19 +1,14 @@
 //! Public forum exchanges use fresh direct observations and pinned connections.
+use super::direct_service::DirectLink;
 use super::{ForumSharingScope, Node, NodeError};
-use crate::{
-    discovery::{
-        Announce, PeerRecord,
-        roster::RouteSource,
-        scope::{self, LanInterface},
-    },
-    transport::{SecureChannel, TransportError, net::canonical_peer_ip},
-};
+#[cfg(test)]
+use crate::discovery::{Announce, scope::LanInterface};
+use crate::transport::{SecureChannel, TransportError};
 use mesh_talk_protocol::forum::{self, PAGE_SIZE, Request, Response};
-use std::{
-    net::SocketAddr,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::net::SocketAddr;
+#[cfg(test)]
+use std::time::Instant;
+use std::{sync::Arc, time::Duration};
 use tokio::net::TcpStream;
 
 mod moments;
@@ -26,61 +21,16 @@ fn unavailable() -> NodeError {
     NodeError::Authorization("Nearby author is unavailable or this connection is ineligible".into())
 }
 
-// An introducing post office or bridge never identifies the participant's
-// listener. Plain unscoped UDP observations lack a verified routed query.
-fn eligible_route(source: RouteSource, physical: bool, scope: ForumSharingScope) -> bool {
-    match source {
-        RouteSource::Lan => physical && scope != ForumSharingScope::Off,
-        RouteSource::RoutedQuery | RouteSource::Authenticated => {
-            scope == ForumSharingScope::AllEligible
-        }
-        _ => false,
-    }
-}
-
-fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
-    let canonical = |mut endpoint: SocketAddr| {
-        if endpoint.ip().is_ipv6() && canonical_peer_ip(endpoint.ip()).is_ipv4() {
-            endpoint = SocketAddr::new(canonical_peer_ip(endpoint.ip()), endpoint.port());
-        }
-        endpoint
-    };
-    canonical(a) == canonical(b)
-}
-
-/// Bind every operation to the authenticated account, observed network epoch,
-/// actual socket endpoints and signed listener port (inbound clients use ephemeral ports).
 pub(super) struct ForumLink {
-    announce: Announce,
-    remote: SocketAddr,
-    local: SocketAddr,
-    generation: u64,
+    direct: DirectLink,
     v2: bool,
     sharing_epoch: u64,
 }
 
 impl ForumLink {
     pub(super) fn new(node: &Node, channel: &Channel, outbound: bool) -> Result<Self, NodeError> {
-        let announce = channel.peer_announcement().ok_or_else(unavailable)?;
-        if channel.pairing_only()
-            || !channel.io_admitted()
-            || !channel.peer_publicly_visible()
-            || announce.post_office
-            || announce.public() != *channel.peer_identity()
-            || !announce.verify()
-            || announce.account_cert.is_none()
-        {
-            return Err(unavailable());
-        }
-        let remote = channel.tcp_peer_addr().map_err(|_| unavailable())?;
-        if outbound && remote.port() != announce.tcp_port {
-            return Err(unavailable());
-        }
         Ok(Self {
-            announce: announce.clone(),
-            remote,
-            local: channel.tcp_local_addr().map_err(|_| unavailable())?,
-            generation: *node.network_changes.borrow(),
+            direct: DirectLink::new(node, channel, outbound).ok_or_else(unavailable)?,
             v2: true,
             sharing_epoch: node.forum_catalog.sharing_epoch(),
         })
@@ -95,31 +45,7 @@ impl ForumLink {
             ForumSharingScope::AllEligible if !self.v2 => ForumSharingScope::Lan,
             scope => scope,
         };
-        self.permits_scope(node, scope)
-    }
-
-    pub(super) fn permits_scope(&self, node: &Node, scope: ForumSharingScope) -> bool {
-        if !node.forum_host_available()
-            || *node.network_changes.borrow() != self.generation
-            || node.runtime_work.is_closed()
-        {
-            return false;
-        }
-        let Some(account) = self.announce.account_id() else {
-            return false;
-        };
-        if !node.forum_policy(&self.announce, &account) {
-            return false;
-        }
-        let mut listener = self.remote;
-        listener.set_port(self.announce.tcp_port);
-        node.forum_socket_eligible(
-            self.local,
-            listener,
-            &self.announce.public(),
-            Some(&account),
-            scope,
-        )
+        self.direct.permits_scope(node, scope)
     }
 
     pub(super) async fn send(
@@ -142,39 +68,6 @@ impl ForumLink {
 }
 
 impl Node {
-    fn forum_scope(&self) -> Vec<LanInterface> {
-        let visibility = self
-            .privacy
-            .state
-            .read()
-            .expect("privacy lock")
-            .as_ref()
-            .map(|state| state.visibility.clone());
-        visibility
-            .map(|control| control.discovery_scope())
-            .unwrap_or_default()
-    }
-
-    pub(super) fn forum_physical_link(&self, local: SocketAddr, remote: SocketAddr) -> bool {
-        let local = canonical_peer_ip(local.ip());
-        self.forum_scope().iter().any(|interface| {
-            interface.address == local && scope::permits(std::slice::from_ref(interface), remote)
-        })
-    }
-
-    fn forum_policy(&self, announce: &Announce, account: &str) -> bool {
-        self.privacy
-            .state
-            .read()
-            .expect("privacy lock")
-            .as_ref()
-            .is_some_and(|state| {
-                !state.policy.invisible()
-                    && state.policy.allows_personal(Some(account))
-                    && state.proofs.accepts_binding(announce)
-            })
-    }
-
     pub(super) fn forum_effective_scope(&self, serving: bool) -> ForumSharingScope {
         let scope = if serving {
             self.forum_store
@@ -183,79 +76,7 @@ impl Node {
         } else {
             ForumSharingScope::AllEligible
         };
-        if scope == ForumSharingScope::AllEligible && self.physical_lan_only() {
-            ForumSharingScope::Lan
-        } else {
-            scope
-        }
-    }
-
-    pub(super) fn forum_socket_eligible(
-        &self,
-        local: SocketAddr,
-        listener: SocketAddr,
-        identity: &crate::identity::device::PublicIdentity,
-        account: Option<&str>,
-        scope: ForumSharingScope,
-    ) -> bool {
-        let physical = self.forum_physical_link(local, listener);
-        let roster = self.roster.lock().expect("roster lock");
-        roster.get(&identity.user_id()).is_some_and(|peer| {
-            peer.public == *identity
-                && !peer.post_office
-                && account.is_some()
-                && peer.account_id.as_deref() == account
-                && peer.presence_routes(Instant::now()).any(|(route, _, _)| {
-                    same_endpoint(route.addr, listener)
-                        && eligible_route(route.source, physical, scope)
-                })
-        })
-    }
-
-    fn forum_destinations(
-        &self,
-        peer: &PeerRecord,
-        interfaces: &[LanInterface],
-        scope: ForumSharingScope,
-    ) -> Vec<SocketAddr> {
-        if !self.forum_host_available() || self.runtime_work.is_closed() || peer.post_office {
-            return Vec::new();
-        }
-        let Some(account) = &peer.account_id else {
-            return Vec::new();
-        };
-        let announce = self
-            .roster
-            .lock()
-            .expect("roster lock")
-            .announcement(&peer.public)
-            .cloned();
-        let Some(announce) = announce else {
-            return Vec::new();
-        };
-        if announce.account_id().as_ref() != Some(account) || !self.forum_policy(&announce, account)
-        {
-            return Vec::new();
-        }
-        let mut routes: Vec<_> = peer
-            .presence_routes(Instant::now())
-            .filter(|(route, _, _)| {
-                route.addr.port() == announce.tcp_port
-                    && eligible_route(route.source, scope::permits(interfaces, route.addr), scope)
-            })
-            .map(|(route, age, _)| (route.source != RouteSource::Lan, age, route.addr))
-            .collect();
-        routes.sort_unstable();
-        let mut addresses = Vec::with_capacity(routes.len());
-        for (_, _, address) in routes {
-            if !addresses
-                .iter()
-                .any(|previous| same_endpoint(*previous, address))
-            {
-                addresses.push(address);
-            }
-        }
-        addresses
+        self.direct_scope(scope)
     }
 
     pub(super) fn forum_dial_candidates(
@@ -271,9 +92,9 @@ impl Node {
             .cloned();
         peer.filter(|p| p.public == *device)
             .map(|peer| {
-                self.forum_destinations(
+                self.direct_destinations(
                     &peer,
-                    &self.forum_scope(),
+                    &self.direct_interfaces(),
                     self.forum_effective_scope(serving),
                 )
             })
@@ -281,14 +102,7 @@ impl Node {
     }
 
     pub fn forum_peers(&self) -> Vec<String> {
-        let interfaces = self.forum_scope();
-        let scope = self.forum_effective_scope(false);
-        let peers = self.roster.lock().expect("roster lock").peers();
-        peers
-            .into_iter()
-            .filter(|peer| !self.forum_destinations(peer, &interfaces, scope).is_empty())
-            .map(|peer| peer.public.user_id())
-            .collect()
+        self.direct_service_peers(self.forum_effective_scope(false))
     }
 
     fn carry_author_allowed(&self, author: &str) -> bool {
@@ -341,7 +155,7 @@ impl Node {
             .get(device)
             .cloned()
             .ok_or_else(unavailable)?;
-        let routes = self.forum_destinations(&peer, &self.forum_scope(), scope);
+        let routes = self.direct_destinations(&peer, &self.direct_interfaces(), scope);
         for (index, address) in routes.iter().copied().take(2).enumerate() {
             if *self.network_changes.borrow() != generation {
                 break;
@@ -357,7 +171,7 @@ impl Node {
             };
             let Ok(channel) = channel else { continue };
             let link = ForumLink::new(self, &channel, true)?;
-            if link.generation != generation {
+            if link.direct.generation != generation {
                 return Err(unavailable());
             }
             return Ok((link, channel));
@@ -398,7 +212,7 @@ impl Node {
                     watched = true;
                     if let Some(generation) = snapshot_generation {
                         self.forum_catalog.register_reader(
-                            &link.announce.user_id,
+                            &link.direct.announce.user_id,
                             generation,
                             link.sharing_epoch,
                         );
@@ -544,6 +358,7 @@ impl Node {
             return Err(unavailable());
         }
         let cert = link
+            .direct
             .announce
             .account_cert
             .as_ref()
@@ -590,6 +405,7 @@ impl Node {
             let mut known = if status {
                 self.forum_store.known_account_posts(
                     &link
+                        .direct
                         .announce
                         .account_cert
                         .as_ref()
@@ -605,16 +421,8 @@ impl Node {
             else {
                 return Err(unavailable());
             };
-            let next = (rows.len() == PAGE_SIZE).then(|| rows[PAGE_SIZE - 1].0);
-            let mut previous = before;
-            let mut summaries = Vec::with_capacity(rows.len());
-            for (seq, summary) in rows {
-                if seq <= 0 || previous.is_some_and(|p| seq >= p) {
-                    return Err(unavailable());
-                }
-                previous = Some(seq);
-                summaries.push(summary);
-            }
+            let (summaries, next) =
+                super::catalog::descending_page(rows, before, PAGE_SIZE).ok_or_else(unavailable)?;
             self.cache_forum_summaries(&link, &channel, &summaries)
                 .await?;
             // The author just returned current revisions for its index page.
@@ -690,6 +498,7 @@ impl Node {
                     return Err(unavailable());
                 }
                 let cert = link
+                    .direct
                     .announce
                     .account_cert
                     .as_ref()
@@ -708,7 +517,8 @@ impl Node {
             }
         }
         if link.v2 && self.forum_catalog.listening() {
-            self.forum_catalog.expect_author(&link.announce.user_id);
+            self.forum_catalog
+                .expect_author(&link.direct.announce.user_id);
             let _ = link.send(self, channel, forum::WATCH_INDEX, false).await;
         }
         Ok(())
@@ -734,7 +544,7 @@ impl Node {
         let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
-            if link.announce.account_id().as_deref() != Some(author) {
+            if link.direct.announce.account_id().as_deref() != Some(author) {
                 return Err(unavailable());
             }
             self.forum_status(&link, &mut channel, &known, true).await
@@ -767,6 +577,7 @@ impl Node {
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
             let cert = link
+                .direct
                 .announce
                 .account_cert
                 .as_ref()

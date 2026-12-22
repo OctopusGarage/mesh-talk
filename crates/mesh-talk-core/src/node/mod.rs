@@ -7,6 +7,11 @@
 //! re-exports, not every internal type.
 
 mod browser_access;
+mod catalog;
+mod content;
+mod direct_service;
+mod feature_registry;
+mod service_router;
 pub use browser_access::{BrowserAccess, LanOfficeDirectory};
 mod peer_mailbox;
 mod public_mailbox;

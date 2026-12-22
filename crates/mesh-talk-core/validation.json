@@ -105,6 +105,7 @@
     {
       "id": "core-direct-file",
       "paths": [
+        "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/account_sync/personal_pull.rs",
         "crates/mesh-talk-core/src/node/direct_file.rs",
@@ -186,6 +187,11 @@
     {
       "id": "core-nearby-posts",
       "paths": [
+        "crates/mesh-talk-core/src/node/service_router.rs",
+        "crates/mesh-talk-core/src/node/direct_service.rs",
+        "crates/mesh-talk-core/src/node/feature_registry.rs",
+        "crates/mesh-talk-core/src/node/catalog.rs",
+        "crates/mesh-talk-core/src/node/content.rs",
         "crates/mesh-talk-core/src/node/forum.rs",
         "crates/mesh-talk-core/src/node/forum/",
         "crates/mesh-talk-core/src/node/forum_local.rs",
@@ -199,6 +205,11 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::service_router::tests::",
+            "node::direct_service::tests::",
+            "node::feature_registry::tests::",
+            "node::catalog::tests::",
+            "node::content::tests::",
             "node::forum::tests::",
             "node::forum_store::tests::",
             "node::account_sync::forum::tests::"
@@ -234,6 +245,11 @@
     {
       "id": "core-drive",
       "paths": [
+        "crates/mesh-talk-core/src/node/service_router.rs",
+        "crates/mesh-talk-core/src/node/direct_service.rs",
+        "crates/mesh-talk-core/src/node/feature_registry.rs",
+        "crates/mesh-talk-core/src/node/catalog.rs",
+        "crates/mesh-talk-core/src/node/content.rs",
         "crates/mesh-talk-core/src/node/drive/",
         "crates/mesh-talk-core/src/node/privacy_routing.rs",
         "crates/mesh-talk-core/src/postoffice/drive.rs",
@@ -299,6 +315,7 @@
     {
       "id": "core-peer-mailbox",
       "paths": [
+        "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox/",
         "crates/mesh-talk-core/src/node/delivery_runtime.rs",
@@ -4294,6 +4311,7 @@
     {
       "id": "core-large-directory-enqueue",
       "paths": [
+        "crates/mesh-talk-core/src/node/content.rs",
         "crates/mesh-talk-core/src/node/serving/progressive.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/session.rs",
@@ -4312,6 +4330,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::content::tests::",
             "node::serving::progressive::tests::",
             "encrypted_media_",
             "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",

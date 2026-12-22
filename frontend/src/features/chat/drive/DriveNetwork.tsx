@@ -1,3 +1,4 @@
+import { groupResourceCopies, resourcePeers } from "@/lib/resourceDirectory";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { waitForDriveWindow } from "./driveScheduling";
@@ -101,30 +102,14 @@ function extension(file: Entry) {
   const dot = file.name.lastIndexOf(".");
   return dot < 0 ? "" : file.name.slice(dot + 1).toLowerCase();
 }
-function mergeCopies(rows: Row[]) {
-  const groups = new Map<string, Row[]>();
-  for (const row of rows) {
-    const { file, origin } = row;
-    const key =
-      file.sha256 && /^[a-f0-9]{64}$/i.test(file.sha256)
-        ? JSON.stringify([file.sha256.toLowerCase(), file.size])
-        : JSON.stringify([origin.source, origin.device, file.id]);
-    const found = groups.get(key);
-    if (found) found.push(row);
-    else groups.set(key, [row]);
-  }
-  return [...groups.values()];
-}
 function sources(): Cursor[] {
   const { peers, myId, myAccountId } = useChat.getState();
   const devices = new Map<string, Cursor>();
-  for (const peer of peers) {
-    if (
-      peer.user_id === myId ||
-      peer.online === false ||
-      peer.directly_reachable === false
-    )
-      continue;
+  for (const peer of resourcePeers(peers, {
+    kind: "direct",
+    self: myId,
+    offices: true,
+  })) {
     const source = peer.post_office ? "office" : peer.account_id;
     if (!source) continue;
     const label =
@@ -594,13 +579,13 @@ export function DriveNetwork({
     [rows, ext],
   );
   const term = query.trim().toLowerCase();
-  const groups = useMemo(() => mergeCopies(rows), [rows]);
+  const groups = useMemo(() => groupResourceCopies(rows), [rows]);
   const matches = useMemo(() => {
     // Filter copies before choosing the displayed source. Preserve discovery
     // order when the first matching copy differs from the original one.
     const result =
       access || filter || ext || term
-        ? mergeCopies(
+        ? groupResourceCopies(
             rows.filter(
               ({ origin, file }) =>
                 (!access || scopes({ origin, file }, own).includes(access)) &&

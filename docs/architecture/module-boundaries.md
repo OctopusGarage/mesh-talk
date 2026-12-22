@@ -70,6 +70,28 @@ controls re-export it for compatibility. Stores own evidence expiry and state
 transitions; controls own visual mapping. These checks cover direct static
 dependencies, not transitive dependencies or dynamic imports.
 
+### Built-in resource services
+
+The node owns the following shared operations. Reuse them from an authenticated
+feature handler. They do not expose a third-party plugin API.
+
+| Operation | Shared owner | Caller obligations |
+| --- | --- | --- |
+| Direct service discovery | [Direct routes and link binding](../../crates/mesh-talk-core/src/node/direct_service.rs) | Select the scope, verify the service response and check grants again before disclosure. A live route proves neither service availability nor access. |
+| Service selection | [First-frame decoding](../../crates/mesh-talk-core/src/node/service_router.rs) | Preserve exact probes versus payload prefixes. Dispatch through the existing admission path. Unknown frames continue to the remaining protocols. |
+| Activation | [Feature registry](../../crates/mesh-talk-core/src/node/feature_registry.rs) | Install host settings before serving. Stop on lease change even after reactivation. Separately guard blocking work and final publication. |
+| Catalog reads | [Pagination](../../crates/mesh-talk-core/src/node/catalog.rs) and [resource directory](../../frontend/src/lib/resourceDirectory.ts) | Validate metadata and authority before use. Keep cursor order per source. A digest and length group visible copies for display only. |
+| Content reads | [Content windows, frame reception and sources](../../crates/mesh-talk-core/src/node/content.rs) | Pin the version, select a byte budget and authenticate each usable unit. Check the grant at return or commit. Never feed unauthenticated segments to a decoder. |
+
+All operations are driven by existing requests. The registry uses the five
+existing node-local watch channels. It starts no worker. Directory selection
+consumes the supplied snapshot and keeps no global cache. A video read is
+bounded to 256 KiB, a Moments item to 576 KiB and a Drive repair segment to
+eight ciphertext frames. Repair retires unreachable providers for the operation
+and retries a damaged provider only after verified progress elsewhere. Dropping
+the request releases its private buffers and source list. Keep the existing
+Drive staging and final digest checks independent from preview reads.
+
 ## 2. Feature owners and shared decisions
 
 Paths below are relative to the repository root. `core/` abbreviates
