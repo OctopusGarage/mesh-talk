@@ -3303,6 +3303,12 @@ impl Node {
             if !self.upload_permitted(p, current) {
                 return Err(session::SessionError::UnexpectedMessage);
             }
+            use crate::storage::work_summary::{Activity, activity};
+            activity(match p.intent {
+                MailboxIntent::Duplex => Activity::DuplexProbe,
+                MailboxIntent::HistoryPublication => Activity::PublicationProbe,
+                MailboxIntent::FileDispatch => Activity::FileProbe,
+            });
             self.observe_history_custody_probe(
                 p.relay.ed25519_pub,
                 mailbox,

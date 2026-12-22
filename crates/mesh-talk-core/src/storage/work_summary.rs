@@ -38,7 +38,14 @@ struct Site {
 impl fmt::Display for Site {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // Never include an absolute build path or a developer's home directory.
-        let file = self.file.rsplit(['/', '\\']).next().unwrap_or("");
+        let mut parts = self.file.rsplit(['/', '\\']);
+        let file = match (parts.next(), parts.next()) {
+            // Only static labels may disambiguate colliding basenames.
+            (Some("indexed.rs"), Some("media_store")) => "media_indexed.rs",
+            (Some("indexed.rs"), Some("account_profile_data")) => "profile_indexed.rs",
+            (Some("indexed.rs"), Some("attachment_consent")) => "consent_indexed.rs",
+            (file, _) => file.unwrap_or(""),
+        };
         if file.len() <= 64
             && file.ends_with(".rs")
             && file
@@ -291,7 +298,7 @@ impl fmt::Display for Summary {
             failed,
             topology,
             authority,
-            probes,
+            duplex_probes,
             misses,
             retries,
             rejected,
@@ -304,6 +311,11 @@ impl fmt::Display for Summary {
             timeout,
             ..,
         ] = w.work;
+        let publication_probes = w.work[Activity::PublicationProbe as usize];
+        let file_probes = w.work[Activity::FileProbe as usize];
+        let probes = duplex_probes
+            .saturating_add(publication_probes)
+            .saturating_add(file_probes);
         let dial_timeout = w.work[Activity::GroupDialTimeout as usize];
         let dial_io = w.work[Activity::GroupDialIo as usize];
         let transport = exchange_failed
@@ -528,6 +540,9 @@ impl fmt::Display for Summary {
             ("view_resumed", w.work[Activity::ViewResumed as usize]),
             ("view_pressure", w.work[Activity::ViewPressure as usize]),
             ("view_displaced", w.work[Activity::ViewDisplaced as usize]),
+            ("probe_duplex", duplex_probes),
+            ("probe_publication", publication_probes),
+            ("probe_file", file_probes),
             ("view_retained", w.work[Activity::ViewRetained as usize]),
         ] {
             if count != 0 {
@@ -694,7 +709,7 @@ pub(crate) enum Activity {
     Failed,
     Topology,
     Authority,
-    Probe,
+    DuplexProbe,
     Miss,
     Retry,
     Rejected,
@@ -789,6 +804,8 @@ pub(crate) enum Activity {
     ViewResumed,
     ViewPressure,
     ViewDisplaced,
+    PublicationProbe,
+    FileProbe,
     ViewRetained,
 }
 const ACTIVITY_COUNT: usize = Activity::ViewRetained as usize + 1;
@@ -939,6 +956,43 @@ mod tests {
         w.observe_hold(sample(5, 110_000, None, 4));
         let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
         assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn probe_intents_reconcile_and_colliding_sites_use_only_static_labels() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::DuplexProbe as usize] = 2;
+        w.work[Activity::PublicationProbe as usize] = 3;
+        w.work[Activity::FileProbe as usize] = 5;
+        for file in [
+            "/private/media_store/indexed.rs",
+            r"C:\private\account_profile_data\indexed.rs",
+            "/private/attachment_consent/indexed.rs",
+            "/private/unlisted/indexed.rs",
+        ] {
+            w.record(Site { file, line: 197 }, 0, None, 1, 0);
+        }
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let text = summary.to_string();
+        assert!(text.contains(" probes=10 "));
+        assert!(text.contains(" probe_duplex=2 probe_publication=3 probe_file=5"));
+        let (pages, omitted) = summary.site_details();
+        assert_eq!(omitted, 0);
+        let labels = pages.concat();
+        assert!(!labels.contains("private") && !labels.contains("unlisted"));
+        for prefix in ["media_", "profile_", "consent_", ""] {
+            assert!(
+                labels
+                    .split(';')
+                    .any(|row| row == format!("{prefix}indexed.rs:197,other=1"))
+            );
+        }
+        w.work[Activity::DuplexProbe as usize] = u64::MAX;
+        w.work[Activity::FileProbe as usize] = 1;
+        let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(text.contains(&format!(" probes={} ", u64::MAX)));
+        assert!(!text.contains("probe_publication="));
     }
 
     #[test]

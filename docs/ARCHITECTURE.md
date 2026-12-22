@@ -3180,7 +3180,10 @@ other connections and time outside the database can explain unmatched CPU.
 Nonblocking admission retains up to 1,024 static source sites and reports
 contention losses, overflow, missing page counts and skipped windows. The
 top three by each of pages, elapsed time and call count include a Rust
-basename and line number. The three rankings overlap. Each `frequent`
+basename and line number. For colliding `indexed.rs` locations the media store,
+account profile data and attachment consent owners use the static aliases
+`media_indexed.rs`, `profile_indexed.rs` and `consent_indexed.rs` respectively.
+No arbitrary directory name can enter the label. The three rankings overlap. Each `frequent`
 entry gives the observed count as `n`. Its adjacent `by_task` field splits that site
 across the same fixed owners with saturating 32-bit counts. These are
 subsets of the totals. Up to three additional `mailbox_site` entries rank
@@ -3240,6 +3243,10 @@ record, including first contact, changed payload or eviction.
 did not qualify. Read errors propagate without counting an append. These
 aggregate counts can land in adjacent windows or drop under contention.
 The separate `publication_missing` counter concerns relay checkpoints.
+`probes` is the saturating sum of `probe_duplex`, `probe_publication` and
+`probe_file`. Count each history wrapper HAVE attempt once by mailbox intent
+before awaiting the relay. Omit zero components. A segmented wrapper can
+require two attempts. These counters do not identify repeated messages.
 `group_dial_busy` counts
 local capacity deferrals during dialing. `group_dial_deferred` counts other
 dial deferrals without a remote timeout or I/O failure. Both are separate

@@ -4576,6 +4576,10 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
+            "name": "Each history wrapper HAVE attempt contributes to one mailbox intent. The aggregate reconciles without a second observation. Fixed source aliases distinguish media, profile and consent indexes without exposing directory names.",
+            "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
+          },
+          {
             "name": "Cold publication rejections contribute exactly one fixed reason to the existing aggregate without an additional lookup, callback or key. Stale epoch, source and session evidence remain distinct from unreadable envelopes, invalid bodies and structural failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },

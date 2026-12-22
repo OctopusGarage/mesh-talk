@@ -477,8 +477,6 @@ impl Node {
         outer: EventId,
         file: bool,
     ) {
-        use crate::storage::work_summary::{Activity, activity};
-        activity(Activity::Probe);
         let Some(slot) = &self.order_work_observation else {
             return;
         };
