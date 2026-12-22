@@ -76,9 +76,7 @@ pub(super) fn validate_prepared(
             || event.seq == 0
             || event.lamport == 0
             || event.parents.is_empty()
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
+            || !event.verify_signed_event()
             || !crate::node::session::event_fits_frame(event)
     }) {
         return Err(invalid("invalid group message source event"));

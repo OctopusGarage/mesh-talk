@@ -18,6 +18,27 @@ pub(super) enum ServiceRequest<'a> {
 }
 
 impl<'a> ServiceRequest<'a> {
+    /// First-frame gates only. Each handler still owns grants, operation-specific
+    /// restrictions and cancellation under the current feature lease.
+    pub fn permits_dispatch(
+        &self,
+        is_relay: bool,
+        enabled: impl FnOnce(super::OptionalFeature) -> bool,
+    ) -> bool {
+        match self {
+            Self::PersonalPull(_) | Self::LiveFile(_) => !is_relay,
+            Self::ForumHint => enabled(super::OptionalFeature::Forum),
+            Self::Browser { .. }
+            | Self::Thumbnail
+            | Self::ImageProbe
+            | Self::ForumReplica
+            | Self::Moments
+            | Self::Forum { .. }
+            | Self::Drive(_)
+            | Self::PeerMailbox => true,
+        }
+    }
+
     pub fn decode(frame: &'a [u8]) -> Option<Self> {
         for (prefix, submit) in [
             (super::browser_access::SUBMIT, true),
@@ -59,6 +80,20 @@ impl<'a> ServiceRequest<'a> {
 mod tests {
     use super::*;
     use ServiceRequest::*;
+
+    #[test]
+    fn dispatch_separates_participant_requests_and_feature_hints() {
+        for request in [LiveFile(b"x"), PersonalPull(b"x")] {
+            assert!(!request.permits_dispatch(true, |_| true));
+            assert!(request.permits_dispatch(false, |_| false));
+        }
+        assert!(!ForumHint.permits_dispatch(false, |_| false));
+        assert!(
+            ForumHint
+                .permits_dispatch(false, |f| matches!(f, super::super::OptionalFeature::Forum))
+        );
+        assert!(PeerMailbox.permits_dispatch(true, |_| false));
+    }
 
     #[test]
     fn exact_probes_reject_extensions_and_payload_routes_preserve_bytes() {

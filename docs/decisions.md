@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Share identity mechanisms while preserving application domains
+
+Keep one compile-time identity profile per wire protocol. Foundation computes
+the IDs and certificate input. Mesh Talk retains its existing prefixes and
+rejects foreign certificates. Built-in services reuse the node's admission
+and discovery paths. A valid signature or route alone cannot authorize a
+resource. See [SDK ownership](architecture/sdk-business-boundary.md).
+
 ## Bound local compiler memory across independent builds
 
 Cargo jobs apply to one invocation. Independent target directories can still

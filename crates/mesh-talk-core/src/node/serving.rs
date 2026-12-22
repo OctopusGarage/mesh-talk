@@ -1084,6 +1084,9 @@ impl Node {
         }
         use super::service_router::ServiceRequest;
         if let Some(service) = ServiceRequest::decode(&first) {
+            if !service.permits_dispatch(is_relay, |feature| self.feature_enabled(feature)) {
+                return;
+            }
             match service {
                 ServiceRequest::Browser { submit, body } => {
                     let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
@@ -1116,14 +1119,10 @@ impl Node {
                 }
 
                 ServiceRequest::PersonalPull(request) => {
-                    if !is_relay {
-                        let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
-                    }
+                    let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
                 }
                 ServiceRequest::LiveFile(request) => {
-                    if !is_relay {
-                        Box::pin(self.receive_direct_file(channel, request)).await;
-                    }
+                    Box::pin(self.receive_direct_file(channel, request)).await;
                 }
                 ServiceRequest::ForumReplica => {
                     let _ = tokio::time::timeout(
@@ -1133,9 +1132,7 @@ impl Node {
                     .await;
                 }
                 ServiceRequest::ForumHint => {
-                    if self.feature_enabled(super::OptionalFeature::Forum) {
-                        self.receive_forum_catalog_hint(&channel);
-                    }
+                    self.receive_forum_catalog_hint(&channel);
                 }
                 ServiceRequest::Moments => {
                     self.serve_optional(
@@ -2910,9 +2907,7 @@ impl Node {
             // predecessor arrives, then apply normal admission unchanged.
             if let [parent] = event.parents.as_slice()
                 && !self.log.lock().expect("log lock").has(parent)?
-                && event.is_canonical()
-                && event.verify_integrity()
-                && event.verify_signature()
+                && event.verify_signed_event()
                 && self.attachment_chunk_author_allowed(file, author.ed25519_pub())?
             {
                 round
@@ -2930,11 +2925,7 @@ impl Node {
                     }
                     self.retry_round_file_chunks(file, round)?;
                 }
-                Err(LogError::MissingParents(_))
-                    if event.is_canonical()
-                        && event.verify_integrity()
-                        && event.verify_signature() =>
-                {
+                Err(LogError::MissingParents(_)) if event.verify_signed_event() => {
                     round
                         .pending
                         .lock()

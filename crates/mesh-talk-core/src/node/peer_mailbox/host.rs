@@ -120,9 +120,7 @@ impl Node {
                 if p.grant.sender != *peer
                     || envelope.conversation_id != scope
                     || !mesh_talk_protocol::mailbox::envelope_shape(&envelope)
-                    || !envelope.is_canonical()
-                    || !envelope.verify_integrity()
-                    || !envelope.verify_signature()
+                    || !envelope.verify_signed_event()
                 {
                     return None;
                 }

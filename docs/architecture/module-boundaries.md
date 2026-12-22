@@ -86,7 +86,13 @@ feature handler. They do not expose a third-party plugin API.
 Install the direct host guard once for the unlocked desktop session. The
 legacy forum setter delegates to it. Candidate discovery takes a single
 roster snapshot, tests for one eligible endpoint and releases the lock before
-running host or privacy checks. Only dialing requires sorted addresses.
+running host or privacy checks. Discovery returns the endpoint that passed
+the scope and signed listener checks, even if the preferred address differs.
+Only dialing requires sorted addresses. Both use `direct_routes`.
+For a new built-in request, define first-frame eligibility in
+`ServiceRequest::permits_dispatch`. Denied recognized requests terminate
+before dispatch. Keep per-operation authority and lease checks in the handler.
+Never infer an available service or a grant from a candidate address.
 Saved-post refresh and index notifications run inside the current feature
 lease. A disable and immediate reactivation retires the old batch.
 

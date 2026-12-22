@@ -2092,7 +2092,7 @@ impl Node {
             .repair
             .as_ref()
             .is_some_and(|repair| repair.active && repair.owner == child);
-        if parent && event.is_canonical() && event.verify_integrity() && event.verify_signature() {
+        if parent && event.verify_signed_event() {
             self.remember_wrapper_id(p.mailbox.id(), id, outer);
             let mut entry = state(p).lease.0.lock().expect("upload entry");
             entry.remember_repair_hint(id, outer)?;

@@ -258,11 +258,7 @@ pub(in crate::node) async fn push_signed_record<IO>(
 where
     IO: AsyncRead + AsyncWrite + Unpin,
 {
-    if !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
-        || !event_fits_frame(event)
-    {
+    if !event.verify_signed_event() || !event_fits_frame(event) {
         return Err(SessionError::ResourceUnavailable);
     }
     let followup = SyncFollowup {

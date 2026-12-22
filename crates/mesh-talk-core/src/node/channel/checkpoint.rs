@@ -374,7 +374,7 @@ impl ChannelCheckpointStore {
         event: &Event,
         preceding: Option<(&PreparedChannelReceive, &PreparedChannelMessage)>,
     ) -> Result<Option<PreparedChannelReceive>, LogError> {
-        if !event.is_canonical() || !event.verify_integrity() || !event.verify_signature() {
+        if !event.verify_signed_event() {
             return Err(invalid("unauthenticated channel receiver source"));
         }
         let owner = self.owner.as_ref().ok_or(LogError::StaleCursor)?;

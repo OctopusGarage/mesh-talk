@@ -30,6 +30,23 @@ fn eligible_route(source: RouteSource, physical: bool, scope: DirectScope) -> bo
     }
 }
 
+// Discovery takes the first matching route without sorting. Dialing ranks
+// all eligible routes. Never substitute a peer's unrelated preferred address.
+fn direct_routes<'a>(
+    peer: &'a PeerRecord,
+    listener_port: u16,
+    interfaces: &'a [LanInterface],
+    scope: DirectScope,
+    now: Instant,
+) -> impl Iterator<Item = (bool, u64, SocketAddr)> + 'a {
+    peer.presence_routes(now)
+        .filter(move |(route, _, _)| {
+            route.addr.port() == listener_port
+                && eligible_route(route.source, scope::permits(interfaces, route.addr), scope)
+        })
+        .map(|(route, age, _)| (route.source != RouteSource::Lan, age, route.addr))
+}
+
 fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
     let canonical = |mut endpoint: SocketAddr| {
         if endpoint.ip().is_ipv6() && canonical_peer_ip(endpoint.ip()).is_ipv4() {
@@ -190,16 +207,15 @@ impl Node {
                 .filter(|peer| !peer.post_office && peer.account_id.is_some())
                 .filter_map(|peer| {
                     let announcement = roster.announcement(&peer.public)?;
-                    peer.presence_routes(Instant::now())
-                        .any(|(route, _, _)| {
-                            route.addr.port() == announcement.tcp_port
-                                && eligible_route(
-                                    route.source,
-                                    scope::permits(&interfaces, route.addr),
-                                    scope,
-                                )
-                        })
-                        .then(|| (peer.account_id.clone(), announcement.clone(), peer.addr))
+                    let (_, _, address) = direct_routes(
+                        peer,
+                        announcement.tcp_port,
+                        &interfaces,
+                        scope,
+                        Instant::now(),
+                    )
+                    .next()?;
+                    Some((peer.account_id.clone(), announcement.clone(), address))
                 })
                 .collect()
         };
@@ -241,14 +257,8 @@ impl Node {
         {
             return Vec::new();
         }
-        let mut routes: Vec<_> = peer
-            .presence_routes(Instant::now())
-            .filter(|(route, _, _)| {
-                route.addr.port() == announce.tcp_port
-                    && eligible_route(route.source, scope::permits(interfaces, route.addr), scope)
-            })
-            .map(|(route, age, _)| (route.source != RouteSource::Lan, age, route.addr))
-            .collect();
+        let mut routes: Vec<_> =
+            direct_routes(peer, announce.tcp_port, interfaces, scope, Instant::now()).collect();
         routes.sort_unstable();
         let mut addresses = Vec::with_capacity(routes.len());
         for (_, _, address) in routes {
@@ -266,6 +276,44 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidate_uses_the_eligible_listener_even_when_the_preferred_address_differs() {
+        use crate::{
+            discovery::Roster,
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let proof = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            81,
+        );
+        let mut roster = Roster::default();
+        roster.update_routed(&proof, "192.168.1.2".parse().unwrap(), "self");
+        let mut peer = roster.get(&proof.user_id).unwrap().clone();
+        let now = peer.routes[0].last_seen;
+        let eligible = peer.routes[0].addr;
+        let mut unrelated = peer.routes[0].clone();
+        unrelated.addr.set_port(82);
+        peer.addr = unrelated.addr;
+        peer.routes.insert(0, unrelated);
+        let first = |scope, at| {
+            direct_routes(&peer, proof.tcp_port, &[], scope, at)
+                .next()
+                .map(|r| r.2)
+        };
+        assert_eq!(first(DirectScope::AllEligible, now), Some(eligible));
+        assert_eq!(first(DirectScope::Lan, now), None);
+        assert_eq!(first(DirectScope::Off, now), None);
+        assert_eq!(
+            first(
+                DirectScope::AllEligible,
+                now + std::time::Duration::from_secs(121)
+            ),
+            None
+        );
+    }
 
     #[test]
     fn scope_requires_matching_evidence_and_preserves_listener_port() {

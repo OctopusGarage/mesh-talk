@@ -4373,9 +4373,7 @@ impl DeliveryStore {
                     || event.seq == 0
                     || event.lamport == 0
                     || event.parents.is_empty()
-                    || !event.is_canonical()
-                    || !event.verify_integrity()
-                    || !event.verify_signature()
+                    || !event.verify_signed_event()
                     || !super::session::event_fits_frame(event)
                     || super::account_group::operations::journal::operation_digest(
                         event.conversation_id,

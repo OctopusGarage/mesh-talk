@@ -339,9 +339,7 @@ impl<'a> ReceiptSource<'a> {
 
     fn authenticated_body(self) -> bool {
         match self {
-            Self::Incoming(event) => {
-                event.is_canonical() && event.verify_integrity() && event.verify_signature()
-            }
+            Self::Incoming(event) => event.verify_signed_event(),
             Self::Retained(_) => true,
         }
     }
@@ -446,9 +444,7 @@ fn valid_signed_message(event: &Event) -> bool {
     matches!(event.kind, EventKind::Message | EventKind::FileManifest)
         && event.ciphertext.len() <= MAX_DM_PLAINTEXT
         && event.parents.len() <= MAX_PARENTS
-        && event.is_canonical()
-        && event.verify_integrity()
-        && event.verify_signature()
+        && event.verify_signed_event()
 }
 
 #[cfg(test)]

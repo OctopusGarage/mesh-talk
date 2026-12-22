@@ -650,9 +650,7 @@ fn valid_message(author: &Announce, recipient: &PublicIdentity, event: &Event) -
             == super::conversation::dm_conversation_id(&author.public(), recipient)
             || event.conversation_id
                 == super::delivery_receipt::delivery_conversation_id(&author.public(), recipient))
-        && event.is_canonical()
-        && event.verify_integrity()
-        && event.verify_signature()
+        && event.verify_signed_event()
 }
 
 impl Node {

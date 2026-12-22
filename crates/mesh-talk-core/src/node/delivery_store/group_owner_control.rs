@@ -87,9 +87,7 @@ fn validate_common(
         || event.lamport == 0
         || event.parents.is_empty()
         || event.parents != witness.parents
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !event.verify_signed_event()
         || !crate::node::session::event_fits_frame(event)
     {
         return Err(invalid("invalid owner control envelope"));

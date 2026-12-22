@@ -808,9 +808,7 @@ impl Node {
             || !manifest.transfer_mode().is_encrypted()
             || event.seq == 0
             || event.seq > u64::from(manifest.chunk_count())
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
+            || !event.verify_signed_event()
         {
             return Ok(false);
         }

@@ -114,11 +114,7 @@ fn decode(bundle: &Event) -> Option<Identity> {
     #[cfg(test)]
     VERIFICATION_COUNT.set(VERIFICATION_COUNT.get() + 1);
     let body = bundle.ciphertext.strip_prefix(PREFIX)?;
-    if body.len() > 8192
-        || !bundle.is_canonical()
-        || !bundle.verify_integrity()
-        || !bundle.verify_signature()
-    {
+    if body.len() > 8192 || !bundle.verify_signed_event() {
         return None;
     }
     let identity: Identity = bincode::DefaultOptions::new()

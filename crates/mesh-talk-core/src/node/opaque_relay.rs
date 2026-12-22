@@ -173,10 +173,7 @@ impl SyncStore for OpaqueRoundStore<'_> {
             self.seen.insert(event.id);
             return Ok(AppendOutcome::Duplicate);
         }
-        if self.outgoing.iter().any(|(_, outer)| *outer == event.id)
-            && event.is_canonical()
-            && event.verify_integrity()
-            && event.verify_signature()
+        if self.outgoing.iter().any(|(_, outer)| *outer == event.id) && event.verify_signed_event()
         {
             return Ok(AppendOutcome::Duplicate);
         }
@@ -1507,9 +1504,7 @@ impl Node {
                 // parent through the original guarded admission below.
                 if event.kind == EventKind::Profile
                     && progress.required_parent != Some(event.id)
-                    && event.is_canonical()
-                    && event.verify_integrity()
-                    && event.verify_signature()
+                    && event.verify_signed_event()
                     && (event.author
                         == crate::eventlog::event::Author::from_ed25519(
                             self.identity.public().ed25519_pub,

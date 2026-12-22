@@ -507,7 +507,7 @@ impl ChannelBook {
             .iter()
             .filter(|event| event.kind == EventKind::ChannelLeave && event.ciphertext.is_empty())
         {
-            if !event.is_canonical() || !event.verify_integrity() || !event.verify_signature() {
+            if !event.verify_signed_event() {
                 continue;
             }
             let mut ancestors = HashSet::new();

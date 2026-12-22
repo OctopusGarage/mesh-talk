@@ -357,9 +357,7 @@ pub(in crate::node) fn personal_file_proof_matches(
         && proof.wall_clock == row.wall_clock
         && proof.author.user_id() == row.from
         && proof.kind == EventKind::FileManifest
-        && proof.is_canonical()
-        && proof.verify_integrity()
-        && proof.verify_signature()
+        && proof.verify_signed_event()
 }
 
 /// A durable plaintext row is a local metadata cache, not authority without its
