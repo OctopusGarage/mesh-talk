@@ -307,8 +307,10 @@ last control closes. Keep one primary action per permission and reveal manual
 recovery on failure. Notification review uses the existing notification owner.
 Keep Settings rows action-oriented with Enable and Manage. Try the native
 screen request once per visit before offering explicit settings recovery.
-Reserve drag labels for recovery surfaces. Use the native guide's bundle and
-pane checks and suppress input drag when Accessibility is already trusted.
+Keep gesture instructions inside the native Settings pane. Present one
+Accessibility action and search destination for selection and remote input.
+Check event posting independently and surface an input failure on that row.
+Suppress input drag when Accessibility is already trusted.
 Only a packaged Mac app offers a bundle drag for Screen Recording and
 Accessibility, including remote input. Arm the same guide before native prompts and on explicit
 settings navigation. Track only the foreground Settings window geometry,

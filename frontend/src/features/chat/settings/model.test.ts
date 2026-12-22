@@ -37,6 +37,9 @@ it("provides one unique destination for every approved settings task", () => {
   }
   for (const id of Object.keys(SETTINGS_SUBITEMS))
     expect(settingsCategoryForControl(id)).toBeDefined();
+  expect(SETTINGS_SUBITEMS["permission-accessibility"]).toContain(
+    "permissions.remoteInput",
+  );
   expect(settingsCategoryForControl("setting-navigation")).toBe("appearance");
   expect(settingsCategoryForControl("setting-language")).toBe("appearance");
   expect(settingsCategoryForControl("setting-media-device-check")).toBe(

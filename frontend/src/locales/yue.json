@@ -2486,8 +2486,6 @@
     "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。"
   },
   "permissions": {
-    "dragGuide": "開啟拖放指引",
-    "dragHint": "將 Mesh Talk 拖入列表，已有就撳開關。",
     "more": "更多選項",
     "remoteInput": "遙距控制輸入",
     "review": "逐項檢查權限",
@@ -2513,7 +2511,7 @@
     "camera": "相機",
     "speech": "語音辨識",
     "off": "未確認授權",
-    "help": "截圖需要螢幕錄製權限。打開 Mesh Talk 旁邊嘅開關。清單入面搵唔到就將應用程式圖示拖入去。按系統提示重新啟動 Mesh Talk。"
+    "help": "請喺系統設定允許 Mesh Talk 錄製螢幕。如果系統有提示，請重新啟動 Mesh Talk。"
   },
   "notificationPermission": {
     "macFirstRequest": "請先撳呢度嘅「允許通知」，再回應 macOS 權限提示。如果系統通知設定搵唔到 Mesh-Talk，請先喺呢度申請權限。 如果已經允許通知，請退出所有副本，喺「應用程式」重新開啟 Mesh-Talk 再檢查。如果仲係唔一致，請換用簽署完整嘅新版本。",

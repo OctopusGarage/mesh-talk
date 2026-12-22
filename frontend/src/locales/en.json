@@ -2486,8 +2486,6 @@
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
   "permissions": {
-    "dragGuide": "Open drag guide",
-    "dragHint": "Drag Mesh Talk into the list, or turn it on if already listed.",
     "more": "More options",
     "remoteInput": "Remote input",
     "review": "Review permissions",
@@ -2513,7 +2511,7 @@
     "camera": "Camera",
     "speech": "Speech Recognition",
     "off": "Access not confirmed",
-    "help": "To capture your screen, turn on Mesh Talk in Screen Recording. If it is missing, drag the app into the list. Restart Mesh Talk if prompted."
+    "help": "Allow Mesh Talk to record your screen in System Settings. Restart Mesh Talk if prompted."
   },
   "notificationPermission": {
     "macFirstRequest": "Click Allow notifications here first, then respond to the macOS permission prompt. If Mesh-Talk is missing from system notification settings, start with this permission request. If notifications are already allowed, quit other copies and reopen Mesh-Talk from Applications, then check again. If the mismatch persists, replace the app with a fresh signed build.",

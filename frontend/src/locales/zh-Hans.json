@@ -2486,8 +2486,6 @@
     "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。"
   },
   "permissions": {
-    "dragGuide": "打开拖拽引导",
-    "dragHint": "将 Mesh Talk 拖入列表，已有则打开开关。",
     "more": "更多选项",
     "remoteInput": "远程控制输入",
     "review": "逐项检查权限",
@@ -2513,7 +2511,7 @@
     "camera": "摄像头",
     "speech": "语音识别",
     "off": "尚未确认授权",
-    "help": "截屏需要屏幕录制权限。打开 Mesh Talk 旁的开关。列表中没有时，将应用图标拖入列表。如系统提示，请重新启动 Mesh Talk。"
+    "help": "请在系统设置中允许 Mesh Talk 录制屏幕。如系统提示，请重启 Mesh Talk。"
   },
   "notificationPermission": {
     "macFirstRequest": "请先点击此处的“允许通知”，再回应 macOS 权限提示。如果系统通知设置中没有 Mesh-Talk，请先从这里申请权限。 如果已允许通知，请退出所有副本，从“应用程序”重新打开 Mesh-Talk，然后再次检查。如果仍不一致，请用签名完整的新版本替换应用。",

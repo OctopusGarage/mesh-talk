@@ -67,7 +67,6 @@ export const SETTINGS_CONTROLS: Record<
   permissions: {
     "permission-screen": "permissions.screen",
     "permission-accessibility": "permissions.input",
-    "permission-input": "permissions.remoteInput",
     "permission-notifications": "settings.notifications",
     "permission-network": "permissions.network",
     "permission-camera": "permissions.camera",
@@ -129,6 +128,7 @@ export const SETTINGS_CONTROLS: Record<
 };
 /** Additional labels lead to their owning editor, including nested choices. */
 export const SETTINGS_SUBITEMS: Record<string, string[]> = {
+  "permission-accessibility": ["permissions.remoteInput"],
   "setting-speech-auto": ["voiceCapture.input"],
   ...Object.fromEntries(
     earlyAccessTargets.map(({ id, entry }) => [

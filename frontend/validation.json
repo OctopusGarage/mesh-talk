@@ -3018,7 +3018,7 @@
         "guide": "docs/features/settings.md#screenshot-shortcuts",
         "invariants": [
           {
-            "name": "Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
+            "name": "Accessibility and remote input share a searchable review step with independent probes. Only the native draggable row offers a drag handle. Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
             "reference": "specifications/platform_permissions.md#device-permissions"
           },
           {

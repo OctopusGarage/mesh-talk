@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Check, GripVertical } from "lucide-react";
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { selectionOverlayPermission } from "@/lib/api/selectionOverlayPermission";
@@ -35,7 +35,6 @@ export function SelectionOverlayPermissionHelp() {
     }
   }
   const canOpen = permission?.can_open_settings;
-  const guided = canOpen && permission?.can_drag;
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
@@ -52,18 +51,15 @@ export function SelectionOverlayPermissionHelp() {
         {permission && (
           <Button
             type="button"
-            variant={guided ? "default" : "outline"}
+            variant="outline"
             size="sm"
             disabled={checking || requesting || state === "opening"}
             onClick={() => void (canOpen ? open() : refresh())}
           >
-            {guided && <GripVertical aria-hidden className="size-4" />}
             {t(
-              guided
-                ? "permissions.dragGuide"
-                : canOpen
-                  ? "notificationPermission.openSettings"
-                  : "notificationPermission.checkAgain",
+              canOpen
+                ? "notificationPermission.openSettings"
+                : "notificationPermission.checkAgain",
             )}
           </Button>
         )}

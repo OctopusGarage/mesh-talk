@@ -85,10 +85,14 @@ row. Recheck after the request and offer **Open Settings** if still unconfirmed.
 Do not navigate automatically after refusal. Recheck event posting before
 navigating for remote input. If Accessibility is already trusted, suppress
 bundle drag and replacement and suggest restarting without inferring a grant.
-Reserve **Open drag guide** for supported inline recovery, screenshot and
-cross-app selection actions. An absent capability falls back to settings. The guide opens on click. Drag the
-native row inside System Settings, keeping the initial grab point under
-the pointer as the preview shrinks.
+Use one Accessibility row and review step for selection and remote input.
+Both search terms lead there. When Accessibility is allowed but event posting
+is unconfirmed, identify remote input in the status and recheck it on click.
+Local Network uses **Enable** to reach its system pane without assuming a grant.
+Recovery buttons identify the affected capability or open system settings.
+Only show a drag handle and gesture instructions on a draggable native row
+inside System Settings. Keep the initial grab point under the pointer as the
+preview shrinks.
 
 During an attended or prepared visit, offer screen capture recovery on
 the local host after display preparation fails and input recovery after

@@ -8,13 +8,12 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import {
   Camera,
-  GripVertical,
   Images,
   Check,
   Mic,
   Monitor,
   MousePointer2,
-  Mouse,
+  Network,
   Speech,
 } from "lucide-react";
 import { readWithDeadline } from "@/lib/readDeadline";
@@ -40,13 +39,12 @@ const deviceLabel = (key: string) =>
 const devices = {
   screen: Monitor,
   accessibility: MousePointer2,
-  input: Mouse,
   microphone: Mic,
   camera: Camera,
   speech: Speech,
   photos: Images,
 };
-type Device = keyof typeof devices | "network";
+type Device = keyof typeof devices | "input" | "network";
 type Status =
   | "granted"
   | "prompt"
@@ -55,7 +53,7 @@ type Status =
   | "limited"
   | "unknown"
   | "unconfirmed";
-type Snapshot = Partial<Record<Device, Status>> & { drag_targets?: Device[] };
+type Snapshot = Partial<Record<Device, Status>>;
 
 // One observation for all visible recovery controls, including camera + mic
 // in the same call. Discard the snapshot when the last consumer leaves.
@@ -110,7 +108,6 @@ export function PermissionLink({
   compact = false,
   speechAction,
   status: supplied,
-  dragGuide,
   onlyWhenDenied = false,
   "aria-describedby": description,
 }: {
@@ -118,7 +115,6 @@ export function PermissionLink({
   speechAction?: { label: string; open: () => void; failed: () => void };
   compact?: boolean;
   status?: Status;
-  dragGuide?: boolean;
   onlyWhenDenied?: boolean;
   "aria-describedby"?: string;
 }) {
@@ -146,22 +142,19 @@ export function PermissionLink({
   const request = status === "prompt" || screenRequest || checkInput;
   const managed = status === "granted" || status === "limited";
 
-  const guided =
-    mac &&
-    !settings &&
-    !speechAction &&
-    target !== "keyboard" &&
-    !managed &&
-    status !== "restricted" &&
-    (dragGuide ?? allowed?.drag_targets?.includes(target));
-  const action = guided
-    ? t("permissions.dragGuide")
-    : request ||
-        (settings && target === "accessibility" && status === "unconfirmed")
+  const enable =
+    request ||
+    (settings &&
+      (target === "network" ||
+        (target === "accessibility" && status === "unconfirmed")));
+  const action = managed
+    ? t("permissions.manage")
+    : enable
       ? t("permissions.enable")
-      : managed
-        ? t("permissions.manage")
-        : t("notificationPermission.openSettings");
+      : t("notificationPermission.openSettings");
+  const controlId = supplied
+    ? "permission-" + (target === "input" ? "accessibility" : target)
+    : undefined;
   const windows = isTauri() && /Windows NT/i.test(navigator.userAgent);
   if (
     isTauri() &&
@@ -170,7 +163,7 @@ export function PermissionLink({
   )
     return (
       <span
-        id={supplied ? "permission-" + target : undefined}
+        id={controlId}
         tabIndex={supplied ? -1 : undefined}
         className="block"
       >
@@ -232,13 +225,9 @@ export function PermissionLink({
       <Button
         type="button"
         size="sm"
-        id={supplied ? "permission-" + target : undefined}
-        variant={guided ? "default" : managed ? "ghost" : "outline"}
-        className={
-          guided
-            ? "h-auto min-h-8 max-w-full whitespace-normal py-1.5 leading-snug"
-            : undefined
-        }
+        id={controlId}
+        variant={managed ? "ghost" : "outline"}
+        className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 leading-snug"
         aria-describedby={description}
         aria-label={speechAction?.label ?? action + " · " + label}
         disabled={
@@ -248,10 +237,8 @@ export function PermissionLink({
         }
         onClick={open}
       >
-        {guided && <GripVertical aria-hidden className="size-4" />}
-        {speechAction?.label ??
-          (compact ? action : guided ? label + " · " + action : label)}
-        {!guided && !speechAction && !request && !supplied && (
+        {speechAction?.label ?? (compact ? action : label)}
+        {!compact && !speechAction && !request && (
           <span aria-hidden="true">↗</span>
         )}
       </Button>
@@ -276,8 +263,16 @@ export function DevicePermissions() {
   const { allowed, recheck } = usePermissions();
   const [review, setReview] = useState<Key[]>();
   const notification = useNotificationPermission((s) => s.permission?.status);
+  // Both checks lead to the same system pane. Keep one stable review and
+  // search destination even when event posting still needs attention.
+  const recoverInput =
+    allowed?.accessibility === "granted" && allowed.input === "unconfirmed";
   const statusFor = (key: Key) =>
-    key === "notifications" ? notification : allowed?.[key];
+    key === "notifications"
+      ? notification
+      : key === "accessibility" && recoverInput
+        ? allowed.input
+        : allowed?.[key];
   const remaining = keys.filter((key) => needsReview(statusFor(key)));
   const current = review?.[0];
   const next = review?.slice(1).filter((key) => remaining.includes(key)) ?? [];
@@ -309,6 +304,7 @@ export function DevicePermissions() {
           const Icon = target === "notifications" ? null : devices[target];
           const status = statusFor(target);
           const granted = status === "granted";
+          const inputIssue = target === "accessibility" && recoverInput;
           return (
             <div
               key={target}
@@ -335,6 +331,7 @@ export function DevicePermissions() {
                           : ""
                       }
                     >
+                      {inputIssue && t("permissions.remoteInput") + " · "}
                       {granted && (
                         <Check className="size-3" aria-hidden="true" />
                       )}
@@ -354,7 +351,7 @@ export function DevicePermissions() {
                   control={
                     status === "restricted" ? null : (
                       <PermissionLink
-                        target={target}
+                        target={inputIssue ? "input" : target}
                         compact
                         status={status ?? "unknown"}
                       />
@@ -392,6 +389,13 @@ export function DevicePermissions() {
             </div>
           );
         })}
+        <SettingsRow
+          id="permission-network"
+          icon={<Network className="size-4" />}
+          title={t("permissions.network")}
+          desc={t("permissions.networkHelp")}
+          control={<PermissionLink target="network" compact status="unknown" />}
+        />
       </div>
       <Button
         type="button"
@@ -436,16 +440,6 @@ export function PermissionsPage({ controller }: SettingsPageProps) {
         </SettingsSection>
       )}
       <SettingsSection>
-        {isMacOverlay() && (
-          <SettingsRow
-            id="permission-network"
-            title={t("permissions.network")}
-            desc={t("permissions.networkHelp")}
-            control={
-              <PermissionLink target="network" compact status="unknown" />
-            }
-          />
-        )}
         <LaunchAtLogin controller={controller} permissions />
       </SettingsSection>
     </>
@@ -468,7 +462,6 @@ export function ScreenPermissionDialog({
   const { t } = useTranslation();
   const { allowed, recheck } = usePermissions();
   const ready = allowed?.screen === "granted";
-  const dragGuide = allowed?.drag_targets?.includes("screen");
   return (
     <Dialog
       open
@@ -488,9 +481,7 @@ export function ScreenPermissionDialog({
           {t("permissions.screen")}
         </DialogTitle>
         <DialogDescription role="status" className="text-center">
-          {ready
-            ? t("notificationPermission.granted")
-            : t(dragGuide ? "permissions.dragHint" : "permissions.help")}
+          {ready ? t("notificationPermission.granted") : t("permissions.help")}
         </DialogDescription>
         <div className="flex flex-wrap justify-center gap-2">
           {ready ? (
@@ -505,7 +496,7 @@ export function ScreenPermissionDialog({
               <Button variant="ghost" size="sm" onClick={recheck}>
                 {t("notificationPermission.checkAgain")}
               </Button>
-              <PermissionLink target="screen" compact dragGuide={dragGuide} />
+              <PermissionLink target="screen" compact />
             </>
           )}
         </div>

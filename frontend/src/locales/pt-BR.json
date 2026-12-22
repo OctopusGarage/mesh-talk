@@ -2486,8 +2486,6 @@
     "linkFailed": "Não foi possível abrir o link. Tente novamente ou abra o manual online no navegador."
   },
   "permissions": {
-    "dragGuide": "Guia de arraste",
-    "dragHint": "Arraste o Mesh Talk para a lista ou ative se já estiver lá.",
     "more": "Mais opções",
     "remoteInput": "Entrada remota",
     "review": "Revisar permissões",
@@ -2513,7 +2511,7 @@
     "camera": "Câmera",
     "speech": "Reconhecimento de fala",
     "off": "Acesso não confirmado",
-    "help": "Ative o Mesh Talk em Gravação de Tela para fazer capturas. Se não aparecer, arraste o app para a lista. Reinicie o app se solicitado."
+    "help": "Permita que o Mesh Talk grave a tela nos Ajustes do Sistema. Reinicie o app se solicitado."
   },
   "notificationPermission": {
     "macFirstRequest": "Clique em Permitir notificações aqui e responda à solicitação do macOS. Se Mesh-Talk não aparecer nos ajustes do sistema, comece com esta solicitação de permissão. Se já estiverem permitidas, feche todas as cópias, reabra o app pela pasta Aplicativos e verifique novamente. Se o problema persistir, substitua o app por uma versão assinada.",
