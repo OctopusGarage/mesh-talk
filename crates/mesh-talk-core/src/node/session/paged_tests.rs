@@ -3978,12 +3978,19 @@ async fn independent_custody_refreshes_retained_range_cut_after_incoming_append(
             .unwrap()
     );
     // The refreshed selection can now answer a second independent request.
-    // Checkout takes one stamp and one validation. Exact reuse takes two
-    // stamps bracketing one validation, with no second preparation phase.
+    // Under one store lease the exact stamps still bracket live validation.
+    // Repeating qualification after checkout would cost three extra reads.
     assert!(adapter.retain_custody_view(refreshed).unwrap().is_none());
+    use crate::storage::database::observations::READ_GUARDS;
+    let guards = READ_GUARDS.get();
     let (stamps, checks) = owner.lock().unwrap().qualification_counts();
     let warm = backend::open_prepared_view(&adapter, &scope).await.unwrap();
     let (after_stamps, after_checks) = owner.lock().unwrap().qualification_counts();
-    assert_eq!((after_stamps - stamps, after_checks - checks), (3, 2));
+    assert_eq!((after_stamps - stamps, after_checks - checks), (2, 1));
+    assert_eq!(
+        READ_GUARDS.get() - guards,
+        5,
+        "two pairs of observations plus one live view check"
+    );
     assert_eq!(owner.lock().unwrap().metadata(&warm).unwrap().count, 2);
 }

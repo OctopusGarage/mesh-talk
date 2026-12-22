@@ -41,6 +41,7 @@ impl fmt::Display for Site {
         let mut parts = self.file.rsplit(['/', '\\']);
         let file = match (parts.next(), parts.next()) {
             // Only static labels may disambiguate colliding basenames.
+            (Some("network.rs"), Some("privacy_sync")) => "participant_network.rs",
             (Some("indexed.rs"), Some("media_store")) => "media_indexed.rs",
             (Some("indexed.rs"), Some("account_profile_data")) => "profile_indexed.rs",
             (Some("indexed.rs"), Some("attachment_consent")) => "consent_indexed.rs",
@@ -970,6 +971,8 @@ mod tests {
             r"C:\private\account_profile_data\indexed.rs",
             "/private/attachment_consent/indexed.rs",
             "/private/unlisted/indexed.rs",
+            "/private/privacy_sync/network.rs",
+            r"C:\private\other\network.rs",
         ] {
             w.record(Site { file, line: 197 }, 0, None, 1, 0);
         }
@@ -981,6 +984,13 @@ mod tests {
         assert_eq!(omitted, 0);
         let labels = pages.concat();
         assert!(!labels.contains("private") && !labels.contains("unlisted"));
+        for name in ["participant_network.rs", "network.rs"] {
+            assert!(
+                labels
+                    .split(';')
+                    .any(|row| row == format!("{name}:197,other=1"))
+            );
+        }
         for prefix in ["media_", "profile_", "consent_", ""] {
             assert!(
                 labels

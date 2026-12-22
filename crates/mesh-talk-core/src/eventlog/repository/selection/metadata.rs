@@ -258,6 +258,7 @@ impl EventRepository {
     /// Read a companion revision under this same connection and commit stamp.
     /// The observer must check database identity and use only the supplied
     /// connection. It cannot acquire another owner lock or reenter storage.
+    #[track_caller]
     pub(crate) fn network_authority_revisions_with<T>(
         &self,
         read: network::AuthorityRead<'_>,

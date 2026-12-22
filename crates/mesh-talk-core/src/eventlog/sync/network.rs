@@ -217,6 +217,18 @@ pub trait NetworkSyncStore {
     ) -> Result<Option<Self::View>, LogError> {
         Ok(None)
     }
+    /// An independent request needs a ready, exact current selection. A
+    /// backend can qualify it during checkout while retaining exclusive
+    /// ownership. Never return an older range continuation on this path.
+    fn take_ready_custody_view(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<Self::View>, LogError> {
+        match self.take_custody_view(conversation)? {
+            Some(view) if self.reusable_view(&view)? => Ok(Some(view)),
+            _ => Ok(None),
+        }
+    }
     /// Only the legacy preparation owner may resume this partial selection.
     fn take_legacy_view(
         &mut self,
@@ -310,6 +322,7 @@ pub trait NetworkSyncStore {
     }
     fn metadata(&self, view: &Self::View) -> Result<SyncMetadata, LogError>;
     /// Last policy check immediately before a bounded frame is handed to transport.
+    #[track_caller]
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError>;
     fn have_page(
         &self,

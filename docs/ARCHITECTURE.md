@@ -3183,6 +3183,9 @@ top three by each of pages, elapsed time and call count include a Rust
 basename and line number. For colliding `indexed.rs` locations the media store,
 account profile data and attachment consent owners use the static aliases
 `media_indexed.rs`, `profile_indexed.rs` and `consent_indexed.rs` respectively.
+Participant authority reads propagate the static caller through the shared
+revision lookup to distinguish history stamp requests and view validation.
+The participant adapter uses the fixed alias `participant_network.rs`.
 No arbitrary directory name can enter the label. The three rankings overlap. Each `frequent`
 entry gives the observed count as `n`. Its adjacent `by_task` field splits that site
 across the same fixed owners with saturating 32-bit counts. These are

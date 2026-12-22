@@ -125,9 +125,11 @@ once. Share that stamp only within this synchronous checkout. A fallback
 observation cannot replace it. Requalify after resuming a changed cut and
 never store checkout evidence on a parked selection. Exercise
 `range_source_reuses_qualified_index_after_ordinary_append`.
-For an independent request with an unchanged ready selection, checkout and
-exact reuse together take three history stamps and two participant checks.
-Keep partial or obsolete cuts on the fresh preparation path. Exercise
+For an independent request with an unchanged ready selection, checkout
+takes two exact history stamps bracketing one participant check under a
+single synchronous store lease. Each stamp retains both independent
+observations. Recheck after validation even if the finite view permits an
+append. Keep partial or obsolete cuts on the fresh preparation path. Exercise
 `independent_custody_refreshes_retained_range_cut_after_incoming_append`.
 A signed file availability request reads up to 32 consecutive sequence
 slots in one repository read, preserving gaps and per-event outgoing

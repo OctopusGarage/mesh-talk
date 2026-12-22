@@ -30,6 +30,12 @@ pub(in crate::node) struct RetainedSelection {
     view: ParticipantView,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CustodyCheckout {
+    AllowContinuation,
+    RequireReady,
+}
+
 /// Only the synchronous checkout may use this observation. Never park it
 /// with the selection or carry it through preparation or a network wait.
 struct CheckedOutSelection {
@@ -550,6 +556,99 @@ impl GuardedSyncStore<'_> {
             inbound: self.inbound,
             pull_only: self.pull_only,
             denied: self.denied,
+        }
+    }
+    fn checkout_custody_view(
+        &mut self,
+        conversation: &ConversationId,
+        mode: CustodyCheckout,
+    ) -> Result<Option<ParticipantView>, LogError> {
+        let retained = self.take_retained_selection(conversation);
+        #[cfg(test)]
+        if let Err(error) = &retained {
+            self.node.trace_account_client(&self.peer, || {
+                format!("history_checkout_failed error={error}")
+            });
+        }
+        let retained = match retained {
+            Ok(retained) => retained,
+            Err(LogError::StaleCursor) => {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(CheckedOutSelection { retained, exact }) = retained else {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_VIEW_ABSENT, None);
+            return Ok(None);
+        };
+        let RetainedSelection {
+            purpose,
+            denied,
+            inbound,
+            pull_only,
+            mut view,
+        } = retained;
+        if purpose != Purpose::Ordinary
+            || view.conversation != *conversation
+            || denied != self.denied
+            || inbound != self.inbound
+            || pull_only != self.pull_only
+            || self.node.runtime_work.is_closed()
+        {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_SCOPE_MISS, None);
+            return Ok(None);
+        }
+        let independent = mode == CustodyCheckout::RequireReady;
+        if independent
+            && !view
+                .preparation
+                .get_mut()
+                .expect("owned preparation")
+                .ready()
+        {
+            return Ok(None);
+        }
+        if independent || !view.continues_range() {
+            let current = match exact {
+                Some(stamp) => Some(stamp),
+                None => self.history_sync_stamp(conversation)?,
+            };
+            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
+                return Ok(None);
+            }
+        }
+        match self.validate_view(&view) {
+            Ok(()) => {
+                // The first exact stamp was checked after activating the
+                // selection. Observe again after live validation to reject
+                // an append during that check, even for a valid finite cut.
+                if independent
+                    && self.history_sync_stamp(conversation)?.as_ref()
+                        != view.metadata_stamp.as_ref()
+                {
+                    self.node
+                        .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
+                    return Ok(None);
+                }
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
+                #[cfg(test)]
+                self.node
+                    .trace_account_client(&self.peer, || "network_view_requalified".into());
+                Ok(Some(view))
+            }
+            Err(LogError::StaleCursor) => {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
+                Ok(None)
+            }
+            Err(error) => Err(error),
         }
     }
     fn take_retained_selection(
@@ -1094,6 +1193,7 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
+    #[track_caller]
     pub(in crate::node) fn validate_history_upload(
         &self,
         upload: &HistoryUpload,
@@ -1321,6 +1421,7 @@ impl GuardedSyncStore<'_> {
         })
     }
 
+    #[track_caller]
     pub(in crate::node) fn history_sync_stamp(
         &self,
         conversation: &ConversationId,
@@ -1426,6 +1527,7 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    #[track_caller]
     fn validate_participant_view(
         &self,
         view: &ParticipantView,
@@ -1511,6 +1613,7 @@ impl GuardedSyncStore<'_> {
             .map(|(observation, _)| observation)
     }
 
+    #[track_caller]
     fn observe_network_state(
         &self,
         conversation: &ConversationId,
@@ -1851,72 +1954,13 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         &mut self,
         conversation: &ConversationId,
     ) -> Result<Option<Self::View>, LogError> {
-        let retained = self.take_retained_selection(conversation);
-        #[cfg(test)]
-        if let Err(error) = &retained {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_checkout_failed error={error}")
-            });
-        }
-        let retained = match retained {
-            Ok(retained) => retained,
-            Err(LogError::StaleCursor) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        let Some(CheckedOutSelection { retained, exact }) = retained else {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_VIEW_ABSENT, None);
-            return Ok(None);
-        };
-        let RetainedSelection {
-            purpose,
-            denied,
-            inbound,
-            pull_only,
-            mut view,
-        } = retained;
-        if purpose != Purpose::Ordinary
-            || view.conversation != *conversation
-            || denied != self.denied
-            || inbound != self.inbound
-            || pull_only != self.pull_only
-            || self.node.runtime_work.is_closed()
-        {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_SCOPE_MISS, None);
-            return Ok(None);
-        }
-        if !view.continues_range() {
-            let current = match exact {
-                Some(stamp) => Some(stamp),
-                None => self.history_sync_stamp(conversation)?,
-            };
-            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
-                return Ok(None);
-            }
-        }
-        match self.validate_view(&view) {
-            Ok(()) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
-                #[cfg(test)]
-                self.node
-                    .trace_account_client(&self.peer, || "network_view_requalified".into());
-                Ok(Some(view))
-            }
-            Err(LogError::StaleCursor) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        self.checkout_custody_view(conversation, CustodyCheckout::AllowContinuation)
+    }
+    fn take_ready_custody_view(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<Self::View>, LogError> {
+        self.checkout_custody_view(conversation, CustodyCheckout::RequireReady)
     }
     fn range_reverse_required(&self) -> bool {
         !self.pull_only
@@ -2965,6 +3009,14 @@ mod tests {
         let view = store.take_custody_view(&channel).unwrap().unwrap();
         let (now, validated) = store.qualification_counts();
         assert_eq!((now - stamps, validated - checks), (1, 1));
+        assert_eq!(assert_borrowed(&store, &view), before);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        // Independent requests can reuse a completed node-owned cut, but
+        // require a second exact observation after the participant check.
+        let (stamps, checks) = store.qualification_counts();
+        let view = store.take_ready_custody_view(&channel).unwrap().unwrap();
+        let (now, validated) = store.qualification_counts();
+        assert_eq!((now - stamps, validated - checks), (2, 1));
         assert_eq!(assert_borrowed(&store, &view), before);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         node.append_event(channel, EventKind::Message, vec![8])
