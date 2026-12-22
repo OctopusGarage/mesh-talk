@@ -2615,13 +2615,9 @@ impl Node {
             if store.completed_cache_available(&self.raw_receive_claims, file) {
                 total
             } else {
-                store
-                    .bitmap(file)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|byte| byte.count_ones())
-                    .sum::<u32>()
-                    .min(total.saturating_sub(1))
+                let bits = store.bitmap(file).unwrap_or_default();
+                // Only publication can expose terminal progress.
+                mesh_blob::bitmap::count(&bits, total).min(total.saturating_sub(1))
             }
         };
         Ok(FileProgress { done, total })
@@ -3839,6 +3835,27 @@ mod indexed_file_payload_tests {
         );
         drop(log);
         assert!(node.file_progress(file).unwrap().unwrap().done > 0);
+    }
+
+    #[test]
+    fn raw_progress_ignores_padding_and_waits_for_publication() {
+        use super::super::raw_receive_store::NodeRawReceiveStore;
+        use super::super::session::raw_file::RawReceiveStore as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (node, file) = retained_file(directory.path(), 10);
+        let manifest = AnyManifest::V6 {
+            inner: Box::new(node.active_attachment_manifest(file).unwrap().unwrap()),
+            mode: crate::file::TransferMode::PlainTcp,
+            range_author: Some(node.identity.public().ed25519_pub),
+            layout: None,
+        };
+        let store = NodeRawReceiveStore::new(node.storage.clone());
+        for (bits, expected) in [([0x01, 0xfc], 1), ([0xff, 0x03], 9)] {
+            store.save_bitmap(file, &bits).unwrap();
+            let progress = node.retained_attachment_progress(&manifest).unwrap();
+            assert_eq!((progress.done, progress.total), (expected, 10));
+        }
     }
 
     #[test]

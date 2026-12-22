@@ -1,6 +1,8 @@
 //! Pure decisions for a durable send intent. The storage owner rechecks
 //! authorization against the current row before committing its route.
 
+use mesh_mailbox::outbox::{self, Route, Trigger};
+
 #[cfg_attr(
     all(target_arch = "wasm32", target_os = "unknown"),
     wasm_bindgen::prelude::wasm_bindgen
@@ -20,22 +22,20 @@ pub fn outbox_route_allowed(
     if destination.is_empty() {
         return false;
     }
-    match route {
-        "desktop" => {
-            pinned.is_empty()
-                && receipt_owner.is_empty()
-                && !fallback.is_empty()
-                && (fallback == destination || alternate)
+    let route = match route {
+        "desktop" if pinned.is_empty() && receipt_owner.is_empty() && !fallback.is_empty() => {
+            Route::Unattempted {
+                preferred: fallback,
+                allow_alternate: alternate,
+            }
         }
-        // An ambiguous send is pinned even after a restart. Explicit copying
-        // requires proof from that exact owner, never an older transfer.
-        "office" => {
-            !pinned.is_empty()
-                && fallback.is_empty()
-                && (pinned == destination || (transfer && receipt_owner == pinned))
-        }
-        _ => false,
-    }
+        "office" if !pinned.is_empty() && fallback.is_empty() => Route::Pinned {
+            owner: pinned,
+            transfer_receipt: transfer.then_some(receipt_owner),
+        },
+        _ => return false,
+    };
+    route.permits(&destination.as_str())
 }
 
 #[cfg_attr(
@@ -61,14 +61,18 @@ pub fn outbox_retry_action(
     recovery: bool,
     explicit: bool,
 ) -> RetryAction {
-    if live_custody && !transfer {
-        RetryAction::Skip
-    } else if paused && recovery {
-        RetryAction::StopRecovery
-    } else if paused && !explicit {
-        RetryAction::RequireRetry
+    let trigger = if recovery {
+        Trigger::Recovery
+    } else if explicit {
+        Trigger::Explicit
     } else {
-        RetryAction::Submit
+        Trigger::Automatic
+    };
+    match outbox::retry_action(live_custody && !transfer, paused, trigger) {
+        outbox::RetryAction::Skip => RetryAction::Skip,
+        outbox::RetryAction::StopRecovery => RetryAction::StopRecovery,
+        outbox::RetryAction::RequireRetry => RetryAction::RequireRetry,
+        outbox::RetryAction::Submit => RetryAction::Submit,
     }
 }
 

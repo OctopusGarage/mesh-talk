@@ -2,6 +2,10 @@
 export * from "./event.js";
 import { bytes } from "./event.js";
 import init, {
+  ratchet_header,
+  ratchet_counters,
+  ratchet_max_gap,
+  ratchet_skipped_capacity,
   verify_envelope,
   verify_certificate,
   verify_custody_signature,
@@ -21,6 +25,19 @@ function initialized() {
   return (ready ??= init().catch((error) => {
     ready = undefined;
     throw error;
+  }));
+}
+
+// On first use, share the same WASM instance as envelope verification.
+// Private keys and the durable ratchet checkpoint stay in the client.
+let profile;
+export async function ratchetProfile() {
+  await initialized();
+  return (profile ??= Object.freeze({
+    maxGap: ratchet_max_gap(),
+    maxSkipped: ratchet_skipped_capacity(),
+    header: ratchet_header,
+    counters: ratchet_counters,
   }));
 }
 

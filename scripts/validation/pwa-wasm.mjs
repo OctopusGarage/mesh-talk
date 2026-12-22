@@ -44,6 +44,46 @@ try {
   await page.evaluate(async () => {
     const js = await import("./reference.js");
     const wasm = await import("./envelope.js");
+    const reference = await js.ratchetProfile();
+    const profile = await wasm.ratchetProfile();
+    const pub = Uint8Array.from({ length: 32 }, (_, i) => i);
+    const expected = reference.header(pub, 0x10203040, 0xfffffffe);
+    const header = profile.header(pub, 0x10203040, 0xfffffffe);
+    const counters = profile.counters(js.join(Uint8Array.of(1), expected).subarray(1));
+    if (
+      profile.maxGap !== reference.maxGap ||
+      profile.maxSkipped !== reference.maxSkipped ||
+      js.hex(header) !== js.hex(expected) ||
+      counters[0] !== 0x10203040 || counters[1] !== 0xfffffffe ||
+      profile.header(pub.slice(1), 0, 0) !== undefined ||
+      profile.counters(header.slice(1)) !== undefined ||
+      profile.counters(js.join(header, Uint8Array.of(0))) !== undefined
+    ) throw Error("Ratchet header or receive limits differ from the wire profile");
+    // Exercise the published Web Crypto adapter with the production binding.
+    const { startRatchet, sealRatchet, openRatchet } = await import("./ratchet.js");
+    const { createExchangePair } = await import("./wire.js");
+    const [left, right] = await Promise.all([createExchangePair(), createExchangePair()]);
+    const publicBytes = async (pair) => new Uint8Array(
+      await crypto.subtle.exportKey("raw", pair.publicKey),
+    );
+    const sending = await startRatchet(left, await publicBytes(right), true);
+    const receiving = await startRatchet(right, await publicBytes(left), false);
+    const first = await sealRatchet(sending, Uint8Array.of(1));
+    const second = await sealRatchet(first.state, Uint8Array.of(2));
+    const later = await openRatchet(receiving, second.wire);
+    const damaged = first.wire.slice();
+    damaged[damaged.length - 1] ^= 1;
+    let rejected = false;
+    try {
+      await openRatchet(later.state, damaged);
+    } catch {
+      rejected = true;
+    }
+    const earlier = await openRatchet(later.state, first.wire);
+    if (!rejected || left.privateKey.extractable || right.privateKey.extractable ||
+        later.plaintext[0] !== 2 || earlier.plaintext[0] !== 1 ||
+        later.state.skipped.size !== 1 || earlier.state.skipped.size !== 0)
+      throw Error("Browser ratchet failed out-of-order retry");
     const outbox = await wasm.outboxPolicy();
     const office = { key: "b" };
     const pinned = { route: "office", officeKey: "a" };

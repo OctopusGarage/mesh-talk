@@ -1,3 +1,4 @@
+import { ratchetProfile, type RatchetProfile } from "./envelope.js";
 import { createExchangePair } from "./wire.js";
 // Browser adapter for the deployed Mesh Foundation Double Ratchet profile.
 // Static and current ratchet private keys stay in non-extractable CryptoKeys.
@@ -18,8 +19,6 @@ export interface Ratchet {
 }
 
 const empty = new Uint8Array(0);
-const maxGap = 1000;
-const maxSkipped = 2000;
 const maxCounter = 0xffffffff;
 const headerSize = 40;
 
@@ -134,13 +133,13 @@ export async function startRatchet(
 export async function sealRatchet(state: Ratchet, plaintext: Bytes) {
   if (!state.outgoing || state.sent >= maxCounter)
     throw Error("Sending chain unavailable");
-  const header = new Uint8Array(headerSize);
-  header.set(
+  const profile = await ratchetProfile();
+  const header = profile.header(
     new Uint8Array(await crypto.subtle.exportKey("raw", state.local.publicKey)),
+    state.previous,
+    state.sent,
   );
-  const view = new DataView(header.buffer);
-  view.setUint32(32, state.previous, true);
-  view.setUint32(36, state.sent, true);
+  if (!header || header.length !== headerSize) throw Error("Invalid message header");
   const [next, mk] = await chainStep(state.outgoing);
   const ciphertext = await crypt("encrypt", mk, plaintext, header);
   mk.fill(0);
@@ -150,14 +149,14 @@ export async function sealRatchet(state: Ratchet, plaintext: Bytes) {
   };
 }
 
-async function skip(state: Ratchet, until: number) {
+async function skip(state: Ratchet, until: number, profile: RatchetProfile) {
   if (!state.incoming) return;
-  if (until - state.received > maxGap)
+  if (until - state.received > profile.maxGap)
     throw Error("Message gap exceeds ratchet limit");
   while (state.received < until) {
     const [next, mk] = await chainStep(state.incoming);
     state.skipped.set(state.remote + ":" + state.received, mk);
-    if (state.skipped.size > maxSkipped) {
+    if (state.skipped.size > profile.maxSkipped) {
       const oldest = state.skipped.keys().next();
       if (!oldest.done) state.skipped.delete(oldest.value);
     }
@@ -173,13 +172,10 @@ export async function openRatchet(current: Ratchet, wire: Bytes) {
   const ciphertext = wire.subarray(2 + headerSize);
   const remote = header.subarray(0, 32);
   const remoteId = hex(remote);
-  const view = new DataView(
-    header.buffer,
-    header.byteOffset,
-    header.byteLength,
-  );
-  const previous = view.getUint32(32, true),
-    number = view.getUint32(36, true);
+  const profile = await ratchetProfile();
+  const counters = profile.counters(header);
+  if (!counters) throw Error("Invalid message header");
+  const [previous, number] = counters;
   if (number === maxCounter) throw Error("Invalid message counter");
   // Work on a detached checkpoint. A bad tag never advances the committed state.
   const state = { ...current, skipped: new Map(current.skipped) };
@@ -191,7 +187,7 @@ export async function openRatchet(current: Ratchet, wire: Bytes) {
     return { state, plaintext };
   }
   if (state.remote !== remoteId) {
-    await skip(state, previous);
+    await skip(state, previous, profile);
     state.previous = state.sent;
     state.sent = state.received = 0;
     state.remote = remoteId;
@@ -209,7 +205,7 @@ export async function openRatchet(current: Ratchet, wire: Bytes) {
   }
   if (!state.incoming || number < state.received)
     throw Error("Consumed message key");
-  await skip(state, number);
+  await skip(state, number, profile);
   const [next, mk] = await chainStep(state.incoming);
   const plaintext = await crypt("decrypt", mk, ciphertext, header);
   mk.fill(0);

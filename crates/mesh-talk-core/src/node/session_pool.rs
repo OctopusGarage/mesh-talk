@@ -59,101 +59,10 @@ const ACCOUNT_CAPABILITY_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_ACCOUNT_CAPABILITIES: usize = 256;
 const MAX_ROUTE_AFFINITIES: usize = 256;
 const MAX_AUTHENTICATION_GATES: usize = 256;
-#[derive(Default)]
-struct AuthenticationGate {
-    state: Mutex<AuthenticationState>,
-    changed: tokio::sync::Notify,
-}
-
-#[derive(Default)]
-struct AuthenticationState {
-    active: bool,
-    next_ticket: u64,
-    ordinary_due: bool,
-    ordinary: std::collections::VecDeque<u64>,
-    control: std::collections::VecDeque<u64>,
-}
-
-impl AuthenticationState {
-    fn queue(&mut self, priority: AuthenticationPriority) -> &mut std::collections::VecDeque<u64> {
-        match priority {
-            AuthenticationPriority::Ordinary => &mut self.ordinary,
-            AuthenticationPriority::Control => &mut self.control,
-        }
-    }
-    fn next(&self) -> Option<(AuthenticationPriority, u64)> {
-        if self.ordinary_due
-            && let Some(ticket) = self.ordinary.front()
-        {
-            Some((AuthenticationPriority::Ordinary, *ticket))
-        } else if let Some(ticket) = self.control.front() {
-            Some((AuthenticationPriority::Control, *ticket))
-        } else {
-            self.ordinary
-                .front()
-                .map(|ticket| (AuthenticationPriority::Ordinary, *ticket))
-        }
-    }
-}
-
-pub(in crate::node) struct AuthenticationLease {
-    gate: Arc<AuthenticationGate>,
-}
-impl Drop for AuthenticationLease {
-    fn drop(&mut self) {
-        self.gate.state.lock().unwrap().active = false;
-        self.gate.changed.notify_waiters();
-    }
-}
-
-struct AuthenticationWaiter {
-    gate: Arc<AuthenticationGate>,
-    priority: AuthenticationPriority,
-    ticket: u64,
-    queued: bool,
-}
-impl Drop for AuthenticationWaiter {
-    fn drop(&mut self) {
-        if self.queued {
-            self.gate
-                .state
-                .lock()
-                .unwrap()
-                .queue(self.priority)
-                .retain(|ticket| *ticket != self.ticket);
-            self.gate.changed.notify_waiters();
-        }
-    }
-}
-impl AuthenticationWaiter {
-    async fn wait(mut self) -> AuthenticationLease {
-        loop {
-            // Register before inspecting state: release/cancellation between the
-            // check and await must not lose the sole owner's handoff.
-            let changed = self.gate.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let admitted = {
-                let mut state = self.gate.state.lock().unwrap();
-                if !state.active && state.next() == Some((self.priority, self.ticket)) {
-                    state.queue(self.priority).pop_front();
-                    state.active = true;
-                    state.ordinary_due = self.priority == AuthenticationPriority::Control;
-                    true
-                } else {
-                    false
-                }
-            };
-            if admitted {
-                self.queued = false;
-                return AuthenticationLease {
-                    gate: self.gate.clone(),
-                };
-            }
-            changed.await;
-        }
-    }
-}
+use mesh_connect::admission::Gate as AuthenticationGate;
+pub(in crate::node) use mesh_connect::admission::{
+    Lease as AuthenticationLease, Priority as AuthenticationPriority,
+};
 
 /// Admission purpose is independent of queue priority. Short negotiations need
 /// local backpressure before their own deadline; delivery can wait through a
@@ -169,12 +78,6 @@ pub(in crate::node) enum AuthenticationAdmission {
     RecipientDelivery,
     /// Bounded authenticated phone DM submissions, never background polls.
     PhoneSubmit,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) enum AuthenticationPriority {
-    Ordinary,
-    Control,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -871,21 +774,9 @@ impl SessionPool {
                 gate
             }
         };
-        let ticket = {
-            let mut state = gate.state.lock().unwrap();
-            let ticket = state.next_ticket;
-            state.next_ticket = ticket
-                .checked_add(1)
-                .ok_or_else(|| DialFailure::Authentication.transport())?;
-            state.queue(priority).push_back(ticket);
-            ticket
-        };
-        let waiter = AuthenticationWaiter {
-            gate,
-            priority,
-            ticket,
-            queued: true,
-        };
+        let waiter = gate
+            .enqueue(priority)
+            .ok_or_else(|| DialFailure::Authentication.transport())?;
         tokio::time::timeout(admission_wait, waiter.wait())
             .await
             .map_err(|_| DialFailure::Authentication.transport())
@@ -3238,10 +3129,7 @@ mod tests {
                 .1
                 .upgrade()
                 .unwrap()
-                .state
-                .lock()
-                .unwrap()
-                .active
+                .is_active()
         );
         assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
         drop(owner);

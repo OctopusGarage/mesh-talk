@@ -96,6 +96,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::session::raw_file::",
+            "raw_progress_ignores_padding_and_waits_for_publication",
             "file::verified_ranges::",
             "file::snapshot_layout::",
             "postoffice::plain_custody::",

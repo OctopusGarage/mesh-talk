@@ -1,350 +1,24 @@
-//! Runtime-local retry pacing. These hints never retire or confirm durable work.
-
-use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-    time::{Duration, Instant},
-};
+//! Local retry policy for transfers, authentication and delivery repair.
+//! Work ownership and durable completion remain with the calling node.
+use std::time::Duration;
 
 const CAPACITY: usize = 256;
 
-struct Entry<R> {
-    routes: R,
-    failures: u32,
-    // Valid only for a nonzero count. A reservation or local deferral can
-    // update eviction recency without shifting this remote observation.
-    last_failure: Instant,
-    local_pause: Duration,
-    next: Instant,
-    touched: Instant,
-    reservation: Option<u64>,
+pub(super) struct DeliveryPacing;
+
+impl mesh_connect::retry::RetryPolicy for DeliveryPacing {
+    const CAPACITY: usize = CAPACITY;
+    const FAILURE_CEILING: Duration = Duration::from_secs(15);
+    const PROGRESS_DELAY: Duration = Duration::from_millis(500);
+    const JITTER_MS: u32 = 250;
 }
 
-pub(super) struct RetrySchedule<K, R> {
-    entries: HashMap<K, Entry<R>>,
-    generation: u64,
-    failure_floor: Duration,
-    failure_ceiling: Duration,
-}
-
-impl<K, R> Default for RetrySchedule<K, R> {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            generation: 0,
-            failure_floor: Duration::ZERO,
-            failure_ceiling: Duration::from_secs(15),
-        }
-    }
-}
-
-impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
-    pub(super) fn with_failure_ceiling(failure_ceiling: Duration) -> Self {
-        assert!(!failure_ceiling.is_zero());
-        Self {
-            failure_ceiling,
-            ..Self::default()
-        }
-    }
-    /// A recovery floor applies only after an observed remote failure, never
-    /// to a reservation or local admission/cancellation deferral.
-    pub(super) fn with_failure_bounds(floor: Duration, ceiling: Duration) -> Self {
-        assert!(!floor.is_zero() && floor <= ceiling);
-        Self {
-            failure_floor: floor,
-            ..Self::with_failure_ceiling(ceiling)
-        }
-    }
-    /// With no future deadline, admission needs no route comparison.
-    /// The worker still reserves against freshly observed routes.
-    pub(super) fn waiting(&self, key: &K, now: Instant) -> bool {
-        self.entries.get(key).is_some_and(|entry| entry.next > now)
-    }
-
-    pub(super) fn ready(&mut self, key: &K, routes: &R, now: Instant) -> bool {
-        self.entries
-            .get(key)
-            .is_none_or(|e| e.routes != *routes || now >= e.next)
-    }
-    /// Advisory only. A route change or eviction starts a new observation.
-    pub(super) fn previously_failed(&self, key: &K, routes: &R) -> bool {
-        self.entries
-            .get(key)
-            .is_some_and(|entry| entry.routes == *routes && entry.failures > 0)
-    }
-
-    pub(super) fn routes_changed(&self, key: &K, routes: &R) -> bool {
-        self.entries
-            .get(key)
-            .is_some_and(|entry| entry.routes != *routes)
-    }
-
-    pub(super) fn failure_history(&self, key: &K, routes: &R) -> Option<(u32, Instant)> {
-        self.entries
-            .get(key)
-            .filter(|entry| entry.routes == *routes && entry.failures > 0)
-            .map(|entry| (entry.failures, entry.last_failure))
-    }
-
-    /// Remaining lifetime of a route-qualified hint; reading never renews it.
-    pub(super) fn remaining(&self, key: &K, routes: &R, now: Instant) -> Option<Duration> {
-        self.entries
-            .get(key)
-            .filter(|entry| entry.routes == *routes && entry.next > now)
-            .map(|entry| entry.next.duration_since(now))
-    }
-    pub(super) fn finished(&mut self, key: K, routes: R, progress: bool, now: Instant) {
-        if progress {
-            self.settled(key, routes, Duration::from_millis(500), now);
-        } else {
-            self.failed_with_ceiling(key, routes, self.failure_ceiling, now);
-        }
-    }
-
-    pub(super) fn failed_with_ceiling(
-        &mut self,
-        key: K,
-        routes: R,
-        ceiling: Duration,
-        now: Instant,
-    ) {
-        let failures = self
-            .entries
-            .get(&key)
-            .filter(|entry| entry.routes == routes)
-            .map_or(1, |entry| entry.failures.saturating_add(1));
-        let delay = Self::failure_delay(&key, failures, self.failure_floor, ceiling);
-        self.record_completion(key, routes, failures, delay, now);
-    }
-
-    /// Successful absence of work is neither progress nor a failed attempt.
-    /// Keep a finite repair deadline without turning a clean poll into a loop.
-    pub(super) fn settled(&mut self, key: K, routes: R, delay: Duration, now: Instant) {
-        self.record_completion(key, routes, 0, delay, now);
-    }
-
-    fn record_completion(
-        &mut self,
-        key: K,
-        routes: R,
-        failures: u32,
-        delay: Duration,
-        now: Instant,
-    ) {
-        if !self.entries.contains_key(&key)
-            && self.entries.len() >= CAPACITY
-            && let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.touched)
-                .map(|(k, _)| k.clone())
-        {
-            self.entries.remove(&oldest);
-        }
-        self.entries.insert(
-            key,
-            Entry {
-                routes,
-                failures,
-                last_failure: now,
-                local_pause: Duration::ZERO,
-                next: now + delay,
-                touched: now,
-                reservation: None,
-            },
-        );
-    }
-    /// Reserve before spawning cancellable work. Unexpired hints cannot be
-    /// displaced by inventory churn; callers defer admission when full.
-    pub(super) fn reserve(&mut self, key: K, routes: R, now: Instant) -> Option<(u64, Option<K>)> {
-        self.reserve_preferring(key, routes, now, CAPACITY, |_, _| false)
-    }
-
-    /// Prefer keeping advisory streaks only among otherwise reclaimable slots.
-    pub(super) fn reserve_preferring(
-        &mut self,
-        key: K,
-        routes: R,
-        now: Instant,
-        retained_capacity: usize,
-        keep: impl Fn(u32, Instant) -> bool,
-    ) -> Option<(u64, Option<K>)> {
-        if !self.ready(&key, &routes, now) {
-            return None;
-        }
-        // Retain failure streaks across longer route rotations without raising
-        // the number of simultaneous reservations and shared cooldowns. An
-        // expired key coming back also needs a free active slot. Replacing a
-        // live key on a new generation merely reuses its own slot.
-        let active = |entry: &Entry<R>| entry.reservation.is_some() || entry.next > now;
-        if retained_capacity > CAPACITY
-            && self.entries.len() >= CAPACITY
-            && !self.entries.get(&key).is_some_and(active)
-            && self
-                .entries
-                .values()
-                .filter(|entry| active(entry))
-                .nth(CAPACITY - 1)
-                .is_some()
-        {
-            return None;
-        }
-        let mut evicted = None;
-        if !self.entries.contains_key(&key) && self.entries.len() >= retained_capacity {
-            let oldest = self
-                .entries
-                .iter()
-                .filter(|(_, entry)| entry.reservation.is_none() && entry.next <= now)
-                .min_by_key(|(_, entry)| (keep(entry.failures, entry.last_failure), entry.touched))
-                .map(|(key, _)| key.clone())?;
-            self.entries.remove(&oldest);
-            evicted = Some(oldest);
-        }
-        let (failures, last_failure) = self.failure_history(&key, &routes).unwrap_or((0, now));
-        // This counter intentionally survives clear/eviction: a late completion
-        // must never acquire a replacement reservation with the same key/routes.
-        self.generation = self.generation.checked_add(1)?;
-        let token = self.generation;
-        self.entries.insert(
-            key.clone(),
-            Entry {
-                routes,
-                failures,
-                last_failure,
-                local_pause: Duration::ZERO,
-                next: now
-                    + Self::failure_delay(
-                        &key,
-                        failures.saturating_add(1),
-                        Duration::ZERO,
-                        self.failure_ceiling,
-                    ),
-                touched: now,
-                reservation: Some(token),
-            },
-        );
-        Some((token, evicted))
-    }
-
-    pub(super) fn owns(&self, key: &K, token: u64) -> bool {
-        self.entries
-            .get(key)
-            .is_some_and(|entry| entry.reservation == Some(token))
-    }
-
-    pub(super) fn forget(&mut self, key: &K) {
-        self.entries.remove(key);
-    }
-
-    /// A completed unreserved attempt met local contention. Preserve learned
-    /// failures without applying another remote penalty or sliding an active wait.
-    pub(super) fn pause_ready(&mut self, key: K, routes: R, delay: Duration, now: Instant) {
-        if self
-            .entries
-            .get(&key)
-            .is_some_and(|entry| entry.reservation.is_some())
-        {
-            return;
-        }
-        // Use the bounded reservation admission so a full table cannot displace
-        // live work. This entire transition holds the caller's exclusive borrow.
-        // A busy route can wake every few seconds without observing a
-        // remote outcome. Pace only consecutive local deferrals. A completed
-        // round, replacement route or new schedule starts at the base delay.
-        let pause = self
-            .entries
-            .get(&key)
-            .filter(|entry| entry.routes == routes)
-            .map_or(delay, |entry| {
-                entry.local_pause.saturating_mul(2).max(delay)
-            })
-            .min(self.failure_ceiling.max(delay));
-        if self.reserve(key.clone(), routes, now).is_some() {
-            let entry = self.entries.get_mut(&key).expect("just reserved");
-            entry.local_pause = pause;
-            entry.next = now + pause;
-            entry.reservation = None;
-        }
-    }
-
-    /// Local admission pressure proves neither remote failure nor success.
-    /// Retain learned failures and release only this attempt's reservation.
-    pub(super) fn defer(&mut self, key: &K, token: u64, delay: Duration, now: Instant) {
-        let Some(entry) = self
-            .entries
-            .get_mut(key)
-            .filter(|entry| entry.reservation == Some(token))
-        else {
-            return;
-        };
-        entry.next = entry.next.max(now + delay);
-        entry.touched = now;
-        entry.reservation = None;
-    }
-
-    /// Continue the same transfer without waiting. A successful dial or frame
-    /// does not resolve failures at a later step on the same route set.
-    pub(super) fn continue_transfer(&mut self, key: &K, token: u64, now: Instant) {
-        if let Some(entry) = self
-            .entries
-            .get_mut(key)
-            .filter(|entry| entry.reservation == Some(token))
-        {
-            entry.next = now;
-            entry.touched = now;
-            entry.reservation = None;
-        }
-    }
-
-    /// A clean protocol boundary clears pacing immediately, even if the phase
-    /// did not change. Failed work gets a full deadline from actual completion.
-    pub(super) fn complete(&mut self, key: &K, token: u64, clean: bool, now: Instant) {
-        let Some(entry) = self
-            .entries
-            .get_mut(key)
-            .filter(|entry| entry.reservation == Some(token))
-        else {
-            return;
-        };
-        if clean {
-            self.entries.remove(key);
-        } else {
-            entry.failures = entry.failures.saturating_add(1);
-            entry.last_failure = now;
-            entry.next = now
-                + Self::failure_delay(
-                    key,
-                    entry.failures,
-                    self.failure_floor,
-                    self.failure_ceiling,
-                );
-            entry.touched = now;
-            entry.reservation = None;
-        }
-    }
-
-    fn failure_delay(key: &K, failures: u32, floor: Duration, ceiling: Duration) -> Duration {
-        let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
-        failures.hash(&mut hasher);
-        let base = Duration::from_secs(1_u64 << failures.saturating_sub(1).min(63))
-            .max(floor)
-            .min(ceiling);
-        // Slide the jitter window below the ceiling instead of clipping every
-        // saturated key to the same instant. Fixed floor == ceiling stays exact.
-        let window = Duration::from_millis(250).min(ceiling.saturating_sub(floor));
-        let start = base.min(ceiling - window);
-        start + Duration::from_millis(hasher.finish() % (window.as_millis() as u64 + 1))
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-    }
-}
+pub(super) type RetrySchedule<K, R> = mesh_connect::retry::RetrySchedule<K, R, DeliveryPacing>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
     #[test]
     fn retained_streaks_do_not_expand_active_admission_or_revive_old_tokens() {
         let mut retries =
@@ -374,7 +48,7 @@ mod tests {
             let (token, _) = reserve(&mut retries, key, 1, at).unwrap();
             retries.complete(&key, token, false, at);
         }
-        assert_eq!(retries.entries.len(), CAPACITY * 2);
+        assert_eq!(retries.retained(), CAPACITY * 2);
         assert!(!retries.previously_failed(&0, &1));
     }
 
@@ -418,7 +92,10 @@ mod tests {
             None
         );
         assert!(hints.ready(&"event", &1, now + Duration::from_secs(300)));
-        assert_eq!(hints.entries["event"].next, now + Duration::from_secs(300));
+        assert_eq!(
+            hints.status(&"event").unwrap().next,
+            now + Duration::from_secs(300)
+        );
     }
 
     #[test]
@@ -452,7 +129,7 @@ mod tests {
         let ready = now + delay;
         retries.pause_ready("peer", 1, delay, ready);
         retries.pause_ready("peer", 1, delay, ready + Duration::from_secs(1));
-        assert_eq!(retries.entries["peer"].failures, 1);
+        assert_eq!(retries.status(&"peer").unwrap().failures, 1);
         assert_eq!(retries.remaining(&"peer", &1, ready), Some(delay));
         assert!(retries.ready(&"peer", &2, ready));
         assert!(retries.ready(&"peer", &1, ready + delay));
@@ -470,18 +147,18 @@ mod tests {
             now += Duration::from_secs(20);
         }
         let token = retries.reserve("peer", 1, now).unwrap().0;
-        let deadline = retries.entries["peer"].next;
-        let failures = retries.entries["peer"].failures;
+        let deadline = retries.status(&"peer").unwrap().next;
+        let failures = retries.status(&"peer").unwrap().failures;
         retries.defer(&"peer", token, Duration::from_secs(5), now);
-        assert_eq!(retries.entries["peer"].failures, failures);
-        assert_eq!(retries.entries["peer"].next, deadline);
-        assert_eq!(retries.entries["peer"].reservation, None);
+        assert_eq!(retries.status(&"peer").unwrap().failures, failures);
+        assert_eq!(retries.status(&"peer").unwrap().next, deadline);
+        assert!(!retries.status(&"peer").unwrap().reserved);
         assert!(!retries.ready(&"peer", &1, now + Duration::from_secs(10)));
         assert!(retries.ready(&"peer", &2, now));
         let replacement = retries.reserve("peer", 2, now).unwrap().0;
         retries.defer(&"peer", token, Duration::from_secs(300), now);
-        assert_eq!(retries.entries["peer"].reservation, Some(replacement));
-        assert_eq!(retries.entries["peer"].failures, 0);
+        assert!(retries.owns(&"peer", replacement));
+        assert_eq!(retries.status(&"peer").unwrap().failures, 0);
         retries.clear();
         let fresh = retries.reserve("peer", 2, now).unwrap().0;
         retries.defer(&"peer", replacement, Duration::from_secs(300), now);
@@ -495,7 +172,7 @@ mod tests {
         let token = retries.reserve("peer", 1, now).unwrap().0;
         let completed = now + Duration::from_secs(2);
         retries.defer(&"peer", token, Duration::from_secs(5), completed);
-        assert_eq!(retries.entries["peer"].failures, 0);
+        assert_eq!(retries.status(&"peer").unwrap().failures, 0);
         assert!(!retries.ready(&"peer", &1, completed + Duration::from_secs(4)));
         assert!(retries.ready(&"peer", &1, completed + Duration::from_secs(5)));
         retries.defer(&"peer", token, Duration::from_secs(300), completed);
@@ -529,12 +206,12 @@ mod tests {
         let now = Instant::now();
         let token = retries.reserve("file", 1, now).unwrap().0;
         assert!(!retries.ready(&"file", &1, now + Duration::from_millis(900)));
-        assert_eq!(retries.entries["file"].failures, 0);
+        assert_eq!(retries.status(&"file").unwrap().failures, 0);
         let completed = now + Duration::from_secs(20);
         retries.complete(&"file", token, false, completed);
-        assert_eq!(retries.entries["file"].failures, 1);
+        assert_eq!(retries.status(&"file").unwrap().failures, 1);
         retries.complete(&"file", token, false, completed + Duration::from_secs(1));
-        assert_eq!(retries.entries["file"].failures, 1);
+        assert_eq!(retries.status(&"file").unwrap().failures, 1);
         assert!(!retries.ready(&"file", &1, completed + Duration::from_millis(900)));
         assert!(retries.ready(&"file", &1, completed + Duration::from_millis(1250)));
     }
@@ -547,7 +224,7 @@ mod tests {
             let token = retries.reserve("chunks", 1, now).unwrap().0;
             retries.complete(&"chunks", token, true, now);
             assert!(retries.ready(&"chunks", &1, now));
-            assert!(retries.entries.is_empty());
+            assert_eq!(retries.retained(), 0);
         }
     }
 
@@ -558,13 +235,13 @@ mod tests {
         let first = retries.reserve("file", 1, now).unwrap().0;
         let replacement = retries.reserve("file", 2, now).unwrap().0;
         retries.complete(&"file", first, false, now);
-        assert_eq!(retries.entries["file"].reservation, Some(replacement));
-        assert_eq!(retries.entries["file"].failures, 0);
+        assert!(retries.owns(&"file", replacement));
+        assert_eq!(retries.status(&"file").unwrap().failures, 0);
         retries.clear();
         let fresh = retries.reserve("file", 1, now).unwrap().0;
         assert_ne!(first, fresh);
         retries.complete(&"file", first, true, now);
-        assert_eq!(retries.entries["file"].reservation, Some(fresh));
+        assert!(retries.owns(&"file", fresh));
     }
 
     #[test]
@@ -579,7 +256,7 @@ mod tests {
                 .reserve(CAPACITY, 1, now + Duration::from_secs(20))
                 .is_none()
         );
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 
     #[test]
@@ -595,7 +272,7 @@ mod tests {
         for key in CAPACITY..CAPACITY * 2 {
             assert!(retries.reserve(key, 1, now).is_none());
         }
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
         for key in 0..CAPACITY {
             assert!(!retries.ready(&key, &1, now));
         }
@@ -604,7 +281,7 @@ mod tests {
                 .reserve(CAPACITY, 1, now + Duration::from_secs(2))
                 .is_some()
         );
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 
     #[test]
@@ -644,6 +321,6 @@ mod tests {
         for peer in 0..400 {
             retries.finished(peer, 1, false, now);
         }
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 }

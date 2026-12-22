@@ -39,3 +39,11 @@ export interface OutboxPolicy {
   recoveryPaused(temporary: boolean, failures: number): boolean;
 }
 export function outboxPolicy(): Promise<OutboxPolicy>;
+
+export interface RatchetProfile {
+  readonly maxGap: number;
+  readonly maxSkipped: number;
+  header(key: Bytes, previous: number, number: number): Bytes | undefined;
+  counters(header: Bytes): Uint32Array | undefined;
+}
+export function ratchetProfile(): Promise<RatchetProfile>;

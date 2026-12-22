@@ -3985,6 +3985,7 @@ dependencies = [
  "hkdf 0.12.4",
  "log",
  "mesh-foundation-connect",
+ "mesh-foundation-e2ee",
  "mesh-foundation-identity",
  "mesh-foundation-mailbox",
  "mesh-foundation-replication",

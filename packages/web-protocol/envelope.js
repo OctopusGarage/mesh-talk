@@ -107,3 +107,27 @@ export function mailPageFits(items) {
     items.reduce((sum, item) => sum + item.event.length, 0) <= 2 * 64 * 1024
   );
 }
+
+
+// Independent reference for the Node interoperability fixture. The published
+// PWA loads wasm-envelope.js and uses the Foundation implementation.
+export async function ratchetProfile() {
+  return {
+    maxGap: 1000,
+    maxSkipped: 2000,
+    header(key, previous, number) {
+      if (key.length !== 32) return undefined;
+      const header = new Uint8Array(40);
+      header.set(key);
+      const view = new DataView(header.buffer);
+      view.setUint32(32, previous, true);
+      view.setUint32(36, number, true);
+      return header;
+    },
+    counters(header) {
+      if (header.length !== 40) return undefined;
+      const view = new DataView(header.buffer, header.byteOffset, header.byteLength);
+      return Uint32Array.of(view.getUint32(32, true), view.getUint32(36, true));
+    },
+  };
+}

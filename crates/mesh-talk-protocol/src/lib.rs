@@ -8,3 +8,6 @@ pub mod legacy_round;
 pub mod legacy_wire;
 pub mod mailbox;
 pub mod plain_custody;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod browser_ratchet;

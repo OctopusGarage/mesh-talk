@@ -1,7 +1,8 @@
 //! Live, device-addressed ciphertext forwarding. Directory V8 registration
 //! grants a short receive lease. Accepted packets never enter mailbox storage.
 use crate::identity::device::PublicIdentity;
-use std::collections::{HashMap, VecDeque};
+use mesh_connect::signal::SignalQueue;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const SUBMIT: &[u8] = b"MTCL1S";
@@ -62,13 +63,6 @@ pub(crate) fn is_forward(bytes: &[u8]) -> bool {
     bytes.starts_with(FORWARD) || bytes.starts_with(TRANSIT)
 }
 
-struct Packet {
-    target: PublicIdentity,
-    sender: PublicIdentity,
-    until: Instant,
-    sealed: Vec<u8>,
-}
-
 struct Route {
     target: PublicIdentity,
     office: PublicIdentity,
@@ -80,7 +74,7 @@ struct Route {
 pub(crate) struct CallDirectory {
     receivers: HashMap<[u8; 32], (PublicIdentity, Instant)>,
     origins: HashMap<[u8; 32], Route>,
-    packets: VecDeque<Packet>,
+    packets: SignalQueue<PublicIdentity, MAX_PACKETS, MAX_PER_DEVICE, MAX_SEALED>,
 }
 
 pub(crate) enum Outcome {
@@ -99,8 +93,10 @@ impl CallDirectory {
         {
             self.receivers.retain(|_, (_, until)| now < *until);
         }
-        self.packets
-            .retain(|p| now < p.until && (continuing || p.target != *peer));
+        self.packets.expire(now);
+        if !continuing {
+            self.packets.discard_target(peer);
+        }
         if enabled {
             if self.receivers.len() < super::bridge_directory::MAX_MEMBERS
                 || self.receivers.contains_key(&peer.ed25519_pub)
@@ -119,9 +115,7 @@ impl CallDirectory {
     }
 
     pub(crate) fn pending(&self, peer: &PublicIdentity, now: Instant) -> bool {
-        self.packets
-            .iter()
-            .any(|p| p.target == *peer && now < p.until)
+        self.packets.pending(peer, now)
     }
 
     pub(crate) fn note_origin(
@@ -172,20 +166,14 @@ impl CallDirectory {
         now: Instant,
         unix_now: u64,
     ) -> Outcome {
-        self.packets.retain(|p| now < p.until);
         if bytes == RECEIVE {
             if !self.leased(peer, now) {
                 return denied();
             }
             let mut frame = PACKET.to_vec();
-            if let Some(packet) = self
-                .packets
-                .iter()
-                .position(|p| p.target == *peer)
-                .and_then(|i| self.packets.remove(i))
-            {
-                append_identity(&mut frame, &packet.sender);
-                frame.extend(packet.sealed);
+            if let Some((sender, sealed)) = self.packets.take(peer, now) {
+                append_identity(&mut frame, &sender);
+                frame.extend(sealed);
             }
             return Outcome::Reply(frame);
         }
@@ -247,18 +235,10 @@ impl CallDirectory {
             };
         }
         if self.leased(&target, now) {
-            if self.packets.len() >= MAX_PACKETS
-                || self.packets.iter().filter(|p| p.target == target).count() >= MAX_PER_DEVICE
-                || self.packets.iter().filter(|p| p.sender == sender).count() >= MAX_PER_DEVICE
-            {
+            let until = now + Duration::from_secs(deadline - unix_now);
+            if !self.packets.enqueue(sender, target, sealed, until, now) {
                 return denied();
             }
-            self.packets.push_back(Packet {
-                sender,
-                target,
-                until: now + Duration::from_secs(deadline - unix_now),
-                sealed: sealed.to_vec(),
-            });
             return Outcome::Reply(YES.to_vec());
         }
         if bytes.starts_with(SUBMIT)
@@ -349,7 +329,7 @@ mod tests {
         assert_eq!(packets, vec![(sender.clone(), vec![0])]);
         assert!(!directory.pending(&target, now + PACKET_TTL));
         directory.register(&target, false, now);
-        assert!(directory.packets.is_empty());
+        assert_eq!(directory.packets.retained(), 0);
         assert!(!accepted(&reply(directory.handle(
             &submit(&target, b"x"),
             &sender,
@@ -399,7 +379,7 @@ mod tests {
             next,
             0
         ))));
-        assert_eq!(directory.packets.len(), 1);
+        assert_eq!(directory.packets.retained(), 1);
     }
 
     #[test]
@@ -421,7 +401,7 @@ mod tests {
             assert!(!accepted(&reply(
                 m.handle(&request, peer, false, authorized, now, unix)
             )));
-            assert!(m.packets.is_empty());
+            assert_eq!(m.packets.retained(), 0);
         };
         middle.note_origin(&target, &east, 150, 100, false);
         reject(&mut middle, &west, true, 101);

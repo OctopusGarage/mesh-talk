@@ -10,6 +10,7 @@ use crate::file::crypto::{FileKey, chunk_hash, open_chunk_indexed};
 use crate::file::manifest::TransferMode;
 use crate::file::verified_ranges::{Binding, DigestPage, PAGE_CHUNKS};
 use crate::transport::plain_file::{ReceiveError as PayloadReceiveError, with_staged_file_io};
+use mesh_blob::BlobLayout;
 use sha2::Digest;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -328,33 +329,18 @@ pub(in crate::node) fn custody_grant(
 // Bitmap helpers
 // ---------------------------------------------------------------------------
 
-/// Returns true if chunk `index` has been recorded as received.
-pub(in crate::node) fn bitmap_get(bitmap: &[u8], index: u32) -> bool {
-    let byte = (index / 8) as usize;
-    let bit = index % 8;
-    bitmap.get(byte).is_some_and(|b| (b >> bit) & 1 == 1)
-}
-
-/// Marks chunk `index` as received.  Extends the bitmap vec if necessary.
-pub(in crate::node) fn bitmap_set(bitmap: &mut Vec<u8>, index: u32) {
-    let byte = (index / 8) as usize;
-    let bit = index % 8;
-    if bitmap.len() <= byte {
-        bitmap.resize(byte + 1, 0);
-    }
-    bitmap[byte] |= 1 << bit;
-}
+use mesh_blob::bitmap::{self, contains as bitmap_get, mark as bitmap_set};
 
 /// Returns the list of chunk indices in `0..total` that are NOT yet set.
 #[cfg(test)]
 fn bitmap_missing(bitmap: &[u8], total: u32) -> Vec<u32> {
-    (0..total).filter(|&i| !bitmap_get(bitmap, i)).collect()
+    bitmap::missing(bitmap, 0..total).collect()
 }
 
 /// Returns true when every chunk in `0..total` is marked received.
 #[cfg(test)]
 fn bitmap_complete(bitmap: &[u8], total: u32) -> bool {
-    (0..total).all(|i| bitmap_get(bitmap, i))
+    bitmap::count(bitmap, total) == total
 }
 
 // ---------------------------------------------------------------------------
@@ -487,12 +473,11 @@ impl ReceiveIndex {
         &self,
         receiver: &mut crate::transport::plain_file::ReceiveFile,
         target: &std::fs::File,
-        manifest: &AnyManifest,
-        chunk_size: u32,
+        layout: BlobLayout,
         bitmap: &mut Vec<u8>,
     ) -> io::Result<()> {
         let mut repaired = false;
-        let total = manifest.chunk_count();
+        let total = layout.chunk_count();
         for first in (0..total).step_by(PAGE_CHUNKS as usize) {
             let page = self
                 .binding
@@ -504,12 +489,15 @@ impl ReceiveIndex {
                     continue;
                 }
                 if let Some(expected) = page.as_ref().and_then(|page| page.hash(index)) {
-                    let (offset, len) = chunk_range(manifest, index, chunk_size);
+                    let (offset, len) = layout
+                        .chunk_range(index)
+                        .map_err(|_| io::ErrorKind::InvalidData)?;
+                    let len = len as usize;
                     if chunk_hash(receiver.inspect(target, offset, len)?) == expected {
                         continue;
                     }
                 }
-                bitmap[(index / 8) as usize] &= !(1 << (index % 8));
+                bitmap::clear(bitmap, index);
                 repaired = true;
             }
             tokio::task::yield_now().await;
@@ -757,7 +745,8 @@ async fn send_ranges(
     mut authorized: impl FnMut() -> bool + Send,
     mut confirm_prefix: impl FnMut(u32) + Send,
 ) -> Result<bool, SessionError> {
-    let total = manifest.chunk_count();
+    let layout = transfer_layout(manifest)?;
+    let total = layout.chunk_count();
     let chunk_size = manifest
         .chunk_size()
         .ok_or(SessionError::ResourceUnavailable)?;
@@ -895,7 +884,7 @@ async fn send_ranges(
                 return Err(SessionError::UnexpectedMessage);
             }
             next_index = index + 1;
-            let (offset, len) = chunk_range(manifest, index, chunk_size);
+            let (offset, len) = chunk_range(layout, index)?;
             if plain {
                 // A repeated range is legal. Only a new range or an advancing
                 // durable checkpoint may extend the sender's wait.
@@ -985,10 +974,26 @@ async fn send_ranges(
     }
 }
 
-fn chunk_range(manifest: &AnyManifest, index: u32, chunk_size: u32) -> (u64, usize) {
-    let offset = u64::from(index) * u64::from(chunk_size);
-    let len = (manifest.size() - offset).min(u64::from(chunk_size)) as usize;
-    (offset, len)
+fn transfer_layout(manifest: &AnyManifest) -> Result<BlobLayout, SessionError> {
+    let size = manifest
+        .chunk_size()
+        .ok_or(SessionError::UnexpectedMessage)?;
+    if size as usize > manifest.chunk_size_limit() {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    let layout = BlobLayout::new(manifest.size(), size, manifest.transfer_limit())
+        .map_err(|_| SessionError::UnexpectedMessage)?;
+    if layout.chunk_count() != manifest.chunk_count() {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    Ok(layout)
+}
+
+fn chunk_range(layout: BlobLayout, index: u32) -> Result<(u64, usize), SessionError> {
+    layout
+        .chunk_range(index)
+        .map(|(offset, len)| (offset, len as usize))
+        .map_err(|_| SessionError::UnexpectedMessage)
 }
 
 const CHUNK_IDLE: Duration = Duration::from_secs(15);
@@ -1038,14 +1043,11 @@ async fn receive_plain_payload(
     channel: &mut SecureChannel<tokio::net::TcpStream>,
     receiver: &mut crate::transport::plain_file::ReceiveFile,
     target: &std::fs::File,
-    manifest: &AnyManifest,
+    layout: BlobLayout,
     index: u32,
     hash: [u8; 32],
 ) -> Result<(), ReceiveFailure> {
-    let chunk_size = manifest
-        .chunk_size()
-        .ok_or(SessionError::UnexpectedMessage)?;
-    let (offset, len) = chunk_range(manifest, index, chunk_size);
+    let (offset, len) = chunk_range(layout, index)?;
     let turns = len.div_ceil(crate::file::CHUNK_SIZE).max(1) as u32;
     let bytes = tokio::time::timeout(
         CHUNK_IDLE * turns,
@@ -1105,17 +1107,10 @@ async fn receive_preluded_classified(
     let manifest = store
         .manifest(expected_conv)
         .ok_or(SessionError::ResourceUnavailable)?;
-    let expected_count = manifest
-        .size()
-        .div_ceil(u64::from(chunk_size.max(1)))
-        .max(1);
+    let layout = transfer_layout(&manifest)?;
     if file_conv != expected_conv
-        || !manifest.within_transfer_limit()
-        || total != manifest.chunk_count()
-        || u64::from(total) != expected_count
+        || total != layout.chunk_count()
         || manifest.chunk_size() != Some(chunk_size)
-        || chunk_size == 0
-        || chunk_size as usize > manifest.chunk_size_limit()
         || mode != manifest.transfer_mode()
     {
         return Err(SessionError::UnexpectedMessage.into());
@@ -1178,8 +1173,7 @@ async fn receive_preluded_classified(
         } else {
             LEGACY_REQUEST_CHUNKS + 1
         };
-        let missing: Vec<_> = (next_index..end)
-            .filter(|&index| !bitmap_get(&bitmap, index))
+        let missing: Vec<_> = bitmap::missing(&bitmap, next_index..end)
             .take(limit)
             .collect();
         if missing.is_empty() {
@@ -1205,7 +1199,7 @@ async fn receive_preluded_classified(
             return Err(ReceiveFailure::AuthorizationChanged);
         }
         for expected_index in indices.chain(missing.into_iter().filter(|_| !legacy_all)) {
-            let (offset, len) = chunk_range(&manifest, expected_index, chunk_size);
+            let (offset, len) = chunk_range(layout, expected_index)?;
             let mut frame = unpack(&read_control(channel).await?)?;
             if let Frame::SignedIndex(page) = frame {
                 proof
@@ -1224,8 +1218,7 @@ async fn receive_preluded_classified(
                         return Err(SessionError::UnexpectedMessage.into());
                     }
                     let receiver = direct.as_mut().ok_or(SessionError::UnexpectedMessage)?;
-                    receive_plain_payload(channel, receiver, &target, &manifest, index, hash)
-                        .await?;
+                    receive_plain_payload(channel, receiver, &target, layout, index, hash).await?;
                 }
                 Frame::Chunk { index }
                     if mode != TransferMode::PlainTcp && index == expected_index =>
@@ -1297,7 +1290,7 @@ async fn receive_preluded_classified(
     if file_hash != manifest.checksum() {
         if let (Some(proof), Some(receiver)) = (proof.as_ref(), direct.as_mut()) {
             proof
-                .retain_verified(receiver, &target, &manifest, chunk_size, &mut bitmap)
+                .retain_verified(receiver, &target, layout, &mut bitmap)
                 .await?;
         } else {
             bitmap.clear();
@@ -1428,6 +1421,20 @@ mod tests {
     // -----------------------------------------------------------------------
     // bitmap_get
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn resume_preserves_persisted_lsb_first_progress_and_repairs_only_bad_chunks() {
+        // Existing checkpoint bytes, independent of the SDK writer.
+        let mut checkpoint = vec![0x81, 0x03];
+        assert_eq!(bitmap::count(&checkpoint, 10), 4);
+        assert_eq!(bitmap_missing(&checkpoint, 10), [1, 2, 3, 4, 5, 6]);
+        bitmap::clear(&mut checkpoint, 7);
+        assert_eq!(checkpoint, [0x01, 0x03]);
+        assert_eq!(bitmap::missing(&checkpoint, 7..10).collect::<Vec<_>>(), [7]);
+        assert!(bitmap_set(&mut checkpoint, 7));
+        assert!(!bitmap_set(&mut checkpoint, 8));
+        assert_eq!(checkpoint, [0x81, 0x03]);
+    }
 
     #[test]
     fn bitmap_get_unset_returns_false() {

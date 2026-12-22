@@ -4,7 +4,7 @@ Mesh Foundation supplies generic authenticated byte sessions, opaque replication
 cryptographic state machines, encrypted records, mailbox quota mechanisms and
 verified blob transfer. It does not own chat events, group permissions or App
 lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.7` on crates.io;
-Cargo.lock records their registry checksums.
+registry builds record their checksums in Cargo.lock. A local path patch replaces those sources and checksums during development.
 
 `mesh-talk-protocol` is application-owned and not published. It preserves the
 original device/account fingerprints and certificate signature domains, signed
@@ -20,6 +20,40 @@ No existing identity, encrypted record or wire frame is silently reinterpreted
 under the SDK's neutral profiles.
 
 Protocol regression tests pin these formats with independent golden vectors.
+
+## Development checkout interfaces
+
+The integration uses a coordinated local Foundation patch. Published alpha.7
+lacks these additions. Generate the patch from the SDK checkout as described
+under [Updating the SDK](#updating-the-sdk). Before registry acceptance remove
+local overrides, select a coordinated release containing the additions,
+regenerate the lockfile and verify the same consumer scenarios.
+
+| Foundation mechanism | Mesh Talk owner and evidence |
+| --- | --- |
+| Blob layout, byte ranges and packed progress | [Direct transfer](../../crates/mesh-talk-core/src/node/session/raw_file.rs) validates manifest limits and signed pages, persists progress after staged writes and publishes only verified bytes. Exercise interrupted single-source and parallel transfers. |
+| Blob streaming verification | [Drive exports](../../crates/mesh-talk-core/src/node/drive/objects.rs) supply authenticated length and digest, decrypt one frame at a time, reject trailing bytes and keep the destination private until verification. An empty object has zero stored frames. |
+| Connect latency, admission and retry history | [Session pool](../../crates/mesh-talk-core/src/node/session_pool.rs) selects endpoint keys, priorities, gate limits and wait budgets. [Delivery pacing](../../crates/mesh-talk-core/src/node/delivery_retry.rs) sets capacity, jitter and delays. Workers own cancellation and durable commits. Test route changes, stale completions and local contention separately. |
+| Connect transient FIFO | [Call relay](../../crates/mesh-talk-core/src/node/relay_call.rs) verifies leases and neighbors, preserves the original deadline and sets payload and participant limits. No signal enters durable custody. |
+| Mailbox replay, quota and lease decisions | [Protocol adapter](../../crates/mesh-talk-protocol/src/mailbox/browser.rs) supplies per-account limits and notification policy. Native and Worker hosts authorize, read usage and commit in their own transactions. Test expiry equality and duplicate requests against both. |
+| Mailbox outbox | [Submission adapter](../../crates/mesh-talk-protocol/src/mailbox/outbox.rs) validates persisted route fields and sets the recovery threshold. The SDK checks the current pin and retry precedence. Test stale receipts after transfer, explicit retry during recovery and a restart after an ambiguous submission. |
+| E2EE header and skipped-key limits | [Browser binding](../../crates/mesh-talk-protocol/src/browser_ratchet.rs) handles public fields. Web Crypto owns non-extractable private keys. The PWA owns chain advancement and commits state with the outbox. Run [browser conformance](../../scripts/validation/pwa-wasm.mjs) against freshly generated assets as well as native interoperability. |
+
+### Applying the boundary by feature
+
+Use the [channel guide](communication-channels.md) for entry points and completion evidence.
+A shared mechanism may serve several channels with different authorization rules.
+
+| Feature | Shared mechanism | Decision that stays with the host |
+| --- | --- | --- |
+| Accounts, enrollment and linked devices | Identity keys and signatures, encrypted storage | Certificate domain, membership, revocation and device lifecycle |
+| LAN discovery, routed reachability and peer sessions | Authenticated streams, admission and latency | Multicast profile, peer trust, topology, permissions and timeouts |
+| DMs, groups, temporary chats and reactions | Ratchets, signing and byte replication | Audience, membership epochs, recall agreements, expiry and receipts |
+| Account sync, history, nearby posts and Moments | Range summaries and validated records | Index membership, access, retention, redistribution and recovery |
+| Attachments, media and Drive | Layout, bitmap, integrity and encrypted records | Signed metadata, destination ownership, media transforms and staging |
+| Offline delivery, public mailboxes and federation | Bounded paging, quotas, leases, retry and pinning | Eligible offices, forwarding trust, custody proof, deduplication scope and acknowledgement |
+| Calls and live presence | Expiring opaque signals and lease windows | Caller permissions, media negotiation, wakeups and presence disclosure |
+| Desktop, PWA, bots, MCP and local API | Use the same underlying protocol adapters where applicable | Local grants, key handles, UI, storage transactions and lifecycle |
 
 ## Choosing an owner for new or changed mechanisms
 

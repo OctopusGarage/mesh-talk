@@ -2885,6 +2885,12 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+Count packed progress only within the active object's declared layout.
+The attachment reader must ignore padding and trailing bytes, treat missing
+bytes as gaps and reserve terminal progress for verified publication. Exercise
+a partial last byte and a full unpublished checkpoint in
+`raw_progress_ignores_padding_and_waits_for_publication`.
+
 When a paged reader consults a second index, count the secondary lookups
 across a full page and a short tail. The attachment selector checks 257
 missing manifests in nine media index reads. Keep filesystem checks outside

@@ -8,6 +8,7 @@ use crate::{
     },
 };
 use bincode::Options;
+use mesh_mailbox::admission::{self, DepositDecision, LeaseUpdate};
 
 /// Admission policy for the ordered origin list. Hosts additionally compare
 /// each URL with their platform's canonical origin serialization.
@@ -170,7 +171,11 @@ pub fn verify_custody_signature(
     wasm_bindgen::prelude::wasm_bindgen
 )]
 pub fn reuse_public_receipt(now_ms: i64, expires_ms: i64) -> bool {
-    expires_ms > now_ms
+    admission::receipt_live(now_ms, expires_ms)
+}
+
+fn public_limits() -> CapacityLimits {
+    CapacityLimits::new(256, 0, 4 * 1024 * 1024, 0).expect("fixed public custody limits fit u64")
 }
 
 /// Decide admission of new public custody from the account's retained usage.
@@ -180,8 +185,7 @@ pub fn reuse_public_receipt(now_ms: i64, expires_ms: i64) -> bool {
     wasm_bindgen::prelude::wasm_bindgen
 )]
 pub fn public_custody_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool {
-    CapacityLimits::new(256, 0, 4 * 1024 * 1024, 0)
-        .expect("fixed public custody limits fit u64")
+    public_limits()
         .admit(rows.into(), bytes.into(), incoming_bytes.into())
         .is_ok_and(|decision| decision == Admission::Accept)
 }
@@ -252,18 +256,18 @@ pub fn public_deposit(
     incoming: u32,
     scoped_bridge: bool,
 ) -> PublicDeposit {
-    if expiry.is_some_and(|end| reuse_public_receipt(now, end)) {
-        return PublicDeposit::Reuse;
-    }
-    match (rows, bytes) {
-        (None, None) => PublicDeposit::CheckUsage,
-        (Some(n), Some(size)) if public_custody_allows(n, size, incoming) => {
-            if scoped_bridge {
-                PublicDeposit::AppendAndNotify
-            } else {
-                PublicDeposit::Append
-            }
+    let usage = rows
+        .zip(bytes)
+        .map(|(count, size)| (count.into(), size.into()));
+    match admission::deposit(public_limits(), now, expiry, usage, incoming.into()) {
+        Ok(DepositDecision::Reuse) => PublicDeposit::Reuse,
+        Ok(DepositDecision::CheckUsage) if rows.is_none() && bytes.is_none() => {
+            PublicDeposit::CheckUsage
         }
+        Ok(DepositDecision::New(Admission::Accept)) if scoped_bridge => {
+            PublicDeposit::AppendAndNotify
+        }
+        Ok(DepositDecision::New(Admission::Accept)) => PublicDeposit::Append,
         _ => PublicDeposit::Full,
     }
 }
@@ -410,13 +414,11 @@ pub fn presence_update(
     current: Option<u64>,
     active: u32,
 ) -> PresenceUpdate {
-    if expires <= now || expires - now > 15 {
-        return PresenceUpdate::Reject;
-    }
-    match current {
-        None if active >= 256 => PresenceUpdate::Full,
-        Some(end) if end > expires => PresenceUpdate::Keep,
-        _ => PresenceUpdate::Replace,
+    match admission::lease_update(now, expires, current, active, 256, 15) {
+        LeaseUpdate::Reject => PresenceUpdate::Reject,
+        LeaseUpdate::Full => PresenceUpdate::Full,
+        LeaseUpdate::Keep => PresenceUpdate::Keep,
+        LeaseUpdate::Replace => PresenceUpdate::Replace,
     }
 }
 
@@ -437,8 +439,7 @@ pub fn live_visit_allowed(device: &str, peer: &str, visit: &str, now: u64, expir
         && visit.len() == 64
         && lower_hex(peer)
         && lower_hex(visit)
-        && expires > now
-        && expires - now <= 20_000
+        && admission::within_window(now, expires, 20_000)
 }
 
 #[cfg_attr(
@@ -499,7 +500,7 @@ pub enum PhoneRoute {
 )]
 pub fn phone_route(now_ms: i64, expires_ms: Option<i64>, active: Option<u32>) -> PhoneRoute {
     match expires_ms {
-        Some(expiry) if expiry > now_ms => {
+        Some(expiry) if reuse_public_receipt(now_ms, expiry) => {
             if expiry.saturating_sub(now_ms) >= i64::from(public_retention_ms()) - 3_600_000 {
                 PhoneRoute::Keep
             } else {
@@ -556,10 +557,10 @@ pub fn browser_mail_page_max_rows() -> u32 {
     wasm_bindgen::prelude::wasm_bindgen
 )]
 pub fn browser_mail_page_allows(rows: u32, bytes: u32, incoming_bytes: u32) -> bool {
-    rows < browser_mail_page_max_rows()
-        && bytes
-            .checked_add(incoming_bytes)
-            .is_some_and(|size| size <= 64 * 1024)
+    CapacityLimits::new(browser_mail_page_max_rows().into(), 0, 64 * 1024, 0)
+        .expect("fixed page limits fit u64")
+        .admit(rows.into(), bytes.into(), incoming_bytes.into())
+        .is_ok_and(|decision| decision == Admission::Accept)
 }
 
 /// Validate the untrusted outer event only. Admission still requires a grant.

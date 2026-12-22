@@ -34,6 +34,7 @@
         "scripts/e2e-pwa-enrollment.mjs",
         "scripts/validation/pwa-mobile.mjs",
         "scripts/validation/pwa-wasm.mjs",
+        "crates/mesh-talk-protocol/src/browser_ratchet.rs",
         "scripts/validation/pwa-capture.mjs",
         "scripts/validation/pwa-shell.mjs",
         "crates/mesh-talk-core/tests/browser_ratchet.rs",

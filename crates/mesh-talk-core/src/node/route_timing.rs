@@ -74,29 +74,7 @@ impl Estimate {
     }
 }
 
-pub(super) struct Sample {
-    mean_ms: f64,
-    variation_ms: f64,
-}
-
-impl Sample {
-    pub(super) fn observe(slot: &mut Option<Self>, elapsed: Duration) {
-        let sample = elapsed.as_secs_f64().max(0.001) * 1000.0;
-        if let Some(e) = slot {
-            e.variation_ms = 0.75 * e.variation_ms + 0.25 * (sample - e.mean_ms).abs();
-            e.mean_ms = 0.875 * e.mean_ms + 0.125 * sample;
-        } else {
-            *slot = Some(Self {
-                mean_ms: sample,
-                variation_ms: sample / 2.0,
-            });
-        }
-    }
-
-    pub(super) fn margin(&self) -> Duration {
-        Duration::from_secs_f64((self.mean_ms + 4.0 * self.variation_ms) / 1000.0)
-    }
-}
+pub(super) use mesh_connect::timing::Latency as Sample;
 
 /// Performance hints only: these estimates never authorize a route or identity.
 #[derive(Default)]

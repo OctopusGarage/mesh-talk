@@ -3,6 +3,24 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep host authority across shared communication primitives
+
+Use the [Foundation development interfaces](architecture/sdk-business-boundary.md#development-checkout-interfaces)
+for connection admission, route observations, retry tokens, transient signals
+and custody decisions. Host code selects the authorized endpoint and owns
+durable completion. The browser shares header encoding and receive limits
+without exporting private keys to WASM. Keep the reference codec for
+independent wire checks.
+
+## Share packed chunk progress across attachment receivers
+
+Use Foundation Blob's bitmap operations for both single-source and parallel
+range selection. Keep the existing low-bit-first bytes, authenticated digest
+pages, staged writes and final publication in the [attachment owner](architecture/attachment-transfer.md).
+A progress bit cannot authorize a chunk or replace whole-object verification.
+The SDK sparse receiver needs a complete digest table, while this transport
+verifies bounded pages independently.
+
 ## Size range scratch by committed work
 
 A fixed first-byte slot loses previously computed singleton summaries
