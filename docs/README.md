@@ -82,6 +82,7 @@ features. The [quality gates](quality-gates.md) and
 | [`docs/domain-design.md`](domain-design.md)                               | DDD vocabulary, reference index, identifier translations and conventions for code and docs.                                                                                |
 | [`docs/ARCHITECTURE.md`](ARCHITECTURE.md)                                 | Authoritative technical reference — crypto, event log + sync, transport, discovery, post office, build/test/CI.                                                            |
 | [`docs/mesh-drive.md`](mesh-drive.md) | Personal files, group access, explicit post office publications and encrypted replicas. |
+| [Mesh Music requirements](music-player-requirements.md) | Proposed optional player for local music, authorized Drive streaming and shared playlists. |
 | [`docs/attachment-transfer.md`](attachment-transfer.md) | Shared attachment lifecycle, encryption and PlainTcp adapters, source scheduling, custody, resume and native I/O. |
 | [`docs/routed-network-discovery.md`](routed-network-discovery.md)         | Optional routed discovery over existing Tailscale, EasyTier or manually supplied addresses, identity boundary, route selection, and release checks.                        |
 | [`docs/network-design-reference.md`](network-design-reference.md)         | Network Topology and Communication Architecture: principles, module contracts, settings, 34 illustrated scenarios, resource limits and acceptance evidence.                |

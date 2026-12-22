@@ -508,6 +508,15 @@ members. A current member can retain and serve a separate copy while the
 uploader is offline. A unified cross-host catalog, coordinated deletion
 and delegated group hosting without a member device remain open.
 
+## Music playback on Mesh Drive
+
+**Status:** Proposed optional application. Start with offline desktop playback
+of local and personal Drive files. Add streaming from authorized devices,
+explicit offline saves and shared playlists in later stages. Use Music to
+validate [independent installation](plugin-requirements.md) while keeping
+chat usable without the player. See the [Mesh Music requirements and
+acceptance scenarios](music-player-requirements.md).
+
 ## Private Markdown notes across linked devices
 
 **Status:** [Desktop implementation](multi-device-sync-design.md#desktop-private-notes)
