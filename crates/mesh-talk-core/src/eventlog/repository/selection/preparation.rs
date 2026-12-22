@@ -218,9 +218,9 @@ impl EventRepository {
             .1)
     }
 
-    /// Consume at most one bounded run of skippable raw headers. The predicate
-    /// only classifies kinds. Policy checks stay outside the database guard.
-    /// Return the skipped count and the first header requiring individual work.
+    /// Consume a bounded run of raw headers. The visitor may only classify
+    /// immutable fields and collect headers. Keep policy and storage calls
+    /// outside the guard. Return the count and first unconsumed header.
     pub(crate) fn selection_rank_run(
         &self,
         view: &NetworkView,
@@ -228,17 +228,10 @@ impl EventRepository {
         start: i64,
         limit: usize,
         require_finite_prefix: bool,
-        skip: fn(EventKind) -> bool,
+        consume: impl FnMut(EventHeader) -> bool,
     ) -> Result<(usize, Option<EventHeader>), LogError> {
         self.database.read(|c| {
-            self.rank_run_on(
-                c,
-                view,
-                job,
-                (start, limit),
-                require_finite_prefix,
-                |header| skip(header.kind),
-            )
+            self.rank_run_on(c, view, job, (start, limit), require_finite_prefix, consume)
         })
     }
 

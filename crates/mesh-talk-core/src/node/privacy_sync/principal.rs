@@ -1103,13 +1103,10 @@ impl Preparation {
             !future && (private || matches!(self.principal, Some(Principal::Public)));
         let mut first_parents = None;
         if self.active.is_none() {
-            let limit = if future {
-                allowance
-                    .min(MAX_RANK_RUN)
-                    .min((count - self.rank as u64) as usize)
-            } else {
-                1
-            };
+            let limit = allowance
+                .min(MAX_RANK_RUN)
+                .min((count - self.rank as u64) as usize);
+            let mut public_rows = Vec::new();
             let mut batch = None;
             let (skipped, header) = {
                 let log = store.node.log.lock().expect("log lock");
@@ -1155,7 +1152,24 @@ impl Preparation {
                         self.rank,
                         limit,
                         self.history_only,
-                        if future { skip_future_kind } else { |_| false },
+                        |header| {
+                            if future {
+                                return skip_future_kind(header.kind);
+                            }
+                            // Public rows need no parent closure unless they are
+                            // receipts. Leave controls and possible receipts to
+                            // the resumable path, including the first boundary.
+                            if !matches!(
+                                header.kind,
+                                EventKind::Message | EventKind::Profile | EventKind::FileManifest
+                            ) || super::super::delivery_receipt::possible_sealed_wire_length(
+                                header.ciphertext_bytes,
+                            ) {
+                                return false;
+                            }
+                            public_rows.push(header);
+                            true
+                        },
                     )?
                 }
             };
@@ -1183,7 +1197,17 @@ impl Preparation {
             if header.is_none() && skipped != limit {
                 return Err(LogError::StaleCursor);
             }
-            self.rank += skipped as i64;
+            if future {
+                self.rank += skipped as i64;
+            } else {
+                // Finish in rank order with live device policy and profile
+                // size checks, after releasing the log and connection guards.
+                debug_assert_eq!(public_rows.len(), skipped);
+                for row in public_rows {
+                    self.active = Some(Active::new(row));
+                    self.finish_row(store, pending, false)?;
+                }
+            }
             self.active = header.map(Active::new);
             if skipped > 0 {
                 return Ok(PreparationStep {
@@ -1586,7 +1610,7 @@ mod parking_tests {
                 seq,
                 0,
                 kind,
-                vec![7; 128],
+                vec![7; if (9..=38).contains(&seq) { 1100 } else { 128 }],
             );
             parent = Some(event.id);
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -1658,6 +1682,47 @@ mod parking_tests {
             ..Default::default()
         };
         use crate::storage::database::observations::READ_GUARDS;
+        // Public selection can admit ordinary headers without reading parents,
+        // but the next possible receipt still needs its own prefix check.
+        let mut public = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            rank: 8,
+            principal: Some(Principal::Public),
+            ..Default::default()
+        };
+        let before = READ_GUARDS.get();
+        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 32, 25)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let step = public
+                .row_step(&store, &view, budget, &mut pending)
+                .unwrap();
+            assert_eq!(
+                (step.rows, step.bytes, step.edges),
+                (expected, unit * expected, 0)
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 3);
+        assert_eq!(
+            (public.rank, pending.len(), public.metadata.count),
+            (38, 30, 30)
+        );
+        assert!(
+            pending
+                .iter()
+                .enumerate()
+                .all(|(i, row)| row.rank == 8 + i as i64 && !row.receipt)
+        );
+        let prefix = public
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((prefix.rows, prefix.bytes, pending.len()), (0, 72, 30));
+        assert_eq!(READ_GUARDS.get() - before, 4);
+        pending.clear();
         let before = READ_GUARDS.get();
         let charged = direct
             .row_step(

@@ -332,8 +332,8 @@ fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
         .job;
     let view = repo.open_view(&conv).unwrap();
     let run = |start, limit| {
-        repo.selection_rank_run(&view, job, start, limit, true, |kind| {
-            kind == EventKind::Message
+        repo.selection_rank_run(&view, job, start, limit, true, |header| {
+            header.kind == EventKind::Message
         })
     };
     let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
