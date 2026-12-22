@@ -8,7 +8,9 @@ use crate::{
     },
     transport::SecureChannel,
 };
+use mesh_blob::BlobStreamVerifier;
 use serde::Deserialize;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::{
     io::{self, Read},
@@ -151,21 +153,17 @@ impl Service {
                     {
                         return None;
                     }
-                    let mut digest = Sha256::new();
-                    let mut left = file.size;
+                    let mut verifier = BlobStreamVerifier::new(file.size);
                     let mut staged = tokio::fs::File::from_std(tempfile::tempfile().ok()?);
-                    while left > 0 {
-                        let len = left.min(buf.len() as u64) as usize;
+                    while verifier.remaining() > 0 {
+                        let len = verifier.remaining().min(buf.len() as u64) as usize;
                         input.read_exact(&mut buf[..len]).await.ok()?;
-                        digest.update(&buf[..len]);
+                        verifier.push(&buf[..len]).ok()?;
                         tokio::io::AsyncWriteExt::write_all(&mut staged, &buf[..len])
                             .await
                             .ok()?;
-                        left -= len as u64;
                     }
-                    if <[u8; 32]>::from(digest.finalize()) != expected {
-                        return None;
-                    }
+                    verifier.finish(&expected).ok()?;
                     tokio::io::AsyncSeekExt::rewind(&mut staged).await.ok()?;
                     ch.send(&serde_json::to_vec(&(file.size, expected)).ok()?)
                         .await

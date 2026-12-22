@@ -28,8 +28,13 @@ impl Node {
         )
         .await
         .map_err(|_| failed())?;
-        let mut verify = Verifier::new(object);
-        verify.remaining -= offset / FRAME * (256 << 10);
+        // Authenticate this range independently. Only drive_resume verifies
+        // the full ordered stream, including any retained prefix.
+        let remaining = object
+            .size
+            .checked_sub(offset / FRAME * (256 << 10))
+            .ok_or_else(failed)?;
+        let mut verify = Verifier::for_suffix(object, remaining);
         // A readable but damaged range says nothing about other offsets.
         // Keep transport errors separate so unreachable nodes stay retired.
         if verify.push(&segment).is_err() || !verify.frame.is_empty() {

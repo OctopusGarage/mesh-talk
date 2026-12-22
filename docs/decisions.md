@@ -43,6 +43,12 @@ that same activation. Keep network and publication authority with the node.
 Carry that activation through body retrieval and retries. A Drive transfer
 also requires the host guard at publication, including after source fallback.
 
+## Verify Drive byte streams independently of transport framing
+
+Foundation checks declared length and SHA-256 across arbitrary splits, including
+replayed prefixes. Drive owns framing, decryption and permission checks. The
+office acknowledges custody only after the verified file is durably published.
+
 ## Bound local compiler memory across independent builds
 
 Cargo jobs apply to one invocation. Independent target directories can still

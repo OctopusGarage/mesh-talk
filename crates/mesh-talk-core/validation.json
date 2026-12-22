@@ -275,6 +275,10 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
+            "name": "Drive verifies exact length and digest before publication. Resumed custody includes the saved prefix and rejects a suffix-only checksum without a receipt or retained partial.",
+            "reference": "docs/architecture/sdk-business-boundary.md#development-checkout-interfaces"
+          },
+          {
             "name": "Paused publishers answer authenticated listings with status only. Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads. Recheck the original Drive activation inside the host publication callback. Disabled downloads cannot consume a single-use link.",
             "reference": "docs/features/mesh-drive.md#sharing"
           },

@@ -167,42 +167,43 @@ impl Node {
 // passed the same authentication and ordering checks as a repair.
 pub(super) struct Verifier {
     key: mesh_storage::EncryptionKey,
-    remaining: u64,
-    digest: Sha256,
+    stream: mesh_blob::BlobStreamVerifier,
     frame: Vec<u8>,
 }
 impl Verifier {
     pub(super) fn new(object: &Object) -> Self {
+        Self::for_suffix(object, object.size)
+    }
+
+    fn for_suffix(object: &Object, plaintext_len: u64) -> Self {
         Self {
             key: mesh_storage::EncryptionKey::from_derived_key(object.key),
-            remaining: object.size,
-            digest: Sha256::new(),
+            stream: mesh_blob::BlobStreamVerifier::new(plaintext_len),
             frame: Vec::with_capacity(300_000),
         }
     }
     pub(super) fn push(&mut self, part: &[u8]) -> Result<(), NodeError> {
         self.frame.extend_from_slice(part);
-        while self.remaining > 0 {
-            let n = self.remaining.min(256 * 1024) as usize;
+        while self.stream.remaining() > 0 {
+            let n = self.stream.remaining().min(256 * 1024) as usize;
             if self.frame.len() < n + 28 {
                 break;
             }
             let nonce = self.frame[..12].try_into().map_err(|_| failed())?;
             let plain = mesh_storage::decrypt_data(&self.frame[12..n + 28], &nonce, &self.key)
                 .map_err(|_| failed())?;
-            self.digest.update(&plain);
-            self.remaining -= n as u64;
+            self.stream.push(&plain).map_err(|_| failed())?;
             self.frame.drain(..n + 28);
         }
         Ok(())
     }
     pub(super) fn finish(self, object: &Object) -> Result<(), NodeError> {
-        if !self.frame.is_empty()
-            || self.remaining != 0
-            || <[u8; 32]>::from(self.digest.finalize()) != object.digest
-        {
+        if !self.frame.is_empty() {
             return Err(failed());
         }
-        Ok(())
+        self.stream
+            .finish(&object.digest)
+            .map(|_| ())
+            .map_err(|_| failed())
     }
 }

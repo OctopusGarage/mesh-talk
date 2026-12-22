@@ -53,11 +53,17 @@ an empty object the adapter supplies one empty chunk without reading a
 stored frame. The adapter rejects trailing bytes and stages the destination
 until verification succeeds. Exercise `verified_export_preserves_empty_objects_and_rejects_bad_tails`.
 
-[Network downloads](../../crates/mesh-talk-core/src/node/drive/share.rs)
-receive a byte length and digest without a frame count. Keep variable frame
-validation separate from fixed chunk layouts. A future byte-stream verifier
-must allow empty input and arbitrary frame boundaries while rejecting overflow,
-truncation and digest mismatch. The host retains the publication guard.
+### Development checkout stream verification
+
+The local SDK adds `BlobStreamVerifier` for streams without a chunk count.
+[Downloads](../../crates/mesh-talk-core/src/node/drive/share.rs) and
+[replicas](../../crates/mesh-talk-core/src/node/drive/replica.rs) verify plaintext.
+The office verifies [pinned files](../../crates/mesh-talk-core/src/postoffice/drive.rs)
+before sending and [retained ciphertext](../../crates/mesh-talk-core/src/postoffice/drive/vault.rs)
+against a trailer after replaying any saved prefix. Empty streams require the
+empty digest. Overflow, truncation and digest mismatch prevent publication.
+Hosts retain frame limits, authorization, durable commit and receipt ordering.
+Run the `core-drive` consumer contract against both committed checkouts.
 
 ### Applying the boundary by feature
 

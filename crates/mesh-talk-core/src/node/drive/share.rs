@@ -1,7 +1,7 @@
 //! Explicit, account-scoped, expiring read access over authenticated direct connections.
 use super::*;
 use crate::transport::SecureChannel;
-use sha2::{Digest, Sha256};
+use mesh_blob::BlobStreamVerifier;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -596,7 +596,7 @@ impl Node {
                 return Err(invalid("Insufficient space or oversized file").into());
             }
             let mut file = crate::node::content::StagedWrite::new(parent).map_err(io)?;
-            let mut digest = Sha256::new();
+            let mut verifier = BlobStreamVerifier::new(left);
             let mut reader = crate::node::content::FrameReader::variable(left);
             while let Some(part) = timeout(Duration::from_secs(10), reader.next(&mut ch))
                 .await
@@ -604,12 +604,10 @@ impl Node {
                 .map_err(|_| FetchError::Source)?
             {
                 guard(&mut || Ok(()))?;
-                digest.update(&part);
+                verifier.push(&part).map_err(|_| FetchError::Source)?;
                 file.output.write_all(&part).await.map_err(io)?;
             }
-            if <[u8; 32]>::from(digest.finalize()) != expected {
-                return Err(FetchError::Source);
-            }
+            verifier.finish(&expected).map_err(|_| FetchError::Source)?;
             let mut tmp = Some(file.finish().await.map_err(io)?);
             guard(&mut || {
                 tmp.take()

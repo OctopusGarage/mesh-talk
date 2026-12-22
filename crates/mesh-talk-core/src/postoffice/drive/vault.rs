@@ -91,38 +91,36 @@ impl Vault {
                 } else {
                     ch.send(&offset.to_le_bytes()).await.ok()?;
                 }
-                let mut digest = Sha256::new();
+                let mut verifier = BlobStreamVerifier::new(len);
                 let mut prefix = offset;
                 let mut buf = vec![0; 32768];
                 while prefix > 0 {
                     let size = prefix.min(32768) as usize;
                     file.read_exact(&mut buf[..size]).await.ok()?;
-                    digest.update(&buf[..size]);
+                    verifier.push(&buf[..size]).ok()?;
                     prefix -= size as u64;
                 }
-                let mut left = len - offset;
                 // The client authenticates the prefix before sending the suffix.
                 // Keep the absolute transfer deadline even when that scan is slow.
                 let mut wait = if offset == 0 { 10 } else { 300 };
-                while left > 0 {
+                while verifier.remaining() > 0 {
                     let block = tokio::time::timeout(Duration::from_secs(wait), ch.recv())
                         .await
                         .ok()?
                         .ok()?;
                     wait = 10;
-                    if block.len() as u64 != left.min(32768) {
+                    if block.len() as u64 != verifier.remaining().min(32768) {
                         return None;
                     }
                     file.write_all(&block).await.ok()?;
-                    digest.update(&block);
-                    left -= block.len() as u64;
+                    verifier.push(&block).ok()?;
                 }
-                let hash: [u8; 32] = digest.finalize().into();
-                if ch.recv().await.ok()?.as_slice() != hash {
+                let trailer = ch.recv().await.ok()?;
+                let Ok(hash) = verifier.finish(&trailer) else {
                     drop(file);
                     tokio::fs::remove_file(&partial).await.ok()?;
                     return None;
-                }
+                };
                 file.flush().await.ok()?;
                 file.sync_all().await.ok()?;
                 drop(file);
@@ -176,6 +174,51 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+    #[tokio::test]
+    async fn resumed_receipt_requires_the_entire_ciphertext() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault {
+            root: root.path().into(),
+            bytes_per_device: 10,
+            reserve_bytes: 64 << 20,
+            writer: Default::default(),
+        };
+        let office = DeviceIdentity::generate();
+        let client = DeviceIdentity::generate();
+        let id = Uuid::new_v4();
+        let path = vault
+            .directory(&client.public().user_id())
+            .unwrap()
+            .join(id.to_string());
+        let partial = path.with_extension("upload");
+        for valid in [false, true] {
+            std::fs::write(&partial, b"cip").unwrap();
+            let (a, b) = tokio::io::duplex(4096);
+            let public = office.public();
+            let hash: [u8; 32] = Sha256::digest(if valid { &b"cipher"[..] } else { b"her" }).into();
+            let (served, receipt) = tokio::join!(
+                async {
+                    let mut ch = SecureChannel::accept(a, &office).await.unwrap();
+                    vault.serve(&mut ch, Request::Retain(id, 6)).await
+                },
+                async {
+                    let mut ch = SecureChannel::connect(b, &client, Some(&public))
+                        .await
+                        .unwrap();
+                    assert_eq!(ch.recv().await.unwrap(), 3u64.to_le_bytes());
+                    ch.send(b"her").await.unwrap();
+                    ch.send(&hash).await.unwrap();
+                    ch.recv().await.ok()
+                }
+            );
+            assert_eq!(served.is_some(), valid);
+            assert_eq!(receipt.as_deref(), valid.then_some(hash.as_slice()));
+            assert!(!partial.exists());
+            assert_eq!(path.exists(), valid);
+        }
+        assert_eq!(std::fs::read(path).unwrap(), b"cipher");
+    }
+
     #[tokio::test]
     async fn interrupted_uploads_count_against_quota_until_resumed_or_expired() {
         let root = tempfile::tempdir().unwrap();
