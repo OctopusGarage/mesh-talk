@@ -2631,11 +2631,28 @@ try {
   assert.deepEqual(await pending(), saved);
   await page.locator("#message-text").fill("Keep this draft");
   dropReconnect = true;
+  // A gateway reconnect in an open chat must refresh the same directory
+  // used by Contacts and account inbox notifications, without navigation.
+  await page.evaluate(async () => {
+    const { savedBinding } = await import("./device.js");
+    const { hex } = await import("./wire.js");
+    const { localPreference } = await import("./outbox.js");
+    const key = "directory/" + hex((await savedBinding()).certificate.signature);
+    await localPreference(key, { revision: 1, contacts: [] });
+  });
   const resumedDirectory = page.waitForResponse(
     (r) => r.url() === gateway + "/v1/contacts" && r.request().method() === "POST" && r.ok(),
   );
   await context.setOffline(false);
   await resumedDirectory;
+  await page.waitForFunction(async () => {
+    const { savedBinding } = await import("./device.js");
+    const { hex } = await import("./wire.js");
+    const { localPreference } = await import("./outbox.js");
+    const key = "directory/" + hex((await savedBinding()).certificate.signature);
+    const current = await localPreference("last-recipient");
+    return (await localPreference(key))?.contacts.some(p => p.device === current.device);
+  });
   await page
     .locator("li.own")
     .filter({ hasText: reconnectText })
@@ -3002,6 +3019,33 @@ try {
   }
   if (await page.locator("#details").isVisible())
     await page.locator("#close").click();
+  // Independent browser storage and keys, with the same signed desktop source.
+  const siblingContext = await browser.newContext(contextOptions);
+  try {
+    const sibling = await siblingContext.newPage();
+    await sibling.goto(origin + "/mesh-talk/pwa/");
+    await sibling.locator("#manual summary").click();
+    await sibling.locator("#invitation").fill(await invite());
+    await sibling.locator("#pair button").click();
+    await sibling.locator("#contacts button").filter({hasText:"Recipient"}).waitFor();
+    const projection = async (client) => client.evaluate(async () => {
+      const { savedBinding, deviceId, loadDevice } = await import("./device.js");
+      const { hex } = await import("./wire.js");
+      const { localPreference } = await import("./outbox.js");
+      const { certificate } = await savedBinding();
+      const list = await localPreference("directory/" + hex(certificate.signature));
+      return { account: hex(certificate.account_ed25519_pub),
+        device: await deviceId(await loadDevice()), contacts: list.contacts.map(p => p.device) };
+    });
+    const a = await projection(page), b = await projection(sibling);
+    assert.equal(a.account, b.account);
+    assert.notEqual(a.device, b.device);
+    assert.ok(a.contacts.includes(recipientId) && b.contacts.includes(recipientId));
+    console.log("Passed independent phones sharing the verified desktop directory.");
+  } finally {
+    await siblingContext.close();
+    await page.bringToFront();
+  }
   const revoked = await page.locator("#device-id").textContent();
   child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
   await nextMatch(/(browser gateway access revoked)/);

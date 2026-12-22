@@ -1009,6 +1009,14 @@ each. A LAN office uses a volatile cache. Both public hosts retain sealed
 copies until replacement, device revocation or account shutdown.
 The paired phone owns the encryption key. Bind ciphertext to the account,
 certificate and revision. Restoring a copy requires the original phone store.
+Independently enrolled phones share the desktop's verified roster. They do
+not share installation keys. A desktop roster notification or an online
+recovery in an open chat uses the same verified snapshot as Contacts.
+Coalesce notifications during the existing refresh window and keep at most
+one pending follow-up per active chat. Preserve the recipient keys and draft.
+Only a changed snapshot triggers replica publication from an open chat.
+A directory notification alone must not trigger a message pull.
+
 The paired computer supplies verified contact identities and its local
 projection of signed account avatars. Each desktop contact list row requires
 a gateway signature over the challenge nonce, device, online state and

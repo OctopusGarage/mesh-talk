@@ -1626,18 +1626,94 @@ function refreshNetworkDirectory() {
     )
       throw new DOMException("Inactive", "AbortError");
   };
-  let snapshot: [Gateway[], unknown[]] | undefined;
-  void listContacts([], new Set(), (routes, hints) => {
-    snapshot = [routes, hints];
-  })
-    .then(
-      () =>
-        snapshot && applyDirectory(binding, snapshot[0], snapshot[1], guard),
-    )
+  void localPreference<Directory>(
+    "directory/" + hex(binding.certificate.signature),
+  )
+    .then((local) => syncDirectory(binding, local, guard, refreshChatProfile))
     .catch(() => {})
     .finally(() => {
-      if (directoryRead === run) directoryRead = undefined;
+      if (directoryRead !== run) return;
+      directoryRead = undefined;
+      if (directoryDue && !directoryTimer && active()) {
+        directoryDue = false;
+        refreshNetworkDirectory();
+      }
     });
+}
+function refreshChatProfile(contacts: Contact[]) {
+  const current = contacts.find(
+    (p) => p.account === recipient?.account && p.device === recipient?.device,
+  );
+  if (!recipient || !current) return;
+  // Keep the session, recipient keys, scroll position and draft intact.
+  const sameAvatar =
+    current.avatarRevision === recipient.avatarRevision &&
+    current.avatar === recipient.avatar;
+  if (sameAvatar && current.name === recipient.name) return;
+  recipient.name = current.name;
+  $("title").textContent = current.name;
+  $("peer-details").textContent =
+    current.name +
+    t(" · Account ", " · 账号 ") +
+    current.account +
+    "\n" +
+    t("Device ", "设备 ") +
+    current.device;
+  if (
+    current.avatarRevision &&
+    BigInt(current.avatarRevision) >= BigInt(recipient.avatarRevision ?? -1)
+  ) {
+    Object.assign(recipient, {
+      avatar: current.avatar,
+      avatarRevision: current.avatarRevision,
+    });
+  }
+  for (const icon of [$("avatar"), $("empty-avatar")]) {
+    icon.textContent = Array.from(current.name.trim())[0]?.toUpperCase() || "?";
+    drawAvatar(icon, recipient);
+  }
+}
+async function syncDirectory(
+  binding: Binding,
+  local: Directory | undefined,
+  guard: () => void,
+  onChatRefresh?: (contacts: Contact[]) => void,
+) {
+  guard();
+  const key = "directory/" + hex(binding.certificate.signature);
+  const previous = local?.contacts ?? [];
+  const online = new Set<string>();
+  let discovered: Gateway[] = [],
+    offices: unknown[] = [];
+  const contacts = await listContacts(previous, online, (routes, hints) => {
+    offices = hints;
+    discovered = routes;
+  });
+  guard();
+  await applyDirectory(binding, discovered, offices, guard);
+  guard();
+  for (const id of online) observe(id, Date.now() + 10000);
+  if (!local || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
+    local = {
+      revision: Math.max(Date.now(), (local?.revision ?? 0) + 1),
+      contacts,
+    };
+    await localPreference(key, local);
+    resetInboxIndex();
+    scheduleLease();
+  }
+  guard();
+  onChatRefresh?.(contacts);
+  if (!onChatRefresh || local.contacts === contacts) {
+    const replication = directoryExchange(
+      directoryNodes(),
+      recipient ?? accountEndpoint,
+      local,
+      guard,
+    ).catch(() => {});
+    if (onChatRefresh) await replication;
+  }
+  return contacts;
 }
 async function applyDirectory(
   binding: Binding,
@@ -1709,39 +1785,11 @@ async function loadContacts() {
       if (binding !== linked || view !== contactView || document.hidden)
         throw new DOMException("Inactive", "AbortError");
     };
-    let local = await localPreference<Directory>(key);
+    const local = await localPreference<Directory>(key);
     const previous = local?.contacts ?? [];
     const nodes = directoryNodes();
     try {
-      const online = new Set<string>();
-      let discovered: Gateway[] = [],
-        offices: unknown[] = [];
-      contacts = await listContacts(previous, online, (routes, hints) => {
-        offices = hints;
-        discovered = routes;
-      });
-      guard();
-      await applyDirectory(binding, discovered, offices, guard);
-      guard();
-      for (const id of online) observe(id, Date.now() + 10000);
-      if (
-        !local ||
-        JSON.stringify(local.contacts) !== JSON.stringify(contacts)
-      ) {
-        local = {
-          revision: Math.max(Date.now(), (local?.revision ?? 0) + 1),
-          contacts,
-        };
-        await localPreference(key, local);
-        resetInboxIndex();
-        scheduleLease();
-      }
-      void directoryExchange(
-        nodes,
-        recipient ?? accountEndpoint,
-        local,
-        guard,
-      ).catch(() => {});
+      contacts = await syncDirectory(binding, local, guard);
     } catch (error) {
       if (!(error instanceof ConnectionProblem) || error.status) throw error;
       const recovered = await directoryExchange(
@@ -3227,6 +3275,8 @@ const listener = officeListener(
       }
       return;
     }
+    if (!office && event === "directory" && screen === "chat")
+      directoryDue = true;
     if (
       ((!office && event === "ready" && directoryDue) ||
         event === "directory" ||
@@ -3239,7 +3289,12 @@ const listener = officeListener(
     ) {
       directoryTimer = setTimeout(() => {
         directoryTimer = undefined;
-        if (directoryDue && listener.ready(undefined) && active()) {
+        if (
+          directoryDue &&
+          listener.ready(undefined) &&
+          active() &&
+          !directoryRead
+        ) {
           directoryDue = false;
           refreshNetworkDirectory();
         }
@@ -3255,7 +3310,7 @@ const listener = officeListener(
         }
       }, 1200);
     }
-    if (!recipient) return;
+    if (!recipient || event === "directory") return;
     if (office?.key === officeRoute?.key) longPoll.reset();
     invalidate(office);
   },
