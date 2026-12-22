@@ -697,6 +697,7 @@ impl IndexedFileConsentStore {
             .received_decision_snapshot_for(id, recipient)?
             .map(|(_, decision)| decision))
     }
+    #[track_caller]
     pub(crate) fn received_decision_snapshot_for(
         &self,
         id: EventId,

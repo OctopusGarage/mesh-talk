@@ -1183,6 +1183,7 @@ impl Node {
         Ok(GroupFileQueueProgress::Complete)
     }
 
+    #[track_caller]
     fn group_file_custody_consent(
         &self,
         file: ConversationId,

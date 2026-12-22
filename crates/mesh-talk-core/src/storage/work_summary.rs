@@ -45,6 +45,10 @@ impl fmt::Display for Site {
             (Some("indexed.rs"), Some("media_store")) => "media_indexed.rs",
             (Some("indexed.rs"), Some("account_profile_data")) => "profile_indexed.rs",
             (Some("indexed.rs"), Some("attachment_consent")) => "consent_indexed.rs",
+            (Some("indexed.rs"), Some("file_message_identity")) => "identity_indexed.rs",
+            (Some("indexed.rs"), Some("file_consent_store")) => "file_consent_indexed.rs",
+            (Some("preparation.rs"), Some("selection")) => "selection_preparation.rs",
+            (Some("preparation.rs"), Some("presentation")) => "presentation_preparation.rs",
             (file, _) => file.unwrap_or(""),
         };
         if file.len() <= 64
@@ -1016,6 +1020,11 @@ mod tests {
             "/private/media_store/indexed.rs",
             r"C:\private\account_profile_data\indexed.rs",
             "/private/attachment_consent/indexed.rs",
+            "/private/file_message_identity/indexed.rs",
+            r"C:\private\file_consent_store\indexed.rs",
+            "/private/selection/preparation.rs",
+            r"C:\private\presentation\preparation.rs",
+            "/private/unlisted/preparation.rs",
             "/private/unlisted/indexed.rs",
             "/private/privacy_sync/network.rs",
             r"C:\private\other\network.rs",
@@ -1030,14 +1039,27 @@ mod tests {
         assert_eq!(omitted, 0);
         let labels = pages.concat();
         assert!(!labels.contains("private") && !labels.contains("unlisted"));
-        for name in ["participant_network.rs", "network.rs"] {
+        for name in [
+            "participant_network.rs",
+            "network.rs",
+            "selection_preparation.rs",
+            "presentation_preparation.rs",
+            "preparation.rs",
+        ] {
             assert!(
                 labels
                     .split(';')
                     .any(|row| row == format!("{name}:197,other=1"))
             );
         }
-        for prefix in ["media_", "profile_", "consent_", ""] {
+        for prefix in [
+            "media_",
+            "profile_",
+            "consent_",
+            "identity_",
+            "file_consent_",
+            "",
+        ] {
             assert!(
                 labels
                     .split(';')

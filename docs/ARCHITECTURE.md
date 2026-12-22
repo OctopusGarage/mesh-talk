@@ -3183,6 +3183,11 @@ top three by each of pages, elapsed time and call count include a Rust
 basename and line number. For colliding `indexed.rs` locations the media store,
 account profile data and attachment consent owners use the static aliases
 `media_indexed.rs`, `profile_indexed.rs` and `consent_indexed.rs` respectively.
+File message identity and file consent storage use `identity_indexed.rs`
+and `file_consent_indexed.rs`. Group file consent snapshots propagate the
+caller to distinguish fetch, admission, custody checks and retries.
+Selection and checkpoint presentation use `selection_preparation.rs`
+and `presentation_preparation.rs` for their preparation modules.
 Participant authority reads propagate the static caller through the shared
 revision lookup to distinguish history stamp requests and view validation.
 The participant adapter uses the fixed alias `participant_network.rs`.
