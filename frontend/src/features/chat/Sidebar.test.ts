@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, Profiler, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -102,10 +102,21 @@ vi.mock("@/store/auth", () => {
     ),
   };
 });
+const presenceListeners = new Set<() => void>();
+function subscribePresence(listener: () => void) {
+  presenceListeners.add(listener);
+  return () => {
+    presenceListeners.delete(listener);
+  };
+}
 vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),
   usePresence: (selector: (state: typeof presenceState) => unknown) =>
-    selector(presenceState),
+    useSyncExternalStore(
+      subscribePresence,
+      () => selector(presenceState),
+      () => selector(presenceState),
+    ),
   usePresenceFor: (id: string) =>
     presenceState.map[id] ?? { online: false, last_seen_secs: null },
   groupPresenceLabel: () => "3 members · 0 known online",
@@ -1187,3 +1198,53 @@ it.each([true, false])(
     }
   },
 );
+
+it("skips roster renewals but publishes changed labels and offline folds", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const commit = vi.fn();
+  const update = (online: boolean, seconds: number) =>
+    act(async () => {
+      presenceState.map = {
+        alice: {
+          online,
+          last_seen_secs: seconds,
+          online_expires_in_secs: online ? 15 - seconds : undefined,
+        },
+      };
+      presenceListeners.forEach((notify) => notify());
+    });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "sidebar", onRender: commit },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+    commit.mockClear();
+    for (let i = 1; i <= 10; i++) await update(true, i);
+    expect(commit).not.toHaveBeenCalled();
+    const title = () =>
+      host
+        .querySelector('[data-testid="contact-profile-alice"]')
+        ?.getAttribute("title");
+    expect(title()).toBe("Online");
+    await update(false, 540);
+    expect(title()).toMatch(/^Offline/);
+    const earlier = title();
+    commit.mockClear();
+    await update(false, 559);
+    expect(commit).not.toHaveBeenCalled();
+    await update(false, 600);
+    expect(title()).not.toBe(earlier);
+    await update(false, 601);
+    expect(title()).toBeUndefined();
+    await update(true, 0);
+    expect(title()).toBe("Online");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

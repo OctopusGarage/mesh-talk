@@ -28,7 +28,8 @@ import {
   presenceLabel,
   groupPresenceLabel,
   presenceStatus,
-  usePresenceFor,
+  usePresence,
+  OFFLINE,
 } from "@/store/presence";
 import { ContactContextMenu } from "../HiddenContactsDialog";
 import { MemberProfileDialog } from "../MemberProfileDialog";
@@ -114,11 +115,15 @@ export function ConversationRow({
   const draftPreview = draftProtection
     ? t("protectedMessage.label")
     : draft.replace(/\s+/g, " ").trim();
-  // Presence is read from the isolated store and keyed by id, so a presence tick only
-  // re-renders the rows whose snapshot actually changed.
-  const presence = usePresenceFor(conv.id);
-  const status = presenceStatus(presence);
-  const statusLabel = presenceLabel(presence, t);
+  // Subscribe to the rendered dot and text. Device evidence and expiry
+  // countdowns change more often than these presentation values.
+  const contact = !channel && !personal;
+  const status = usePresence((s) =>
+    presenceStatus(contact ? (s.map[conv.id] ?? OFFLINE) : OFFLINE),
+  );
+  const statusLabel = usePresence((s) =>
+    contact ? presenceLabel(s.map[conv.id] ?? OFFLINE, t) : "",
+  );
   const { rowRef, preview } = useContactPreview(
     !channel &&
       !personal &&
@@ -134,14 +139,20 @@ export function ConversationRow({
   const latest = history ? history[history.length - 1] : preview;
   const { hidden } = useConcealed(convKey(conv), latest?.id);
   const lastTime = latest ? formatTime(latest.wallClock) : null;
+  const message =
+    !prioritizeSubtitle && latest
+      ? hidden
+        ? t("protectedMessage.localLabel")
+        : messageSummary(latest, t, packs)
+      : "";
+  const groupLabel = usePresence((s) =>
+    channel && !personal && !prioritizeSubtitle && !message
+      ? groupPresenceLabel(s.map[conv.id] ?? OFFLINE, t)
+      : "",
+  );
   const summary = prioritizeSubtitle
     ? subtitle
-    : (latest
-        ? hidden
-          ? t("protectedMessage.localLabel")
-          : messageSummary(latest, t, packs)
-        : "") ||
-      (personal ? subtitle : channel ? groupPresenceLabel(presence, t) : "");
+    : message || (personal ? subtitle : groupLabel);
 
   const actions = (
     <>

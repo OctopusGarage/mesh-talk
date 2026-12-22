@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { NotesDialog } from "./notes/NotesDialog";
 import { PersonalStatus } from "./PersonalStatus";
@@ -55,7 +56,7 @@ import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
-  groupContacts,
+  selectContactGroups,
   type ConversationListRow,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
@@ -226,17 +227,16 @@ export function Sidebar({
   // Excludes post-office relays (infrastructure, not people) and our own other devices, and
   // ignores roster entries that are merely lingering (seen, but past the online window) so the
   // number doesn't drift from what's actually online.
-  const presenceMap = usePresence((s) => s.map);
-  const { networkPeople, onlinePeople } = useMemo(
-    () =>
+  const { networkPeople, onlinePeople } = usePresence(
+    useShallow((s) =>
       sidebarPeopleCounts(
         peers,
-        presenceMap,
+        s.map,
         myAccountId,
         hiddenContacts,
         policyLoaded,
       ),
-    [peers, presenceMap, myAccountId, hiddenContacts, policyLoaded],
+    ),
   );
   const bootFailed = useChat((s) => s.bootFailed);
   const username = useAuth((s) => s.user?.username ?? "");
@@ -259,7 +259,9 @@ export function Sidebar({
   // The own-profile dialog (avatar + display name editing), opened from the identity header.
   const [profileOpen, setProfileOpen] = useState(false);
   const { ssid, noNetwork } = useSidebarNetwork(ready);
-  const reconnecting = hasReconnectingPresence(presenceMap, myAccountId);
+  const reconnecting = usePresence((s) =>
+    hasReconnectingPresence(s.map, myAccountId),
+  );
   const onlineHint = t("sidebar.peopleOnLan", { count: onlinePeople });
   const connection = connectionState({
     bootFailed,
@@ -409,14 +411,14 @@ export function Sidebar({
   const [collapsedScope, setCollapsedScope] = useState<string | null>(null);
   const directOpen = collapsedScope !== sessionScope;
   const showOffline = expandedScope === sessionScope;
-  const { visible: accountRows, folded } = useMemo(
+  const selectGroups = useMemo(
     () =>
-      groupContacts(
+      selectContactGroups(
         compact && personal ? sourceAccountRows.slice(1) : sourceAccountRows,
-        presenceMap,
       ),
-    [compact, personal, sourceAccountRows, presenceMap],
+    [compact, personal, sourceAccountRows],
   );
+  const { visible: accountRows, folded } = usePresence(selectGroups);
   const pinnedCount = pinnedRows.length;
   const offlineCount = directOpen && showOffline ? folded.length : 0;
   const directCount = directOpen ? accountRows.length : 0;
