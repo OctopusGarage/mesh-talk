@@ -119,6 +119,12 @@ binding, authority and file revisions. Share one guard within each observation.
 Keep runtime checks outside the guard and reject a cold control index.
 Exercise `participant_history_sync_stamp_is_metadata_only_and_exact` on cold
 and warm bindings, unrelated appends, local changes and retirement.
+For a bound session checking out an unchanged, complete ordinary range,
+compute one exact history stamp after activation and validate the participant
+once. Share that stamp only within this synchronous checkout. A fallback
+observation cannot replace it. Requalify after resuming a changed cut and
+never store checkout evidence on a parked selection. Exercise
+`range_source_reuses_qualified_index_after_ordinary_append`.
 For an independent request with an unchanged ready selection, checkout and
 exact reuse together take three history stamps and two participant checks.
 Keep partial or obsolete cuts on the fresh preparation path. Exercise

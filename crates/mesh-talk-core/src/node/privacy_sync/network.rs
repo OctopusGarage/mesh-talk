@@ -30,6 +30,13 @@ pub(in crate::node) struct RetainedSelection {
     view: ParticipantView,
 }
 
+/// Only the synchronous checkout may use this observation. Never park it
+/// with the selection or carry it through preparation or a network wait.
+struct CheckedOutSelection {
+    retained: RetainedSelection,
+    exact: Option<HistorySyncStamp>,
+}
+
 /// Exact local history and authorization observation, not mailbox completion.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(in crate::node) struct HistorySyncStamp {
@@ -548,14 +555,17 @@ impl GuardedSyncStore<'_> {
     fn take_retained_selection(
         &mut self,
         conversation: &ConversationId,
-    ) -> Result<Option<RetainedSelection>, LogError> {
+    ) -> Result<Option<CheckedOutSelection>, LogError> {
         if !self.use_node_preparation {
             let mut value = self.custody_view.take();
             if let Some(retained) = &mut value {
                 retained.view.compaction_lease =
                     Some(self.node.acquire_profile_compaction_lease()?);
             }
-            return Ok(value);
+            return Ok(value.map(|retained| CheckedOutSelection {
+                retained,
+                exact: None,
+            }));
         }
         self.take_node_prepared_selection(conversation, Purpose::Ordinary)
     }
@@ -563,7 +573,7 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
         purpose: Purpose,
-    ) -> Result<Option<RetainedSelection>, LogError> {
+    ) -> Result<Option<CheckedOutSelection>, LogError> {
         if self.node.runtime_work.is_closed() {
             return Ok(None);
         }
@@ -635,10 +645,22 @@ impl GuardedSyncStore<'_> {
             // A partial range never consumes the latest binding. Its
             // caller checks the active view and live policy under the new
             // lease before returning any progress, even after an append.
+            let unchecked = |retained| CheckedOutSelection {
+                retained,
+                exact: None,
+            };
             let stamp = match stamp {
                 Some(stamp) => stamp,
-                None if value.view.continues_range() => return Ok(Some(value)),
+                None if value.view.continues_range() => return Ok(Some(unchecked(value))),
                 None => match self.history_sync_stamp(conversation)? {
+                    Some(stamp) if value.view.metadata_stamp.as_ref() == Some(&stamp) => {
+                        // Ordinary checkout observed this exact cut after activation.
+                        // Fallback stamps and resumed cuts still need a fresh check.
+                        return Ok(Some(CheckedOutSelection {
+                            retained: value,
+                            exact: Some(stamp),
+                        }));
+                    }
                     Some(stamp) => stamp,
                     None => self.range_live_stamp(conversation)?,
                 },
@@ -748,7 +770,7 @@ impl GuardedSyncStore<'_> {
                 upload.view.metadata_stamp = Some(stamp);
                 value.view = upload.view;
             }
-            Ok(Some(value))
+            Ok(Some(unchecked(value)))
         } else {
             Ok(None)
         }
@@ -971,7 +993,7 @@ impl GuardedSyncStore<'_> {
     ) -> Result<HistoryUpload, LogError> {
         if !self.denied
             && self.pending_channels.is_empty()
-            && let Some(retained) =
+            && let Some(CheckedOutSelection { retained, .. }) =
                 self.take_node_prepared_selection(conversation, Purpose::History)?
         {
             let RetainedSelection {
@@ -1845,7 +1867,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             }
             Err(error) => return Err(error),
         };
-        let Some(retained) = retained else {
+        let Some(CheckedOutSelection { retained, exact }) = retained else {
             self.node
                 .observe_mailbox_work(query_reason::QUERY_VIEW_ABSENT, None);
             return Ok(None);
@@ -1869,7 +1891,10 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             return Ok(None);
         }
         if !view.continues_range() {
-            let current = self.history_sync_stamp(conversation)?;
+            let current = match exact {
+                Some(stamp) => Some(stamp),
+                None => self.history_sync_stamp(conversation)?,
+            };
             if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
                 self.node
                     .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
@@ -1902,16 +1927,18 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<Option<Self::View>, LogError> {
         if self.use_node_preparation {
             match self.take_node_prepared_selection(conversation, Purpose::LegacyPreparation) {
-                Ok(Some(retained)) => match self.validate_view(&retained.view) {
-                    Ok(()) => {
-                        let current = self.history_sync_stamp(conversation)?;
-                        if current.is_some() && current == retained.view.metadata_stamp {
-                            return Ok(Some(retained.view));
+                Ok(Some(CheckedOutSelection { retained, .. })) => {
+                    match self.validate_view(&retained.view) {
+                        Ok(()) => {
+                            let current = self.history_sync_stamp(conversation)?;
+                            if current.is_some() && current == retained.view.metadata_stamp {
+                                return Ok(Some(retained.view));
+                            }
                         }
+                        Err(LogError::StaleCursor) => {}
+                        Err(error) => return Err(error),
                     }
-                    Err(LogError::StaleCursor) => {}
-                    Err(error) => return Err(error),
-                },
+                }
                 Ok(None) | Err(LogError::StaleCursor) => {}
                 Err(error) => return Err(error),
             }
@@ -2933,6 +2960,12 @@ mod tests {
         };
         let before = assert_borrowed(&store, &view);
         assert!(count >= 128);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        let (stamps, checks) = store.qualification_counts();
+        let view = store.take_custody_view(&channel).unwrap().unwrap();
+        let (now, validated) = store.qualification_counts();
+        assert_eq!((now - stamps, validated - checks), (1, 1));
+        assert_eq!(assert_borrowed(&store, &view), before);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         node.append_event(channel, EventKind::Message, vec![8])
             .unwrap();
