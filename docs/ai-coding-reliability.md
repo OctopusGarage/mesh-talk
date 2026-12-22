@@ -2116,6 +2116,10 @@ starting the download. Recheck it before handing bytes to the installer, which
 captures its own commit authority. The [pack manager regression](../frontend/src/components/PackManager.test.ts)
 holds a file read across an account change and verifies both retirement and a
 fresh import.
+When a selected recall needs both the logical ID and aliases, resolve their
+shared binding once. Preserve the requested ID on a miss or foreign scope
+and derive aliases only from a verified bundle. The [file identity tests](../crates/mesh-talk-core/src/node/file_message_identity.rs)
+cover sibling offers and the connection guard count.
 When consolidating repeated database reads, keep reuse inside the current
 synchronous connection owner. Preserve identity/generation error precedence and
 retirement-job integrity before reading capability metadata, and repeat live

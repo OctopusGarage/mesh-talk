@@ -194,6 +194,13 @@ repeat SQL preflights. Only successful preflights or committed writes
 admit keys. Publication barriers and inner retention checks still apply.
 See the [receive cache budget](performance-requirements.md).
 
+## Resolve selected recall identity once
+
+Keep logical IDs and verified alias selection in the file identity owner.
+The recall owner checks each deduplicated target against current recall and
+account evidence. No alias result survives the lookup. See the
+[read budget](performance-requirements.md#selected-message-recall).
+
 ## Keep repeated consent scans within the existing budget
 
 Keep the first eight offer identities for each of at most 16 authors under

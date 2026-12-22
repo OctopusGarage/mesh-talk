@@ -2140,6 +2140,15 @@ leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
 
+### Selected message recall
+
+Load the current logical key and verified file aliases under one identity
+read guard per selected message. For 32 ordinary misses expect 32 guards
+and no identity body fetch. Keep recall evidence and private author checks
+separate. Exercise `selected_recall_lookup_binds_scope_and_authenticated_author`
+and `recall_targets_logical_message_when_only_another_device_offer_is_retained`.
+This bounds binding lookups only. It does not cap the number of history refreshes.
+
 ### Group evidence and direct offer reads
 
 Count zero-apply rounds by outcome before tuning recovery. Compare completed

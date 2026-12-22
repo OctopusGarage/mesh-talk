@@ -3583,6 +3583,7 @@
           "filters": [
             "incremental_selected_identity_control_rechecks_current_binding",
             "node::file_message_identity::",
+            "node::recall::selected_lookup_tests::",
             "account_file_history_deduplicates_recipient_device_manifest_copies",
             "optional_file_message_identity_exchange_keeps_metadata_out_of_history",
             "account_history_pages_reuse_one_authenticated_connection",
@@ -3604,7 +3605,7 @@
             "reference": "CONTEXT.md#conversations-and-history"
           },
           {
-            "name": "Canonical history identity and alias suppression survive private synchronization, deletion, recall and recovery; deployed manifest/account-card encodings and exact delivery receipts remain unchanged.",
+            "name": "Selected recall reads the logical key and verified aliases under one guard, including misses. Canonical history identity and alias suppression survive private synchronization, deletion, recall and recovery; deployed manifest/account-card encodings and exact delivery receipts remain unchanged.",
             "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
