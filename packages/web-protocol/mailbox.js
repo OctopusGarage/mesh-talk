@@ -14,7 +14,7 @@ async function expand(secret, salt, info, length) {
     ),
   );
 }
-export async function federatedMailbox(device, peer) {
+async function mailboxMaterial(device, peer, length) {
   const publicRaw = async (pair) =>
     new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
   const own = join(
@@ -41,16 +41,30 @@ export async function federatedMailbox(device, peer) {
       256,
     ),
   );
-  const material = await expand(
-    shared,
-    join(utf8("mesh-talk-post-office-opaque-v3"), ...pair),
-    "mailbox-keys",
-    160,
-  );
-  shared.fill(0);
   try {
-    const id = material.slice(0, 32);
-    id.set(utf8("MTF3"));
+    return await expand(
+      shared,
+      join(utf8("mesh-talk-post-office-opaque-v3"), ...pair),
+      "mailbox-keys",
+      length,
+    );
+  } finally {
+    shared.fill(0);
+  }
+}
+function mailboxId(material) {
+  const id = material.slice(0, 32);
+  id.set(utf8("MTF3"));
+  return id;
+}
+// Watch registration needs only the public identifier, never a mail signer.
+export async function federatedMailboxId(device, peer) {
+  return mailboxId(await mailboxMaterial(device, peer, 32));
+}
+export async function federatedMailbox(device, peer) {
+  const material = await mailboxMaterial(device, peer, 160);
+  try {
+    const id = mailboxId(material);
     const aes = await crypto.subtle.importKey(
       "raw",
       material.subarray(32, 64),

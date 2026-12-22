@@ -728,6 +728,14 @@ replacement fragment synchronously after the signed read or authorized
 offline recovery. Replace the rows together. The enrollment fixture
 samples pending rows and checks for zero DOM growth across tab changes.
 
+Index at most 2,048 verified contact addresses per active installation.
+Reuse unchanged identifiers across roster revisions. Derive only a mailbox
+identifier for a new address and discard the index on suspension. Account
+subscriptions do not require building the index to connect. Native watches
+reuse the same socket on a name, sort order or avatar change. No additional
+background timer is needed. Exercise the enrollment fixture's switch rounds
+and the office capability tests before changing this budget.
+
 Reuse the foreground heartbeat for desktop latency. Bound discovered
 computers to the account roster of 64 and reuse failed connection slots
 at their existing backoff deadlines. Exercise four desktop sockets

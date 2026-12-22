@@ -9,7 +9,7 @@ import {
   verifyRecipient,
 } from "./recipient.js";
 import { mailRequest, observeOfficeLeases } from "./office.js";
-import { federatedMailbox } from "./mailbox.js";
+import { federatedMailbox, federatedMailboxId } from "./mailbox.js";
 import {
   localPreference,
   storageKey,
@@ -212,6 +212,11 @@ async function checksum(value: unknown) {
 // Reserve both slots per page so an interrupted upload never mutates the
 // published generation. Prioritize identities over optional avatar bytes.
 function partition(contacts: Contact[], limit: number) {
+  // A renamed contact may move across the displayed list. Keep storage
+  // order independent of the locale and display name.
+  contacts = [...contacts].sort((a, b) =>
+    a.account < b.account ? -1 : a.account > b.account ? 1 : 0,
+  );
   const pages: Contact[][] = [[]];
   const identityBytes = contacts.reduce(
     (total, { avatar, avatarRevision, ...row }) =>
@@ -485,16 +490,40 @@ export async function renewPhone(
 
 // Resolve opaque account hints locally. No contact identifiers go to the relay.
 // Build at most once per directory generation and only on an unmatched hint.
-export async function inboxIndex(binding: Binding) {
+function address(peer: Target) {
+  return JSON.stringify([
+    peer.account,
+    peer.device,
+    peer.public.ed25519_pub,
+    peer.public.x25519_pub,
+  ]);
+}
+
+export function sameAddresses(before: Contact[], after: Contact[]) {
+  if (before.length !== after.length) return false;
+  const known = new Set(before.map(address));
+  return after.every((peer) => known.delete(address(peer)));
+}
+
+export async function inboxIndex(
+  binding: Binding,
+  previous = new Map<string, Contact>(),
+  active = () => true,
+) {
   const owner = hex(binding.certificate.signature);
   const directory = await localPreference<Snapshot>("directory/" + owner);
   const entries = new Map<string, Contact>();
   if (!directory) return entries;
   const device = { ...(await loadDevice()), certificate: binding.certificate };
+  const known = new Map(
+    Array.from(previous, ([id, peer]) => [address(peer), id]),
+  );
   for (const peer of directory.contacts) {
-    if (document.hidden) break;
-    const box = await federatedMailbox(device, peer);
-    entries.set(hex(box.id), peer);
+    if (document.hidden || !active())
+      throw new DOMException("Inactive", "AbortError");
+    const id =
+      known.get(address(peer)) ?? hex(await federatedMailboxId(device, peer));
+    entries.set(id, peer);
   }
   return entries;
 }

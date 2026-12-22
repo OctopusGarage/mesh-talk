@@ -544,6 +544,15 @@ not DOM content. Review incomplete rules manually. The standalone-only
 fixed viewport warning remains in the report per the installed scale decision.
 For sustained checks, set `PWA_TEST_TAB_CYCLES=200` (three changes per
 cycle), `PWA_TEST_RECONNECT_ROUNDS=10` and `PWA_TEST_DENIAL_ROUNDS=20`.
+Use `PWA_TEST_SWITCH_ROUNDS=20` with both offices to alternate between
+public fallback and authenticated desktop recovery. Send a distinct message
+after each return, verify one native receipt and one delivered projection,
+and report the two local P95 measurements separately. Include a rate-limited
+office during recovery. The default six-second spacing keeps the sustained
+run within the per-device challenge budget. Set
+`PWA_TEST_SWITCH_SPACING_MS=0` to stress quota recovery separately. Repeat with `PWA_TEST_GATEWAY_OUTAGE=http-only` and
+with the desktop stopped. Keep these runs separate from physical network
+latency measurements.
 Each denial requires an actual challenge 403 and a fresh visible warning.
 Use the local Worker for repetition. Keep live grants separate.
 

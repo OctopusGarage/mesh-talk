@@ -303,7 +303,7 @@ export async function phoneProfiles(browser, origin) {
       );
       const [first, second] = pages;
       await first.evaluate(async ({ office, peer }) => {
-        const { directoryExchange, accountOfficeKey } = await import("./directory.js");
+        const { directoryExchange, accountOfficeKey, sameAddresses } = await import("./directory.js");
         const { savedBinding } = await import("./device.js");
         const { localPreference } = await import("./outbox.js");
         const routes = await localPreference(accountOfficeKey(await savedBinding()));
@@ -318,6 +318,10 @@ export async function phoneProfiles(browser, origin) {
         const contacts = Array.from({length: 2048}, (_, index) => ({
           ...peer, name: "Fixture " + index, account: index.toString(16).padStart(32, "0"),
         }));
+        const renamed = contacts.map(p => ({...p, name: "Updated", avatarRevision:"4"})).reverse();
+        if (!sameAddresses(contacts, renamed) || sameAddresses(contacts, renamed.slice(1)) ||
+            sameAddresses([peer], [{...peer, public: {...peer.public, x25519_pub: []}}]))
+          throw Error("Display changes and membership changes were conflated");
         const save = async (offset, stopAt = Infinity) => {
           let checks = 0;
           await directoryExchange([office], undefined, {

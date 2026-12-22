@@ -801,6 +801,7 @@ try {
   peerExit = once(peer, "exit");
   const peerOutput = createInterface({ input: peer.stdout });
   const observed = new Map();
+  const switchMessages = [];
   peerOutput.on("line", (line) => {
     for (const text of [
       "First signed message",
@@ -809,6 +810,7 @@ try {
       "Offline restart recovery",
       "Relaunch online",
       "Offline custody via public office",
+      ...switchMessages,
       "Return via paired computer",
       "Paused preflight denied",
       "Direct native office delivery",
@@ -2057,6 +2059,11 @@ try {
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 390, height: 844 });
+  // WebKit can publish the history before finishing edit restoration.
+  await page.waitForFunction(() =>
+    innerWidth === 390 && !document.querySelector("#message-text").disabled &&
+    !document.querySelector("dialog[open]"),
+  );
   const incomingBubble = page
     .locator("#reply-list button")
     .filter({ hasText: "Got it, see you soon!" });
@@ -2853,6 +2860,19 @@ try {
     await verifyOffice(page, origin, tls, listen, {
       endpoint,
       restoreGateway,
+      async verifySwitch(round) {
+        const text = "Automatic route round " + round + ".";
+        switchMessages.push(text);
+        probe(peer, gatewayDiscovery);
+        probe(child, port);
+        const start = Date.now();
+        await queue(text);
+        await readMatch(peerLines, new RegExp("(" + text.slice(0, -1) + "[.])"));
+        const receive = Date.now() - start;
+        await page.locator("#reply-list li.own").filter({ hasText: text }).getByText(/Delivered$/).waitFor();
+        assert.equal(observed.get(text), 1);
+        return [receive, Date.now() - start];
+      },
       forwardUpgrade,
       peer,
       peerLines,
@@ -2997,6 +3017,7 @@ try {
         }
         assert.deepEqual(await pending(), []);
       }
+      for (const text of switchMessages) assert.equal(observed.get(text), 1, text);
       assert.equal(observed.get("Return via paired computer"), 1);
       console.log(
         "Passed two-way chat on return to PC and ordered, duplicate-free history across",

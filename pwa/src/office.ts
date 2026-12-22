@@ -26,6 +26,7 @@ type Hint =
 interface Route {
   desktopId?: string;
   scope: string;
+  watchRevision?: number;
   url: string;
   office?: Office;
   mailbox?: string;
@@ -38,6 +39,7 @@ interface Route {
 interface Link extends Route {
   live?: boolean;
   inbox?: boolean;
+  watchesDirectory?: boolean;
   failures: number;
   ready: boolean;
   rtt: number;
@@ -157,6 +159,7 @@ export function officeListener(
       const { scope, url, desktopId, office, mailbox, bias, proof } = link;
       (retry ? queue : unsupported).set(id, {
         scope,
+        watchRevision: link.watchRevision,
         url,
         desktopId,
         office,
@@ -201,9 +204,11 @@ export function officeListener(
       }
       const subscription = "mailbox" in proof ? proof : undefined;
       if (!!link.office !== !!subscription) return fail();
-      link.inbox =
+      link.watchesDirectory =
         !!subscription?.watchFrame ||
-        subscription?.packet?.startsWith("inbox-v1/") ||
+        !!subscription?.packet?.startsWith("inbox-v1/");
+      link.inbox =
+        link.watchesDirectory ||
         subscription?.packet === '{"subscribe":true,"inbox":1}';
       link.mailboxes = subscription
         ? [
@@ -390,11 +395,14 @@ export function officeListener(
       if (
         route &&
         route.scope === link.scope &&
+        (route.watchRevision === link.watchRevision ||
+          (link.ready && !link.watchesDirectory)) &&
         route.url === link.url &&
         (route.mailbox === link.mailbox ||
           (route.mailbox !== undefined &&
             link.mailboxes.includes(route.mailbox)))
       ) {
+        link.watchRevision = route.watchRevision;
         link.proof = route.proof;
         link.mailbox = route.mailbox;
         continue;

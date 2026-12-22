@@ -12,3 +12,6 @@ export function openMail(
   box: Box,
   event: Uint8Array,
 ): Promise<Uint8Array<ArrayBuffer>>;
+export function federatedMailboxId(
+  ...args: Parameters<typeof federatedMailbox>
+): Promise<Uint8Array>;

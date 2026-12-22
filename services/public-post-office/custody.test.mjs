@@ -4129,3 +4129,82 @@ test("HTTPS-only suggestions yield slots, preferred offices can join, and reset 
   assert.equal(sockets.length, 8);
   assert.ok(sockets.every(s => s.closed));
 });
+
+test("account subscriptions ignore the roster and native watches require explicit frame support", async (t) => {
+  const { mailProof } = await import("../../packages/web-protocol/office-request.js");
+  const { federatedMailbox, federatedMailboxId } = await import("../../packages/web-protocol/mailbox.js");
+  const keys = async () => ({
+    signing: await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]),
+    exchange: await crypto.subtle.generateKey("X25519", false, ["deriveBits"]),
+  });
+  const phone = { ...await keys(), certificate: { signature: new Uint8Array(64) } };
+  const other = await keys();
+  const raw = async (pair) => new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const peer = {public:{ ed25519_pub:await raw(other.signing), x25519_pub:await raw(other.exchange) }};
+  const id = await federatedMailboxId(phone, peer);
+  assert.deepEqual(id, (await federatedMailbox(phone, peer)).id);
+  const ids = Array.from({length: 128}, (_, i) => "4d544633" + i.toString(16).padStart(56, "0"));
+  const inbox = t.mock.fn(async () => ids);
+  const key = hex(await raw(other.signing));
+  let challenge;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/challenge")
+      return Response.json({events:1, nonce:"aa".repeat(32), accountAccess:true, ...challenge});
+    assert.equal(url.pathname, "/v1/identity");
+    const signature = await crypto.subtle.sign("Ed25519", other.signing.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + JSON.parse(init.body).client));
+    return Response.json({signature:hex(new Uint8Array(signature)), accountAccess:true});
+  });
+  const proof = (capabilities) => {
+    challenge = capabilities;
+    return mailProof({url:"https://office.test", key, inbox}, phone, key, hex(id), "events", '{"subscribe":true}');
+  };
+  assert.equal((await proof({inbox:1})).packet, '{"subscribe":true,"inbox":1}');
+  assert.equal((await proof({inbox:2,accountAccess:false})).packet, '{"subscribe":true}');
+  assert.equal(await proof({events:0}), undefined);
+  assert.equal(inbox.mock.callCount(), 0);
+  for (const inboxFrame of [undefined, false, "false"]) {
+    const legacy = await proof({inbox:2, inboxFrame});
+    assert.match(legacy.packet, /^inbox-v1\//);
+    assert.equal(Buffer.from(legacy.packet.slice(9), "base64url").length, 63 * 28);
+  }
+  const modern = await proof({inbox:2,inboxFrame:true});
+  assert.equal(modern.watchFrame.length, 128 * 28);
+  assert.match(modern.packet, /^inbox-v2\//);
+});
+
+test("only native watch sets reconnect on a directory membership change", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() { this.readyState = 3; }
+    send() {}
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const sync = async (revision, owner = "a") => {
+    pool.sync(['{"subscribe":true,"inbox":1}', "inbox-v1/", '{"subscribe":true}'].map((packet, i) => ({
+      office: { key: String(i) },
+      url: "https://office" + i + ".test",
+      scope: owner,
+      mailbox: "box",
+      watchRevision: revision,
+      proof: async () => ({mailbox: "box", packet}),
+    })));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await sync(1);
+  for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
+  await sync(1);
+  assert.equal(sockets.length, 3);
+  await sync(2);
+  assert.deepEqual(sockets.map(s => s.readyState), [1,3,1,1]);
+  await sync(2, "replacement");
+  assert.deepEqual(sockets.map(s => s.readyState), [3,3,3,3,1,1,1]);
+});

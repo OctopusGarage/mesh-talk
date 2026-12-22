@@ -1,4 +1,4 @@
-import { accountOfficeKey, inboxIndex } from "./directory.js";
+import { accountOfficeKey, inboxIndex, sameAddresses } from "./directory.js";
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
@@ -1699,8 +1699,8 @@ async function syncDirectory(
       contacts,
     };
     await localPreference(key, local);
-    resetInboxIndex();
-    scheduleLease();
+    guard();
+    refreshInbox(previous, contacts);
   }
   guard();
   onChatRefresh?.(contacts);
@@ -1802,8 +1802,8 @@ async function loadContacts() {
       if (recovered) {
         fromOffice = true;
         await localPreference(key, recovered);
-        resetInboxIndex();
-        scheduleLease();
+        guard();
+        refreshInbox(previous, recovered.contacts);
         if (nodes.length > 1)
           void directoryExchange(
             nodes,
@@ -1812,7 +1812,9 @@ async function loadContacts() {
             guard,
           ).catch(() => {});
       }
-      contacts = recovered?.contacts ?? previous;
+      contacts = (recovered?.contacts ?? previous)
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name));
       if (!contacts.length && !recovered && !local) throw error;
       // A phone may need the LAN root to reconnect to any desktop.
       const hints = await localPreference<Suggestion[]>(hintKey());
@@ -3126,7 +3128,47 @@ let otherReading = false,
 let inboxGeneration = 0;
 let inboxLookup: ReturnType<typeof inboxIndex> | undefined;
 const indexedMail = new Map<string, MailEntry>();
-function resetInboxIndex() {
+let knownInbox = new Map<string, Contact>();
+function lookupInbox(binding: Binding) {
+  if (!inboxLookup) {
+    const current = () => linked === binding && inboxLookup === pending;
+    const pending: ReturnType<typeof inboxIndex> = inboxIndex(
+      binding,
+      knownInbox,
+      current,
+    );
+    inboxLookup = pending;
+    void pending.then(
+      (entries) => {
+        if (current()) knownInbox = entries;
+      },
+      () => {
+        if (current()) inboxLookup = undefined;
+      },
+    );
+  }
+  return inboxLookup;
+}
+function refreshInbox(previous: Contact[], contacts: Contact[]) {
+  if (sameAddresses(previous, contacts)) {
+    const profiles = new Map(contacts.map((p) => [p.device, p]));
+    const refresh = (peer: Contact) => {
+      const profile = profiles.get(peer.device);
+      if (profile && profile.account === peer.account)
+        Object.assign(peer, profile);
+    };
+    for (const entry of indexedMail.values()) refresh(entry.peer);
+    void inboxLookup?.then(
+      (entries) => entries.forEach(refresh),
+      () => {},
+    );
+    return;
+  }
+  resetInboxIndex(true);
+  scheduleLease();
+}
+function resetInboxIndex(retain = false) {
+  if (!retain) knownInbox = new Map();
   inboxGeneration++;
   inboxLookup = undefined;
   indexedMail.clear();
@@ -3140,7 +3182,7 @@ async function accountHint(office: Office, mailbox: string, tail?: number) {
     $("privacy-gate").open
   )
     return;
-  const lookup = (inboxLookup ??= inboxIndex(binding));
+  const lookup = lookupInbox(binding);
   const peer = (await lookup).get(mailbox);
   if (
     !peer ||
@@ -3396,7 +3438,8 @@ async function maintainLinks(
           office,
           mailbox,
           url: office.url,
-          scope: owner + inboxGeneration + "/" + boxes.join(""),
+          scope: owner + "/" + boxes.join(""),
+          watchRevision: inboxGeneration,
           bias: addressScope(office.url) === "public" ? 180 : 60,
           async proof(signal: AbortSignal, live: (enabled: boolean) => void) {
             let multi = false;
@@ -3407,7 +3450,7 @@ async function maintainLinks(
                   signal,
                   live,
                   inbox: async () => {
-                    const lookup = (inboxLookup ??= inboxIndex(binding));
+                    const lookup = lookupInbox(binding);
                     const entries = await lookup;
                     if (
                       signal.aborted ||
@@ -3449,6 +3492,7 @@ async function maintainLinks(
   showCall();
 }
 function suspendListener() {
+  resumeTarget = undefined;
   clearTimeout(accountRetry);
   directoryRead = undefined;
   showCall = () => {};
@@ -3645,8 +3689,10 @@ async function check(now = false) {
         epoch === routeEpoch &&
         via &&
         backupOffice &&
-        error instanceof ConnectionProblem &&
-        !error.status
+        // A saturated office cannot service reads. Probe only our paired
+        // desktop, still respecting pending custody and signed history.
+        ((error instanceof ConnectionProblem && !error.status) ||
+          (error instanceof Error && "status" in error && error.status === 429))
       ) {
         await restoreDesktop(target, via, epoch, now);
         if (!officeRoute && recipient === target) return;
@@ -3723,7 +3769,7 @@ async function check(now = false) {
     delay = 30000;
   } finally {
     reading = refresh.disabled = false;
-    schedule();
+    finishChatWork();
   }
 }
 // Resume the account queue without navigating or marking any chat read.
@@ -3813,10 +3859,25 @@ async function recoverAccount(step = 0) {
       );
   }
 }
+// Coalesce foreground/network changes during a read or send. Otherwise a
+// successful fallback read can defer a newly available PC until the next poll.
+let resumeTarget: Contact | undefined;
+function finishChatWork() {
+  if (reading || sending) return;
+  const target = resumeTarget;
+  resumeTarget = undefined;
+  if (target && target === recipient && active()) resumeChat(true);
+  else schedule();
+}
 function resumeChat(now = false) {
   void recoverAccount();
   if (screen === "choose") return;
-  if (!active() || sending || reading || !recipient) return;
+  if (!active() || !recipient) return;
+  if (sending || reading) {
+    if (now) resumeTarget = recipient;
+    return;
+  }
+  resumeTarget = undefined;
   if (retry.hidden || recoveryStep === null) check(now);
   else {
     recoveryStep = 0;
@@ -4054,7 +4115,7 @@ async function send(text?: string, automatic = false) {
     } catch (error) {
       status.textContent = describe(error, !!officeRoute);
     }
-    schedule();
+    finishChatWork();
   }
 }
 $("send").onpointerdown = (event) => {

@@ -249,7 +249,7 @@ export async function mailProof(
       for (const id of ids) {
         if (id === mailbox || !id.startsWith("4d544633")) continue;
         suffixes += String.fromCharCode(...unhex(id.slice(8), 28));
-        if (!inboxFrame && suffixes.length === 63 * 28) break;
+        if (inboxFrame !== true && suffixes.length === 63 * 28) break;
         if (suffixes.length > 2048 * 28) throw Error("Inbox watch capacity exceeded");
       }
       if (suffixes.length > 63 * 28) {

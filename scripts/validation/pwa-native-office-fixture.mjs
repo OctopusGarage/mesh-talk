@@ -47,6 +47,7 @@ export async function verifyNativeOffice({
   peer,
   peerLines,
   restoreGateway,
+  verifySwitch,
   forwardUpgrade,
   readMatch,
   account,
@@ -998,43 +999,137 @@ export async function verifyNativeOffice({
         history.state?.view === "chat" &&
         !document.querySelector("#refresh").disabled,
     );
-    await page.evaluate((local) => {
-      const fetch = window.fetch;
-      window.restorePrimary = () => {
-        window.fetch = fetch;
-        delete window.restorePrimary;
-      };
-      window.fetch = (input, ...args) => {
-        const url = new URL(input, location.href);
-        if (url.pathname === "/v1/account-chat" || url.origin === local)
-          return Promise.reject(new TypeError("Primary routes offline"));
-        return fetch.call(window, input, ...args);
-      };
-    }, local);
+    const rounds = Number(process.env.PWA_TEST_SWITCH_ROUNDS ?? 0);
+    assert.ok(Number.isSafeInteger(rounds) && rounds >= 0 && rounds <= 60);
+    const timing = [];
+    const outcomes = [];
+    const logStatus = (response) => {
+      const path = new URL(response.url()).pathname;
+      if (["/v1/challenge", "/v1/account-chat", "/v1/read"].includes(path)) {
+        outcomes.push([
+          new URL(response.url()).origin === office
+            ? "public"
+            : new URL(response.url()).origin === local
+              ? "LAN"
+              : "PC",
+          path,
+          response.status(),
+        ]);
+        if (outcomes.length > 12) outcomes.shift();
+      }
+    };
+    page.on("response", logStatus);
     try {
-      await page.evaluate(() => window.dispatchEvent(new Event("online")));
-      await page.waitForFunction(
-        (host) =>
-          !document.querySelector("#refresh").disabled &&
-          document.querySelector("#nodes li.current bdi")?.textContent === host,
-        new URL(office).host,
+      // Exercise sustained recovery under the real 60 challenges/device/minute
+      // budget. Zero spacing explicitly selects burst/overload coverage.
+      const spacing = Number(process.env.PWA_TEST_SWITCH_SPACING_MS ?? 6000);
+      assert.ok(
+        Number.isSafeInteger(spacing) && spacing >= 0 && spacing <= 60000,
       );
-      const saved = await page.evaluate(async () => {
-        const { localPreference } = await import("./outbox.js");
-        const peer = await localPreference("last-recipient");
-        const route = await localPreference(
-          "route/" + peer.account + "/" + peer.device,
-        );
-        return [route.office?.url, route.backup?.url, route.backups?.length];
+      let nextSwitch = 0;
+      for (let round = 1; round <= Math.max(1, rounds); round++) {
+        if (nextSwitch > Date.now())
+          await new Promise((resolve) =>
+            setTimeout(resolve, nextSwitch - Date.now()),
+          );
+        nextSwitch = Date.now() + spacing;
+        await page.evaluate((local) => {
+          const fetch = window.fetch;
+          window.restorePrimary = () => {
+            window.fetch = fetch;
+            delete window.restorePrimary;
+          };
+          window.fetch = (input, ...args) => {
+            const url = new URL(input, location.href);
+            if (url.pathname === "/v1/account-chat" || url.origin === local)
+              return Promise.reject(new TypeError("Primary routes offline"));
+            return fetch.call(window, input, ...args);
+          };
+        }, local);
+        try {
+          await page.evaluate(() => window.dispatchEvent(new Event("online")));
+          await page.waitForFunction(
+            (host) =>
+              !document.querySelector("#refresh").disabled &&
+              document.querySelector("#nodes li.current bdi")?.textContent ===
+                host,
+            new URL(office).host,
+          );
+          const saved = await page.evaluate(async () => {
+            const { localPreference } = await import("./outbox.js");
+            const peer = await localPreference("last-recipient");
+            const route = await localPreference(
+              "route/" + peer.account + "/" + peer.device,
+            );
+            return [
+              route.office?.url,
+              route.backup?.url,
+              route.backups?.length,
+            ];
+          });
+          assert.deepEqual(saved, [office, local, 2]);
+        } finally {
+          await page.evaluate(() => window.restorePrimary());
+        }
+        const limited = round === 1 && rounds > 0;
+        if (limited)
+          await page.evaluate((office) => {
+            const fetch = window.fetch;
+            let rejected = 0;
+            window.restoreChallenge = () => {
+              window.fetch = fetch;
+              delete window.restoreChallenge;
+              return rejected;
+            };
+            window.fetch = (input, ...args) => {
+              if (
+                new URL(input, location.href).href ===
+                office + "/v1/challenge"
+              ) {
+                rejected++;
+                return Response.json({}, { status: 429 });
+              }
+              return fetch.call(window, input, ...args);
+            };
+          }, office);
+        let rejected = 0;
+        try {
+          await page.evaluate(() => window.dispatchEvent(new Event("online")));
+          await page.waitForFunction(
+            () => !document.querySelector("#refresh").disabled,
+          );
+          await page.waitForFunction(() =>
+            document
+              .querySelector("#nodes li.current strong")
+              ?.textContent.includes("Same-account PC"),
+          );
+        } finally {
+          if (limited)
+            rejected = await page.evaluate(() => window.restoreChallenge());
+        }
+        if (limited) assert.ok(rejected, "Missing office challenge 429");
+        if (rounds) timing.push(await verifySwitch(round));
+      }
+    } catch (error) {
+      console.error("Route recovery failed", {
+        completed: timing.length,
+        outcomes,
       });
-      assert.deepEqual(saved, [office, local, 2]);
+      throw error;
     } finally {
-      await page.evaluate(() => window.restorePrimary());
+      page.off("response", logStatus);
     }
-    await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await page.waitForFunction(
-      () => !document.querySelector("#refresh").disabled,
-    );
+    if (timing.length) {
+      const p95 = (index) =>
+        timing.map((row) => row[index]).sort((a, b) => a - b)[
+          Math.ceil(rounds * 0.95) - 1
+        ];
+      console.log("Automatic route return", {
+        rounds,
+        receivedP95Ms: p95(0),
+        deliveredP95Ms: p95(1),
+      });
+    }
     await page.locator("#settings").click();
     await page
       .locator("#nodes li.current")
