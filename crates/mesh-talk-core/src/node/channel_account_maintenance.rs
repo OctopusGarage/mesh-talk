@@ -133,12 +133,23 @@ struct Capability {
     binding_cursor: usize,
     binding_turn: bool,
 }
+// A scheduling hint for one rotation. No document bodies, authority or
+// completion evidence survive here. An interrupted turn drops the hint.
+struct LocalRotation {
+    input: [u8; 32],
+    expires: Instant,
+    remaining: usize,
+    ids: Vec<ConversationId>,
+}
+
 #[derive(Default)]
 pub(super) struct ChannelAccountMaintenance {
     #[cfg(test)]
     projection_reads: usize,
     #[cfg(test)]
     eligibility_reads: usize,
+    #[cfg(test)]
+    local_list_reads: usize,
     #[cfg(test)]
     distribution_reads: usize,
     input: Option<[u8; 32]>,
@@ -148,6 +159,7 @@ pub(super) struct ChannelAccountMaintenance {
     peers: BTreeMap<String, Capability>,
     peer_cursor: usize,
     channel_cursor: usize,
+    local_rotation: Option<LocalRotation>,
     refresh_after: BTreeMap<([u8; 32], [u8; 32]), Instant>,
 }
 #[derive(Default)]
@@ -603,26 +615,63 @@ impl Node {
                     }
                 }
             }
-            let channels = self.list_channels()?;
-            work.settled
-                .retain(|id, _| channels.iter().any(|channel| channel.id.as_bytes() == id));
-            cycle_complete = channels.is_empty();
-            if !channels.is_empty() {
-                let channel = channels[work.channel_cursor % channels.len()].id;
+            let rotation = work.local_rotation.take().filter(|hint| {
+                if Some(hint.input) != selected_input || Instant::now() >= hint.expires {
+                    return false;
+                }
+                // Imported and temporary groups need their live visibility check.
+                let id = hint.ids[work.channel_cursor % hint.ids.len()];
+                !super::temporary::marked(id)
+                    && self
+                        .channels
+                        .lock()
+                        .expect("channels mutex")
+                        .state(&id)
+                        .is_some()
+            });
+            let reused = rotation.is_some();
+            let (ids, remaining, expires) = match rotation {
+                Some(hint) => (hint.ids, hint.remaining - 1, hint.expires),
+                None => {
+                    let ids = self.maintenance_channel_ids(work)?;
+                    let remaining = ids.len().saturating_sub(1);
+                    (ids, remaining, Instant::now() + Duration::from_secs(30))
+                }
+            };
+            cycle_complete = ids.is_empty();
+            if !ids.is_empty() {
+                let channel = ids[work.channel_cursor % ids.len()];
                 work.channel_cursor = work.channel_cursor.wrapping_add(1);
                 let ready = self.maintain_one_account_channel(channel, work).await;
                 let completed_input = work.input(self).await.ok();
                 let now = Instant::now();
                 cycle_complete = ready
                     && completed_input.is_some()
-                    && channels.iter().all(|row| {
+                    && ids.iter().all(|id| {
                         work.settled
-                            .get(row.id.as_bytes())
+                            .get(id.as_bytes())
                             .is_some_and(|(input, until)| {
                                 Some(*input) == completed_input
                                     && until.is_none_or(|until| until > now)
                             })
                     });
+                if cycle_complete && reused {
+                    // The digest alone does not prove durable inventory readability.
+                    cycle_complete = self.maintenance_channel_ids(work)? == ids;
+                } else if !cycle_complete
+                    && remaining > 0
+                    && ids.len() <= MAX_MIGRATIONS
+                    && let Some(input) = selected_input
+                    && completed_input == Some(input)
+                    && now < expires
+                {
+                    work.local_rotation = Some(LocalRotation {
+                        input,
+                        expires,
+                        remaining,
+                        ids,
+                    });
+                }
             }
 
             Ok(())
@@ -651,6 +700,25 @@ impl Node {
             log::warn!("maintain_account_channels deferred after storage failure: {error}");
         }
     }
+    fn maintenance_channel_ids(
+        &self,
+        work: &mut ChannelAccountMaintenance,
+    ) -> Result<Vec<ConversationId>, NodeError> {
+        #[cfg(test)]
+        {
+            work.local_list_reads += 1;
+        }
+        // list_channels returns byte-ordered IDs, including archived groups.
+        let ids: Vec<_> = self
+            .list_channels()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        work.settled
+            .retain(|id, _| ids.binary_search_by(|item| item.as_bytes().cmp(id)).is_ok());
+        Ok(ids)
+    }
+
     async fn pull_group_binding_page(
         &self,
         peer: &PeerRecord,
@@ -2924,6 +2992,16 @@ mod tests {
         assert!(
             work.deadline().saturating_duration_since(Instant::now()) <= Duration::from_secs(3)
         );
+        let reads = work.local_list_reads;
+        for _ in 0..8 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        assert!(
+            work.local_list_reads - reads <= 4,
+            "a stable two-channel rotation rebuilt the full list {} times",
+            work.local_list_reads - reads
+        );
+        assert!(work.input.is_none());
         let observed = work.input(node).await.unwrap();
         assert_eq!(work.observed_input, Some(observed));
         assert!(work.deadline() > Instant::now());
@@ -2949,6 +3027,7 @@ mod tests {
         );
         let eligibility = work.eligibility_reads;
         assert!(work.deadline() > Instant::now());
+        let reads = work.local_list_reads;
         node.privacy
             .projection_revision
             .fetch_add(1, Ordering::SeqCst);
@@ -2958,6 +3037,10 @@ mod tests {
         assert!(
             work.eligibility_reads > eligibility,
             "fresh semantics bypass the retry wait"
+        );
+        assert!(
+            work.local_list_reads > reads,
+            "fresh input must rediscover the current list"
         );
         let eligibility = work.eligibility_reads;
         node.maintain_account_channels_after_wake(&mut work, false)

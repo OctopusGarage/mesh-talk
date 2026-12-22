@@ -35,6 +35,18 @@ An early wake may reuse its fresh scheduling input for admission. Completion
 still checks current state independently. Event-only drivers keep their own
 progress behavior.
 
+For an incomplete local rotation, retain only the ordered IDs and scheduling
+input for at most one pass or 30 seconds, whichever comes first. Skip retention
+above 4,096 IDs (128 KiB of ID data). A matching input can select the next
+physical, non-temporary group only while it remains in the channel book.
+Recheck current authority at execution. Imported or temporary selections,
+missing groups and changed inputs require a fresh list. Before acknowledging
+a reused rotation, reread the list and require identical membership and order
+in addition to the usual settlement and input checks. Exercise
+`deferred_channel_is_not_acknowledged_by_another_channels_success` with one
+deferred and one ready group. Eight stable turns should need at most four
+full listings, and a privacy change must force a fresh listing.
+
 When a group-control fanout is already waiting for repair, the first changed
 member route can advance its existing retry. Further roster changes for the
 same outstanding work coalesce for up to 60 seconds. An earlier ordinary
