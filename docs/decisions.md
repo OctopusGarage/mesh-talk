@@ -1644,6 +1644,10 @@ separate from row changes so a rebuilt tree does not look like new traffic.
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
 application repository; a canonical summary does not establish custody.
+A receiver may lease the ready outgoing index of its own live selection
+when that subset covers all selected IDs and there are no staged invitations.
+Keep the receiver checkpoint token independent. Never infer export permission
+from a receiver index or matching counts across different selections.
 
 ## Use introduction distance as a relay ranking hint
 

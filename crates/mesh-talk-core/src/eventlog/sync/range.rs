@@ -167,6 +167,33 @@ impl<C> RangeBuild<C> {
         self.ready
             .then(|| RangeSnapshot(self.owned.clone(), self.token))
     }
+    /// Lease a complete outgoing subset for a pristine receiver. Never retain
+    /// the Arc in the receiver build: the next append needs exclusive access.
+    pub(crate) fn borrow_complete_source(
+        &self,
+        source: RangeSnapshot,
+        selection: [u8; 16],
+        selected: u64,
+    ) -> Result<Option<RangeSnapshot>, LogError> {
+        if self.ready
+            || self.resetting
+            || self.cursor.is_some()
+            || self.owned.sql.is_some()
+            || self.owned.revision() != 0
+            || selected == 0
+            || !source
+                .0
+                .sql
+                .as_ref()
+                .is_some_and(|sql| sql.is_source_for(selection))
+            || source.index().revision() != selected
+            || source.index().summary(index::Prefix::root())?.count as u64 != selected
+        {
+            return Ok(None);
+        }
+        Ok(Some(RangeSnapshot(source.0, self.token)))
+    }
+
     pub fn advance(
         &mut self,
         expected: Option<u64>,

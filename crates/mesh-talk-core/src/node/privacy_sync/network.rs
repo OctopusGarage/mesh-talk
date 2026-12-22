@@ -2445,8 +2445,29 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 return Ok(RangeReceiverProgress::More);
             }
         }
-        let _expected = self.metadata(view)?.count;
+        let selected = self.metadata(view)?.count;
+        // Outgoing IDs are unique members of this exact selection. With no
+        // staged invitations, covering every selected row proves equality
+        // with have_page. The converse cannot authorize an export.
+        let source = if view.pending.is_empty() && selected != 0 {
+            view.range.lock().expect("range build").snapshot()
+        } else {
+            None
+        };
         let mut build = view.range_receiver.lock().expect("receiver range build");
+        if let Some(source) = source {
+            let selection = view
+                .preparation
+                .lock()
+                .expect("preparation")
+                .selection()?
+                .runtime_id();
+            if let Some(snapshot) = build.borrow_complete_source(source, selection, selected)? {
+                drop(build);
+                self.validate_view(view)?;
+                return Ok(RangeReceiverProgress::Ready(snapshot));
+            }
+        }
         build.bind_sql(
             view.preparation
                 .lock()
@@ -2849,6 +2870,43 @@ mod tests {
                 RangeProgress::Unsupported => panic!("group must support ranges"),
             }
         }
+        let assert_borrowed = |store: &GuardedSyncStore<'_>, view: &ParticipantView| {
+            use crate::eventlog::sync::range::RangeReceiverProgress;
+            let source = view.range.lock().unwrap().snapshot().unwrap();
+            let RangeReceiverProgress::Ready(receiver) =
+                store.range_receiver_prepare(view).unwrap()
+            else {
+                panic!("a complete outgoing set must avoid rebuilding the same receiver tree");
+            };
+            assert_ne!(receiver.token(), source.token());
+            assert!(std::ptr::addr_eq(receiver.index(), source.index()));
+            let selection = view
+                .preparation
+                .lock()
+                .unwrap()
+                .selection()
+                .unwrap()
+                .runtime_id();
+            let build = view.range_receiver.lock().unwrap();
+            assert!(build.snapshot().is_none());
+            let n = source.index().revision();
+            assert!(
+                build
+                    .borrow_complete_source(source.clone(), selection, n + 1)
+                    .unwrap()
+                    .is_none()
+            );
+            let mut other = selection;
+            other[0] ^= 1;
+            assert!(
+                build
+                    .borrow_complete_source(source, other, n)
+                    .unwrap()
+                    .is_none()
+            );
+            receiver.token()
+        };
+        let before = assert_borrowed(&store, &view);
         assert!(count >= 128);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         node.append_event(channel, EventKind::Message, vec![8])
@@ -2868,7 +2926,30 @@ mod tests {
                 RangeProgress::Unsupported => panic!("append changed capability"),
             }
         }
+        assert_ne!(before, assert_borrowed(&store, &view));
         assert_eq!(final_count, Some(count + 1));
+
+        // An invitation outside the outgoing selection needs a separate
+        // receiver tree, even when every committed row was exportable.
+        use crate::eventlog::sync::range::RangeReceiverProgress;
+        let mut view = view;
+        let invitation = EventId::new([222; 32]);
+        view.pending.push(invitation);
+        assert!(matches!(
+            store.range_receiver_prepare(&view).unwrap(),
+            RangeReceiverProgress::More
+        ));
+        for _ in 0..32 {
+            if let RangeReceiverProgress::Ready(receiver) =
+                store.range_receiver_prepare(&view).unwrap()
+            {
+                assert!(receiver.index().contains(invitation.as_bytes()).unwrap());
+                let source = view.range.lock().unwrap().snapshot().unwrap();
+                assert!(!source.index().contains(invitation.as_bytes()).unwrap());
+                return;
+            }
+        }
+        panic!("receiver did not finish the pending page");
     }
 
     #[tokio::test]

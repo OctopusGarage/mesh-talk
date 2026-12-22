@@ -1814,6 +1814,11 @@ retain all four index pages.
 Production authorized range indexes now live in encrypted, disk-spilling
 participant SQL scratch, using its existing 8 MiB page cache instead of a full
 Rust ID tree. Canonical compressed branching/leaf rows are bounded by 2*N-1.
+In `range_source_reuses_qualified_index_after_ordinary_append`, the receiver
+must serve the complete outgoing set in one call without building a second SQL
+tree, including after an ordinary append. Release the lease with the snapshot.
+Incomplete coverage, pending IDs and in-progress receiver builds keep their
+own bounded preparation path.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
 unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise

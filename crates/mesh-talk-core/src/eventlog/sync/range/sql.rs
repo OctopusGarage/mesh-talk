@@ -67,6 +67,9 @@ pub(crate) struct SqlIndex {
     singletons: Vec<Option<Singleton>>,
 }
 impl SqlIndex {
+    pub(super) fn is_source_for(&self, view: [u8; 16]) -> bool {
+        self.view == view && self.lane[15] == 0
+    }
     pub(crate) fn same_selection_lane(&self, other: &Self) -> bool {
         self.view == other.view && self.lane[15] == other.lane[15]
     }
