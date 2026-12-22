@@ -60,7 +60,8 @@ fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
 /// Bind every operation to the authenticated account, observed network epoch,
 /// actual socket endpoints and signed listener port (inbound clients use ephemeral ports).
 pub(super) struct DirectLink {
-    pub(super) announce: Announce,
+    announce: Announce,
+    account_id: String,
     remote: SocketAddr,
     local: SocketAddr,
     pub(super) generation: u64,
@@ -73,27 +74,37 @@ impl DirectLink {
         outbound: bool,
     ) -> Option<Self> {
         let announce = channel.peer_announcement()?;
-        if channel.pairing_only()
-            || !channel.io_admitted()
-            || !channel.peer_publicly_visible()
-            || announce.post_office
-            || announce.public() != *channel.peer_identity()
-            || !announce.verify()
-            || announce.account_cert.is_none()
-        {
+        if channel.pairing_only() || !channel.io_admitted() || !channel.peer_publicly_visible() {
             return None;
         }
+        let certificate = announce.participant_certificate(channel.peer_identity())?;
         let remote = channel.tcp_peer_addr().ok()?;
         if outbound && remote.port() != announce.tcp_port {
             return None;
         }
         Some(Self {
             announce: announce.clone(),
+            account_id: certificate.account_id(),
             remote,
             local: channel.tcp_local_addr().ok()?,
             generation: *node.network_changes.borrow(),
         })
     }
+    pub(super) fn account_id(&self) -> &str {
+        &self.account_id
+    }
+
+    pub(super) fn device_id(&self) -> &str {
+        &self.announce.user_id
+    }
+
+    pub(super) fn certificate(&self) -> &crate::identity::account::DeviceCertificate {
+        self.announce
+            .account_cert
+            .as_ref()
+            .expect("direct links require a verified participant")
+    }
+
     pub(super) fn permits_scope(&self, node: &Node, scope: DirectScope) -> bool {
         if !node.direct_host_available()
             || *node.network_changes.borrow() != self.generation
@@ -101,10 +112,7 @@ impl DirectLink {
         {
             return false;
         }
-        let Some(account) = self.announce.account_id() else {
-            return false;
-        };
-        if !node.direct_policy(&self.announce, &account) {
+        if !node.direct_policy(&self.announce, self.account_id()) {
             return false;
         }
         let mut listener = self.remote;
@@ -113,7 +121,7 @@ impl DirectLink {
             self.local,
             listener,
             &self.announce.public(),
-            Some(&account),
+            Some(self.account_id()),
             scope,
         )
     }

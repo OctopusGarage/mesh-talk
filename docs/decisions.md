@@ -11,6 +11,10 @@ rejects foreign certificates. Built-in services reuse the node's admission
 and discovery paths. A valid signature or route alone cannot authorize a
 resource. See [SDK ownership](architecture/sdk-business-boundary.md).
 
+Bind the participant certificate to both keys of the authenticated session.
+Capture a feature lease at dispatch for cancellable requests. Re-enabling
+a service admits new requests without reviving old ones.
+
 ## Bound local compiler memory across independent builds
 
 Cargo jobs apply to one invocation. Independent target directories can still

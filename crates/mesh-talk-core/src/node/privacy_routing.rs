@@ -94,10 +94,7 @@ impl Node {
             return None;
         }
         if let Some(a) = ch.peer_announcement()
-            && (a.public() != *public
-                || !a.verify()
-                || a.post_office
-                || a.account_id() != peer.account_id)
+            && a.participant_certificate(public)?.account_id() != *peer.account_id.as_ref()?
         {
             return None;
         }

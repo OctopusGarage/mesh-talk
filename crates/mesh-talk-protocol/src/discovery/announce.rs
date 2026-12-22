@@ -266,6 +266,14 @@ impl Announce {
         )
     }
 
+    /// Bind a participant certificate to both keys of an authenticated session.
+    /// The borrowed proof expires with the announcement. Callers still check
+    /// current trust, revocation, network scope and resource grants.
+    pub fn participant_certificate(&self, expected: &PublicIdentity) -> Option<&DeviceCertificate> {
+        let certificate = self.account_cert.as_ref()?;
+        (!self.post_office && self.public() == *expected && self.verify()).then_some(certificate)
+    }
+
     /// A signed announcement with an endpoint and display name usable by discovery.
     /// Account binding is a separate requirement imposed by private directories.
     pub fn valid_presence(&self) -> bool {
@@ -656,6 +664,37 @@ cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
         let mut a = Announce::new(&id, "Node", 4000);
         a.post_office = true; // not what was signed
         assert!(!a.verify());
+    }
+
+    #[test]
+    fn participant_certificate_requires_the_exact_session_and_role() {
+        let device = DeviceIdentity::generate();
+        let account = Account::generate();
+        let expected = device.public();
+        let mut announcement = Announce::new_with_account(&device, &account, "peer", 4000);
+        assert_eq!(
+            announcement
+                .participant_certificate(&expected)
+                .unwrap()
+                .account_id(),
+            account.account_id()
+        );
+        let mut wrong = expected.clone();
+        wrong.x25519_pub[0] ^= 1;
+        assert!(announcement.participant_certificate(&wrong).is_none());
+        let mut wrong = expected.clone();
+        wrong.ed25519_pub[0] ^= 1;
+        assert!(announcement.participant_certificate(&wrong).is_none());
+        announcement.sig[0] ^= 1;
+        assert!(announcement.participant_certificate(&expected).is_none());
+        let office = Announce::new_post_office_with_account(&device, &account, "office", 4000);
+        assert!(office.verify());
+        assert!(office.participant_certificate(&expected).is_none());
+        assert!(
+            Announce::new(&device, "peer", 4000)
+                .participant_certificate(&expected)
+                .is_none()
+        );
     }
 
     #[test]

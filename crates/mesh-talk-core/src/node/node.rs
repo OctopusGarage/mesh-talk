@@ -661,16 +661,6 @@ impl Node {
     ) -> Option<tokio::sync::watch::Receiver<bool>> {
         self.optional_features.lease(feature)
     }
-    pub(super) async fn serve_optional(
-        &self,
-        feature: OptionalFeature,
-        work: impl std::future::Future<Output = ()>,
-    ) {
-        if let Some(lease) = self.feature_lease(feature) {
-            super::feature_registry::serve(lease, work).await;
-        }
-    }
-
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,
     ) -> Result<ProfileCompactionLease, LogError> {

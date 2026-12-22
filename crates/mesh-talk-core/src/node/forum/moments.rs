@@ -30,8 +30,8 @@ impl Node {
                 return Err(unavailable());
             }
             let key = (
-                link.direct.announce.account_id().ok_or_else(unavailable)?,
-                link.direct.announce.user_id.clone(),
+                link.direct.account_id().to_owned(),
+                link.direct.device_id().to_owned(),
             );
             let grant = self
                 .moment_grants
@@ -91,8 +91,8 @@ impl Node {
                 .map_err(|_| unavailable())?;
             let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
             let (link, mut channel) = self.forum_open(device, false).await?;
-            let author = link.direct.announce.account_id().ok_or_else(unavailable)?;
-            if author == self.account_id() || device != link.direct.announce.user_id {
+            let author = link.direct.account_id().to_owned();
+            if author == self.account_id() || device != link.direct.device_id() {
                 return Err(unavailable());
             }
             link.send(self, &mut channel, forum::MOMENTS_PROBE, false)

@@ -1084,79 +1084,74 @@ impl Node {
         }
         use super::service_router::ServiceRequest;
         if let Some(service) = ServiceRequest::decode(&first) {
-            if !service.permits_dispatch(is_relay, |feature| self.feature_enabled(feature)) {
+            let Some(admission) = service.admit(is_relay, |feature| self.feature_lease(feature))
+            else {
                 return;
-            }
-            match service {
-                ServiceRequest::Browser { submit, body } => {
-                    let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                        let receipt = {
-                            let _guard = self.privacy.gate.read().await;
-                            channel.peer_announcement().and_then(|gateway| {
-                                if submit {
-                                    self.receive_browser_message(gateway, body)
-                                } else {
-                                    self.browser_reply(gateway, body)
+            };
+            admission
+                .run(async {
+                    match service {
+                        ServiceRequest::Browser { submit, body } => {
+                            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                                let receipt = {
+                                    let _guard = self.privacy.gate.read().await;
+                                    channel.peer_announcement().and_then(|gateway| {
+                                        if submit {
+                                            self.receive_browser_message(gateway, body)
+                                        } else {
+                                            self.browser_reply(gateway, body)
+                                        }
+                                    })
+                                };
+                                if let Some(receipt) = receipt {
+                                    let _ = channel.send(&receipt).await;
                                 }
                             })
-                        };
-                        if let Some(receipt) = receipt {
-                            let _ = channel.send(&receipt).await;
+                            .await;
                         }
-                    })
-                    .await;
-                }
-                ServiceRequest::Thumbnail => {
-                    let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                        if let Some(bytes) = self.thumbnail_response(&store, &first).await {
-                            let _ = channel.send(&bytes).await;
+                        ServiceRequest::Thumbnail => {
+                            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                                    let _ = channel.send(&bytes).await;
+                                }
+                            })
+                            .await;
                         }
-                    })
-                    .await;
-                }
-                ServiceRequest::ImageProbe => {
-                    let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
-                }
+                        ServiceRequest::ImageProbe => {
+                            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
+                        }
 
-                ServiceRequest::PersonalPull(request) => {
-                    let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
-                }
-                ServiceRequest::LiveFile(request) => {
-                    Box::pin(self.receive_direct_file(channel, request)).await;
-                }
-                ServiceRequest::ForumReplica => {
-                    let _ = tokio::time::timeout(
-                        SERVE_IDLE_TIMEOUT,
-                        self.serve_forum_replica(&mut channel, &first),
-                    )
-                    .await;
-                }
-                ServiceRequest::ForumHint => {
-                    self.receive_forum_catalog_hint(&channel);
-                }
-                ServiceRequest::Moments => {
-                    self.serve_optional(
-                        super::OptionalFeature::Moments,
-                        self.serve_moments(&mut channel),
-                    )
-                    .await
-                }
-                ServiceRequest::Forum { v2 } => {
-                    self.serve_optional(
-                        super::OptionalFeature::Forum,
-                        self.serve_forum(&mut channel, v2),
-                    )
-                    .await
-                }
-                ServiceRequest::Drive(request) => self.serve_drive(&mut channel, request).await,
-                ServiceRequest::PeerMailbox => {
-                    let _ = tokio::time::timeout(
-                        SERVE_IDLE_TIMEOUT,
-                        self.serve_peer_mailbox(&mut channel, &first),
-                    )
-                    .await;
-                }
-            }
+                        ServiceRequest::PersonalPull(request) => {
+                            let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
+                        }
+                        ServiceRequest::LiveFile(request) => {
+                            Box::pin(self.receive_direct_file(channel, request)).await;
+                        }
+                        ServiceRequest::ForumReplica => {
+                            let _ = tokio::time::timeout(
+                                SERVE_IDLE_TIMEOUT,
+                                self.serve_forum_replica(&mut channel, &first),
+                            )
+                            .await;
+                        }
+                        ServiceRequest::ForumHint => {
+                            self.receive_forum_catalog_hint(&channel);
+                        }
+                        ServiceRequest::Moments => self.serve_moments(&mut channel).await,
+                        ServiceRequest::Forum { v2 } => self.serve_forum(&mut channel, v2).await,
+                        ServiceRequest::Drive(request) => {
+                            self.serve_drive(&mut channel, request).await
+                        }
+                        ServiceRequest::PeerMailbox => {
+                            let _ = tokio::time::timeout(
+                                SERVE_IDLE_TIMEOUT,
+                                self.serve_peer_mailbox(&mut channel, &first),
+                            )
+                            .await;
+                        }
+                    }
+                })
+                .await;
             return;
         }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)

@@ -90,8 +90,16 @@ running host or privacy checks. Discovery returns the endpoint that passed
 the scope and signed listener checks, even if the preferred address differs.
 Only dialing requires sorted addresses. Both use `direct_routes`.
 For a new built-in request, define first-frame eligibility in
-`ServiceRequest::permits_dispatch`. Denied recognized requests terminate
-before dispatch. Keep per-operation authority and lease checks in the handler.
+`ServiceRequest::admit`. Denied recognized requests terminate before dispatch.
+Forum reads, hints and Moments capture one watch receiver at admission.
+Disabling the service cancels pending work even after immediate reactivation.
+Drive handles its own sharing lease so authenticated callers can receive the
+sharing-off response. Admission creates no worker or polling loop.
+
+Use `Announce::participant_certificate` to bind a signed participant announcement
+to both authenticated peer keys. Direct links retain that account identity for
+the connection. Recheck network scope, privacy and resource grants before
+disclosure. A lease does not grant access to content.
 Never infer an available service or a grant from a candidate address.
 Saved-post refresh and index notifications run inside the current feature
 lease. A disable and immediate reactivation retires the old batch.

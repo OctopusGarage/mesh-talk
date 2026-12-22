@@ -214,7 +214,7 @@ impl Node {
                     watched = true;
                     if let Some(generation) = snapshot_generation {
                         self.forum_catalog.register_reader(
-                            &link.direct.announce.user_id,
+                            link.direct.device_id(),
                             generation,
                             link.sharing_epoch,
                         );
@@ -359,12 +359,7 @@ impl Node {
         if !link.authorized(self, false) || !channel.io_admitted() {
             return Err(unavailable());
         }
-        let cert = link
-            .direct
-            .announce
-            .account_cert
-            .as_ref()
-            .ok_or_else(unavailable)?;
+        let cert = link.direct.certificate();
         self.forum_store.cache_summaries(
             &cert.device_ed25519_pub,
             &cert.account_ed25519_pub,
@@ -405,15 +400,8 @@ impl Node {
                 return Ok(None);
             };
             let mut known = if status {
-                self.forum_store.known_account_posts(
-                    &link
-                        .direct
-                        .announce
-                        .account_cert
-                        .as_ref()
-                        .ok_or_else(unavailable)?
-                        .account_ed25519_pub,
-                )?
+                self.forum_store
+                    .known_account_posts(&link.direct.certificate().account_ed25519_pub)?
             } else {
                 Vec::new()
             };
@@ -499,12 +487,7 @@ impl Node {
                 if !link.authorized(self, false) || !channel.io_admitted() {
                     return Err(unavailable());
                 }
-                let cert = link
-                    .direct
-                    .announce
-                    .account_cert
-                    .as_ref()
-                    .ok_or_else(unavailable)?;
+                let cert = link.direct.certificate();
                 for row in rows {
                     self.forum_store.reconcile_saved(
                         &cert.device_ed25519_pub,
@@ -519,8 +502,7 @@ impl Node {
             }
         }
         if link.v2 && self.forum_catalog.listening() {
-            self.forum_catalog
-                .expect_author(&link.direct.announce.user_id);
+            self.forum_catalog.expect_author(link.direct.device_id());
             let _ = link.send(self, channel, forum::WATCH_INDEX, false).await;
         }
         Ok(())
@@ -546,7 +528,7 @@ impl Node {
         let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
-            if link.direct.announce.account_id().as_deref() != Some(author) {
+            if link.direct.account_id() != author {
                 return Err(unavailable());
             }
             self.forum_status(&link, &mut channel, &known, true).await
@@ -578,13 +560,8 @@ impl Node {
         let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let (link, mut channel) = self.forum_connect(device).await?.ok_or_else(unavailable)?;
-            let cert = link
-                .direct
-                .announce
-                .account_cert
-                .as_ref()
-                .ok_or_else(unavailable)?;
-            let carried = expected_account.is_some_and(|a| a != cert.account_id());
+            let cert = link.direct.certificate();
+            let carried = expected_account.is_some_and(|a| a != link.direct.account_id());
             let expected = if carried {
                 let author = expected_account.ok_or_else(unavailable)?;
                 if saved_only || !link.v2 || !self.carry_author_allowed(author) {
@@ -697,7 +674,7 @@ impl Node {
                 )?;
                 return Ok(());
             }
-            if carried && !self.carry_author_allowed(&cert.account_id()) {
+            if carried && !self.carry_author_allowed(link.direct.account_id()) {
                 return Err(unavailable());
             }
             self.forum_store.cache_complete_body(

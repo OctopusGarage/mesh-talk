@@ -1,6 +1,23 @@
 //! Built-in service probes on an already admitted connection. Recognition
 //! never grants a lease or bypasses the destination's disclosure policy.
+use super::feature_registry::{self, OptionalFeature};
 use mesh_talk_protocol::forum;
+use tokio::sync::watch;
+
+/// Acquired once at dispatch. Never acquire a new generation for an old request.
+pub(super) enum Admission {
+    Handler,
+    Leased(watch::Receiver<bool>),
+}
+
+impl Admission {
+    pub async fn run(self, work: impl Future<Output = ()>) {
+        match self {
+            Self::Handler => work.await,
+            Self::Leased(lease) => feature_registry::serve(lease, work).await,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ServiceRequest<'a> {
@@ -18,24 +35,25 @@ pub(super) enum ServiceRequest<'a> {
 }
 
 impl<'a> ServiceRequest<'a> {
-    /// First-frame gates only. Each handler still owns grants, operation-specific
-    /// restrictions and cancellation under the current feature lease.
-    pub fn permits_dispatch(
+    /// A denied recognized request must not fall through to another protocol.
+    /// Drive must authenticate before returning its explicit sharing-off response.
+    pub fn admit(
         &self,
         is_relay: bool,
-        enabled: impl FnOnce(super::OptionalFeature) -> bool,
-    ) -> bool {
+        lease: impl FnOnce(OptionalFeature) -> Option<watch::Receiver<bool>>,
+    ) -> Option<Admission> {
         match self {
-            Self::PersonalPull(_) | Self::LiveFile(_) => !is_relay,
-            Self::ForumHint => enabled(super::OptionalFeature::Forum),
+            Self::PersonalPull(_) | Self::LiveFile(_) => (!is_relay).then_some(Admission::Handler),
+            Self::ForumHint | Self::Forum { .. } => {
+                lease(OptionalFeature::Forum).map(Admission::Leased)
+            }
+            Self::Moments => lease(OptionalFeature::Moments).map(Admission::Leased),
             Self::Browser { .. }
             | Self::Thumbnail
             | Self::ImageProbe
             | Self::ForumReplica
-            | Self::Moments
-            | Self::Forum { .. }
             | Self::Drive(_)
-            | Self::PeerMailbox => true,
+            | Self::PeerMailbox => Some(Admission::Handler),
         }
     }
 
@@ -81,18 +99,59 @@ mod tests {
     use super::*;
     use ServiceRequest::*;
 
-    #[test]
-    fn dispatch_separates_participant_requests_and_feature_hints() {
+    #[tokio::test]
+    async fn dispatch_separates_participant_requests_and_feature_hints() {
+        let registry = feature_registry::FeatureRegistry::default();
+        let lease = |feature| registry.lease(feature);
         for request in [LiveFile(b"x"), PersonalPull(b"x")] {
-            assert!(!request.permits_dispatch(true, |_| true));
-            assert!(request.permits_dispatch(false, |_| false));
+            assert!(request.admit(true, lease).is_none());
+            assert!(request.admit(false, lease).is_some());
         }
-        assert!(!ForumHint.permits_dispatch(false, |_| false));
-        assert!(
-            ForumHint
-                .permits_dispatch(false, |f| matches!(f, super::super::OptionalFeature::Forum))
-        );
-        assert!(PeerMailbox.permits_dispatch(true, |_| false));
+        for request in [ForumHint, Forum { v2: false }, Forum { v2: true }, Moments] {
+            let feature = if request == Moments {
+                OptionalFeature::Moments
+            } else {
+                OptionalFeature::Forum
+            };
+            let old = request.admit(false, lease).unwrap();
+            registry.set(feature, false);
+            assert!(request.admit(false, lease).is_none());
+            registry.set(feature, true);
+            old.run(async { panic!("stale request ran") }).await;
+            let mut ran = false;
+            request
+                .admit(false, lease)
+                .unwrap()
+                .run(async { ran = true })
+                .await;
+            assert!(ran);
+        }
+        for request in [PeerMailbox, Drive(b"x"), ForumReplica] {
+            assert!(matches!(
+                request.admit(true, |_| None),
+                Some(Admission::Handler)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn disabling_a_service_cancels_an_in_flight_handler() {
+        let registry = feature_registry::FeatureRegistry::default();
+        let admission = Moments.admit(false, |f| registry.lease(f)).unwrap();
+        let (resume, blocked) = tokio::sync::oneshot::channel::<()>();
+        let mut work = std::pin::pin!(admission.run(async {
+            blocked.await.unwrap();
+            panic!("retired handler resumed");
+        }));
+        tokio::select! {
+            biased;
+            _ = &mut work => panic!("handler did not block"),
+            _ = std::future::ready(()) => {}
+        }
+        registry.set(OptionalFeature::Moments, false);
+        registry.set(OptionalFeature::Moments, true);
+        resume.send(()).unwrap();
+        work.await;
     }
 
     #[test]
