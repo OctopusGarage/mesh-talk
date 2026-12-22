@@ -2499,7 +2499,7 @@ button:disabled {
   position:relative;
   isolation:isolate;
   width:min(17rem,100cqi);
-  min-height:44px;
+  min-height:52px;
 }
 .reel .scenes button {
   background:transparent;
@@ -2676,3 +2676,59 @@ button:disabled {
   .foot__in { gap:14px; }
   .closing-links a { margin:0 6px; }
 }
+
+/* A retained copy and a recipient receipt are different outcomes. */
+.receipt-count {
+  display: inline-flex;
+  align-items: center;
+  gap: .65em;
+  padding: 5px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 2em;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.receipt-count b { font: 600 .9rem var(--mono); color: var(--signal); }
+/* Reserve the source line so sending does not move the reset button. */
+.peers button { grid-template-rows: auto auto auto auto minmax(1.25rem, auto); }
+.peers .copy-origin { order: 1; font-size: .78rem; color:var(--muted); }
+.peers .copy-origin::before { content: none; }
+.peers [aria-pressed=false] span:first-of-type::before { content: "○"; }
+.peers [data-copy]:nth-of-type(n+3) small::before { content: "✓ "; }
+.delivery[data-unreachable] output { border-inline-start: 3px solid currentColor; padding-inline-start: 12px; }
+.reel .scenes button[data-time]::after {
+  display: block;
+  content: attr(data-time);
+  font: .7rem/1.2 var(--mono);
+  color: var(--muted);
+}
+.reel .scenes button[aria-current]::after { color: var(--paper); }
+.reel .scenes button[data-time] { min-height: 52px; padding-block: 6px; }
+.package-link[data-match] {
+  border-color: var(--signal);
+  box-shadow: inset 3px 0 var(--signal);
+  background: color-mix(in srgb,var(--signal) 6%,var(--ink-2));
+}
+.package-link span { font-variant-numeric: tabular-nums; }
+.command-toolbar [data-copy-target]::before { content: "⧉"; display:inline-block; width:1.5em; }
+.command-toolbar [data-copied]::before { content: "✓"; color:var(--signal); }
+.workflows a:is(:hover,:focus-visible), .faq-list details[open] summary { background-color:var(--ink-2); }
+.workflows a:is(:hover,:focus-visible) { border-color:var(--signal); }
+.security-shot a, .device-demo, .marketplace-grid a[data-zoom] { position:relative; }
+.security-shot a, .marketplace-grid a[data-zoom] { cursor:zoom-in; }
+.security-shot a:is(:hover,:focus-visible) img, .device-demo:is(:hover,:focus-visible) img,
+.marketplace-grid a[data-zoom]:is(:hover,:focus-visible) img { outline:2px solid var(--signal); outline-offset:2px; }
+#customization-panel:has(input:focus-visible) .seam { outline:3px solid var(--signal); outline-offset:3px; }
+@media (hover:none) {
+  .preview-enlarge { opacity:1; }
+}
+.package-link small { color:var(--signal); font-size:.78rem; }
+.package-link small:empty { display:none; }
+.verification-steps {
+  margin: 24px 0;
+  padding-inline-start: 1.8em;
+  list-style: decimal-leading-zero;
+  line-height: 1.55;
+}
+.verification-steps li { padding: 8px 0 8px .5em; }
+.verification-steps li::marker { color:var(--signal); font: 500 .85em var(--mono); }

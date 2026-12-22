@@ -373,7 +373,10 @@ steps alongside the download verification instructions for both channels.
 
 The project site requests GitHub's latest Stable release metadata and presents
 its desktop ZIP packages directly. It accepts only published full releases,
-exact unsuffixed desktop archive names and matching GitHub asset URLs. Relays,
+exact unsuffixed desktop archive names and matching GitHub asset URLs.
+Validate both three-part tags and [Stable hotfixes](#stable-hotfixes) against
+the public version rules. Keep the full tag in the label, release link,
+download path and filename. Relays,
 legacy Lite packages, signature bundles and prereleases are not desktop download
 choices. There is no separately maintained website version number or binary URL.
 

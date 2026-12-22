@@ -30,6 +30,11 @@
     messages = {},
     generation = 0,
     controller = null;
+  // A reader shortcut can follow a link before the first dictionary resolves.
+  // Keep the URL choice without claiming the fallback text is translated.
+  let linkLocale = !landing && explicitLanguage
+    ? resolveLanguage(new URL(location.href).searchParams.get("lang")) ?? locale
+    : locale;
   let pendingChange = Promise.resolve();
   const normalize = (value) => value.replace(/\s+/g, " ").trim();
   function t(source, values = {}) {
@@ -119,8 +124,8 @@
       !/\/(?:[^/.]+\.html)?$/.test(url.pathname)
     )
       return;
-    const automaticEnglish = locale === "en" && !explicitLanguage;
-    if (!automaticEnglish) url.searchParams.set("lang", locale);
+    const automaticEnglish = linkLocale === "en" && !explicitLanguage;
+    if (!automaticEnglish) url.searchParams.set("lang", linkLocale);
     // Explicit English needs the same storage-independent navigation as other locales.
     record.last = automaticEnglish
       ? record.source
@@ -251,6 +256,7 @@
       if (current !== generation) return;
       messages = next;
       locale = code;
+      linkLocale = code;
       explicitLanguage ||= !initial;
       apply();
       const url = new URL(location.href);

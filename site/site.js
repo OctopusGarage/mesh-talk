@@ -278,11 +278,20 @@
   const routes = document.querySelector(".routes");
   const paths = [...routes.querySelectorAll("button")];
   const panels = paths.map((button) => document.getElementById(button.getAttribute("aria-controls")));
+  const routeCaptions = {
+    recovery: "An optional relay can hold encrypted copies for offline recipients. Storage is not delivery.",
+    how: "Signed discovery finds devices on the same LAN, even without internet. Peers connect directly and sync encrypted events.",
+    networks: "Illustrative topology. Post offices are optional; cross-site communication requires reachable routes and explicit trust.",
+    devices: "Link certified devices to one account. Choose which history, file cards and attachment contents synchronize over reachable device-to-device paths.",
+  };
   const chooseRoute = tabs(routes, (item) => {
     const figure = document.querySelector(".network-proof");
     const route = item.getAttribute("aria-controls");
     if (figure.dataset.path !== route) {
+      const previous = panels.findIndex((panel) => panel.id === figure.dataset.path);
+      figure.dataset.direction = previous > paths.indexOf(item) ? "back" : "forward";
       figure.dataset.path = route;
+      put(figure.querySelector("figcaption"), routeCaptions[route]);
       for (const scene of figure.querySelectorAll("[data-scene]")) {
         scene.setAttribute("display", scene.dataset.scene === route ? "inline" : "none");
       }
@@ -323,6 +332,13 @@
   const [send, reset] = demo.querySelectorAll(".delivery-actions button");
   const online = () => peers.map((peer) => peer.getAttribute("aria-pressed") === "true");
   const copies = new Set();
+  const tally = demo.querySelector(".receipt-count b");
+  const origins = peers.map((peer) => {
+    const origin = document.createElement("span");
+    origin.className = "copy-origin";
+    peer.append(origin);
+    return origin;
+  });
   function renderDelivery() {
     const connected = online();
     const source = connected.findIndex((on, i) => on && copies.has(i));
@@ -332,16 +348,23 @@
       connected.forEach((on, i) => {
         if (!on || copies.has(i)) return;
         targets.push(peers[i]);
+        // Keep the immediate source visible after the flight, even if they disconnect.
+        put(origins[i], "From {source}", {
+          source: ["Alice", "Post office", "Bob", "Carol"][source],
+        });
         copies.add(i);
       });
     }
     peers.forEach((peer, i) => {
       peer.toggleAttribute("data-copy", copies.has(i));
+      origins[i].hidden = !copies.has(i) || i === 0;
       put(peer.querySelector("span"), connected[i] ? "Online" : "Offline");
       put(peer.querySelector("small"), copies.has(i) ? (i > 1 ? "Received" : "Encrypted copy") : "—");
     });
     send.disabled = !connected[0] || copies.size > 0;
     const count = Number(copies.has(2)) + Number(copies.has(3));
+    tally.textContent = count + " / 2";
+    demo.toggleAttribute("data-unreachable", copies.size > 0 && !available && count < 2);
     let hint = "Send a file, then toggle each device to bring it online or offline.";
     if (!connected[0] && !copies.size) hint = "Reconnect Alice to send a file.";
     if (copies.size) {
@@ -555,16 +578,20 @@
     let generation = 0;
     owner?.addEventListener("close", () => {
       generation++;
+      delete button.dataset.copied;
+      put(feedback, "");
       button.disabled = false;
     });
     button.addEventListener("click", async () => {
       const current = ++generation;
       button.disabled = true;
+      delete button.dataset.copied;
       put(feedback, "");
       try {
         await navigator.clipboard.writeText(code.textContent);
-        if (current === generation)
-          put(feedback, owner ? "Command copied." : "Commands copied.");
+        if (current !== generation) return;
+        button.dataset.copied = "";
+        put(feedback, owner ? "Command copied." : "Commands copied.");
       } catch {
         if (current !== generation) return;
         const range = document.createRange();
@@ -927,7 +954,12 @@
       sceneButtons.forEach((button, i) => {
         button.hidden = !options[i];
         button.removeAttribute("aria-current");
-        if (options[i]) put(button, options[i][0]);
+        if (options[i]) {
+          const [name, start] = options[i];
+          const seconds = Math.floor(start);
+          button.dataset.time = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+          put(button, name);
+        }
       });
       syncScene();
       bar.querySelector("small").textContent =

@@ -305,7 +305,6 @@
     .duet .chat-window:is(:hover,:focus-within) { transform:translateY(-5px) rotateY(0deg); z-index:2; scale:1.025; }
     .duet:has(.chat-window:hover) .chat-window:not(:hover) { scale:.97; }
     .chat-window:hover::after { content:""; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at var(--x) var(--y),#fff3,transparent 50%); }
-    .package-action { transition:translate 160ms ease-out; translate:var(--pull-x,0px) var(--pull-y,0px); }
     .package-action .btn:hover { transform:none; }
     .package-action .btn:hover::before { transform:translateY(2px); }
     .package-action .btn::before { transition:transform 180ms ease-out; }
@@ -337,4 +336,15 @@
   }
   .pack-sample strong svg { animation:connect-mark .24s ease-out; }
   body { transition:background-color .24s, color .18s; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workflows a, [role=tab], .faq-list summary, .package-link {
+    transition: background-color 180ms, color 180ms, border-color 180ms;
+  }
+  .workflows span:last-child, [data-stamp] svg, .appearance { transition: transform 180ms ease-out; }
+  .workflows a:is(:hover,:focus-visible) span:last-child { transform:translate(2px,-2px); }
+  [data-stamp]:is(:hover,:focus-visible) svg { transform:rotate(-9deg) translateY(-2px); }
+  .appearance:active { transform:rotate(20deg); }
+  [data-copied]::before, .copy-origin:not([hidden]) { animation:settle 180ms ease-out; }
 }

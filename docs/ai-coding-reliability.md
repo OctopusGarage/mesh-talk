@@ -1984,6 +1984,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Keep explicit navigation choices authoritative during asynchronous rendering.
+The public language owner in `site/i18n.js` carries the requested URL language
+through reader links while the first dictionary loads. The displayed language
+changes only after validation. Exercise navigation before releasing the response
+with storage blocked, as in the [reader shortcut test](../frontend/e2e/help-website.spec.ts).
+
 A hidden React Activity retains refs and DOM while disconnecting effects.
 During a workspace switch, DesktopWorkspaces must resolve focus by the selected
 destination. A retained pane can still carry its previous active marker during

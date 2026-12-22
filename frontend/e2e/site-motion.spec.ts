@@ -391,20 +391,33 @@ test("offline simulation distinguishes custody, missing sources and delivery", a
   const send = demo.getByRole("button", { name: "Send file" });
   await send.click();
   await expect(office).toContainText("Encrypted copy");
+  const tally = demo.locator(".receipt-count b");
+  await expect(tally).toHaveText("0 / 2");
+  await expect(office.locator(".copy-origin")).toHaveText("From Alice");
   await expect(bob).not.toContainText("Received");
   await alice.click();
   await office.click();
   await bob.click();
   await expect(demo.locator("output")).toContainText("No copy is reachable");
+  await expect(demo).toHaveAttribute("data-unreachable", "");
+  await expect(tally).toHaveText("0 / 2");
   await expect(bob).not.toContainText("Received");
   await office.click();
   await expect(bob).toContainText("Received");
+  await expect(bob.locator(".copy-origin")).toHaveText("From Post office");
+  await expect(tally).toHaveText("1 / 2");
+  await expect(demo).not.toHaveAttribute("data-unreachable", "");
   await expect(carol).not.toContainText("Received");
+  await office.click();
   await carol.click();
+  await expect(carol.locator(".copy-origin")).toHaveText("From Bob");
+  await expect(tally).toHaveText("2 / 2");
   await expect(demo.locator("output")).toContainText("Both recipients");
   await demo.getByRole("button", { name: "Reset" }).click();
   await expect(send).toBeEnabled();
   await expect(demo.locator("[data-copy]")).toHaveCount(0);
+  await expect(tally).toHaveText("0 / 2");
+  await expect(demo.locator(".copy-origin:visible")).toHaveCount(0);
   await page.locator("#path-recovery").focus();
   await page.keyboard.press("ArrowRight");
   await expect(page.locator("#how")).toBeVisible();
@@ -425,6 +438,7 @@ test("scene links seek within one player and switching never moves the page", as
     .toBeGreaterThanOrEqual(15);
   const current = page.locator(".scenes [aria-current]");
   await expect(current).toHaveText("Group");
+  await expect(current).toHaveAttribute("data-time", "0:15");
   await expect
     .poll(() =>
       current.evaluate((button) => {

@@ -273,13 +273,31 @@ for (const language of ["en", "es"]) {
     });
     await page.goto(`${origin}index.html?lang=${language}`);
     await expect(page.locator("html")).toHaveAttribute("lang", language);
+    // Exercise the shortcut before the article can translate its navigation.
+    let releaseDictionary!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseDictionary = resolve;
+    });
+    if (language === "es")
+      await page.route(
+        "**/locales/es.json",
+        async (route) => {
+          await pending;
+          await route.continue();
+        },
+        { times: 1 },
+      );
     await page
       .locator("#results a", {
         hasText: "Change where received files are saved",
       })
       .click();
     await expect(page.locator("article")).toBeVisible();
-    await page.keyboard.press("/");
+    try {
+      await page.keyboard.press("/");
+    } finally {
+      releaseDictionary();
+    }
     await expect(page).toHaveURL(
       new RegExp(`index\\.html\\?lang=${language}#search$`),
     );

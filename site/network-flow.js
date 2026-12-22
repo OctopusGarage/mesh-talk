@@ -65,9 +65,24 @@
     const scene = paths[figure.dataset.path];
     guides.forEach((path, i) => path.setAttribute("d", (scene ?? original)[i] ?? ""));
     if (scene) {
+      const nodes = figure.querySelectorAll(
+        `[data-scene="${figure.dataset.path}"] :is(.network-peer, .network-relay)`,
+      );
       scene.forEach((_, i) => {
         const name = guides[i].id.slice(5);
-        addPacket(name, name, (i + 0.02) / scene.length, (i + 0.94) / scene.length);
+        const end = (i + 0.94) / scene.length;
+        addPacket(name, name, (i + 0.02) / scene.length, end);
+        // Highlight the destination on the same clock as the packet.
+        const target = nodes[(i + 1) % nodes.length];
+        if (target) tracks.push({
+          element: target,
+          frames: [
+            { offset: 0, filter: "none" },
+            { offset: end - .035, filter: "none" },
+            { offset: end, filter: "drop-shadow(0 0 5px var(--signal))" },
+            { offset: Math.min(1, end + .05), filter: "none" },
+          ],
+        });
       });
     } else {
       addPacket("local", "local", 0.02, 0.17);
@@ -98,9 +113,10 @@
     sync();
     if (figure.dataset.flowState === "playing") {
       const shown = figure.querySelector('[data-scene][display="inline"]');
+      const shift = figure.dataset.direction === "back" ? "-10px" : "10px";
       arrival = shown?.animate(
-        [{ opacity: 0.3, transform: "translateY(12px)" }, { opacity: 1, transform: "none" }],
-        { duration: 340, easing: "cubic-bezier(.16, 1, .3, 1)" },
+        [{ opacity: 0.65, transform: `translateX(${shift})` }, { opacity: 1, transform: "none" }],
+        { duration: 220, easing: "cubic-bezier(.16, 1, .3, 1)" },
       );
     }
   }
@@ -126,6 +142,7 @@
         element.style.removeProperty("opacity");
         element.style.removeProperty("transform");
         element.style.removeProperty("stroke-dashoffset");
+        element.style.removeProperty("filter");
       });
   }
   function sync() {
@@ -151,6 +168,7 @@
         element.style.removeProperty("opacity");
         element.style.removeProperty("transform");
         element.style.removeProperty("stroke-dashoffset");
+        element.style.removeProperty("filter");
         const animation = element.animate(frames, {
           duration: cycle,
           iterations: Infinity,

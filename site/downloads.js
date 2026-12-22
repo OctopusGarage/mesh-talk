@@ -102,7 +102,16 @@
       new CustomEvent("mesh-platform-detected", { detail: detected }),
     );
 
+  function selectedKey() {
+    const arch = choices[selectedPlatform] ??
+      (selectedPlatform === detected ? architecture : null);
+    return arch ? `${selectedPlatform}_${arch}` : null;
+  }
+
   function refreshPrimary() {
+    const key = selectedKey();
+    for (const link of document.querySelectorAll(".package-link"))
+      markArchitecture(link, key);
     for (const primary of actions) renderAction(primary);
   }
 
@@ -120,10 +129,7 @@
         : "Choose a desktop download",
       { platform: platforms[selectedPlatform]?.name },
     );
-    const selectedArch =
-      choices[selectedPlatform] ??
-      (selectedPlatform === detected ? architecture : null);
-    const key = `${selectedPlatform}_${selectedArch}`;
+    const key = selectedKey();
     const asset = packages.get(key);
     if (asset && !(asset.os === "linux" && asset.individual.length)) {
       const installer = asset.individual.find((item) => item.format === "EXE");
@@ -180,12 +186,26 @@
   }
   detectArchitecture();
 
+  // Mirror stableParts in scripts/release/version.mjs. Public hotfix tags
+  // retain the positive revision in both the release path and the asset name.
+  function isStableTag(tag) {
+    if (typeof tag !== "string" || !tag.startsWith("v")) return false;
+    const fields = tag.slice(1).split(".");
+    return (
+      (fields.length === 3 || fields.length === 4) &&
+      fields.every((field, i) =>
+        (i === 3 ? /^[1-9]\d*$/ : /^(0|[1-9]\d*)$/).test(field) &&
+        Number.isSafeInteger(Number(field)),
+      )
+    );
+  }
+
   function parseRelease(data) {
     if (
       !data ||
       data.draft !== false ||
       data.prerelease !== false ||
-      !/^v\d+\.\d+\.\d+$/.test(data.tag_name) ||
+      !isStableTag(data.tag_name) ||
       !Array.isArray(data.assets)
     )
       throw Error("Invalid Stable release");
@@ -244,6 +264,12 @@
     return { tag, packages: result };
   }
 
+  function markArchitecture(link, key) {
+    const match = (link.dataset.package ?? link.dataset.installer) === key;
+    link.toggleAttribute("data-match", match);
+    put(link.querySelector("small"), match ? "Selected architecture" : "");
+  }
+
   function packageLink(key, asset, standalone = null) {
     const link = document.createElement("a");
     link.className = "package-link";
@@ -257,7 +283,8 @@
       format: standalone?.format,
       size: ((standalone?.size ?? asset.size) / 1_000_000).toFixed(1),
     });
-    link.append(label, detail);
+    link.append(label, detail, document.createElement("small"));
+    markArchitecture(link, selectedKey());
     return link;
   }
 

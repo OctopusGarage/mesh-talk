@@ -61,24 +61,14 @@
   updateScroll();
 
   const precise = matchMedia("(hover: hover) and (pointer: fine)");
-  for (const card of document.querySelectorAll(".chat-window, .cap, .package-action")) {
-    const magnetic = card.classList.contains("package-action");
+  for (const card of document.querySelectorAll(".chat-window, .cap")) {
     card.addEventListener("pointermove", (event) => {
       if (preference.matches || !precise.matches) return;
       const box = card.getBoundingClientRect();
       const x = event.clientX - box.left;
       const y = event.clientY - box.top;
-      if (magnetic) {
-        card.style.setProperty("--pull-x", (x / box.width - .5) * 5 + "px");
-        card.style.setProperty("--pull-y", (y / box.height - .5) * 5 + "px");
-      } else {
-        card.style.setProperty("--x", x + "px");
-        card.style.setProperty("--y", y + "px");
-      }
-    });
-    card.addEventListener("pointerleave", () => {
-      card.style.removeProperty("--pull-x");
-      card.style.removeProperty("--pull-y");
+      card.style.setProperty("--x", x + "px");
+      card.style.setProperty("--y", y + "px");
     });
   }
   if ("IntersectionObserver" in window && !location.hash) {
@@ -122,7 +112,8 @@
   const sticker = document.querySelector(".stamp");
   sticker.addEventListener("mesh-sticker-send", () => {
     play(sticker, [
-      { transform: "translateY(18px) scale(.6)", opacity: .2 },
+      { transform: "translate(12px, 16px) rotate(16deg) scale(.62)", opacity: .2 },
+      { transform: "translateY(-2px) rotate(-5deg) scale(1.05)", opacity: 1, offset: .7 },
       { transform: "none", opacity: 1 },
     ], 260);
   });

@@ -855,6 +855,7 @@
             <div class="delivery-top">
               <strong>Offline delivery</strong>
               <small>Local simulation</small>
+              <span class="receipt-count"><span>Received</span> <b>0 / 2</b></span>
             </div>
             <p>In this simulation, group members accept transfers and share retained copies.</p>
             <div class="peers">
@@ -948,12 +949,12 @@
         <div class="wrap secure">
           <div class="section__head" style="margin-bottom: 0">
             <h2>Verify who you’re talking to</h2>
-            <p>
-              Compare a contact's safety number over a trusted channel, then
-              mark them as verified. Mesh-Talk warns when a verified identity
-              changes. Message content is end-to-end encrypted; a relay still
-              sees routing metadata.
-            </p>
+            <ol class="verification-steps">
+              <li>Compare safety numbers over a trusted channel.</li>
+              <li>Mark the contact as verified only if the numbers match.</li>
+              <li>Check again if Mesh-Talk warns that their identity has changed.</li>
+            </ol>
+            <p>Messages are end-to-end encrypted. Relays can still see routing metadata.</p>
             <p>
               <a
                 href="reference/post-office-metadata-privacy.html"

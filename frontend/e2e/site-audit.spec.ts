@@ -459,12 +459,18 @@ test("architecture diagrams open from the public gallery", async ({ page }) => {
     "background-color",
     "rgb(246, 248, 246)",
   );
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect(page.locator("#btn-export")).toBeInViewport({ ratio: 1 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(321);
   await page.locator("#btn-export").click();
   await expect(page.locator("#btn-export")).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /Focus Desktop UI/ }).focus();
   await page.keyboard.press("Enter");
   const evidence = page.locator("#focus-evidence-links");
