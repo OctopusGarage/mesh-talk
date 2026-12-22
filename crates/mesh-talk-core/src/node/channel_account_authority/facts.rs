@@ -150,6 +150,7 @@ impl AuthorityHistory {
             self.source_revision,
         )
     }
+    #[track_caller]
     fn get<T: serde::de::DeserializeOwned>(
         &self,
         kind: i64,
@@ -157,8 +158,15 @@ impl AuthorityHistory {
     ) -> Result<Option<T>, LogError> {
         self.profile.database().read(|c| {
             self.guard_on(c)?;
-            let bytes:Option<Vec<u8>>=c.query_row("SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4",
-                params![self.job.as_slice(),self.channel.as_bytes().as_slice(),kind,key],|r|r.get(0)).optional()?;
+            let bytes: Option<Vec<u8>> = c
+                .prepare_cached(
+                    "SELECT value FROM channel_authority_facts WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4",
+                )?
+                .query_row(
+                    params![self.job.as_slice(), self.channel.as_bytes().as_slice(), kind, key],
+                    |r| r.get(0),
+                )
+                .optional()?;
             bytes.as_deref().map(decode).transpose()
         })
     }
@@ -964,6 +972,11 @@ mod tests {
                 acceptance_event: None,
             })
             .collect();
+        let key = encode(&lifetime_key(&members[0])).unwrap();
+        assert_eq!(
+            history.get::<EventId>(LEGACY_SEEN, key.clone()).unwrap(),
+            None
+        );
         let mut seen = HashMap::new();
         let mut candidates = HashSet::new();
         profile
@@ -1003,10 +1016,22 @@ mod tests {
             .unwrap();
         assert!(authority.legacy_candidate_lifetimes.is_empty());
         assert_eq!(authority.legacy_seen.len(), 1);
+        assert_eq!(
+            history.get::<EventId>(LEGACY_SEEN, key.clone()).unwrap(),
+            Some(EventId::new([0; 32]))
+        );
         drop(history);
         Arc::get_mut(authority.history.as_mut().unwrap())
             .unwrap()
             .source_revision += 1;
+        assert!(matches!(
+            authority
+                .history
+                .as_ref()
+                .unwrap()
+                .get::<EventId>(LEGACY_SEEN, key),
+            Err(LogError::StaleCursor)
+        ));
         assert!(matches!(
             authority.prepare_legacy_members(members.iter(), true),
             Err(LogError::StaleCursor)

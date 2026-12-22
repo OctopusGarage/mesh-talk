@@ -294,6 +294,7 @@ impl PersistentEventLog {
         Ok(true)
     }
 
+    #[track_caller]
     pub fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.check_read(Some(id))?;
         match &self.backend {

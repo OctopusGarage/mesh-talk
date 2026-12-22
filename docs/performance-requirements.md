@@ -185,7 +185,11 @@ check in selection batches, run
 `selection_lookup_plans_reuse_indexed_statements` against analyzed tables.
 Changing the bound rank, child or cutoff must incur zero SQLite reprepares, retain
 indexed searches and return the correct row without a temporary sort.
-Do not retain membership results across policy changes.
+Do not retain membership results across policy changes. Scalar channel
+authority lookups reuse one parameterized statement in the connection cache.
+Each lookup checks the current source under the same guard. Exercise a miss,
+a subsequent insert and a stale revision in
+`legacy_member_pages_preserve_sparse_facts_and_source_guards`.
 
 After complete watched mailbox coverage, a change for one of 64 otherwise
 stable peers should schedule one peer exchange. Keep at most one bounded

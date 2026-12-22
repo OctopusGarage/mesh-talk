@@ -508,6 +508,7 @@ impl EventRepository {
 
     /// Inherent allocation bound: one complete signed Event, including arbitrarily
     /// many accepted parents. Use body pages when a caller needs a byte budget.
+    #[track_caller]
     pub(crate) fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.database.read(|c| self.get_on(c, id))
     }

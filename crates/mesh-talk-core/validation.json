@@ -1852,7 +1852,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
+            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
