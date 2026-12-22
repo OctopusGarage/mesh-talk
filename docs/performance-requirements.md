@@ -1969,7 +1969,11 @@ pinned genesis, denial and later acceptance in
 
 When an ordinary range turn ends, validate the view and charge the retained
 selection to the existing idle limits. Parking must perform zero additional
-history stamp computations. Checkout takes the candidate by scope and
+history stamp computations. Resuming partial range preparation takes two
+read guards in the reconnect fixture, down from six. One reactivates the
+selection and one revalidates its live authority. Compute no current
+history stamps for this continuation. There is no additional startup or
+idle work. Checkout takes the candidate by scope and
 observes current history under a newly acquired compaction lease before
 reuse. Preserve the captured cutoff and the existing append, revocation and
 retirement checks. A candidate without a cache stamp cannot satisfy an exact

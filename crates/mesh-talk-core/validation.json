@@ -4543,6 +4543,10 @@
             "reference": "docs/module-boundaries.md"
           },
           {
+            "name": "An ordinary partial range resumes its captured prefix with selection activation and live authority validation. A privacy change rejects parked progress. Completed independent answers still require exact current history.",
+            "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
+          },
+          {
             "name": "Direct paged fingerprint probes reuse only exact current scalar summaries under the shared 128-entry projection bound; an append during finite preparation cannot qualify the older cutoff as current, and mismatches retain fresh export authorization.",
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },

@@ -166,6 +166,38 @@ pub(in crate::node) struct ParticipantView {
     // Parked derived indexes must release this count-only maintenance lease.
     compaction_lease: Option<super::super::node::ProfileCompactionLease>,
 }
+impl ParticipantView {
+    /// An owned continuation resumes its captured prefix. A completed
+    /// independent answer instead needs an exact current history stamp.
+    fn continues_range(&mut self) -> bool {
+        if self
+            .range_checkpoint
+            .get_mut()
+            .expect("owned checkpoint")
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some())
+        {
+            return true;
+        }
+        let preparation = self.preparation.get_mut().expect("owned preparation");
+        preparation.history_only()
+            && (!preparation.was_ready()
+                || (!self.recent_ready.load(Ordering::Acquire)
+                    && self
+                        .range
+                        .get_mut()
+                        .expect("owned range")
+                        .snapshot()
+                        .is_none()
+                    && self
+                        .range_receiver
+                        .get_mut()
+                        .expect("owned receiver")
+                        .snapshot()
+                        .is_none()))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::node) enum ParticipantHaveCursor {
     Retained(HaveCursor),
@@ -459,10 +491,15 @@ impl GuardedSyncStore<'_> {
         let compaction_lease = (purpose != Purpose::History)
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
-        let stamp = match self.history_sync_stamp(conversation)? {
-            Some(stamp) => stamp,
-            None if purpose == Purpose::Ordinary => self.range_live_stamp(conversation)?,
-            None => return Ok(None),
+        // Ordinary checkout selects by scope. Only an exact-key lookup
+        // needs to observe the current binding before taking the candidate.
+        let stamp = if purpose == Purpose::Ordinary {
+            None
+        } else {
+            let Some(stamp) = self.history_sync_stamp(conversation)? else {
+                return Ok(None);
+            };
+            Some(stamp)
         };
         let (value, retired) = {
             let mut cache = self
@@ -473,10 +510,10 @@ impl GuardedSyncStore<'_> {
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
-            if purpose == Purpose::Ordinary {
-                (cache.take_candidate(&scope), Vec::new())
+            if let Some(stamp) = &stamp {
+                cache.take(&scope, stamp)
             } else {
-                cache.take(&scope, &stamp)
+                (cache.take_candidate(&scope), Vec::new())
             }
         };
         drop(retired);
@@ -500,40 +537,18 @@ impl GuardedSyncStore<'_> {
                         .as_mut()
                         .ok_or(LogError::StaleCursor)?,
                 )?;
-            // Ordered repair acknowledges a finite source prefix against this
-            // captured local root. Ordinary appends must not discard its cursor.
-            let ordered_active = value
-                .view
-                .range_checkpoint
-                .lock()
-                .expect("range checkpoint")
-                .as_ref()
-                .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
-            if ordered_active {
-                self.validate_view(&value.view)?;
-                return Ok(Some(value));
-            }
+            // A partial range never consumes the latest binding. Its
+            // caller checks the active view and live policy under the new
+            // lease before returning any progress, even after an append.
+            let stamp = match stamp {
+                Some(stamp) => stamp,
+                None if value.view.continues_range() => return Ok(Some(value)),
+                None => match self.history_sync_stamp(conversation)? {
+                    Some(stamp) => stamp,
+                    None => self.range_live_stamp(conversation)?,
+                },
+            };
             if value.view.metadata_stamp.as_ref() != Some(&stamp) {
-                let (range_owner, was_ready) = {
-                    let preparation = value.view.preparation.lock().expect("preparation");
-                    (preparation.history_only(), preparation.was_ready())
-                };
-                let index_pending = value.view.range.lock().expect("range").snapshot().is_none()
-                    && value
-                        .view
-                        .range_receiver
-                        .lock()
-                        .expect("receiver")
-                        .snapshot()
-                        .is_none();
-                if range_owner
-                    && (!was_ready
-                        || (index_pending && !value.view.recent_ready.load(Ordering::Acquire)))
-                {
-                    self.validate_view(&value.view)?;
-                    return Ok(Some(value));
-                }
-
                 let old_count = value
                     .view
                     .preparation
@@ -1737,7 +1752,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             denied,
             inbound,
             pull_only,
-            view,
+            mut view,
         } = retained;
         if purpose != Purpose::Ordinary
             || view.conversation != *conversation
@@ -1750,33 +1765,13 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .observe_mailbox_work(query_reason::QUERY_SCOPE_MISS, None);
             return Ok(None);
         }
-        let current = self.history_sync_stamp(conversation)?;
-        let (range_owner, was_ready) = {
-            let preparation = view.preparation.lock().expect("preparation");
-            (preparation.history_only(), preparation.was_ready())
-        };
-        let ordered_active = view
-            .range_checkpoint
-            .lock()
-            .expect("range checkpoint")
-            .as_ref()
-            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
-        let partial_range = ordered_active
-            || range_owner
-                && (!was_ready
-                    || (!view.recent_ready.load(Ordering::Acquire)
-                        && view.range.lock().expect("range").snapshot().is_none()
-                        && view
-                            .range_receiver
-                            .lock()
-                            .expect("receiver")
-                            .snapshot()
-                            .is_none()));
-        if !partial_range && (current.is_none() || current.as_ref() != view.metadata_stamp.as_ref())
-        {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
-            return Ok(None);
+        if !view.continues_range() {
+            let current = self.history_sync_stamp(conversation)?;
+            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
+                return Ok(None);
+            }
         }
         match self.validate_view(&view) {
             Ok(()) => {
@@ -2933,6 +2928,7 @@ mod tests {
     #[tokio::test]
     async fn range_partial_preparation_survives_reconnection() {
         use crate::eventlog::sync::range::RangeProgress;
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let peer = DeviceIdentity::generate();
         let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
@@ -2952,18 +2948,36 @@ mod tests {
         }
         node.await_channel_metadata(channel).await.unwrap();
         let mut ready = false;
+        let mut revoked = false;
         let mut resumed = false;
         for _ in 0..10000 {
             let owner = node.sync_store(&peer.public());
             let mut store = owner.lock().unwrap();
             store.bind_session_peer(&peer.public());
             HISTORY_STAMPS.set(0);
+            let guards = READ_GUARDS.get();
+            let checks = VIEW_CHECKS.get();
             let view = match store.take_custody_view(&channel).unwrap() {
                 Some(view) => {
-                    assert!(
-                        HISTORY_STAMPS.get() > 0,
-                        "checkout must observe fresh authority"
+                    assert_eq!(
+                        (
+                            HISTORY_STAMPS.get(),
+                            VIEW_CHECKS.get() - checks,
+                            READ_GUARDS.get() - guards
+                        ),
+                        (0, 1, 2),
+                        "partial checkout needs selection activation and live authority only"
                     );
+                    if !revoked {
+                        assert!(store.retain_range_view(view).unwrap().is_none());
+                        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                        assert!(
+                            store.take_custody_view(&channel).unwrap().is_none(),
+                            "changing privacy while parked must invalidate the partial view"
+                        );
+                        revoked = true;
+                        continue;
+                    }
                     resumed = true;
                     view
                 }

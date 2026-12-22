@@ -2675,7 +2675,9 @@ Privacy and destructive authority changes must still reject an active view.
 For a candidate selected by scope, separate the captured source cutoff from
 the live checkout decision. Avoid computing a fresh stamp on release when
 checkout discards it. Keep the release validation and test that the next
-checkout observes live authority even on a hit. See the participant range
+checkout observes live authority even on a hit. Count actual read guards
+separately from optional fingerprints. Change privacy while parked and
+require rejection before any continuation is returned. See the participant range
 regression `range_partial_preparation_survives_reconnection`.
 
 Version the private hash domain when a persisted derived fingerprint changes

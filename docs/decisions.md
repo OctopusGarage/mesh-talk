@@ -107,6 +107,9 @@ Keep the final verified deletion atomic.
 Ordinary range repair checks out a candidate by scope. Keep the captured
 metadata on the view and omit the unused second history stamp at parking.
 Checkout reacquires the compaction lease and rechecks live authority.
+Classify the owned selection before computing a current history stamp.
+An incomplete range or active ordered repair continues its captured prefix.
+Only completed answers need the current cutoff for independent reuse.
 Legacy preparation still requires an exact stamp at admission. See the
 [participant preparation budget](performance-requirements.md).
 

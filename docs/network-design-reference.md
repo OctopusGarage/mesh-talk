@@ -3313,7 +3313,11 @@ retain their existing binding/refresh lifecycle, including dormant upload caches
 they do not inherit this ordinary exchange lease.
 
 Retained range selections can still be partially prepared. Cache checkout
-requalifies ownership and authority; it does not certify readiness. Compatibility
+requalifies ownership and authority without certifying readiness. Partial
+range work and ordered repair continue the captured prefix under a fresh
+lease and live view validation. They need no comparison with the latest
+append position. Completed independent answers still require exact stamps.
+Compatibility
 rounds and exact-custody responses enter through the backend's prepared-view
 operation, which resumes cached preparation under the same validation,
 yielding and cancellation rules used for fresh views. Bounded rounds retain
