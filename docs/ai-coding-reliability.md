@@ -6,7 +6,7 @@ failure modes into concrete design questions and executable checks. Compiling,
 adding a timeout or passing a happy-path test does not establish reliability.
 
 This guide owns the cross-cutting review method and reusable failure patterns.
-[Module ownership](module-boundaries.md) owns implementation boundaries;
+[Module ownership](architecture/module-boundaries.md) owns implementation boundaries;
 [architecture](ARCHITECTURE.md), [network contracts](network-design-reference.md)
 and feature guides own behavior and resource limits. The
 [testing workflow](testing-feedback-loop.md) owns commands, selection and gates.
@@ -36,7 +36,7 @@ so draft creation and recovery accept the same identities as preflight.
 An attachment card proves the reference was captured. Require independent
 evidence for retained bytes, observed replicas and inclusion in a completed
 backup. Verify a missing source and an equal-size wrong import after clearing
-history. The [Favorites owner](favorites.md#lifetime-and-files) exercises these
+history. The [Favorites owner](features/favorites.md#lifetime-and-files) exercises these
 boundaries in `retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration`.
 
 A saved path is evidence of a specific publication. When a confirmed overwrite
@@ -545,7 +545,7 @@ Separate successful completion from cancellation when intermediate events
 can be coalesced. Apply the final value on success. On cancellation, release
 only resources still owned by that operation without replaying stale state.
 For linked input, pair `normal_and_interrupted_drags_release_once` with both
-[non-posting native fixtures](remote-control-requirements.md#experimental-desktop-input).
+[non-posting native fixtures](requirements/remote-control-requirements.md#experimental-desktop-input).
 Check a different final position, a partial post and a local cursor move.
 Acquire and verify local pointer capture before committing a remote press.
 Exercise [capture refusal and cleanup](../frontend/src/features/chat/linkedInputEvents.test.ts)
@@ -712,7 +712,7 @@ hints separately from retiring actual work and its permits.
 where promised, retained serialization, eventual cleanup and absence of stale
 publication. Include repeated cancellation and a successful noncancelled case.
 See [shared login tests](../src-tauri/src/shared_account_login/tests.rs) and the
-runtime lifecycle boundaries in [module ownership](module-boundaries.md).
+runtime lifecycle boundaries in [module ownership](architecture/module-boundaries.md).
 
 ## R04: Deadlines cover the whole operation
 
@@ -736,7 +736,7 @@ the same scope and bound consecutive attempts. The [desktop reception tests](../
 cover delayed admission, no premature ACK, replacement errors and logout.
 
 Scope a failed integrity check to the independently verifiable range.
-For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
+For [Drive repair](features/mesh-drive.md#resumable-repair), retry a holder only after
 the verified offset advances. Transport failure retires the holder for the
 operation. The [storage loopback](../crates/mesh-talk-core/src/node/drive/stores.rs)
 checks both complementary corruption and exhaustion at one offset, including
@@ -861,7 +861,7 @@ copy can remain eligible with optional attachment history disabled.
 earliest deadline across pages, admission at expiry and return to idle.
 
 A recovery deadline must survive unrelated demand changes on a shared timer.
-[Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
+[Desktop identity recovery](architecture/scheduled-work.md#desktop-identity-recovery) exercises
 this with continuous group updates in `repairs failed boot despite group churn`
 and checks transient pressure and revocation in `bounds running identity recovery`
 in [chat tests](../frontend/src/store/chat.test.ts).
@@ -1072,7 +1072,7 @@ When discovery precedes a usable route, exercise the delivery worker after
 consuming the directory edge. Require an authenticated receipt on the later
 direct path without another presence transition. Scope storage hints to the
 holder that supplied them. See `online_retry_direct_route_after_consumed_directory_edge`
-and the [delivery owner](scheduled-work.md).
+and the [delivery owner](architecture/scheduled-work.md).
 
 
 A watch can observe only the scopes captured at subscription. When a verified
@@ -1432,7 +1432,7 @@ after cache eviction by counting actual relay requests. See the
 When inventory order differs from dependency order, admit dependencies already
 present in the bounded response before their dependants. Exercise a reversed
 parent/child pair through the admission gate, including inverted signed clocks.
-The [bounded synchronization guide](bounded-sync.md#stored-ranges-and-repair)
+The [bounded synchronization guide](architecture/bounded-sync.md#stored-ranges-and-repair)
 owns the range-page contract and external-parent recovery.
 
 A deferred cursor with no remote continuation still owns local work. Retain it
@@ -2041,7 +2041,7 @@ before committing queued work and before reusing the grant. A missing or
 delayed change notification cannot extend authority. Detach callbacks
 before intentional cleanup and ignore callbacks from a retired copy.
 The [linked viewing tests](../frontend/src/store/linkedView.test.ts) cover
-queued input and replacement visits. The [capture-loss browser case](remote-control-requirements.md#input-admission-and-verification)
+queued input and replacement visits. The [capture-loss browser case](requirements/remote-control-requirements.md#input-admission-and-verification)
 ends the sending track without an event during a drag.
 
 Separate resource teardown from identifying who ended a visit. A transport
@@ -2149,7 +2149,7 @@ Keep a pairing QR and its quiet zone fully visible on first paint and across
 the short-window breakpoint. Check scrollport intersection as well as square
 bounds in the [sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
 
-**Restored focus and hints.** Keep [dialog focus ownership](module-boundaries.md#dialog-focus-ownership)
+**Restored focus and hints.** Keep [dialog focus ownership](architecture/module-boundaries.md#dialog-focus-ownership)
 separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),
 exercise deferred close with the real trigger and assert both restored focus
 and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
@@ -2216,7 +2216,7 @@ an unchanged result. Exercise reversed responses and runtime replacement in
 
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
-closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)
+closing content. Reuse the [shared focus owner](architecture/module-boundaries.md#dialog-focus-ownership)
 for dialogs and context menus; preserve consumer cancellation and ordinary trigger
 restoration. The real Radix controls hold old unmount cleanup until a newer
 popover owns focus, then require that popover and its action to remain usable.
@@ -2225,7 +2225,7 @@ A routing or capability preview must not become a second admission owner. When
 the canonical reader reports a typed stale projection, preserve its existing
 bounded preparation path before deciding authorization. Any cached local candidate
 still needs full identity and current authority checks at the real commit seam.
-The [forwarding owner](message-forwarding.md#source-admission-and-lifecycle) tests a
+The [forwarding owner](features/message-forwarding.md#source-admission-and-lifecycle) tests a
 signed rename that needs preparation, plus dissolution and same-user/different-key
 controls that must never produce a message or send receipt.
 
@@ -2259,7 +2259,7 @@ newer valid state.
 Scope presentation readiness and failure flags to the resource that produced
 them, too. A component-wide decode failure can suppress a replacement image,
 and a retired load callback can publish stale geometry. The
-[inline media owner](module-boundaries.md#inline-media-presentation) binds both
+[inline media owner](architecture/module-boundaries.md#inline-media-presentation) binds both
 outcomes to the current URL and session; the replacement-source and retired-load
 regressions in [MediaPreview tests](../frontend/src/features/chat/MediaPreview.test.ts)
 exercise recovery and rejection of stale callbacks. A failed derivative
@@ -2269,7 +2269,7 @@ poster, opens the player, dispatches a real player error and retries.
 **Evidence:** pause at the real commit seam; replace the session with the same
 owner, change the relevant policy revision, or remove the source; then resume.
 Assert no stale mutation or plaintext publication, plus a valid positive path.
-The [desktop session owner](module-boundaries.md#2-feature-owners-and-shared-decisions)
+The [desktop session owner](architecture/module-boundaries.md#2-feature-owners-and-shared-decisions)
 and [runtime admission](../src-tauri/src/runtime_admission.rs) define the shared seam.
 
 Bind host-relative directory hints to the authenticated socket. Test a direct
@@ -2386,13 +2386,13 @@ separate cases. Switch sessions during the wait. Assert bounded UI observation,
 no overlapping mutation and correct late settlement. See
 [group operation tests](../frontend/src/store/accountGroupOperations.test.ts),
 [outgoing intent tests](../frontend/src/store/outgoingIntent.test.ts) and
-[coordinated state owners](module-boundaries.md#coordinated-state-owners).
+[coordinated state owners](architecture/module-boundaries.md#coordinated-state-owners).
 
 ## R08: Durable state and failure semantics
 
 When a storage rejection controls a client's next action, preserve its
 typed meaning at the responding boundary. The native browser-office adapter
-maps relay pressure to the [custody quota response](post-office-federation.md#browser-access-and-public-post-office).
+maps relay pressure to the [custody quota response](network/post-office-federation.md#browser-access-and-public-post-office).
 Cover the mapping and the storage decision separately. Verify that valid
 growth receives no receipt under pressure and that a duplicate retains its
 previous receipt while the event remains eligible. A normal return from a
@@ -2862,7 +2862,7 @@ exercise this boundary.
 retry with the same identity, and restart using retained data. Verify acknowledged
 state survives, stale cleanup cannot delete a newer write, and partial outcomes
 are reported honestly. See [development conventions](../specifications/development_conventions.md)
-and the feature-specific owners in [module ownership](module-boundaries.md).
+and the feature-specific owners in [module ownership](architecture/module-boundaries.md).
 
 For policies that depend on whether something has **ever** happened, current
 cardinality is insufficient. Clearing or pruning history must not convert a
@@ -3719,7 +3719,7 @@ not utility class names: class merging can retain `outline-style: none`. Wait
 within the existing assertion budget for declared color transitions to settle.
 Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
-[focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
+[focus owner](architecture/module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
 Verify the computed vertical overscroll policy on the actual scroller, as in
 the [profile and settings checks](../frontend/e2e/ui-audit-dialogs.spec.ts).
@@ -3886,7 +3886,7 @@ For native bridges, test the signed host under its actual library validation
 policy. A standalone loader can succeed while the hardened application rejects
 the same library. For Mac translation, run
 `translation::tests::linked_bridge_matches_system_availability` and verify
-the [direct chat entry point](settings.md#desktop-chat-translation)
+the [direct chat entry point](features/settings.md#desktop-chat-translation)
 in the installed app. Check the executable's weak framework dependencies
 when supporting systems that predate the API.
 
@@ -4116,7 +4116,7 @@ and [actual photo/file journeys](../frontend/e2e/file-send-progress.spec.ts)
 qualify both unobscured media and continued measured file progress. Keep compact
 expression preview/fallback/decode geometry consistent and preserve incoming
 consent, unavailable, retry and protected/read-only access through the existing
-[inline-media owner](module-boundaries.md#inline-media-presentation).
+[inline-media owner](architecture/module-boundaries.md#inline-media-presentation).
 
 When projecting device decisions to an account, require agreement across
 external destinations. Keep mixed outcomes visible by device. An early offer
@@ -4143,7 +4143,7 @@ all named state transitions. Recovery-batch navigation needs distinct partial
 and terminal deliveries plus concurrent live and duplicate signals; repeated
 extra rows only multiply traced render work. Keep the separate large-history
 window case and deterministic announcement-coalescing/deduplication tests in
-[conversation reception](group-conversation-reception.md).
+[conversation reception](features/group-conversation-reception.md).
 
 When capture and playback capabilities differ, assert each direction independently.
 The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
@@ -4524,7 +4524,7 @@ shortcuts or duplicate legacy identities. Structural signature validity also
 does not establish entitlement authorization at process launch. A feature whose
 availability depends on bundled native resources must be exercised through the
 standard packaging entry point. A separately assembled fixture can pass while
-ordinary downloads omit the feature. The [macOS icon owner](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
+ordinary downloads omit the feature. The [macOS icon owner](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
 requires the common Tauri hook, complete launcher/plug-in resources and matching
 native/updater kit identity; `macos-icon-package.test.mjs` and the release asset
 fixtures reject signed hosts that omit the kit. The

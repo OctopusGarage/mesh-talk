@@ -12,8 +12,8 @@ introduce another workflow, command catalog or acceptance policy.
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
-| Where does an implementation or shared rule belong? | [Module ownership](module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -98,7 +98,7 @@ original workflow run directly; they are not auto-triaged by **Main CI recovery*
 Use the [main push timing report](testing-feedback-loop.md) to measure
 first-pass and eventual success separately.
 
-For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
+For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](development/pr-merge-flow.md).
 
 ## Make the cost of a change explicit
 
@@ -549,7 +549,7 @@ while the production-only audit cannot replace the full gate.
 Two executions are redundant only when their requirement, inputs, platform and
 evidence obligations are equivalent. A browser mock, real desktop process,
 encrypted loopback exchange and physical network observation prove different
-things. Keep the [platform evidence boundaries](platform-validation.md).
+things. Keep the [platform evidence boundaries](development/platform-validation.md).
 
 Before merging or deleting a check, map each assertion and downstream consumer
 to its retained owner. Update affected selectors, fixtures, artifact consumers,
@@ -1418,7 +1418,7 @@ real desktop acceptance remain separate from generator/compilation checks.
 
 Follow the existing validation stages; do not invent a parallel completion
 process. For changes affecting CI behavior or recurring cost, include the
-following in the normal [alignment review](maintenance-checklist.md#review-and-follow-up-procedure):
+following in the normal [alignment review](development/maintenance-checklist.md#review-and-follow-up-procedure):
 
 - The acceptance boundary and retained owner, including consumers affected by
   deletion, merging, selection or schedule changes.

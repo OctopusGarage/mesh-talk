@@ -40,7 +40,7 @@ covering the landing page and current help. Its `--url` defaults to
 without credentials, query or fragment. It excludes the separately owned `market/`
 assets. Serve output over HTTP for local preview. Explicit `.md` files work on
 static hosting; `Accept: text/markdown` is not implemented for HTML URLs.
-See [publication contracts](../../docs/help-system.md#public-discovery-and-factual-accuracy).
+See [publication contracts](../../docs/development/help-system.md#public-discovery-and-factual-accuracy).
 
 ## MCP client configuration
 

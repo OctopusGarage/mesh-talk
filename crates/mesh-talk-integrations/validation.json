@@ -19,15 +19,15 @@
       ],
       "capability": {
         "summary": "Expose a bounded loopback HTTP adapter and public static discovery over the existing scoped integration service.",
-        "guide": "docs/bot-integrations.md#api-discovery-and-authentication",
+        "guide": "docs/features/bot-integrations.md#api-discovery-and-authentication",
         "invariants": [
           {
             "name": "Public discovery contains no credential values, principal or conversation scope; operation routes retain existing grant and session authority.",
-            "reference": "docs/bot-integrations.md#api-discovery-and-authentication"
+            "reference": "docs/features/bot-integrations.md#api-discovery-and-authentication"
           },
           {
             "name": "Numeric loopback Host, browser-origin rejection, bounded input/requests/connections and deadlines guard the local transport.",
-            "reference": "docs/bot-integrations.md#api-discovery-and-authentication"
+            "reference": "docs/features/bot-integrations.md#api-discovery-and-authentication"
           }
         ]
       },
@@ -56,15 +56,15 @@
       ],
       "capability": {
         "summary": "Enforce grant expiration at authorization and provide a bounded metadata-only recent-send projection from the encrypted registry.",
-        "guide": "docs/bot-integrations.md#lifecycle-and-authority",
+        "guide": "docs/features/bot-integrations.md#lifecycle-and-authority",
         "invariants": [
           {
             "name": "A captured commit authority cannot outlive its grant deadline or regain authority after a process-local clock rollback.",
-            "reference": "docs/bot-integrations.md#lifecycle-and-authority"
+            "reference": "docs/features/bot-integrations.md#lifecycle-and-authority"
           },
           {
             "name": "Recent desktop sends are filtered by exact client and exclude bodies, bearer credentials, operation IDs and message IDs.",
-            "reference": "docs/bot-integrations.md#revoke-inspect-and-stop"
+            "reference": "docs/features/bot-integrations.md#revoke-inspect-and-stop"
           }
         ]
       }
@@ -90,15 +90,15 @@
       ],
       "capability": {
         "summary": "Describe only granted destinations using known display names while preserving exact destination IDs for sends.",
-        "guide": "docs/bot-integrations.md#api-discovery-and-authentication",
+        "guide": "docs/features/bot-integrations.md#api-discovery-and-authentication",
         "invariants": [
           {
             "name": "Status authorization and the returned message ID must refer to the same retained acceptance record.",
-            "reference": "docs/bot-integrations.md#send-retry-and-inspect-acceptance"
+            "reference": "docs/features/bot-integrations.md#send-retry-and-inspect-acceptance"
           },
           {
             "name": "Granted account names resolve from profiles or verified discovery, including offline contacts; unknown names fall back to IDs and ungranted contacts remain undisclosed.",
-            "reference": "docs/bot-integrations.md#api-discovery-and-authentication"
+            "reference": "docs/features/bot-integrations.md#api-discovery-and-authentication"
           }
         ]
       },

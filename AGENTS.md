@@ -15,8 +15,8 @@ future work.
   clearing the WebView. Use those answers when selecting implementation and tests.
 
 - For new events, subscriptions, timers and polling changes, consult the
-  [event-driven design guide](docs/event-driven-design.md) and
-  [scheduled work guide](docs/scheduled-work.md) before editing.
+  [event-driven design guide](docs/architecture/event-driven-design.md) and
+  [scheduled work guide](docs/architecture/scheduled-work.md) before editing.
 
 - For background work, synchronization, storage, caching or UI-state changes, read
   [performance requirements](docs/performance-requirements.md). Identify the work
@@ -27,7 +27,7 @@ future work.
   rules when a confirmed defect reveals a new pattern.
   Apply the [headless post-office checklist](docs/performance-requirements.md#headless-post-office-nodes)
   to relay changes and register background work with the
-  [existing event or scheduling owner](docs/event-driven-design.md#register-relay-work-with-its-owner).
+  [existing event or scheduling owner](docs/architecture/event-driven-design.md#register-relay-work-with-its-owner).
 
 - Before implementing, refactoring, fixing or reviewing code, read the
   [AI coding reliability guide](docs/ai-coding-reliability.md), select the rules
@@ -44,7 +44,7 @@ future work.
 - Before adding or changing a log statement, diagnostic event or support export,
   consult the [operational logging contract](docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
   Check which host receives the record and which fields it may retain or export.
-  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/sdk-business-boundary.md#receiving-sdk-diagnostics).
+  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/architecture/sdk-business-boundary.md#receiving-sdk-diagnostics).
 
 ## Project Structure & Module Organization
 
@@ -114,7 +114,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Domain Language
 
-- `CONTEXT.md` is the canonical domain glossary. `docs/domain-design.md` indexes
+- `CONTEXT.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
   the modeling references and defines DDD vocabulary and naming translations.
 - Distinguish local users, accounts and devices; desktop, transport and ratchet
   sessions; discovery, presence, custody, recipient delivery and read state.
@@ -126,10 +126,10 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 ## Architecture & Components
 
 - Before adding a send, sync or retrieval path, select its audience, entry point and
-  completion evidence in the [communication channel guide](docs/communication-channels.md).
+  completion evidence in the [communication channel guide](docs/architecture/communication-channels.md).
 - For changes to shared communication, crypto, replication or storage mechanisms, apply the
-  [SDK ownership decision](docs/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
-- Before adding business logic, consult [module ownership and reuse](docs/module-boundaries.md),
+  [SDK ownership decision](docs/architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
+- Before adding business logic, consult [module ownership and reuse](docs/architecture/module-boundaries.md),
   inspect the owning module and its callers, and extend its existing implementation.
   Parallel tasks should name their owned paths and shared-interface dependencies;
   coordinate changes to shared interfaces through one integration owner. Keep
@@ -178,7 +178,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 - Keep automated local tests off the developer’s foreground desktop. Use headless
   browser tests or background-only native checks. Follow the [desktop isolation
-  rule](docs/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
+  rule](docs/development/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
 
 - Integration coverage in `crates/mesh-talk-core/tests/` and `node/node_tests.rs`; embed
   unit tests near the code. Networking/crypto changes ship a loopback integration assertion.

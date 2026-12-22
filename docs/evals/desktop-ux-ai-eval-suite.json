@@ -684,7 +684,7 @@
         "crates/mesh-talk-core/src/node/drive/catalog.rs",
         "frontend/src/features/chat/drive/DriveActions.test.ts",
         "frontend/e2e/mesh-drive.spec.ts",
-        "docs/mesh-drive.md",
+        "docs/features/mesh-drive.md",
         "frontend/src/features/chat/drive/DriveContents.tsx",
         "frontend/src/features/chat/drive/DriveNetwork.tsx",
         "frontend/src/features/chat/drive/driveRemote.ts",
@@ -1438,7 +1438,7 @@
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/CreateChannelDialog.tsx",
         "frontend/src/components/Logo.tsx",
-        "docs/settings.md",
+        "docs/features/settings.md",
         "frontend/e2e/macos-titlebar.spec.ts",
         "frontend/e2e/ui-audit-shell.spec.ts"
       ]
@@ -1465,7 +1465,7 @@
         "frontend/e2e/macos-titlebar.spec.ts",
         "frontend/e2e/nearby-posts.spec.ts",
         "frontend/e2e/moments.spec.ts",
-        "docs/settings.md"
+        "docs/features/settings.md"
       ]
     },
     {
@@ -1490,7 +1490,7 @@
         "frontend/e2e/macos-titlebar.spec.ts",
         "frontend/e2e/mesh-drive.spec.ts",
         "frontend/e2e/message-favorites.spec.ts",
-        "docs/settings.md"
+        "docs/features/settings.md"
       ]
     },
     {

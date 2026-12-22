@@ -3,7 +3,7 @@
 Read this before changing background work, synchronization, storage, caches or UI
 state. Mesh Talk should cost little while waiting, load data when needed and stay
 bounded as history grows. This guide owns cross-cutting performance requirements;
-[module ownership](module-boundaries.md), [network budgets](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+[module ownership](architecture/module-boundaries.md), [network budgets](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
 and [reliability rules](ai-coding-reliability.md) own their implementation contracts.
 
 ## Preserve interactive send and receive capacity
@@ -285,7 +285,7 @@ after a stall. Apply improvements as offices reply and reject retired turns.
 Check the foreground lease test in the office custody suite. Physical phone
 suspension and routed loss still require device measurements.
 
-Direct recovery and visible DM demand use the [delivery scheduler](scheduled-work.md).
+Direct recovery and visible DM demand use the [delivery scheduler](architecture/scheduled-work.md).
 Do not scan conversations at startup or add idle polling. Bound cooldown state
 by live roster membership. Check `online_retry_`, `empty_delivery_worker_parks`
 and the desktop conversation header tests. A foreground pull inherits the
@@ -488,7 +488,7 @@ Verify idle reclamation with `mediaObjectUrlCache.test.ts`
 and real codec playback separately. Measure sustained traffic and memory
 under concurrent active video rows before increasing these limits.
 
-For [incomplete media](attachment-transfer.md#preview-an-incomplete-attachment),
+For [incomplete media](architecture/attachment-transfer.md#preview-an-incomplete-attachment),
 start work on visible, accepted offers only. Allow one thumbnail generator,
 four concurrent desktop reads, at most two per reader, and sixteen window-bound
 readers. Bound each response to 256 KiB and speculative video reads to 2 MiB
@@ -713,7 +713,7 @@ request per attempt. Send a usable relay candidate without waiting for every
 interface. Mixed mode can use available direct candidates after two seconds.
 Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
 while idle. Verify selected candidate types and stopped tracks in the
-[phone call fixture](post-office-federation.md#foreground-phone-notifications).
+[phone call fixture](network/post-office-federation.md#foreground-phone-notifications).
 
 On the phone, share identity restoration and a foreground database handle.
 Close idle borrowed connections on hide. No background polling is required.
@@ -778,7 +778,7 @@ offices. Limit presence renewal and directory exchange to eight hosts per
 pass, retaining the active route and ranking alternatives by observed cost. Reuse a failed slot within its own pool. A private gateway record is
 bounded to 16 KiB. Group verified roots by fingerprint in connection details,
 retire download URLs on close and check at most two hosts at once on demand.
-Release all foreground connection timers on hide. See [connection budgets](post-office-federation.md#foreground-phone-notifications).
+Release all foreground connection timers on hide. See [connection budgets](network/post-office-federation.md#foreground-phone-notifications).
 
 Start a single check on opening or resuming the active chat. Back off quiet
 desktop reads from five to thirty seconds. Fetch at most 32 eligible text
@@ -825,8 +825,8 @@ cannot establish the retained-workload result.
   federation convergence and return to idle. Keep receipt meanings, retention,
   authenticated scope and convergence guarantees intact.
 
-Use the existing [relay resource contracts](post-office-federation.md#indexed-relay-runtime-and-resource-bounds)
-and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpose).
+Use the existing [relay resource contracts](network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds)
+and [event and scheduling owners](architecture/event-driven-design.md#schedule-work-by-purpose).
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
 
@@ -937,7 +937,7 @@ pages. Consume it before rechecking the durable work. A retired candidate
 can cause one final scan but cannot keep a timer alive. Share the existing
 two attachment slots. After local admission contention, retain the worker
 deadline through the next attempt so repeated contention cannot renew the
-first 500 ms retry. Check the [retry owner](scheduled-work.md#choose-an-existing-owner)
+first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
 
 Do not classify a permanently retrying historical queue as an unlimited active
@@ -999,7 +999,7 @@ contact snapshots. For a healthy, single-page board, 100 hints for one device
 in one window produce one remote refresh and two local projections.
 These counts do not measure native CPU, network bytes or idle memory.
 
-The [forum exchange](communication-channels.md#optional-redistribution) uses
+The [forum exchange](architecture/communication-channels.md#optional-redistribution) uses
 one serial index reader and leaves a second slot for bodies. A V2 snapshot
 with one summary and no conditional lookups uses six application frames in
 the loopback regression, including one bounded redistribution request and
@@ -1024,7 +1024,7 @@ separately on a populated profile.
    user navigation and foreground activation. Schedule the next actual expiry or
    retry deadline. Empty success is not progress and must not keep a fast retry
    hot. Coalesce duplicate wakes; retain bounded dirty work while a task is busy.
-   Before adding a subscription or timer, use the [event-driven design guide](event-driven-design.md)
+   Before adding a subscription or timer, use the [event-driven design guide](architecture/event-driven-design.md)
    to locate the owning event and scheduling mechanisms. Reuse scoped watch
    signals for projections that can read current state. Use the existing lifecycle owner for deadlines,
    throttling, retries and periodic repair. Document the trigger, cancellation
@@ -1635,7 +1635,7 @@ these aggregates.
 Use the business owner below to choose the capture point. This inventory records
 coverage and gaps. A proposed metric needs an executable test at its owning
 boundary before it becomes a supported dashboard measure. The
-[event contract](event-driven-design.md#choose-the-right-kind-of-signal)
+[event contract](architecture/event-driven-design.md#choose-the-right-kind-of-signal)
 distinguishes committed facts from coalesced wakes and observations.
 
 | Business area | Existing diagnostic evidence | Metrics to add and event owner |
@@ -1934,7 +1934,7 @@ retired and follows the existing transport retry policy. It is not recycled as a
 clean `Limited` range turn. New-profile `More`/`Limited` retain the explicit fair
 continuation/sparse-repair behavior described above.
 
-See [bounded synchronization verification](bounded-sync.md) for the
+See [bounded synchronization verification](architecture/bounded-sync.md) for the
 verified runtime scope, test profile and remaining cold-index limitations.
 
 Retained range plans account heap separately from derived SQL storage: enforce
@@ -2201,4 +2201,4 @@ between the decoder and media encryption. Sibling transfer queues hold four
 requested by the storage view. The UI displays 20 rows per page. A configured
 budget uses logical file bytes and must never trigger automatic eviction.
 Exercise cancellation, offline storage, recovery and the large-file loopback
-in the [Favorites contract](favorites.md#ownership-and-acceptance).
+in the [Favorites contract](features/favorites.md#ownership-and-acceptance).

@@ -1,0 +1,302 @@
+# Scheduled work and recovery
+
+Use this guide when a feature needs work to run at a deadline, retry after a
+failure, or reconcile after missing an event. The [event-driven design
+guide](event-driven-design.md) owns event semantics and subscription rules.
+The [performance guide](../performance-requirements.md) owns resource budgets.
+
+The private file scheduler checks current destination eligibility before
+admission. With no retry deadline or cursor, defer route preparation to
+worker reservation. During failure backoff, compare live routes with the
+parked route set. Suppress another consent lookup only while the original
+deadline, file change generation and successful custody observation match.
+Recheck on changed inputs and before restoring a due cursor. Drop the
+observation with the continuation, including on network reset and eviction.
+Never use a scheduling observation to authorize a transfer.
+
+Once the profile publication owner has selected a recipient, the relay path
+revalidates that exact device and conversation against current signed
+discovery and privacy policy. Keep full roster reconciliation at the
+publication owner so individual attempts avoid enumerating unrelated peers.
+Peer-name projection runs on roster changes, startup and the existing repair
+deadline. A recently measured fast direct route gets a short head start of at
+most 200 ms for profile publication. A direct failure starts the relay path
+immediately, and unknown or slow routes use the existing concurrent paths.
+
+Timed account-channel maintenance treats roster, network, UI, document,
+availability and channel notifications as invalidations of the same input.
+Acknowledge the pending generations and resubscribe past any channel backlog
+before reading current state. Keep later changes pending through all waits.
+After a notification-driven turn, a new notification may wait until 500 ms
+after completion or the existing repair deadline, whichever comes first.
+Further notifications cannot extend that wait. The owner waits only on
+demand, holds no locks during the wait and drops it on cancellation.
+An early wake may reuse its fresh scheduling input for admission. Completion
+still checks current state independently. Event-only drivers keep their own
+progress behavior.
+
+When a group-control fanout is already waiting for repair, the first changed
+member route can advance its existing retry. Further roster changes for the
+same outstanding work coalesce for up to 60 seconds. An earlier ordinary
+retry still runs. Account fanout retains this credit per pending group and
+clears it on a newer journal revision. The retained channel-control worker
+coalesces roster changes across its existing sweep. New control metadata,
+network changes and explicit availability wakes keep their own admission.
+
+A channel metadata notification identifies one group. Collect changed IDs
+separately from failed controls, service them after the active cursor retires
+and revalidate each group at dispatch. Keep the existing quiet deadline and
+any earlier retry for other groups. When the metadata receiver lags, a
+page overflows or the observed route also changes, admit a broad replay.
+A narrow pass cannot acknowledge deferred roster work.
+
+For a roster-only change, compare ordinary device routes by both public keys.
+Match additions, changes, removals and renewed leases against the current
+control recipients, including invitees and retained departure targets.
+Skip an unrelated device without spending retry credit. Keep the existing
+broad replay for post-office changes, shared policy changes, lost scope,
+deferred broad wakes and unavailable or oversized book snapshots. Membership
+and permission checks still run at dispatch. Custody observes all peers.
+
+The profile publisher reads its own profile revision on committed signed-profile
+changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
+database commits supply no profile wake. A broad local mailbox source hint can
+unblock an unresolved parent, so the mailbox owner coalesces it for one second
+without extending the first deadline. An arriving relay change and explicit
+network or permission invalidation still use their existing immediate paths.
+For channel custody, compare canonical routes, lease transitions, signed
+roster metadata epoch, custody revision and sharing state before requesting
+a blocking projection read on a roster wake. Keep one pre-read hint after
+success and replace the lease map on every observation. Never skip a due
+deadline, a failed observation retry or another subscription. An unchanged
+heartbeat cannot postpone repair. Scheduling hints grant no authorization.
+
+Group recovery runs its local reception pass before the peer exchange and
+skips a second pass after a clean peer turn with no applied events. A targeted
+group wake does not reset the failure backoff of the broad repair sweep.
+Between full repairs, retry the admitted members whose exchanges failed. Recheck
+membership and routes at admission. A local repair failure retains group-wide
+work; a route change or five-minute full repair can select healthy members again.
+
+The local recovery owner drains the roster's changed device set independently
+of DM delivery. Resolve current identities against accepted group members on
+the existing blocking repair lane, releasing the roster before taking the
+channel book and releasing the book before queue admission. Coalesce matching
+members with protocol continuations. A route hint still requires local repair
+and control reconciliation. A fresh group wake in either order retains the
+whole group. Recheck current authority and routes before dialing. Leave the
+independent sibling invitation check eligible when the device is new.
+Network changes, lagged metadata, failed selection or queue overflow retain
+broad repair. A newly started full sweep consumes older roster hints.
+
+## Desktop identity recovery
+
+[Chat](../../frontend/src/store/chat.ts) retries a missed running identity observation
+once after 500 ms in the existing roster lane. Each read has a ten-second limit.
+Only local read pressure or a runtime admission timeout qualifies. The old native
+read keeps its permit until it settles. Recheck ownership and observation order
+before retrying. A second failure enters normal recovery. Authorization errors
+skip the grace period. Track the installed runtime independently of whether it
+uses bounded delivery.
+
+Keep the boot repair deadline independent of group activity. After boot failure,
+retry once every ten seconds. Foreground and owner reception hints can accelerate
+one attempt per ten seconds while idle. Only a fresh identity can restore readiness.
+Healthy sessions have no additional periodic work.
+
+## Choose an existing owner
+
+| Work | Existing entry point or reference | When to use it |
+| --- | --- | --- |
+| Batch desktop Forum route and catalog changes | [Forum reader](../../frontend/src/features/chat/nearby/nearbyReader.ts) and [shared renderer deadlines](../../frontend/src/lib/recoveryRefresh.ts) | Arm one short deadline on the first pending change. Keep dirty work while hidden. Activation with no pending work costs no reads. |
+| Refresh visible data from a scoped event | [useSerialPoll](../../frontend/src/features/chat/useSerialPoll.ts) | A renderer view needs an initial read, event-driven refresh, a foreground catch-up and a visible fallback. The hook serializes actual reads, retains one pending invalidation and stops its timer while hidden. Select a supported invalidation scope and provide the feature's snapshot read. |
+| Recheck an external setting on activation | [startRecoveryRefresh](../../frontend/src/lib/recoveryRefresh.ts) | A renderer owner needs a coalesced foreground check. Set the interval to null for activation-only recovery, as used for native notification permission. |
+| Enforce a UI read deadline | [readWithDeadline](../../frontend/src/lib/readDeadline.ts) | The WebView needs to stop waiting for a read. Its shared admission limit stays occupied until the real native operation settles. Mutations and native cancellation have separate owners. |
+| Retire expiring UI state | [Chat expiry](../../frontend/src/store/chatExpiry.ts) and [contact expiry](../../frontend/src/store/rosterRefresh.ts) | Data already supplies an expiry timestamp. Update the existing feature state so its owner can rearm the nearest deadline. The Host remains authoritative for business expiry. |
+| Observe Host work after a runtime is installed | [NodeRuntime host-task registration](../../crates/mesh-talk-core/src/node/runtime.rs) | The task belongs to an authenticated runtime. Register it with the runtime so retirement closes admission and joins owned work. Use graceful registration for adapters that need asynchronous cleanup. |
+| Rate-limit a pending Host observation | [Native reception alerts](../../src-tauri/src/reception_host.rs) | An existing watch is reliable. Await the watch and arm one delay only if a pending observation arrives before its next eligible time. |
+| Refresh from a native event with a sparse safety check | [Network cost observer](../../src-tauri/src/network_cost/mod.rs) | Native inputs may be missed or unavailable. The Linux and Windows adapter serializes the initial query, change-triggered queries and five-minute repair. macOS uses its native callback path. |
+| Project an account nickname into desktop credentials | [Account profile commit watch](../../crates/mesh-talk-core/src/node/account_profile_data/indexed.rs) and [Host runtime projection](../../src-tauri/src/runtime_bootstrap.rs) | The signed own-account profile is authoritative. Reconcile once on installation and wake on committed changes. Failed reads or credential writes retry after 500 ms. A five-minute repair deadline covers missed work. |
+| Reconcile private account access across linked devices | [Account access worker](../../crates/mesh-talk-core/src/node/account_access.rs) and [linked-device store](../../crates/mesh-talk-core/src/node/account_devices.rs) | Subscribe before the initial scan. Park without a timer when no certified sibling has an observed route. A committed certificate or a roster change can add eligible work. While a route exists, retain the worker's existing policy reconciliation and retry fences. |
+| Resume pending attachment downloads | [Participant receive worker](../../crates/mesh-talk-core/src/node/participant_runtime.rs) | Subscribe before each pass. A direct route recovery can interrupt backoff for pending work even when the address and visible presence are unchanged. Coalesce recoveries during a pass and reuse the roster’s one-minute per-device cooldown. Empty queues ignore this signal. Recheck consent and eligible sources on the next ordinary turn. |
+| Retry explicit group files and invitation assets | [Account local maintenance](../../crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs) | Select up to 128 durable candidates per page. A cooldown skip arms the earliest local deadline independently of optional attachment history. Recheck the journal and both shared worker slots on wake. A worker release requests another scan. Ordinary failures back off from ten seconds to five minutes. A retryable stream closure on the first failure shortens only the first delay to 500 ms and counts toward that backoff. On local socket pressure, retry once after 500 ms per worker key, then every ten seconds until recovery or route replacement. Local pressure never increases the failure count. |
+| Watch authorized desktop mailboxes | [Participant mailbox owner](../../crates/mesh-talk-core/src/node/public_mailbox.rs) | Start only for a configured receive grant. One pending bit per office and correspondent drives one page consumer per office. Allow four offices and four sockets total. A single writer shares a 60-second deadline across eligible offices, ranking by passive two-minute health samples without polling. Reconcile on startup, socket readiness, scope change, network restoration or a matching open conversation. Up to four sockets ping after 25 seconds and require a pong within 10 seconds. Retry disconnected groups on a five-second doubling schedule capped at 60 seconds, subtracting up to 999 ms of jitter. Omit denied mailbox challenges. A fully denied group waits for a policy or network change. Read one checkpoint on first use and save at most once per nonempty page. Retire listeners on policy change and stop all work with the participant. |
+| Schedule retries for delivery | [Core delivery retry owner](../../crates/mesh-talk-core/src/node/delivery_retry.rs) and [file delivery scheduler](../../crates/mesh-talk-core/src/node/delivery_runtime.rs) | First acceptance admits one send per destination. A clean incomplete direct exchange may return that exact event to ordinary admission for one additional four-turn payload batch. A direct durable Have permits one four-turn receipt-only batch. Neither batch can rearm itself. A partial speculative receipt pull cannot admit another payload. New direct demand takes priority over queued continuations. Pending account text envelopes without confirmed mailbox custody also admit mailbox-only recovery when a permitted office returns or a retry deadline expires. The delivery owner admits up to 16 references per batch, starting at three seconds and doubling to one minute. Exact custody, cancellation or delivery retires that destination’s deadline. A sibling device’s confirmation preserves the remaining recipient devices’ mailbox retries; reopening reconstructs eligible pending work from the outbox. A later verified recipient online transition admits retained messages up to ten days old, in pages of 16 destination references. For account DMs, seek pending logical IDs by recipient account and send time. Prepare at most one missing device envelope per worker turn under the existing delivery journal, preserving the original logical ID. A changed or freshly recovered direct endpoint, recovered authentication and an online desktop DM opening each admit the newest 16 outstanding device references within that window, with separate one-minute cooldowns per live device. Only the latest foreground hint waits for the existing pull lane. Recheck public presence and existing verified or bridged pull authority before reconciling that peer. Opening a DM gives no new authority. Window focus, timer repair and uninterrupted heartbeats do not rearm those messages. A brief cross-network gap preserves [participant continuity](../network-design-reference.md#person-presence-contract). Late signed receipts remain eligible. Keep its destination keys, retry eligibility, worker limits and durable progress with that owner. After an empty successful scan with no admitted file/control work and no verified or bridged pull demand, rely on accepted-work and route signals with a five-minute repair deadline. Errors retain the normal recovery pace. |
+| Combine multiple deadlines with changes | [Core profile publication loop](../../crates/mesh-talk-core/src/node/runtime.rs) | A runtime owner already has change subscriptions, pending operations and semantic deadlines. Await the nearest known deadline alongside those signals. |
+
+Reuse the entry point that already owns the business work. Reference examples
+show the scheduling pattern to follow when a different lifecycle or authority
+requires its own owner.
+
+Drive progress registers a native wake with the serial view reader. A successful
+registration switches to sparse repair after a catch-up read. Favorites display
+and membership expiry use the shared renderer deadline timer while retaining
+their own wall-clock and data authority. The Bridge Directory worker parks its
+renewal tick while discovery policy disallows registration; policy and network
+changes can still wake it, and eligibility restoration starts a wave immediately.
+
+Linked-account adoption starts its 90-second deadline before acquiring the node
+read lock. Preparation, runtime installation and credential application share
+that deadline. A missing adoption record permits installation-only completion
+for older pairing flows. A read or decoding failure stops the restart. Subscribe
+before checking the snapshot so a commit during setup can wake the command.
+
+## Component contracts for new registrations
+
+These contracts define how a shared scheduling component should behave when
+features with matching needs adopt it. The table above links to callable
+interfaces in the current code. Each runtime keeps its own executor and task
+ownership.
+
+| Component contract | Register with | Wake and completion |
+| --- | --- | --- |
+| Keyed deadline | Owner, work key, next eligible time and operation | Replacing a pending key updates its due time. Cancellation removes pending work. Recheck authority and deadline before an admitted operation acts. Park when the owner has no deadlines. |
+| Serial refresh with repair | Owner, scoped wake, snapshot read, publish callback and repair policy | Register before the initial read when changes can race startup. Run one real read at a time and retain one dirty indication. On foreground, subscription lag or a repair deadline, read current state once. |
+| Keyed retry | Owner, operation key, retryable outcomes, backoff bounds and the earliest permissible time | Keep the original work pending and retry one admitted attempt. Success removes the retry. Terminal failure, expiry or retirement stops it. Allow a dependency event to accelerate retry only within the owning policy. |
+| Active cadence | Owner, start/stop conditions and overdue policy | Tie ticks to the active session or interaction. Skip obsolete ticks after stalls or resume unless the protocol explicitly requires another behavior. |
+
+A registration should declare:
+
+- **Identity and lifetime.** Name the runtime, account, view or operation owner
+  and the smallest useful key. Define whether registering the same key replaces
+  its work or requests one follow-up. Return a disposal path or register the
+  task directly with its lifecycle owner.
+- **Time model.** Use monotonic time for delay, throttle and backoff. Derive a
+  wait from authoritative wall-clock deadlines for persisted expiry or leases,
+  then recompute against that authority after resume or clock adjustment.
+- **Execution budget.** Bound the number of pending keys and active operations.
+  Define capacity behavior, such as folding invalidations together or deferring
+  work to an existing durable queue. Keep database and network work outside
+  scheduler locks. Independently verify current authority before committing.
+- **Recovery.** Define the source of truth and the event or failure the repair
+  covers. Make boot, reconnect, foreground and overdue work explicit. After a
+  long sleep, reconcile the current state once and rearm from the remaining
+  work, unless the owning contract requires processing each missed deadline.
+- **Cancellation.** Distinguish removing a timer from retiring admitted work.
+  A caller timeout cannot free capacity that the native operation still owns.
+  Cancel or join outstanding work through the runtime owner. Reject stale
+  completions after account, runtime or view replacement.
+
+For example, a settings panel that reads sync status should register with the
+existing serial refresh hook and select the relevant invalidation. The feature
+provides its scoped query and current-owner result handler. Device linking
+subscribes to same-owner sync status and retains its five-second visible fallback
+for time-derived availability changes. The hook owns event
+delivery, one in-flight read, foreground refresh, hidden behavior and cleanup.
+A delivery retry instead registers with the Core delivery owner so it retains
+durable work identity and the existing policy for eligible destinations.
+
+## Refactor and verify a scheduling path
+
+1. Record the current cadence, trigger, work per tick, overlap, stop condition
+   and recovery guarantee. Count task wake opportunities separately from OS
+   wakeups. Tokio timers and WebView timers run on their existing executors.
+2. Convert revision-checking idle timers first. Next, compare duplicate
+   foreground repair and deadline paths for matching lifecycle semantics. Trace
+   Core account reconciliation before changing it. Its storage and reconnect
+   recovery need explicit proof.
+3. Test a quiet window and return to idle. Cover a change while work runs,
+   replacement of a pending deadline, failure and later recovery, late
+   completion after retirement, and the applicable sleep/resume behavior.
+   Use simulated time for scheduling contracts and native measurements for
+   wakeups, CPU and latency.
+4. Move two consumers to a shared component only after their policies match.
+   Keep first and second caller tests, and record the owning contract and
+   measurements. Reuse timers within an owner before considering coordination
+   across independent executors or processes.
+
+
+Group file discovery retains its existing cursor, wake subscriptions and
+repair deadline. Each bounded transcript page advances over all examined
+ordinals and loads bodies only for indexed manifest candidates. The scheduler
+still verifies the decoded manifest and current authorization before enqueueing.
+A blocked manifest retains the examined prefix for the next retry. Storage
+rewrites and changed discovery authority invalidate that prefix. With a ready kind
+index, ordinary message, reaction, read-marker and profile appends leave the
+scan position intact. Control changes, file-change signals and destructive
+revisions still reopen discovery. A cold index uses the full source revision.
+
+Renderer recovery registrations share one monotonic deadline timer and window
+lifecycle subscription per WebView. Use `useSerialPoll` for a serial snapshot
+read and `startRecoveryRefresh` for an owner that already serializes its work.
+Presentation-only registrations park on hide or minimize. Network inventory
+readers can select `connectivity` to wake on browser online/offline changes.
+Keep a visible repair deadline for SSID or interface changes that preserve
+connectivity. The sidebar checks addresses every visible minute. For unchanged
+addresses, space Wi-Fi name probes five minutes apart after a successful read
+or two misses. Keep the previous name through one miss and retry after a
+minute. Address changes retire the old name immediately. Connectivity events
+can refresh the name even if the address is reused. Keep this hint in the
+mounted sidebar and out of storage and logs.
+
+Retiring a registration cancels its pending wake. In-flight native
+reads retain their original admission and authority checks. Use `startTrackedRead`
+when a shared key or serial reader needs both the UI result and native settlement.
+Window activation batches deadline changes across all participating readers.
+The scheduler regression measures one deadline scan and one timer rearm for a
+focus transition with 10, 100 and 500 active registrations. Serial readers
+coalesce foreground hints in one turn and while serving an activation. A business
+invalidation during that read still requests a follow-up. Hidden attachment views
+defer file and document checks until presentation resumes.
+
+## Mobile conversation replies
+
+Phone linking opens the camera only on an explicit scan. Keep one 720 × 720
+frame in flight in a local worker and wait at least 180 ms between attempts.
+Stop capture on recognition, cancellation, backgrounding, error or timeout.
+The contact picker reads once on entry or manual refresh and discards late
+results on exit. It owns no presence timer or persistent roster.
+
+On chat open, route change and completed submission, inspect the phone's
+bounded outbox (at most 256 entries) for eligible work. Do not infer queue
+state from the 32 visible messages. A denial or invalid proof pauses that
+submission across reloads until explicit retry. Automatic recovery shares
+the existing foreground timer. No idle outbox scans are added. Persist up
+to four failed recovery submissions after crossing first sends. A denial
+or invalid proof stops them sooner. Ordinary submissions skip unexpired
+custody. Manual deposit can explicitly transfer the message to an office.
+
+The PWA editor and history view each coalesce local changes with one
+200 ms timeout. Input saves encrypted text and its quoted excerpt. The active editor broadcasts only a committed revision to same-installation windows. A matching revision requires no read. Coalesce overlapping changes into a trailing read, keep unsaved edits, and check again on foreground return. Close the subscription on page hide or conversation replacement. Scrolling or closing search
+saves the visible message and its offset. Skip identical projections.
+Leaving the chat or hiding the page flushes pending work where possible.
+Neither timeout repeats or initiates a network request. The enrollment
+fixture verifies persisted drafts and reading positions on reload.
+
+The open PWA conversation owns one reply timer. Start when a verified chat opens,
+check up to eight replies per pass, and back off from 5 to 10, 20 and 30 seconds
+when unchanged. With office presence enabled, cap the interval at six
+seconds during active renewal. Reuse that pass for an authorized desktop
+recovery read at most once every 30 seconds on backup, or on explicit refresh.
+Skip automatic return while any submission or receipt needs the office.
+A failed read waits 30 seconds. During bounded automatic send recovery the
+same timer drives the next attempt. Once attempts are exhausted or an
+explicit retry is required, resume normal inbox checks without resubmitting
+paused messages. Pause while sending, offline, hidden, in settings or
+outside the conversation. Recheck visibility, connectivity, conversation and
+route ownership after saving a fallback route and before reading it. No worker
+polls in the background. Verify foreground receipt without a refresh in
+`scripts/e2e-pwa-enrollment.mjs`.
+
+Reopening the last successful conversation on the same route within five
+seconds preserves the next read deadline. A route change, manual refresh,
+network recovery or queued send does not wait for that window. Exercise
+rapid reopening and encrypted full/conditional reads in the enrollment test.
+The details sheet shares a pending check of the latest delivered office ID.
+Reuse only a positive result for five seconds on the same binding, chat and
+route. Refresh, backgrounding or disconnection invalidates it. A failure or
+missing copy can be retried immediately.
+
+The first unpublished sibling revision opens a fixed 500 ms window. Release
+the newest revision at its deadline even during continuous changes. Roster
+and completion events must not publish a newer revision early. Keep existing
+retry and repair budgets. An idle batch owns no deadline. Test this with
+`phone_history_burst_has_one_fixed_deadline_and_no_idle_timer`.
+
+Sent-history recovery has no timer. Startup, foreground return and connectivity
+recovery seek the first pending encrypted copy per peer. Receipts and trusted
+desktop reads can retry the current conversation. Acknowledged IDs retire in
+the same transaction as their conversation checkpoint. Pause between batches
+when hidden or offline. See [phone history](../decisions.md) and the
+[operator bridge](../network/post-office-federation.md#browser-access-and-public-post-office)
+for separate storage and notification budgets.

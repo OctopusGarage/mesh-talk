@@ -44,4 +44,4 @@ On macOS, the native window controls differ from the Windows and Linux window ch
 
 ## Further reference
 
-[Settings and ownership](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md)
+[Settings and ownership](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md)

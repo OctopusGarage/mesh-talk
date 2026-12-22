@@ -206,7 +206,7 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Further reference
 
-[File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
+[File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md#receiving-and-saving-files)
 
 ## Choose photos and videos on Mac
 

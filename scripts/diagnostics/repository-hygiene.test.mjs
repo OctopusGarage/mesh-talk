@@ -48,9 +48,9 @@ test("allows maintained scripts, guides and executable evaluation fixtures", (t)
   const f = fixture(t);
   for (const path of [
     "scripts/release/verify.mjs",
-    "docs/module-boundaries.md",
+    "docs/architecture/module-boundaries.md",
     "docs/evals/ai-eval-suite.json",
-    "docs/multi-device-sync-design.md",
+    "docs/architecture/multi-device-sync-design.md",
   ])
     f.add(path);
   assert.equal(f.run().status, 0);

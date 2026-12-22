@@ -45,4 +45,4 @@ See [Privacy controls](privacy.md) to separate local screen protection from netw
 
 ## Further reference
 
-[Device privacy and notifications](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/privacy-controls.md)
+[Device privacy and notifications](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/privacy-controls.md)

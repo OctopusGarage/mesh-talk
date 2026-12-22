@@ -20,7 +20,7 @@ The site and README may summarize a capability, but link to its owning guide
 for setup, flags, support matrices, and changing limits. Do not copy a CLI option
 table, release procedure, or full feature inventory into either overview.
 
-The [change alignment checklist](maintenance-checklist.md) owns the cross-surface
+The [change alignment checklist](development/maintenance-checklist.md) owns the cross-surface
 maintenance inventory: select applicable items when behavior changes, identify
 generated and externally published consumers, and record evidence or follow-ups
 in the PR. This guide owns writing and audience rules; the checklist links to
@@ -28,7 +28,7 @@ existing owners rather than duplicating their product contracts.
 
 ## Shared domain language
 
-[CONTEXT.md](../CONTEXT.md) owns domain definitions; [DDD conventions](domain-design.md)
+[CONTEXT.md](../CONTEXT.md) owns domain definitions; [DDD conventions](architecture/domain-design.md)
 own modeling vocabulary, identifier mappings and the reference index. Use those
 terms in guides, code comments and reviews. Keep technical invariants in the
 architecture/network references and implementation ownership in the module map.
@@ -52,7 +52,7 @@ changed most recently:
 4. **Offline delivery:** optional peer-operated post offices temporarily hold
    recipient-encrypted events, subject to capacity and a 30-day maximum age.
    Explicitly selected plaintext attachments use signed plaintext custody grants.
-   See the [attachment transfer architecture](attachment-transfer.md).
+   See the [attachment transfer architecture](architecture/attachment-transfer.md).
 5. **Reconnection and group recovery:** authorized members with sharing enabled can
    supply retained messages and eligible file chunks, even without the original
    sender. A reachable source, receiving approval and retained content are required.
@@ -71,11 +71,11 @@ peer recovery check is a local observation, not proof that every offline device
 has no additional history. Calls and linked-device synchronization have their own
 reachability requirements. Link to [the glossary](../CONTEXT.md),
 [network contracts](network-design-reference.md) and
-[group reception](group-conversation-reception.md) for the authoritative definitions.
+[group reception](features/group-conversation-reception.md) for the authoritative definitions.
 
 ## Public documentation styling
 
-The [public discovery contract](help-system.md#public-discovery-and-factual-accuracy)
+The [public discovery contract](development/help-system.md#public-discovery-and-factual-accuracy)
 owns canonical URLs, Markdown exports, sitemaps, application metadata and product
 fact consistency. Generate the [PWA protocol binding](../tools/help/README.md)
 before building the site with `node tools/help/build-site.mjs --out <dir>`;
@@ -303,8 +303,28 @@ The [user manual](help/README.md) owns task-oriented steps and menu locations.
 Its English Markdown and catalog generate the online reader, offline help and AI
 exports. Maintain those sources rather than editing generated pages or keeping
 a separate Wiki copy. Existing feature guides retain detailed policy ownership.
-See [help system maintenance](help-system.md) for supported Markdown, stable IDs,
+See [help system maintenance](development/help-system.md) for supported Markdown, stable IDs,
 version scope, controlled UI targets and focused validation.
+
+## Where to put a guide
+
+Use the [documentation map](README.md) to find the existing owner first.
+Keep cross-project references, review policies and release inputs at the root.
+Place focused guides by the question they answer.
+
+| Directory       | Reader's question                                           |
+| --------------- | ----------------------------------------------------------- |
+| `help/`         | How do I complete a task in the app?                        |
+| `features/`     | What does this feature do and what are its limits?          |
+| `architecture/` | Which component owns this behavior and how does it work?    |
+| `network/`      | How do peers and relays connect, and how do I operate them? |
+| `requirements/` | What outcomes and acceptance criteria are proposed?         |
+| `development/`  | How do I maintain, validate or merge a change?              |
+
+Link new guides from the map. When moving a guide, check relative links in
+both directions, validation contracts, evaluation inputs and the public
+reference list in [the site builder](../tools/help/reference.mjs). Published
+reference URLs use the filename, so keep those names unique across directories.
 
 ## Repository hygiene
 
@@ -325,7 +345,7 @@ visual baseline, not as a diary of an earlier investigation.
 
 `docs/evals/` accepts only its README, named `*-suite.json` inputs,
 `module-coverage.json` and reusable Markdown prompts. Operational validation
-guidance belongs in [platform validation](platform-validation.md),
+guidance belongs in [platform validation](development/platform-validation.md),
 [quality gates](quality-gates.md) or the [testing workflow](testing-feedback-loop.md).
 
 `.gitignore` owns the artifact policy. `node scripts/check-repository-hygiene.mjs`

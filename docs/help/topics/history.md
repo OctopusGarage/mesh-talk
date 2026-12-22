@@ -144,4 +144,4 @@ Local retention and per-message expiry are separate. See [Delivery](delivery.md)
 
 ## Further reference
 
-[Retention and backup settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#retention-and-backup)
+[Retention and backup settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md#retention-and-backup)

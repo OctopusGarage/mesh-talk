@@ -10,7 +10,7 @@ this computer. You do not need a bot account, MCP setup or a CLI download.
 
 Enabling access or adding conversations asks you to verify your identity.
 Turning access off or removing conversations does not need an additional
-verification. See [sensitive operations](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/privacy-controls.md#verify-sensitive-operations).
+verification. See [sensitive operations](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/privacy-controls.md#verify-sensitive-operations).
 
 Temporary access keeps its original deadline across restarts and service retries.
 When it expires, select **One hour**, use **Renew authorization**, and verify your
@@ -36,8 +36,8 @@ update error offers a retry; a saved switch alone does not prove the service is 
 
 ## Connect through MCP instead
 
-For build alerts from a separate bot identity, configure the [messaging MCP server or CLI](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/bot-integrations.md) with a scoped client grant. Clients can inspect their allowed destinations, send text or replies and check a prior send result. They cannot read the conversation history. For questions about the software itself, use the [read-only documentation MCP](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md) to search and retrieve public help.
+For build alerts from a separate bot identity, configure the [messaging MCP server or CLI](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/bot-integrations.md) with a scoped client grant. Clients can inspect their allowed destinations, send text or replies and check a prior send result. They cannot read the conversation history. For questions about the software itself, use the [read-only documentation MCP](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md) to search and retrieve public help.
 
 ## Further reference
 
-[Desktop local agent access](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/bot-integrations.md#desktop-local-agent-access)
+[Desktop local agent access](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/bot-integrations.md#desktop-local-agent-access)

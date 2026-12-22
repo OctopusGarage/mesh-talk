@@ -24,7 +24,7 @@ For a CI miss or flaky fixture, identify the owning correction and focused regre
 
 ## Change alignment
 
-<!-- Use docs/maintenance-checklist.md. List only applicable M01–M20 items.
+<!-- Use docs/development/maintenance-checklist.md. List only applicable M01–M20 items.
 For each, record aligned / action required / not applicable / not checked,
 the reviewed source/scope, evidence and justified exclusions. Name an owner/role,
 tracking issue or companion PR, and completion condition for unresolved work.

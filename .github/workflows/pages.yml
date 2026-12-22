@@ -13,7 +13,7 @@ on:
       - "crates/mesh-talk-protocol/**"
       - "Cargo.lock"
       - "docs/help/**"
-      - "docs/*.md"
+      - "docs/**/*.md"
       - "specifications/*.md"
       - "SECURITY.md"
       - "tools/help/**"

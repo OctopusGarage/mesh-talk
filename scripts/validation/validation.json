@@ -135,7 +135,7 @@
         "frontend/src/lib/forwardedRecord.ts",
         "frontend/src/lib/forwardedRecord.test.ts",
         "frontend/e2e/forwarding.spec.ts",
-        "docs/message-forwarding.md"
+        "docs/features/message-forwarding.md"
       ],
       "frontend": [
         "src/features/chat/forwarding/selection.test.ts",
@@ -151,19 +151,19 @@
       ],
       "capability": {
         "summary": "Forward authorized canonical messages individually or as bounded encrypted chat records, preserving destination identity and retry-safe acceptance.",
-        "guide": "docs/message-forwarding.md",
+        "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
             "name": "Source admission rejects protected, recalled and expired messages and resolves canonical order; target access and current session authority remain required at acceptance.",
-            "reference": "docs/message-forwarding.md#source-admission-and-lifecycle"
+            "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           },
           {
             "name": "Forward batches bind stable request identities and preserve accepted item identities across partial retry and restart; attachments are independently restaged.",
-            "reference": "docs/message-forwarding.md#reliability-and-verification"
+            "reference": "docs/features/message-forwarding.md#reliability-and-verification"
           },
           {
             "name": "Merged records contain bounded versioned display snapshots and contained attachment bytes; recipients validate them without access to source conversations.",
-            "reference": "docs/message-forwarding.md#merged-record-format"
+            "reference": "docs/features/message-forwarding.md#merged-record-format"
           }
         ]
       },
@@ -189,8 +189,8 @@
         "scripts/install-post-office-turn.py",
         "scripts/install-post-office-windows.ps1",
         "scripts/diagnostics/post-office-installer.test.mjs",
-        "docs/post-office-macos-service.md",
-        "docs/post-office-windows-service.md",
+        "docs/network/post-office-macos-service.md",
+        "docs/network/post-office-windows-service.md",
         "scripts/e2e-four-machine-tailnet.py",
         "scripts/e2e-post-office-lan.py",
         "docker/post-office/Dockerfile",
@@ -200,7 +200,7 @@
       "node": ["scripts/diagnostics/post-office-installer.test.mjs"],
       "escalation": [
         "Run the four-machine tailnet test with temporary mutual pins and with installed relays. Require all 12 directed DMs, group delivery from each site and consented file hashes in both modes.",
-        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
+        "Network membership mode validates public policy/certificate before installation mutation and persists public files without authority private keys. Policy changes/renewal require restart; startup must bind the certificate to the existing device identity. Windows installer changes require native PowerShell execution in addition to macOS fixtures. Confirm a fresh managed listening record after activation on both platforms. Reject a stale log and reject missing or overridden macOS log configuration before elevation. Managed services must use main TCP 47479. Reject legacy proxy parameters before mutation and verify federation without an extra TCP listener. Managed service discovery must use dedicated UDP 47478 and shared LAN UDP 47474 on all hosts; reject other installer values before mutation. Preserve mesh identity, credentials, custody data and service configuration during updates. macOS local-build updates must retain the installed code-signing identifier and verify the staged signature before replacement; publisher-issued signatures remain intact. See docs/network/post-office-macos-service.md. Validate real service restart, LAN multicast and routed discovery on the affected host; fixture tests and listener checks do not establish local-network access. Interface handoff changes require the opt-in Docker network-namespace harness: queued and new messages must converge with authenticated receipts without process restart or manual rescan; namespace evidence is separate from physical Wi-Fi hardware."
       ]
     },
     {
@@ -289,7 +289,7 @@
           },
           {
             "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
           },
           {
             "name": "Stable and Nightly share a download-first layout, retain exact-version changes and separate optional operator instructions. Check the current curated entry for ordered categories and replay historical notes without rewriting them.",

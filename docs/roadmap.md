@@ -6,7 +6,7 @@ features and their operating contracts are documented in the
 
 ## Security and privacy
 
-Use the [security and privacy requirements](security-requirements.md) to
+Use the [security and privacy requirements](requirements/security-requirements.md) to
 evaluate address exposure to group members, relay-only delivery across all
 paths, and separate identities for different groups. Start by measuring what
 each observer can learn during discovery, messaging, file recovery and calls.
@@ -15,7 +15,7 @@ stricter modes. Anonymity remains a research goal.
 
 ## Network assistance and discovery follow-up
 
-Build on the [device controls](settings.md#network-preferences-and-effective-behavior).
+Build on the [device controls](features/settings.md#network-preferences-and-effective-behavior).
 Show active assistance by type, with bytes sent for others separately from
 personal traffic. Offer a time-limited pause from the tray. Preserve saved
 preferences across restart, sleep and account switches, and never resume a
@@ -49,7 +49,7 @@ Evaluate the reported WebView memory use and loading feel on macOS, Windows
 and Linux. Web is an optional comparison. Keep three options open: tune the
 existing Tauri UI, add another client backed by the shared core, or migrate.
 
-The [shared runtime design](shared-runtime-design.md#implementation-sequence-and-release-gates)
+The [shared runtime design](architecture/shared-runtime-design.md#implementation-sequence-and-release-gates)
 starts by extracting UI-independent Rust application code in the current
 process. A GPUI prototype can test that boundary before a framework decision.
 
@@ -92,7 +92,7 @@ latency and resource use. Cross-language bindings are a later decision.
 
 **Status:** Deferred product requirement. Let users install and update optional
 features independently while keeping the chat download small. Start with the
-[plugin requirements and acceptance criteria](plugin-requirements.md).
+[plugin requirements and acceptance criteria](requirements/plugin-requirements.md).
 Measure savings after including the host runtime and test interoperability
 with peers that lack a plugin. Coordinate the App SDK with the
 [replaceable client proposal](#replaceable-clients-and-community-marketplace).
@@ -100,13 +100,13 @@ with peers that lack a plugin. Coordinate the App SDK with the
 ## Replaceable clients and community marketplace
 
 **Status:** Future product design. See the
-[independent background service and multi-client requirements](background-service-requirements.md)
+[independent background service and multi-client requirements](requirements/background-service-requirements.md)
 for priorities and acceptance scenarios. Let users quit the desktop client
 while communication and approved tasks continue, or run a headless service
 for terminal clients and AI agents. Developers should be able to connect a
 custom client to that service or embed the engine in a standalone app.
 
-The [target architecture and staged implementation](shared-runtime-design.md)
+The [target architecture and staged implementation](architecture/shared-runtime-design.md)
 propose one runtime owner per local device profile. Authorized interfaces can
 run together and leave approved work running after they exit. Independent
 projects can ship the same UI alone or bundled with the official runtime.
@@ -122,7 +122,7 @@ clients and how those clients are reviewed and distributed.
 Mesh Talk conversations from apps they already use, such as Feishu or
 Telegram. A self-hosted bridge could use an authorized same-account node
 or run as a linked device with access to LAN or public post offices.
-See [personal messaging bridge requirements](messaging-bridge-requirements.md)
+See [personal messaging bridge requirements](requirements/messaging-bridge-requirements.md)
 for deployment options, disclosure controls and acceptance scenarios.
 
 ## Forum post and comment forwarding
@@ -164,7 +164,7 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Shared clients and post offices
 
-Follow the [shared architecture and implementation checkpoints](shared-client-office-architecture.md).
+Follow the [shared architecture and implementation checkpoints](architecture/shared-client-office-architecture.md).
 Remove office dependencies on PWA internals, migrate the browser to TypeScript
 and portable Rust, then converge LAN and public office decisions across native
 and Worker deployments. Add duplex WSS, outbound bridging, live signaling,
@@ -179,7 +179,7 @@ native binary for both peers. Physical mobile and desktop UI acceptance
 remains separate. The first milestone
 covers phone enrollment through a same-account node, two-way text DMs, offline
 queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
-and [public office setup](post-office-federation.md). The development PWA uses
+and [public office setup](network/post-office-federation.md). The development PWA uses
 the same production office as the public shell. Use `make pwa-dev-deploy`
 for the Cloudflare prerelease site. Both sites publish the same PWA build
 for a given revision. Keep the existing development origin
@@ -190,7 +190,7 @@ channel. Switching origins requires separate enrollment. A hosting provider
 does not determine the channel or the messaging route. Cache the shell for
 offline launch and review who can publish scripts on the entire origin.
 
-After PC-to-PC control, evaluate the [PWA as a remote controller](remote-control-requirements.md#later-pwa-controller).
+After PC-to-PC control, evaluate the [PWA as a remote controller](requirements/remote-control-requirements.md#later-pwa-controller).
 Phone pairing and messaging grants do not authorize remote desktop access.
 
 ### Device identity and HTTPS access
@@ -216,7 +216,7 @@ the user's public-network consent. A manual preference is optional.
 
 **Partial.** The paired computer supplies verified contacts and avatar revisions.
 The phone can replicate encrypted snapshots through approved offices and
-renew foreground leases outside chat. See [limits and scope](post-office-federation.md#phone-directory-replicas).
+renew foreground leases outside chat. See [limits and scope](network/post-office-federation.md#phone-directory-replicas).
 Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
 mail independently, but native directory lookups currently use a bridge.
 
@@ -285,7 +285,7 @@ from delivery.
 ### Public service and custody
 
 Deploy the Cloudflare service independently. Reuse the existing [post-office
-contracts](post-office-federation.md) for envelopes, deduplication, retention,
+contracts](network/post-office-federation.md) for envelopes, deduplication, retention,
 capacity and receipts. Add per-account admission and quotas, revocable device
 credentials and rate limits. Revoking one account must terminate its active
 access while other accounts continue operating. Clients retain authority over
@@ -308,7 +308,7 @@ Resume foreground sync after suspension. Consider lock-screen push separately.
 ### Independent sent history for linked devices
 
 The phone can now publish new sent texts to its paired computer through
-a [separately granted mailbox](post-office-federation.md#paired-computer-history).
+a [separately granted mailbox](network/post-office-federation.md#paired-computer-history).
 Other linked computers use native account sync after that computer imports.
 Direct publication remains the fallback for deployments without this grant.
 Extend independent retrieval to additional certified devices and verifiable
@@ -402,7 +402,7 @@ distributed audio for larger groups. Keep the one-call override available.
 
 **Status:** Long-term evaluation. Start by measuring whether a large transfer
 on a shared uplink disrupts a call or delays chat. Preserve the separate
-[delivery requirements](communication-channels.md#choose-by-delivery-requirements)
+[delivery requirements](architecture/communication-channels.md#choose-by-delivery-requirements)
 for messages, attachments, signaling and live media.
 
 1. **Establish a baseline.** Run a call alone, a large attachment alone, then
@@ -446,7 +446,7 @@ are released when their owners have no remaining work.
 
 ### Preview before full transfer and playback while downloading
 
-The [partial media path](attachment-transfer.md#preview-an-incomplete-attachment)
+The [partial media path](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 supports direct author thumbnails and seekable video reads from signed chunks.
 The remaining acceptance work covers native decoders and physical networks. Measure time to first recognizable image and first playable
 frame separately from verified export. Include cold history, remount, a slow
@@ -470,8 +470,8 @@ sender, and a recipient with no local copy.
 ## Remote computer control
 
 **Status:** Experimental viewing supports one-time approval and
-[pre-authorized viewing](remote-control-requirements.md#prepare-a-computer-before-leaving)
-between linked desktops. [Experimental Mac and Windows control](remote-control-requirements.md#experimental-desktop-input)
+[pre-authorized viewing](requirements/remote-control-requirements.md#prepare-a-computer-before-leaving)
+between linked desktops. [Experimental Mac and Windows control](requirements/remote-control-requirements.md#experimental-desktop-input)
 adds explicit keyboard and pointer permission for one display per visit.
 A macOS, Windows or Linux desktop can request control of a linked Mac or Windows PC.
 Linux hosts remain view-only.
@@ -479,7 +479,7 @@ Physical LAN and cross-network acceptance remain open. Require explicit host aut
 visible session state and immediate local stop. Let the owner approve a
 specific PC before leaving home and reconnect without local confirmation.
 
-Desktop users can select a [trusted STUN and TURN issuer](post-office-federation.md#one-to-one-call-deployment).
+Desktop users can select a [trusted STUN and TURN issuer](network/post-office-federation.md#one-to-one-call-deployment).
 Verify mapped direct paths and automatic TURN selection across independent
 public networks. The [Linux installer](post-office-release.md#linux-office-with-coturn)
 provisions both services. Desktop setup can consult two trusted offices.
@@ -487,7 +487,7 @@ The foreground viewer can recover from up to three interruptions with
 fresh authorization after each established visit. The initial media route
 sets the requested video budget. Prepared access supports adjustable grant
 and visit limits and explicit text exchange during control. Picker grants end
-when capture stops. [Saved access and monitor switching](remote-control-requirements.md#saved-access-and-monitor-switching)
+when capture stops. [Saved access and monitor switching](requirements/remote-control-requirements.md#saved-access-and-monitor-switching)
 use a separate local policy with fresh native capture on macOS 14+ and Windows.
 Physical restart and mixed-DPI acceptance remain open. The native host honors
 local access windows and keep-awake settings. Best-effort scheduled wake
@@ -498,12 +498,12 @@ can use TURN for media. The dual-NAT fixture covers media across isolated
 gateways. Real public dual-NAT acceptance remains outstanding outside this
 implementation milestone. Track Cloudflare public-office signaling, optional
 [built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity) and
-the [PWA controller](remote-control-requirements.md#later-pwa-controller) as
+the [PWA controller](requirements/remote-control-requirements.md#later-pwa-controller) as
 separate routes and clients with their own acceptance evidence.
 
 ## Decentralized shared storage for groups
 
-[Group files](mesh-drive.md#group-files) supports explicit replication between
+[Group files](features/mesh-drive.md#group-files) supports explicit replication between
 members. A current member can retain and serve a separate copy while the
 uploader is offline. A unified cross-host catalog, coordinated deletion
 and delegated group hosting without a member device remain open.
@@ -513,13 +513,13 @@ and delegated group hosting without a member device remain open.
 **Status:** Proposed optional application. Start with offline desktop playback
 of local and personal Drive files. Add streaming from authorized devices,
 explicit offline saves and shared playlists in later stages. Use Music to
-validate [independent installation](plugin-requirements.md) while keeping
+validate [independent installation](requirements/plugin-requirements.md) while keeping
 chat usable without the player. See the [Mesh Music requirements and
-acceptance scenarios](music-player-requirements.md).
+acceptance scenarios](requirements/music-player-requirements.md).
 
 ## Private Markdown notes across linked devices
 
-**Status:** [Desktop implementation](multi-device-sync-design.md#desktop-private-notes)
+**Status:** [Desktop implementation](architecture/multi-device-sync-design.md#desktop-private-notes)
 with offline Markdown editing, search, preview, pinning, trash, import and
 export, linked-device conflict handling and explicit text snapshots.
 Validate native file downloads, restart and recovery on physical desktops.
@@ -528,7 +528,7 @@ Live sharing would require separate recipient access and revocation rules.
 
 ## Contribution incentives and resource priority
 
-The [first version](settings.md#declared-group-sharing) trusts the latest
+The [first version](features/settings.md#declared-group-sharing) trusts the latest
 explicit sharing choice in each group. A member can declare willingness and
 provide no service. Keep this distinction visible and preserve saved choices
 when introducing stronger evidence. No contribution history is collected.
@@ -561,7 +561,7 @@ compete for upload capacity on this device.
 
 ### Future scheduling and admission options
 
-Under [Network assistance](settings.md#network-preferences-and-effective-behavior),
+Under [Network assistance](features/settings.md#network-preferences-and-effective-behavior),
 evaluate a separate preference for verified help on this device. Apply it to optional
 outgoing assistance. Preserve the master switch, service permissions, membership,
 privacy, network cost and capacity checks. Denied requests stay denied.

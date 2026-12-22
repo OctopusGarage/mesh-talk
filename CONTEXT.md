@@ -2,7 +2,7 @@
 
 Mesh-Talk supports private conversations between authenticated participants across
 local and existing routed networks, with optional peer-operated encrypted custody.
-This is the canonical glossary; [DDD conventions](docs/domain-design.md) own its
+This is the canonical glossary; [DDD conventions](docs/architecture/domain-design.md) own its
 use in code, ownership decisions and documentation.
 
 ## Identity and access
@@ -74,7 +74,7 @@ _Avoid_: user, contact, member as interchangeable names.
 **Contact**:
 An account represented in local conversation/contact state. Contact visibility
 is separate from discovery, delivery permission and channel membership.
-Automatic [never-chatted contact expiry](docs/privacy-controls.md#discovered-contacts-without-chat-history)
+Automatic [never-chatted contact expiry](docs/features/privacy-controls.md#discovered-contacts-without-chat-history)
 is a local presentation policy, distinct from personal conversation removal.
 _Avoid_: online peer, accepted member.
 
@@ -194,7 +194,7 @@ content. It has its own destination identity and delivery lifecycle. A merged
 chat record contains historical display snapshots attributed by the forwarder;
 those labels are not new signatures by the historical authors.
 _Avoid_: original message identity, authenticated original author, shared source file capability.
-See [Message forwarding](docs/message-forwarding.md).
+See [Message forwarding](docs/features/message-forwarding.md).
 
 **Message favorite**:
 An account-owned saved item containing one or more ordered message snapshots and
@@ -204,13 +204,13 @@ Collection UI label: **Favorites**. An item without
 a title is an **Untitled favorite**. Do not use “Saved Messages”
 as either feature's UI label.
 _Avoid_: Message Yourself, self-chat, pinned contact or pinned conversation.
-See [Favorites](docs/favorites.md).
+See [Favorites](docs/features/favorites.md).
 
 **Recovery archive**:
 A user-created encrypted snapshot protected by a separate recovery key. Desktop
 backups reuse a key acknowledged once and retained in encrypted local-user storage;
 older archives still need their original keys. Restore retains account identity
-but creates a new device identity. See [backup and recovery](docs/backup-recovery.md).
+but creates a new device identity. See [backup and recovery](docs/features/backup-recovery.md).
 _Avoid_: device clone, device revocation, live synchronization.
 
 ## Mesh Drive
@@ -225,7 +225,7 @@ It remains independent of the uploader’s personal file and any other host.
 **Office publication** is an operator-selected file available to enrolled
 reader devices. An **office replica** is ciphertext stored for the original
 device. Its receipt records storage at a point in time. The publisher
-retains the catalog and keys. See [Mesh Drive](docs/mesh-drive.md).
+retains the catalog and keys. See [Mesh Drive](docs/features/mesh-drive.md).
 
 ## Networking and availability
 
@@ -235,7 +235,7 @@ choices. Private entries retain local-user/account scope; bundled metadata is
 public. The index excludes image URLs, decoded artwork and archives.
 Catalog availability does not prove that a selected asset has been hydrated or
 that a native transfer source remains available. See the
-[loading contract](docs/CUSTOMIZATION_PACKS.md#runtime-loading).
+[loading contract](docs/features/CUSTOMIZATION_PACKS.md#runtime-loading).
 _Avoid_: loaded artwork, retained media or source availability as synonyms.
 
 **Sticker media**:
@@ -243,7 +243,7 @@ A single encrypted image attachment with a source identity and text fallback.
 Its exact content is bound by the attachment checksum. Receiving and retaining
 the image is independent from installing its source pack in the sticker picker.
 Legacy ID-only stickers remain dependent on installed artwork. See the
-[delivery contract](docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery).
+[delivery contract](docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery).
 _Avoid_: installed pack, delivered image and locally available bytes as synonyms.
 
 **Host machine**:
@@ -428,7 +428,7 @@ See [group announcements](docs/help/topics/channels.md#group-announcements).
   old events and backups. Introductions and creation-witness receipts provide no
   current application workflow or verification authority.
 
-The [profile and verification guide](docs/peer-trust.md) owns evidence limits and sharing rules.
+The [profile and verification guide](docs/features/peer-trust.md) owns evidence limits and sharing rules.
 
 **Private account document**:
 A typed, account-authenticated versioned record synchronized only among certified

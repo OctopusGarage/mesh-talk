@@ -3,14 +3,14 @@
   "contracts": [
     {
       "id": "public-post-office-browser-custody",
-      "paths": ["scripts/validation/pwa-bridge-fixture.mjs", "scripts/validation/pwa-mobile.mjs", "crates/mesh-talk-protocol/src/mailbox/browser.rs", "pwa/src/enroll.ts", "pwa/src/recipient.ts", "pwa/src/message-storage.ts", "pwa/src/app.ts", "pwa/src/outbox.ts", "pwa/src/directory.ts", "services/public-post-office/", "docs/post-office-federation.md", "docs/shared-client-office-architecture.md", "packages/web-protocol/", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "pwa/src/wire.js", "pwa/src/connection.ts", "pwa/src/envelope.js", "pwa/src/office.ts", "pwa/src/live-call.ts", "pwa/src/voice-session.ts", "scripts/validation/pwa-live-call.mjs", "scripts/validation/pwa-nat.mjs", "frontend/e2e/helpers/turn-network.ts", "pwa/src/receipt.ts", "pwa/src/message.ts", "pwa/src/ratchet.ts", "pwa/src/envelope.d.ts", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-office-upstream.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs", "crates/mesh-talk-core/src/node/public_mailbox.rs", "crates/mesh-talk-core/src/postoffice/mailbox_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream/", "crates/mesh-talk-core/src/postoffice/office_ingress.rs", "crates/mesh-talk-core/src/postoffice/public_custody.rs", "crates/mesh-talk-core/src/postoffice/public_custody/", "crates/mesh-talk-core/src/postoffice/browser_mail_page.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot/"],
+      "paths": ["scripts/validation/pwa-bridge-fixture.mjs", "scripts/validation/pwa-mobile.mjs", "crates/mesh-talk-protocol/src/mailbox/browser.rs", "pwa/src/enroll.ts", "pwa/src/recipient.ts", "pwa/src/message-storage.ts", "pwa/src/app.ts", "pwa/src/outbox.ts", "pwa/src/directory.ts", "services/public-post-office/", "docs/network/post-office-federation.md", "docs/architecture/shared-client-office-architecture.md", "packages/web-protocol/", "pwa/src/office-request.js", "pwa/src/office-request.d.ts", "pwa/src/http.d.ts", "pwa/src/routes.ts", "pwa/src/alerts.ts", "pwa/src/mailbox.d.ts", "pwa/src/wire.d.ts", "pwa/src/wire.js", "pwa/src/connection.ts", "pwa/src/envelope.js", "pwa/src/office.ts", "pwa/src/live-call.ts", "pwa/src/voice-session.ts", "scripts/validation/pwa-live-call.mjs", "scripts/validation/pwa-nat.mjs", "frontend/e2e/helpers/turn-network.ts", "pwa/src/receipt.ts", "pwa/src/message.ts", "pwa/src/ratchet.ts", "pwa/src/envelope.d.ts", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "scripts/validation/pwa-office-upstream.mjs", "scripts/validation/pwa-phone-pair.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http/", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_lan.rs", "crates/mesh-talk-core/src/node/public_mailbox.rs", "crates/mesh-talk-core/src/postoffice/mailbox_http.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_upstream/", "crates/mesh-talk-core/src/postoffice/office_ingress.rs", "crates/mesh-talk-core/src/postoffice/public_custody.rs", "crates/mesh-talk-core/src/postoffice/public_custody/", "crates/mesh-talk-core/src/postoffice/browser_mail_page.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot.rs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_snapshot/"],
       "rust": [{"package":"mesh-talk-core","filters":["postoffice::public_custody::","node::public_mailbox::"]}, {"package":"mesh-talk-protocol","filters":["mailbox::browser::"]}],
       "node": ["services/public-post-office/custody.test.mjs", "tools/help/discovery.test.mjs"],
       "consumers": ["browser-device-enrollment"],
       "capability": {
         "summary": "Independent account-scoped custody of native-compatible opaque mailbox envelopes.",
-        "guide": "docs/post-office-federation.md",
-        "invariants": [{"name":"Desktop progress survives login only for the same account, device, correspondent and office source. Failed page commits replay. Denied mailbox challenges leave authorized subscriptions in wire order. Independently drained offices share a four-socket limit. The desktop retries the same signed event on authorized alternatives within one deadline.","reference":"docs/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox"}, {"name":"Native and Worker offices share writer precedence, route capacity, deposit decisions and public challenge limits by account, device, mailbox and minute. Only a new scoped bridge deposit may enqueue an alert. Active receipt reuse precedes quota checks. Mobile proof requirements and challenge replacement at capacity must agree across hosts. Shared presence and live visit checks distinguish seconds from milliseconds and reject expired permits.","reference":"docs/post-office-federation.md#office-envelope-verifier"}, {"name":"Native alerts coalesce new exact bridge deposits, encrypt only the token and fence completion by subscription revision. Both hosts enforce the same per-account limits and phone authority on restore. Preserve pending attempts and validate the provider.","reference":"docs/post-office-federation.md#mobile-alerts-and-verification"}, {"name":"Offline native export requires the exclusive profile lease. Rollback preserves new writes and device denials, rejects unrepresentable scopes and never replaces a snapshot.","reference":"docs/post-office-federation.md#export-the-current-native-account-for-rollback"}, {"name":"A signed office snapshot preserves verified ES256 credentials with their counters and backup flags. Both hosts require an explicit authorized origin on every credential and push subscription, including single-site transfers. Require a fresh assertion by the original authenticator after cutover.","reference":"docs/post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay"}, {"name":"Disabled accounts retain custody and cursor ownership without grants. Reject conflicting authority and keep access closed across restart.","reference":"docs/post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay"}, {"name":"Native office passkeys require a signed phone request and one-use verification bound to origin, account, device and mailbox. Denial removes only that device credential.","reference":"docs/post-office-federation.md#mobile-alerts-and-verification"}, {"name":"Public bridge sockets authenticate each request and bound pending notices per subscription. Reconnect reads the current inventory.","reference":"docs/post-office-federation.md#automatic-account-bridge"}, {"name":"An account bridge can only read or deposit on a current phone route. Exact mailbox deposits wake active account subscribers without extending the deadline.","reference":"docs/post-office-federation.md#native-public-custody-preview"}, {"name":"A public directory retains only the newest sealed revision per account, device and mailbox. Withdraw delegated access with its last issuing bridge.","reference":"docs/post-office-federation.md#native-public-custody-preview"}, {"name":"Device certificates bind both keys and never override revocation. Every office host uses the shared Rust verifier.","reference":"docs/post-office-federation.md#office-envelope-verifier"}, {"name":"A live Worker handoff consumes a single foreground permit for the signed sender, recipient, account, mailbox and visit. Match signed audio permits only for reciprocal devices. Reject expired or forged frames without HTTP submission or custody. Stop microphone tracks on exit and stale grants. TURN requires call-local issuer approval, a phone grant and device enrollment. Bind the signed reply to the nonce and setup visit.","reference":"docs/post-office-federation.md#foreground-phone-notifications"}, {"name":"Duplex phone mail requires an exact account, device and subscribed mailbox plus a fresh operation signature. Lost replies do not resubmit writes or advance cursors.","reference":"docs/post-office-federation.md#foreground-phone-notifications"}, {"name":"An account bridge discovers new encrypted mailboxes, separates lease and directional mail wakes, skips verified echoes, excludes prior LAN mail and relays issuer-signed device exclusions across restarts.","reference":"docs/post-office-federation.md#automatic-account-bridge"}, {"name":"Phone directory snapshots remain opaque and monotonic per device mailbox. Presence never replaces a message destination.","reference":"docs/post-office-federation.md#phone-directory-replicas"}, {"name":"Account admission covers certified devices across chats. A revoked device cannot switch mailboxes to regain access. A one-time challenge binds the issuing account, device and exact mailbox, including on an authorized sibling mailbox. A wake cannot advance the cursor or transfer an unconfirmed submission.", "reference":"docs/post-office-federation.md#foreground-phone-notifications"}, {"name":"A durable custody receipt binds the post-office identity, account, mailbox, envelope and retention deadline.", "reference":"docs/post-office-federation.md#browser-access-and-public-post-office"}, {"name":"Custody pressure refuses new envelopes with status 507 and preserves receipts for retained duplicates. Apply shared Rust admission before persisting new custody.", "reference":"docs/post-office-federation.md#browser-access-and-public-post-office"}, {"name":"Public browser custody uses the account as part of its data key, preserves cursor high water on expiry and never reads the shared LAN index.", "reference":"docs/post-office-federation.md#native-public-custody-preview"}]
+        "guide": "docs/network/post-office-federation.md",
+        "invariants": [{"name":"Desktop progress survives login only for the same account, device, correspondent and office source. Failed page commits replay. Denied mailbox challenges leave authorized subscriptions in wire order. Independently drained offices share a four-socket limit. The desktop retries the same signed event on authorized alternatives within one deadline.","reference":"docs/network/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox"}, {"name":"Native and Worker offices share writer precedence, route capacity, deposit decisions and public challenge limits by account, device, mailbox and minute. Only a new scoped bridge deposit may enqueue an alert. Active receipt reuse precedes quota checks. Mobile proof requirements and challenge replacement at capacity must agree across hosts. Shared presence and live visit checks distinguish seconds from milliseconds and reject expired permits.","reference":"docs/network/post-office-federation.md#office-envelope-verifier"}, {"name":"Native alerts coalesce new exact bridge deposits, encrypt only the token and fence completion by subscription revision. Both hosts enforce the same per-account limits and phone authority on restore. Preserve pending attempts and validate the provider.","reference":"docs/network/post-office-federation.md#mobile-alerts-and-verification"}, {"name":"Offline native export requires the exclusive profile lease. Rollback preserves new writes and device denials, rejects unrepresentable scopes and never replaces a snapshot.","reference":"docs/network/post-office-federation.md#export-the-current-native-account-for-rollback"}, {"name":"A signed office snapshot preserves verified ES256 credentials with their counters and backup flags. Both hosts require an explicit authorized origin on every credential and push subscription, including single-site transfers. Require a fresh assertion by the original authenticator after cutover.","reference":"docs/network/post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay"}, {"name":"Disabled accounts retain custody and cursor ownership without grants. Reject conflicting authority and keep access closed across restart.","reference":"docs/network/post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay"}, {"name":"Native office passkeys require a signed phone request and one-use verification bound to origin, account, device and mailbox. Denial removes only that device credential.","reference":"docs/network/post-office-federation.md#mobile-alerts-and-verification"}, {"name":"Public bridge sockets authenticate each request and bound pending notices per subscription. Reconnect reads the current inventory.","reference":"docs/network/post-office-federation.md#automatic-account-bridge"}, {"name":"An account bridge can only read or deposit on a current phone route. Exact mailbox deposits wake active account subscribers without extending the deadline.","reference":"docs/network/post-office-federation.md#native-public-custody-preview"}, {"name":"A public directory retains only the newest sealed revision per account, device and mailbox. Withdraw delegated access with its last issuing bridge.","reference":"docs/network/post-office-federation.md#native-public-custody-preview"}, {"name":"Device certificates bind both keys and never override revocation. Every office host uses the shared Rust verifier.","reference":"docs/network/post-office-federation.md#office-envelope-verifier"}, {"name":"A live Worker handoff consumes a single foreground permit for the signed sender, recipient, account, mailbox and visit. Match signed audio permits only for reciprocal devices. Reject expired or forged frames without HTTP submission or custody. Stop microphone tracks on exit and stale grants. TURN requires call-local issuer approval, a phone grant and device enrollment. Bind the signed reply to the nonce and setup visit.","reference":"docs/network/post-office-federation.md#foreground-phone-notifications"}, {"name":"Duplex phone mail requires an exact account, device and subscribed mailbox plus a fresh operation signature. Lost replies do not resubmit writes or advance cursors.","reference":"docs/network/post-office-federation.md#foreground-phone-notifications"}, {"name":"An account bridge discovers new encrypted mailboxes, separates lease and directional mail wakes, skips verified echoes, excludes prior LAN mail and relays issuer-signed device exclusions across restarts.","reference":"docs/network/post-office-federation.md#automatic-account-bridge"}, {"name":"Phone directory snapshots remain opaque and monotonic per device mailbox. Presence never replaces a message destination.","reference":"docs/network/post-office-federation.md#phone-directory-replicas"}, {"name":"Account admission covers certified devices across chats. A revoked device cannot switch mailboxes to regain access. A one-time challenge binds the issuing account, device and exact mailbox, including on an authorized sibling mailbox. A wake cannot advance the cursor or transfer an unconfirmed submission.", "reference":"docs/network/post-office-federation.md#foreground-phone-notifications"}, {"name":"A durable custody receipt binds the post-office identity, account, mailbox, envelope and retention deadline.", "reference":"docs/network/post-office-federation.md#browser-access-and-public-post-office"}, {"name":"Custody pressure refuses new envelopes with status 507 and preserves receipts for retained duplicates. Apply shared Rust admission before persisting new custody.", "reference":"docs/network/post-office-federation.md#browser-access-and-public-post-office"}, {"name":"Public browser custody uses the account as part of its data key, preserves cursor high water on expiry and never reads the shared LAN index.", "reference":"docs/network/post-office-federation.md#native-public-custody-preview"}]
       },
       "escalation": ["Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_http::tests:: for LAN gateway directory authorization, replay and public challenge limits, account isolation, certified desktop HTTPS custody without bridge grants and origin-free device WSS with independent scope proofs. Fail the first office over TLS and verify the next send prefers the office that accepted custody.", "Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_http::push::tests:: for native encrypted delivery, restart, device-scoped cancellation at the mailbox tail, preservation of pending tests, bounded retry and provider retirement.", "Build the site into tmp/site and the Worker. Run PWA_TEST_OFFICE_BUNDLE=1 PWA_TEST_AUTHENTICATOR=1 PWA_TEST_NATIVE_PUBLIC=1 PWA_TEST_NATIVE_SNAPSHOT=1 MESH_TALK_NODE=/absolute/path/to/mesh-talk-node node --test services/public-post-office/custody.test.mjs for both hosts with virtual authenticators.", "For live PWA signaling, build the Worker and site, then run PWA_TEST_OFFICE_BUNDLE=1 node scripts/validation/pwa-live-call.mjs tmp/site. Repeat with PWA_TEST_NATIVE_PUBLIC=1 and MESH_TALK_NODE pointing at the current relay binary. Require advancing audio in both directions, zero deposits and rejection of duplicate, mismatched, expired and cancelled descriptions. Exercise missing and forged permits, microphone denial and recovery, hangup and late permission after disconnect. Repeat both profiles with PWA_TEST_TURN=1 and local coturn. Verify both selected relay pairs, blocked relay timeout and direct fallback in mixed mode. Set MESH_TALK_TEST_NAT_IMAGE for separate browser networks. Require failed direct ICE, positive translation and reply counts at both gateways and recovery after restoring TURN.", "For native upstream changes, run the office_upstream bin tests and run PWA_TEST_OFFICE_BUNDLE=1 MESH_TALK_NODE=/absolute/path/to/mesh-talk-node node scripts/validation/pwa-office-upstream.mjs against the packaged Worker. Verify concurrent fixed routes to distinct offices, no cross-office echo, reordered restart, bounded WSS read and deposit requests, historical exclusions, restart after loss of an upstream custody receipt, HTTPS fallback, and revoked upstream scope. Repeat with PWA_TEST_UPSTREAM_PHONE=1 for native phone lease activation, wrong and invalid leases, restart without a live lease, and persistent local phone revocation. Repeat with PWA_TEST_UPSTREAM_DISCOVER=1 for native account discovery, scoped duplex forwarding through three independent LAN profiles including one using a loopback CONNECT proxy for both HTTPS and WSS, two mailboxes on the same account session, original-ID retry after a lost WSS receipt, historical exclusions, HTTPS recovery of a new route and persistent signed revocation.", "For snapshot changes run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_ and set PWA_TEST_NATIVE_SNAPSHOT=1 and MESH_TALK_NODE to the current binary for the custody fixture. Require rejection of unsupported state, original signed retries, preserved cursor high water after deletion, denial and challenge invalidation on the restored native host. Verify signed directory reads and updates through Node, Worker and native hosts, restart persistence, bridge denial after signing and direct device revocation.", "Build tmp/site and run PWA_TEST_AUTHENTICATOR=1 npm test --prefix services/public-post-office for local lock rotation, lost credentials, independent device identities, synced office assertions, replay rejection and provider switch cancellation, selection changes and recovery.", "Build the protocol with npm run build:protocol --prefix services/public-post-office before running the custody suite. Build the Worker and repeat with PWA_TEST_OFFICE_BUNDLE=1 to verify the published artifact and signed receipt stability across restart.", "Run MESH_TALK_NODE=/absolute/path/to/mesh-talk-node npm test in services/public-post-office for native account discovery, two-way forwarding and persistent revocation. Repeat with PWA_TEST_NATIVE_PUBLIC=1. On both profiles read the retained event before retrying after restart and compare its original cursor, signed receipt and mailbox page. During bridge shutdown hold an already committed remote receipt, require the watcher to join before handoff, and verify the original ID and preserved cursor after restart.", "Exercise simultaneous desktop, LAN and public WSS, then repeat with PWA_TEST_WATCH=1 to verify HTTPS fallback. Run cargo test --locked -p mesh-talk-core --bin mesh-talk-node office_ for native admission, quota response mapping and opt-in listener settings. Run the indexed storage role policy tests for count and byte pressure, duplicate admission and retirement recovery. Verify approved, pending and revoked scopes against trusted LAN HTTPS. With desktop HTTP down, fail computer deposits before custody and verify one byte-identical retry after contact receipt, followed by independent desktop import. Verify chat details report an unavailable computer and then confirm the original outgoing ID after recovery without a second send. Verify an office-routed phone refreshes stale suggestions from the paired desktop, keeps its route and cached list on failure, and can retry. Verify a different phone cannot activate a fresh bridge and that the approved lease advances beyond earlier LAN mail. Replay excluded IDs at later ordinals and verify silent WebSocket recovery without spurious mail reads. Exercise watch mode with a dedicated live test account, checking local and remote deposits, single-use subscription proofs, revocation and cursor recovery.", "Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
     },
@@ -56,7 +56,7 @@
         "invariants": [
           {
             "name": "A fresh local announcement permits an authenticated LAN listener query only while relay policy allows it. A routed candidate or wrong-host root cannot become a LAN suggestion.",
-            "reference": "docs/post-office-federation.md#provision-an-office"
+            "reference": "docs/network/post-office-federation.md#provision-an-office"
           },
           {
             "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. A nonce-bound signature covers sibling gateway roots and office recommendations. Check conditional discovery before selecting a chat, LAN membership changes without renewal noise and an encrypted office hint round trip independent of contacts. Reject a wrong-host issuer or altered list. Account probes require independent phone access and failed slots rotate only within their pool. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
@@ -64,19 +64,19 @@
           },
           {
             "name": "Each paired desktop contact list row requires its nonce-bound profile proof even when all optional avatar fields are absent.",
-            "reference": "docs/post-office-federation.md#phone-directory-replicas"
+            "reference": "docs/network/post-office-federation.md#phone-directory-replicas"
           },
           {
             "name": "Upgrading a v4 phone preserves identity and queued messages. After conversion, lock changes replace the envelope without rewriting ciphertext. Failed directory publication leaves the previously committed slot readable.",
-            "reference": "docs/post-office-federation.md#pwa-app-lock"
+            "reference": "docs/network/post-office-federation.md#pwa-app-lock"
           },
           {
             "name": "Changing desktop origin or identity requires a fresh signed directory even at the same digest. Earlier message search reads retained local pages without advancing receipts.",
-            "reference": "docs/mobile-architecture-decisions.md#acceptance-matrix"
+            "reference": "docs/requirements/mobile-architecture-decisions.md#acceptance-matrix"
           },
           {
             "name": "Fresh browser launches share one committed device. Identity and ratchet checkpoints store wrapped exchange keys and reject raw or damaged records.",
-            "reference": "docs/shared-client-office-architecture.md#typescript-wasm-and-device-continuity"
+            "reference": "docs/architecture/shared-client-office-architecture.md#typescript-wasm-and-device-continuity"
           },
           {
             "name": "A one-time browser invitation certifies the proven identity without exporting account signing or login secrets.",
@@ -86,7 +86,7 @@
       },
       "escalation": [
         "Run the Chromium standalone shell with simulated push and notification clicks. Require private content, malformed payload rejection and an exact same-scope alert URL even when badging fails.",
-        "Run the browser WASM conformance check in docs/shared-client-office-architecture.md with a fresh release binding.",
+        "Run the browser WASM conformance check in docs/architecture/shared-client-office-architecture.md with a fresh release binding.",
         "Verify that a queued office message with a missing or different office key cannot use the selected route. A matching manual retry stays pending until requested.",
         "Keep the desktop conversation open during phone submission. Require one history refresh, one native delivery and no duplicate after a lost HTTP response.",
         "Grant the paired computer a separate mailbox. Drop its first custody reply, reload and require byte-identical retry. With direct phone backfill locked, verify both office texts in the native account history before permitting repair. Check one row per logical ID afterwards.",
@@ -125,11 +125,11 @@
       ],
       "capability": {
         "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
-        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "guide": "docs/architecture/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
             "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
-            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+            "reference": "docs/architecture/attachment-transfer.md#live-direct-transfer"
           }
         ]
       }
@@ -206,23 +206,23 @@
       ],
       "capability": {
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
-        "guide": "docs/communication-channels.md#nearby-posts",
+        "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           },
           {
             "name": "A reader serves only a complete saved revision with signed redistribution permission and local opt-in. Signed withdrawals disclose no saved body.",
-            "reference": "docs/communication-channels.md#optional-redistribution"
+            "reference": "docs/architecture/communication-channels.md#optional-redistribution"
           },
           {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time. Check the displayed grants at submission, paginate visible rows and skip evictions below the full cache boundary.",
-            "reference": "docs/communication-channels.md#personal-moments"
+            "reference": "docs/architecture/communication-channels.md#personal-moments"
           },
           {
             "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           }
         ]
       },
@@ -246,51 +246,51 @@
       ],
       "capability": {
         "summary": "Store private files and serve selected direct shares and office publications.",
-        "guide": "docs/mesh-drive.md",
+        "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
             "name": "Paused publishers answer authenticated listings with status only. Public file reads require a live discovery-eligible connection matching the stored scope. Revoking access invalidates stale downloads.",
-            "reference": "docs/mesh-drive.md#sharing"
+            "reference": "docs/features/mesh-drive.md#sharing"
           },
           {
             "name": "Consumed links remain reviewable but do not count as active shares. A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
-            "reference": "docs/mesh-drive.md#temporary-links"
+            "reference": "docs/features/mesh-drive.md#temporary-links"
           },
           {
             "name": "Automatic placement fills missing receipts only for explicitly protected objects on the original registered device set.",
-            "reference": "docs/mesh-drive.md#automatic-placement"
+            "reference": "docs/features/mesh-drive.md#automatic-placement"
           },
           {
             "name": "Resumable repairs verify saved frames, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
-            "reference": "docs/mesh-drive.md#resumable-repair"
+            "reference": "docs/features/mesh-drive.md#resumable-repair"
           },
           {
             "name": "A failed source may fall back only with a pinned digest and independent authorization. A mismatched digest cannot publish bytes.",
-            "reference": "docs/mesh-drive.md#network-resources"
+            "reference": "docs/features/mesh-drive.md#network-resources"
           },
           {
             "name": "A storage-only node accepts only enrolled Drive requests. Explicit key pins do not add a mailbox route.",
-            "reference": "docs/mesh-drive.md#standalone-storage"
+            "reference": "docs/features/mesh-drive.md#standalone-storage"
           },
           {
             "name": "A matching account announcement without mutual certification gives no drive sync. Retry preserves each committed independent import.",
-            "reference": "docs/mesh-drive.md#selective-device-sync"
+            "reference": "docs/features/mesh-drive.md#selective-device-sync"
           },
           {
             "name": "Drive backup recovery with a wrong key, damaged block or conflicting name cannot publish partial files.",
-            "reference": "docs/mesh-drive.md#encrypted-backup-and-recovery"
+            "reference": "docs/features/mesh-drive.md#encrypted-backup-and-recovery"
           },
           {
             "name": "Version swaps verify retained bytes, invalidate grants and reject stale revisions. Purge also reclaims history.",
-            "reference": "docs/mesh-drive.md#version-history"
+            "reference": "docs/features/mesh-drive.md#version-history"
           },
           {
             "name": "An independent host retains the contribution after the uploader disconnects. Removing a reader denies fresh group reads.",
-            "reference": "docs/mesh-drive.md#group-files"
+            "reference": "docs/features/mesh-drive.md#group-files"
           },
           {
             "name": "Revision checks, session authority and digest verification precede publication. Revocation prevents fresh downloads.",
-            "reference": "docs/mesh-drive.md#sharing"
+            "reference": "docs/features/mesh-drive.md#sharing"
           }
         ]
       }
@@ -372,19 +372,19 @@
       ],
       "capability": {
         "summary": "Deliver bounded transient signals to eligible devices and issue site TURN credentials.",
-        "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
+        "guide": "docs/network/post-office-federation.md#one-to-one-call-deployment",
         "invariants": [
           {
             "name": "TURN allocation exhaustion must preserve direct messaging and complete file delivery on the same SDK while a linked view is requested.",
-            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+            "reference": "docs/requirements/remote-control-requirements.md#input-admission-and-verification"
           },
           {
             "name": "Direct and relayed linked-view signaling requires a live certified sibling with matching signing and encryption keys and verified same-account presence on the direct channel or in the relay roster. Duplicate sealed deliveries surface once.",
-            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
           },
           {
             "name": "Each cascading audio track shares one route-selected upstream binding across downstream listeners and releases it with the track lease. Multi-homed member relays sign route-specific addresses for the same track port.",
-            "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
+            "reference": "docs/network/post-office-federation.md#distribute-conference-audio-at-a-site"
           },
           {
             "name": "Only group-voice-3 admits distributed track controls over either relay path. Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
@@ -392,11 +392,11 @@
           },
           {
             "name": "Native call transit requires two distinct direct neighbors, an authenticated reverse route and a live destination lease. Only one intermediate office may forward the unchanged deadline.",
-            "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
+            "reference": "docs/network/post-office-federation.md#one-to-one-call-deployment"
           },
           {
             "name": "A call may use the exact live endpoint of its authenticated introducing office after the office changes preferred address.",
-            "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
+            "reference": "docs/network/post-office-federation.md#one-to-one-call-deployment"
           },
           {
             "name": "Only an authenticated device can redeem its own invitation or provisioned media credential. An active setup can observe a late direct route to its pinned issuer before gathering ICE.",
@@ -425,11 +425,11 @@
       "consumers": ["integration-service"],
       "capability": {
         "summary": "Keep durable send receipts queryable through their retention window.",
-        "guide": "docs/bot-integrations.md#send-retry-and-inspect-acceptance",
+        "guide": "docs/features/bot-integrations.md#send-retry-and-inspect-acceptance",
         "invariants": [
           {
             "name": "Expiration and reuse of a key preserve all other live receipts across restart.",
-            "reference": "docs/bot-integrations.md#send-retry-and-inspect-acceptance"
+            "reference": "docs/features/bot-integrations.md#send-retry-and-inspect-acceptance"
           }
         ]
       }
@@ -552,7 +552,7 @@
     {
       "id": "core-communication-channel-contracts",
       "paths": [
-        "docs/communication-channels.md",
+        "docs/architecture/communication-channels.md",
         "crates/mesh-talk-core/src/node/message_actions.rs",
         "crates/mesh-talk-core/src/node/call.rs",
         "crates/mesh-talk-core/src/node/profile_io.rs",
@@ -854,7 +854,7 @@
       ],
       "capability": {
         "summary": "Apply one account group role across certified devices while preserving public signer authority and explicit execution availability.",
-        "guide": "docs/module-boundaries.md#account-and-device-ownership",
+        "guide": "docs/architecture/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
@@ -862,7 +862,7 @@
           },
           {
             "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
-            "reference": "docs/scheduled-work.md#choose-an-existing-owner"
+            "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },
           {
             "name": "Account-maintenance peer waits cannot block bounded local channel preparation or mandatory Directory publication; one parent owns local recovery, account maintenance and custody futures, independent wake subscriptions preserve local demand, and cancellation joins the complete lifetime. The existing serial three-second custody turn progresses during unrelated history/fallback waits; that custody turn adds no task or transport allowance. Selected public peer exchanges retain separately owned bounded children under the participant retirement barrier.",
@@ -890,31 +890,31 @@
           },
           {
             "name": "A legacy leave with a committed physical leg preserves roll-forward after another leg acknowledges cancellation; owner preparation requires each original physical lifetime, acceptance state and certified proof to match as one complete witness.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Account-target owner controls retain the original signed input and complete accepted/invited lifetime witness; causal replay validates the saved parent view before append, while old delivery bincode discriminants and field shapes remain unchanged.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Executor selection prioritizes current execution readiness and operation capability over local preference; private authority arriving before its public causal state leaves the same original intent retryable and commits at most once after reconciliation.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Startup and running message-action recovery validate the saved causal view and source-sealed payload before append, persist exact recall sidecars before terminal completion, and preserve cancellation/idempotency independently of evicted target metadata.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Private explicit channel reactions retain original source/effect identity through compatible encrypted migration and bound executor certificates; views combine verified account devices, preserve causal account lifetimes through adoption, repair unambiguous legacy rows, and keep unknown authors distinct.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Original group File preparation retains one signed manifest and ciphertext through retries; actual synchronized bytes precede source execution, pending preparations pin the existing cache, and monotonic local copy completion prevents deliberate reclamation from restarting downloads.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Modern self controls bind the original account intent to its exact grant incarnation and saved causal view; valid departure retains only the original source retry route and projects Left over stale sibling membership observations.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Reference self-control evidence asserts the actual admitted remote executor while holding requester-side public membership recovery. One absolute thirty-second cold-setup owner begins before archive preparation and covers exact archive receipt by every physical source, authenticated old Member provenance, topology/capabilities and the original held read; phase changes cannot restart its budget or accept late observations. All four rigs require the exact one-effect private Committed receipt within the original absolute eight seconds from admission. The held-request rig also qualifies immutable causal evidence within that same private bound: exact client-child retirement, newer authenticated Wake, owned cancellation, distinct request/header delivery and the separate original server hook still live behind its unreleased gate. Then all four require exact external public effect, both canonical roles and first ready history through the existing post-receipt functional convergence owner; the original server response remains held and live throughout. Missing or late private/causal evidence cannot be repaired by later public success. Keep bounded first phase/history observations outside verbose trace eviction. Exercise actual entry/completion, every disqualifying held predicate, late private/causal/public observations, missing public completion and shared cold-budget controls. Real Noise-fault and independently specified latency cases retain their original bounds and cleanup.",
@@ -922,31 +922,31 @@
           },
           {
             "name": "Group access and source observations capture privacy and identity state before the event-log mutex; log-held projection never reacquires privacy, roster or host-session locks.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "A verified owner account retains its owner role on owner, member and reference-only sibling devices; reachability cannot downgrade role and descriptive inventory cannot establish it.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Every group action uses account authority with current source lifetime and public signer validation; an owner account must transfer ownership before leaving on any device.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "A required local recovery receipt and its source head share one durable index append; compaction retains the matching receipt, budget failure preserves the previous pair, and a complete replacement may release it.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Prepared account effects recover exact public events and sidecars, durably record the immutable source terminal outcome, then retire before later allocation; canonical control metadata refresh cannot depend on plaintext retry readiness.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Authenticated body-free sibling invalidations remain active when all optional history, attachment, appearance and contact categories are disabled; mandatory group control latency does not depend on the periodic repair tick, a held mandatory directory response, or unrelated local maintenance outside shared storage guards. One admitted local storage turn runs independently of document dispatch, coalesces real changes without a completion-driven loop, and retains actual-work retirement. Attachment selection rechecks current reservations on handoff and preserves durable rotating scans; failed exact-source fanout refresh defers its original revision. Ordinary and legacy operation publishers serialize each projection and signed merge through their feature-owned per-Node unit gate, including invitation completion; no publication gate spans network work. Control, directory, optional document and history/favorites work retain independent cursors and one reserved worker each within the existing four-worker and shared TCP budgets; optional document progress preserves its category and entitlement checks independently of held archive responses.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Affected canonical group access and inventory, followed by the exact durable operation result, publish before public fanout waits; canonical no-op retries allocate no invented public effect and obsolete owner authority cannot execute an awaiting control. Exact committed message IDs request durable member/relay custody in the same bounded full-control fanout round, excluding own-account siblings.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Recovered-fanout fixtures observe actual cold local-turn handoff before their unchanged refresh/retry clocks, keep the exact target stale and original durable revision intact until fanout refresh, and retire admitted filesystem work before deleting their private stores on both success and panic.",
@@ -982,7 +982,7 @@
           },
           {
             "name": "Direct owner-control commits retain an exact internal event receipt; asynchronous completion releases authorization, privacy and membership guards before bounded metadata preparation and validates that exact admitted event before fanout or public success.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Inventory references and control heads share one bounded intrinsic memo. Every hit first validates current durable bytes and full metadata; current bindings, log authority and receipt-derived publication frontiers remain fresh. Missing or corrupt data cannot reuse prior validation.",
@@ -1058,15 +1058,15 @@
           },
           {
             "name": "Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
-            "reference": "docs/module-boundaries.md#account-profiles-and-private-trust"
+            "reference": "docs/architecture/module-boundaries.md#account-profiles-and-private-trust"
           },
           {
             "name": "Mandatory account-directory metadata remains independent of optional personal-data switches; unsupported v4 preserves existing v1/v2/v3 domains and does not create a retry spin. The mandatory wake fixture separates synchronous observation from its two protocol workers while retaining both original five-second trigger windows; a held fresh exact-source inventory header must fail despite received Owner access.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           },
           {
             "name": "Modern memberships from a previous account remain archived for the exact local device unless the current account has a valid accepted or pending account-wide grant; legacy membership and genuine current-account departure remain distinct.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Receiver-owned sibling pulls follow targeted fresh availability, including a return at the same endpoint after expiry, and authenticated change hints; cached routes, local maintenance notifications and unchanged heartbeats create no bulk demand. Offline work retains progress and missing-byte counts; five-minute eligible-source repair preserves legacy and lost-hint recovery without delaying productive pages.",
@@ -1174,7 +1174,7 @@
           },
           {
             "name": "Custody keys retain a separate bounded quota; legal document counts survive reopening, and orphan cleanup scans owned regular files once while preserving live data.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           },
           {
             "name": "Media cleanup checks current references and exact revisions per deletion, but checkpoints a protected metadata page once rather than writing per read. Failed pages remain pending and replay at most the bounded page after reopen.",
@@ -1243,7 +1243,7 @@
         "invariants": [
           {
             "name": "RuntimeWork keeps retirement accounting separate from one fair local-repair capacity slot shared by Profile and account-local scans. Queued account work does not park foreground/network scheduling; actual blocking captures and undelivered outputs retain capacity through cancellation/panic, dirty demand survives waiting, and runtime retirement cancels queued owners before draining actual workers.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "OS-assigned discovery sockets retain their actual bound endpoint across IPv4, optional IPv6, runtime reporting and discovery producers; callers never release a port reservation before runtime binding.",
@@ -1263,7 +1263,7 @@
           },
           {
             "name": "Routed provider inventories refresh serially at startup, explicit rescan, network/disclosure or optional topology changes, coalescing in-flight demand and using five-minute repair. At most 256 endpoint hints retain independent five-second protocol probes; timeout hints grant no authority, empty results clear them and runtime retirement cancels the active source. CLI-only unseen topology may wait for repair.",
-            "reference": "docs/routed-network-discovery.md"
+            "reference": "docs/network/routed-network-discovery.md"
           }
         ]
       },
@@ -1294,11 +1294,11 @@
       ],
       "capability": {
         "summary": "Apply durable local account restrictions to inbound personal communication.",
-        "guide": "docs/privacy-controls.md#personal-communication-controls",
+        "guide": "docs/features/privacy-controls.md#personal-communication-controls",
         "invariants": [
           {
             "name": "A block overrides approval for each verified device of the account, including events forwarded by custody.",
-            "reference": "docs/privacy-controls.md#personal-communication-controls"
+            "reference": "docs/features/privacy-controls.md#personal-communication-controls"
           }
         ]
       }
@@ -1593,11 +1593,11 @@
         "invariants": [
           {
             "name": "Private notes require matching source and writer identities, bounded signed versions and History consent on both certified devices. Other document domains remain independently available.",
-            "reference": "docs/multi-device-sync-design.md#desktop-private-notes"
+            "reference": "docs/architecture/multi-device-sync-design.md#desktop-private-notes"
           },
           {
             "name": "Exact read-receipt writes and imports wake document consumers without advancing broad chat presentation. Duplicate local receipts produce no notification.",
-            "reference": "docs/event-driven-design.md"
+            "reference": "docs/architecture/event-driven-design.md"
           },
           {
             "name": "Local channel erasure uses retained signed identity, shared references or legacy channel state independently of display publication, preserves ordinary and unknown conversation boundaries, propagates suppression failure and retains durable suppression without changing ciphertext.",
@@ -1915,7 +1915,7 @@
           },
           {
             "name": "Protected rows do not consume invitation history budgets or become ordinary snapshots, and incoming protected copies retain concealed projections",
-            "reference": "docs/privacy-controls.md#protected-messages"
+            "reference": "docs/features/privacy-controls.md#protected-messages"
           },
           {
             "name": "Indexed offer/release selectors retain canonical and causal invitation authority and exact received identities; unchanged source retry turns decode no historical controls.",
@@ -1923,7 +1923,7 @@
           },
           {
             "name": "A normal history continuation shares one row, edge and byte allowance across its measured commands and caps phase-only work; residual allocation refusal retains the selected command for a fresh turn with conservative spent-work charging, while a row larger than the full caller allowance remains an explicit budget error.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -1960,31 +1960,31 @@
       ],
       "capability": {
         "summary": "Persist encrypted account-owned message snapshots and notes, independently retain files, reconcile certified siblings, and export/restore the collection through portable recovery archives.",
-        "guide": "docs/favorites.md",
+        "guide": "docs/features/favorites.md",
         "invariants": [
           {
             "name": "Protected text and images are excluded atomically from capture; retained canonical protection also blocks snapshot presentation, file reads/exports, certified-sibling exchange and portable Favorites export without changing the Favorites wire layout",
-            "reference": "docs/privacy-controls.md#protected-messages"
+            "reference": "docs/features/privacy-controls.md#protected-messages"
           },
           {
             "name": "File cards do not assert retained bytes. Authorized copies stream and verify before publication, honor the selected volume and logical budget, and survive transcript cleanup",
-            "reference": "docs/favorites.md#lifetime-and-files"
+            "reference": "docs/features/favorites.md#lifetime-and-files"
           },
           {
             "name": "Canonical source resolution and atomic grouped capture never accept caller-claimed source plaintext; ordinary retention does not erase favorites",
-            "reference": "docs/favorites.md#collection-and-metadata"
+            "reference": "docs/features/favorites.md#collection-and-metadata"
           },
           {
             "name": "Certified-sibling policy intersections, bounded records and deterministic revisions/tombstones prevent cross-account disclosure and stale resurrection",
-            "reference": "docs/favorites.md#synchronization"
+            "reference": "docs/features/favorites.md#synchronization"
           },
           {
             "name": "Favorite file access requires a nonremoved unexpired reference and never grants transfer consent; empty attachment queues and unrelated file lookups skip canonical projection, while actual candidates retain current protection and final eligibility checks",
-            "reference": "docs/favorites.md#lifetime-and-files"
+            "reference": "docs/features/favorites.md#lifetime-and-files"
           },
           {
             "name": "Portable recovery preserves collection metadata, notes and removal generations, withholds expired content and validates independently retained files before publication",
-            "reference": "docs/favorites.md#backup-and-recovery"
+            "reference": "docs/features/favorites.md#backup-and-recovery"
           }
         ]
       },
@@ -2120,7 +2120,7 @@
           },
           {
             "name": "Indexed current-state installation preserves the canonical device-local acceptance cutoff and retry ticket without changing current-epoch sender retention or indexed receiver retirement; a fresh invitation clears the former cutoff while pure authority projections retain their separate semantics.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Plaintext recovery schedules only retained membership controls or a known-local checkpoint; ordinary DMs and stale dirty/runtime artifacts cannot create group projections, while delayed membership and existing incomplete groups retain their continuation.",
@@ -2193,7 +2193,7 @@
           },
           {
             "name": "An exact range body page admits included parents before children regardless of hash ordering or signed clocks. Missing external parents retain the existing ordered repair path and record budget.",
-            "reference": "docs/bounded-sync.md#stored-ranges-and-repair"
+            "reference": "docs/architecture/bounded-sync.md#stored-ranges-and-repair"
           },
           {
             "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
@@ -2241,7 +2241,7 @@
         "invariants": [
           {
             "name": "Linux, macOS and Windows link and address notifications invalidate the authoritative interface snapshot. Subscription failure retains the two-second polling fallback, Linux and macOS receive overflow reconciles immediately, and the 30-second repair preserves multicast membership and missed-signal recovery. Windows callbacks coalesce into one pending wake and retire with the discovery task. Known-endpoint keepalives park without a destination and wake on roster observation; active leases retain their cadence.",
-            "reference": "docs/routed-network-discovery.md#network-changes-and-recovery"
+            "reference": "docs/network/routed-network-discovery.md#network-changes-and-recovery"
           },
           {
             "name": "Exact complete successful announcement proofs, including both signatures, may reuse intrinsic verification in a process-local 128-entry, 256-KiB metadata owner. Invalid results are not retained; changed fields reverify. Oversized inputs, contention, poison and eviction preserve original verification semantics without waiting or crypto under a guard. Current presence, account binding, revocation, visibility, discovery challenges and Noise authorization remain fresh; wire, SDK and storage formats are unchanged. Relayed name-only updates publish the existing roster observation while same-name route renewals remain quiet; descriptive-name invalidation grants no presence or account authority.",
@@ -2426,19 +2426,19 @@
       ],
       "capability": {
         "summary": "Preserve encrypted identity stores and clear temporary device-keystore plaintext buffers on drop.",
-        "guide": "docs/privacy-controls.md#limits",
+        "guide": "docs/features/privacy-controls.md#limits",
         "invariants": [
           {
             "name": "Device-keystore temporary decoded and serialized secrets are zeroized while encrypted format, identity signatures and password rejection remain compatible.",
-            "reference": "docs/privacy-controls.md#limits"
+            "reference": "docs/features/privacy-controls.md#limits"
           },
           {
             "name": "Immutable device keys retain one fixed public projection derived at creation or restoration; repeated public reads return owned copies without new X25519 work or retained query state.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Immutable linked-device bindings are signature-validated on admission and reopen; hot sibling membership queries add no certificate verification or roster materialization, reject account/exchange-key mismatches and retain fresh runtime/policy fences.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       }
@@ -2482,11 +2482,11 @@
       "consumers": ["core-node"],
       "capability": {
         "summary": "Authorize equal relay reconciliation and own bounded indexed dedicated-relay serving, maintenance and lifecycle without weakening event admission; empty selected slices preserve session validation without rewriting unchanged charges.",
-        "guide": "docs/post-office-federation.md",
+        "guide": "docs/network/post-office-federation.md",
         "invariants": [
           {
             "name": "Repeated inventory entries consume raw session progress without rewriting shared reservations or unchanged origins. Earlier remote arrival and conflicting digest checks remain transactional.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "Unchanged mailbox metadata probes reuse persistent indexes and digests without exporting ciphertext; network validation reads arrival once within its guarded transaction while retaining current owner, lifecycle, cutoff and storage checks; bounded responses clone only their causal page; rejected inner events are deferred only within a bounded mailbox operation and retried by a later operation",
@@ -2494,11 +2494,11 @@
           },
           {
             "name": "Network membership binds the authenticated device and checks authority, expiry and revocation before inventory or presence disclosure",
-            "reference": "docs/post-office-federation.md#automatic-membership-in-an-approved-network"
+            "reference": "docs/network/post-office-federation.md#automatic-membership-in-an-approved-network"
           },
           {
             "name": "Failed membership cannot downgrade to pin-only federation and ordinary mailbox clients retain opaque-only admission",
-            "reference": "docs/post-office-federation.md#automatic-membership-in-an-approved-network"
+            "reference": "docs/network/post-office-federation.md#automatic-membership-in-an-approved-network"
           },
           {
             "name": "Internal indexed relay state validates opaque admission and signed duplicates, atomically commits event and first-arrival/touch changes on the shared connection, and emits watch changes only after commit; retained physical rows alone do not qualify expiry-safe custody.",
@@ -2514,7 +2514,7 @@
           },
           {
             "name": "Large plaintext and encrypted attachment custody share a three-day deadline from the signed offer, preserve that deadline across retries and federation, and reuse the existing maintenance owner for bounded daily reclamation. Encrypted chunks stay in independent marked scopes.",
-            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
+            "reference": "docs/architecture/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Validated temporary capacity pressure commits a persistent drain request without accepting new growth; impossible individual events and permanent counter failures cannot cause futile eviction, and both base targets must be reached before drain completion.",
@@ -2530,23 +2530,23 @@
           },
           {
             "name": "Dedicated CLI plain, named bridge, inline seed, pinned manifest and approved-network paths share one indexed endpoint and transfer the pre-keystore profile lease without collecting historical bodies or IDs; participant and legacy SDK storage remain separate.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "Federation inventory and selected local snapshots share persisted session/row/byte budgets, finite view bindings and absolute deadlines; cancellation revokes authority before bounded cleanup releases charge, with no database lock across network await.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "Endpoint clones share nonwaiting global Have reservations through vector-to-set conversion and retained use; local overload, preparation and storage causes cannot trigger protocol fallback or false custody.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "Scoped fingerprint demand stays bounded and saturation never starts global inventory; explicit preparation advances finite key and commit-tail cursors with one digest context, preserving empty continuations and exact sent digests.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "One subscribed-before-inspection supervisor paces retention, digest and cleanup slices despite self wakes; idle performs no historical scan or policy write, faulted storage stops admission, and cooperative shutdown joins sessions and discovery before lease release. Archive-only deferred failures retain original causes and independent 100 ms–5 s retry eligibility without blocking publication staging or other work classes; repeated identical diagnostics do not write again, constructor best-effort is limited to explicit deferral, and provenance/authoritative failures remain errors.",
-            "reference": "docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
           },
           {
             "name": "The actual dedicated worker interleaves a physical class with a trigger at 256 free pages, a target at 64 free pages, up to 64 vacuum iterations and a 100 ms success cooldown plus duty pacing; typed BUSY/LOCKED or incomplete PASSIVE transfers back off independently without starving other classes. Restart discovers pending truncation from one known-main stat; idle/ordinary growth does not checkpoint, and shutdown drains admitted work before lease release.",
@@ -2554,11 +2554,11 @@
           },
           {
             "name": "Conditional V5 refresh uses bounded exact-peer scalar proofs only after bilateral complete zero-mismatch acknowledgment; unchanged populated inventories perform no repeated SQL staging or page writes while preserving origin-expiring presence. Append, source/visibility/origin/expiry, readiness, restart, cancellation and unsupported legacy peers cannot authorize an unsafe shortcut. Address aliases share one bounded identity scheduler without lost wakes or bypassed backoff.",
-            "reference": "docs/post-office-federation.md#unchanged-federation-refreshes"
+            "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
           },
           {
             "name": "Default-off per-office ingestion observation counts final transaction outcomes after rollback/authority validation, counts completed outbound rounds and committed maintenance using saturating atomics without SQL, and samples outside guards on the existing skipped-tick timer. Full trace uses 30 seconds. A managed one-shot request emits two scalar snapshots after warmup and another hour, then drops its timer. Approximate cumulative appends are not retained growth or custody evidence.",
-            "reference": "docs/post-office-federation.md#opt-in-ingestion-observation"
+            "reference": "docs/network/post-office-federation.md#opt-in-ingestion-observation"
           }
         ]
       }
@@ -2606,23 +2606,23 @@
       "consumers": ["core-node", "desktop-recovery"],
       "capability": {
         "summary": "Validate versioned logical account snapshots and authenticated encrypted archives, including independent Favorites records and retained files, before staging publication.",
-        "guide": "docs/backup-recovery.md",
+        "guide": "docs/features/backup-recovery.md",
         "invariants": [
           {
             "name": "Snapshot extensions preserve prior positional tags and archive authentication; schema 6 installs exact local deletion facts before history reconstruction",
-            "reference": "docs/backup-recovery.md#snapshot-compatibility"
+            "reference": "docs/features/backup-recovery.md#snapshot-compatibility"
           },
           {
             "name": "Standard backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Local migration additionally verifies eligible attachment bytes, signed portable documents and contact and appearance preferences. Both modes preserve peer avatars and independently retained Favorite contents, including files also present in chat. Earlier formats remain recoverable.",
-            "reference": "docs/backup-recovery.md#snapshot-compatibility"
+            "reference": "docs/features/backup-recovery.md#snapshot-compatibility"
           },
           {
             "name": "Portable restore commits bounded sent-body pages and their original event identities together. A conflicting body or alias rolls back the page before staged profile publication.",
-            "reference": "docs/backup-recovery.md#snapshot-compatibility"
+            "reference": "docs/features/backup-recovery.md#snapshot-compatibility"
           },
           {
             "name": "Both local and Google Drive recovery preserve the account, generate a new device and reencrypt supported stores without overwriting an existing local profile",
-            "reference": "docs/backup-recovery.md#restore-after-losing-a-device"
+            "reference": "docs/features/backup-recovery.md#restore-after-losing-a-device"
           }
         ]
       }
@@ -2863,19 +2863,19 @@
       ],
       "capability": {
         "summary": "Authenticate ordinary profiles automatically, preserve immutable system-recorded creation metadata and keep private verification independent.",
-        "guide": "docs/peer-trust.md",
+        "guide": "docs/features/peer-trust.md",
         "invariants": [
           {
             "name": "Signed personal status shares profile delivery, expires locally after 24 hours and preserves About and replay protection across clears.",
-            "reference": "docs/peer-trust.md#personal-status"
+            "reference": "docs/features/peer-trust.md#personal-status"
           },
           {
             "name": "Creation metadata is generated with the account key; unknown legacy dates stay unknown and edits cannot set or change them",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Authenticated latest-per-account profiles survive restart, backup and device linking with bounded storage",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Empty Profile retry polls preserve durable ticket state; conversation-scoped indexed callbacks avoid unrelated pending work and pre-body metadata gates retain unknown or disabled sources for global recovery. Final authentication, exact completion and bounded fair rotation remain authoritative.",
@@ -2883,11 +2883,11 @@
           },
           {
             "name": "Failed public profile publication and avatar clears retry without duplicate events, reconnects or blocking behind one unresponsive peer; unchanged reconnect/reopen reuses exact retained event IDs through bounded sender provenance committed atomically with the canonical event. The single publisher subscribes before initial work, observes recipients and relays from one roster snapshot while checking current relay permission, gates broad observations semantically, preserves actual two-future capacity and exact stale-owner fencing, and uses eligible retry/presence deadlines plus nonrenewing five-minute repair. Missing configuration and relayed-name changes publish existing observations; held capacity and unavailable source cannot spin on expired retries. Only freshly qualified unchanged history publication across all required recipients/scopes earns a five-minute quiet retry; empty, denied, unfinished and unknown results remain retryable. Direct completion takes precedence; quiet scheduling proves neither delivery nor current relay custody",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Large signed avatars converge across child-first opaque pages while same-mailbox messages and authenticated receipts remain deliverable",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Linked devices expose one signed account nickname, avatar and bio; nickname edits preserve other claims and joining local names never override adopted authority",
@@ -2915,7 +2915,7 @@
         "invariants": [
           {
             "name": "New outgoing messages admit one first attempt. A verified recipient device online edge rearms retained messages up to ten days old. Account-addressed DMs extend the original pending logical message to newly verified devices of that account. Expiry leaves late receipt processing eligible. Direct route recovery and opening an online DM admit bounded per-device repairs without granting pull authority. Exercise online_retry_ regressions across discovery, indexed selection and loopback delivery.",
-            "reference": "docs/scheduled-work.md"
+            "reference": "docs/architecture/scheduled-work.md"
           },
           {
             "name": "Paged network exchanges retain bounded chunks and frames, tolerate post-cutoff appends, invalidate destructive or authority changes, and propagate local read failures without terminal empty success or custody claims; collecting legacy adapters remain explicit.",
@@ -3003,7 +3003,7 @@
           },
           {
             "name": "Passive certificates never replace a pinned device account; explicit recipient recovery revalidates the reviewed exact full-key old/new binding without accepting other changes or merging verification/history",
-            "reference": "docs/peer-trust.md#recover-a-device-that-changed-accounts"
+            "reference": "docs/features/peer-trust.md#recover-a-device-that-changed-accounts"
           },
           {
             "name": "Duplicate unfinished handshakes for the same full identity, candidate endpoint and privacy generation share bounded admission without retaining TCP permits while waiting; unrelated healthy sync retains progress",
@@ -3322,7 +3322,7 @@
           },
           {
             "name": "Completed zero-work ordering and authority phases may advance within one finite preparation turn, while working or unchanged owners retain their yield boundary. Retired selection cleanup shares one physical row allowance across all child and singleton tables, preserving active views and existing domain/owner eligibility.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -3369,35 +3369,35 @@
       "consumers": ["desktop-chat"],
       "capability": {
         "summary": "Deliver immutable encrypted sticker media without requiring recipient pack installation and reuse verified transfer bytes only within the same conversation and deadline.",
-        "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Pending sticker metadata is a read-only keyset projection with bounded selected rows, continuation through filtered pages, current receive eligibility and re-demand after source-cache eviction; nested policy traversal retains its existing cost. Indexed sticker proof export rejects a mismatched chunk count before body reads",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Completed local group or own media retires recovery without repeated decoding or recipient receipts; failed bound completion metadata and missing media remain retryable",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Pack installation and message media retention are independent; exact image identity is the authenticated attachment checksum",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Canonical v1 sticker metadata remains readable; v2 carries a bounded safe label through encrypted delivery and retained history without changing authenticated image identity",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Bounded canonical presentation metadata remains compatible ordinary media and never grants cross-conversation read access",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "A cached image only completes a new manifest after exact retained ancestry, origin binding and durable byte validation; cache presence alone never proves recipient delivery",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Exact installed artwork can reconstruct authenticated original-author chunks from bounded optional headers; signature, checksum, retained manifest authorization and exact completion are unchanged. Missing or incompatible sources use ordinary byte transfer.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           }
         ]
       },
@@ -3435,7 +3435,7 @@
           },
           {
             "name": "Bounded source-device metadata persists encrypted, supports offline display, rejects generic writes and preserves legacy synchronization through an independent cooldown.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           }
         ]
       }
@@ -3511,11 +3511,11 @@
       ],
       "capability": {
         "summary": "Keep authenticated working routes ahead of already known supplied endpoints while preserving fresh one-off precedence and signed port replacement.",
-        "guide": "docs/routed-network-discovery.md#network-changes-and-recovery",
+        "guide": "docs/network/routed-network-discovery.md#network-changes-and-recovery",
         "invariants": [
           {
             "name": "A known stalled supplied route cannot consume the last outbound slot ahead of an authenticated preferred route; fresh unknown endpoints and signed port replacement retain their existing meaning.",
-            "reference": "docs/routed-network-discovery.md#network-changes-and-recovery"
+            "reference": "docs/network/routed-network-discovery.md#network-changes-and-recovery"
           }
         ]
       },
@@ -3570,7 +3570,7 @@
       ],
       "capability": {
         "summary": "Project one authenticated logical file message across per-device signed manifests while preserving exact consent/completion and intentional repeated sends.",
-        "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Only a sender-signed binding of exact manifest IDs, source certificate, recipient account and manifest bytes establishes equivalence; artwork, transfer IDs and send time do not.",
@@ -3578,7 +3578,7 @@
           },
           {
             "name": "Canonical history identity and alias suppression survive private synchronization, deletion, recall and recovery; deployed manifest/account-card encodings and exact delivery receipts remain unchanged.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Failed physical media cleanup retains its exact indexed candidate and retryable persistence status; a missing child is idempotent only within a usable storage directory.",
@@ -3785,7 +3785,7 @@
           },
           {
             "name": "The visible attachment snapshot projects signed mode and short custody deadlines from retained local metadata. A private or group historical body confirmation requires exact acknowledged custody, and its display grants no access or recipient completion.",
-            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
+            "reference": "docs/architecture/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Incremental receive of completed managed media rechecks the source, current offer, signed chunks and completion without restoring reclaimed ciphertext. Missing media after rewind uses ordinary admission. Dependency repair, pending reservations and custody remain independent.",
@@ -3813,7 +3813,7 @@
           },
           {
             "name": "An encrypted group custody turn with durably acknowledged new uploads resumes at the initial interval. A turn without newly acknowledged records retains the reserved exponential backoff. The long two-relay fixture preserves its 600-second watchdog and verifies exact bytes after sender shutdown and explicit receiver consent.",
-            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
+            "reference": "docs/architecture/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Four heavy authorization views retain and advance finite pending work; failed preparation retains a nonrenewing five-minute repair hold, lets healthy scopes advance and resumes on matching checkpoint publication without lost wakes. Discovery and queued jobs retain held deadlines. Bounded job qualifications compare current nonmissing authority versions before unchanged retries, without replacing fresh offer, consent or exact custody checks. Consent discovery coalesces replayable cursor checkpoints while preserving bounded fair rotation, restart progress and exact owner fencing. Indexed ordinary-message, group-control and group-file custody publication has an explicit outgoing intent and local checkpoint namespace: it performs no incoming ID processing, pending repair or unrelated consent sweep, preserves old duplex receipt bytes, retains the exact private-file identity supplement on file dispatch, avoids unrelated private identities on group-file dispatch, and renews group-file custody after a fresh signed receiver request following remote replacement, and consumes approvals/refusals from independent runtime drains. Legacy duplex fallback and global receive policy remain unchanged.",
@@ -3866,27 +3866,27 @@
       "consumers": ["frontend-message-forwarding"],
       "capability": {
         "summary": "Forward canonical retained sources to accounts or logical account groups through the existing acceptance owners, retaining per-item identity and read-only pending receipt projections.",
-        "guide": "docs/message-forwarding.md",
+        "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
             "name": "Certified reference-only account Owners and Members forward text, files and merged records through the existing group operation journal; metadata never grants physical membership or sender keys",
-            "reference": "docs/message-forwarding.md#source-admission-and-lifecycle"
+            "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           },
           {
             "name": "Stable origin-bound group operation identities and canonical same-target order survive retry and restart; actual request publication and local execution wait for terminal predecessors, while missing original pending intent remains uncertain, with unchanged stored forwarding record layout",
-            "reference": "docs/message-forwarding.md#reliability-and-verification"
+            "reference": "docs/features/message-forwarding.md#reliability-and-verification"
           },
           {
             "name": "Read-only batch listing projects retained committed and pending receipts without rereading source content, advancing query nonces, notifying network work or admitting operations; the existing writer reconciles terminal progress before batch retirement",
-            "reference": "docs/message-forwarding.md#reliability-and-verification"
+            "reference": "docs/features/message-forwarding.md#reliability-and-verification"
           },
           {
             "name": "A typed stale local routing projection with cached accepted full identity reaches the existing bounded send preparation; current departure, dissolution and complete identity are revalidated at commit, while other errors and current delegated routing retain their semantics",
-            "reference": "docs/message-forwarding.md#source-admission-and-lifecycle"
+            "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           },
           {
             "name": "Unauthorized group legs reject before file restaging or network admission while preserving accepted and pending legs; canonical source policy and current runtime authority are rechecked inside admission",
-            "reference": "docs/message-forwarding.md#source-admission-and-lifecycle"
+            "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           }
         ]
       },
@@ -3914,15 +3914,15 @@
       "consumers": ["core-node"],
       "capability": {
         "summary": "Persist authored reaction projection on encrypted disk under independently published account-qualified sources.",
-        "guide": "docs/module-boundaries.md",
+        "guide": "docs/architecture/module-boundaries.md",
         "invariants": [
           {
             "name": "Warm Node open reads no authored reaction payloads; exact account/conversation/target/emoji keys retain unsigned action clocks and remove-wins ties, with key and byte admission before page bodies.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "The shared source publisher preserves unscoped identities and uses full account public keys for scoped publication, independent locators and barriers; faults resume without replay or cross-account projection.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           }
         ]
       },
@@ -3958,11 +3958,11 @@
       "consumers": ["core-account-profile"],
       "capability": {
         "summary": "Select current account profiles, compatibility avatars and frozen trust cards from independently published encrypted disk indexes.",
-        "guide": "docs/module-boundaries.md",
+        "guide": "docs/architecture/module-boundaries.md",
         "invariants": [
           {
             "name": "Warm owner opens read metadata only; row and byte admission precedes selected payload fetch. Signed profile ties, trust-card first-revision wins, immutable creation dates and existing count/wire-byte quotas retain their distinct rules.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "A failed import preserves the legacy source; failed writes do not change current values or revision. Published missing authority is an error, not an empty store.",
@@ -4192,7 +4192,7 @@
         "invariants": [
           {
             "name": "Local retention filters selection before body reads and drops expired reception content without blocking cursor progress.",
-            "reference": "docs/settings.md#retention-and-backup"
+            "reference": "docs/features/settings.md#retention-and-backup"
           },
           {
             "name": "Full history generation commits candidate metadata in bounded header pages while preserving lifecycle checks and refusing unfinished rank ranges. Reopening unchanged history reuses the ready ranks without another write commit.",
@@ -4200,7 +4200,7 @@
           },
           {
             "name": "Ever-history selection reads at most 128 indexed account or verified legacy device-pair keys without plaintext and retains sent, received and file-card existence after clear, prune and restart. Batches share at most eight SQL shapes and rebind every key on each indexed existence check. Legacy attribution shares search human-binding and live-relay precedence, uses at most 129 deduplicated signing keys from current identity, up to 64 authenticated recovery origins and up to 64 certified own devices, and supplies optional contact-specific offline candidates only with positive indexed history. Generic known-account enumeration keeps its prior cost and failure behavior; binding alone is never history and storage errors remain errors rather than false absence.",
-            "reference": "docs/privacy-controls.md#discovered-contacts-without-chat-history"
+            "reference": "docs/features/privacy-controls.md#discovered-contacts-without-chat-history"
           },
           {
             "name": "Authenticated delivery receipt controls retire exact retained receive work after durable delivery; Message discovery and pending selection honor processed-control evidence without replacing transcript evidence. Current-owner retirement retries after failure/reopen. Terminal irrelevance requires exact completed modern account-message scope, wall clock and an absent remaining original; it never grants delivery or retires another destination. Unknown, cancelled, legacy, file-alias and still-pending work retain authentication and recovery.",
@@ -4220,7 +4220,7 @@
           },
           {
             "name": "Empty file receive turns, exact fully admitted global-tail retries and completed exact-policy download discovery validate current ownership without rewriting unchanged tickets or scan progress; interleaved conversations, new work and byte-skipped candidates retain fair rotation; changed policy and new offers retain bounded discovery and transactional enqueueing. Channel-file read preflight validates the publication barrier without directory synchronization, while actual file publication retains its write barrier and transactional guards.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Receive preferences and exact attachment decisions migrate once through source17, remain account-scoped with durable latest-decision precedence, and warm open decodes no retained decisions; storage failure rolls back policy generation and adoption never revives old handles.",
@@ -4269,7 +4269,7 @@
       "consumers": ["core-node"],
       "capability": {
         "summary": "Project selected reaction targets into exact SQL counts and page summaries without author-list materialization.",
-        "guide": "docs/module-boundaries.md",
+        "guide": "docs/architecture/module-boundaries.md",
         "invariants": [
           {
             "name": "A target scan checks at most eight physical aliases per turn and stops at the first source page, including filtered rows and tombstones. Only the original cursor revision may commit progress.",
@@ -4277,11 +4277,11 @@
           },
           {
             "name": "Selected requests bind account generation, targets and authenticated source revisions; pending responses contain no partial rows and always carry a continuation.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Retained bodies and summary strings are selected by key and byte budgets before allocation; latest action is reduced per principal with unsigned clocks and remove-wins ties.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           }
         ]
       },
@@ -4341,7 +4341,7 @@
         "invariants": [
           {
             "name": "Encrypted media resumes from an authorized original prefix, verifies automatic image headers before batching and preserves verified chat media independently of exports and attachment retention.",
-            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+            "reference": "docs/architecture/attachment-transfer.md#chat-images-and-video"
           },
           {
             "name": "The returned event ID resolves in the persisted event log after the writer stops; recipient decryption yields V4 with the matching file conversation, directory name/MIME and more than 2,000 chunks.",
@@ -4567,7 +4567,7 @@
           },
           {
             "name": "Repeated current-session hints with identical nullable inner references perform no SQL writes; real transitions, capacity limits and bounded old-session retirement retain exact usage accounting and cannot invent receipt evidence.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "An ordinary partial range resumes its captured prefix with selection activation and live authority validation. A privacy change rejects parked progress. Completed independent answers still require exact current history.",
@@ -4677,15 +4677,15 @@
       ],
       "capability": {
         "summary": "Derive bounded ordinary static thumbnails without changing stored originals or receive authority.",
-        "guide": "docs/module-boundaries.md#inline-media-presentation",
+        "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
             "name": "Recorder media up to 2 MiB requires a matching audio container and uses automatic receipt. Bounded encrypted chat video respects contact and exact decisions and validates the first decrypted container header. File selection keeps file consent.",
-            "reference": "docs/attachment-transfer.md#chat-images-and-video"
+            "reference": "docs/architecture/attachment-transfer.md#chat-images-and-video"
           },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           }
         ]
       },
@@ -4701,15 +4701,15 @@
         "src-tauri/examples/bluetooth-radio.swift",
         "src-tauri/examples/bluetooth-radio-tests.swift",
         "src-tauri/examples/bluetooth-radio.plist",
-        "docs/native-bluetooth.md"
+        "docs/network/native-bluetooth.md"
       ],
       "capability": {
         "summary": "Bound native BLE streams and rehearse pinned Noise text exchange without changing production node routing.",
-        "guide": "docs/native-bluetooth.md",
+        "guide": "docs/network/native-bluetooth.md",
         "invariants": [
           {
             "name": "Bounded chunk admission and shutdown revoke queued bytes; native discovery never establishes identity or durable delivery.",
-            "reference": "docs/native-bluetooth.md#ownership-and-authentication"
+            "reference": "docs/network/native-bluetooth.md#ownership-and-authentication"
           }
         ]
       },
@@ -4720,7 +4720,7 @@
         }
       ],
       "escalation": [
-        "Run cargo test -p mesh-talk-core --example bluetooth-rehearsal and swiftc -parse-as-library -typecheck src-tauri/examples/bluetooth-radio.swift and the radio-free batch regression in docs/native-bluetooth.md. Compile the helper with its privacy plist. Two physical macOS hosts must validate BLE-only pinned encrypted echo, identity mismatch, interruption, Bluetooth off/on and fresh-process reconnect. This is not production desktop routing acceptance."
+        "Run cargo test -p mesh-talk-core --example bluetooth-rehearsal and swiftc -parse-as-library -typecheck src-tauri/examples/bluetooth-radio.swift and the radio-free batch regression in docs/network/native-bluetooth.md. Compile the helper with its privacy plist. Two physical macOS hosts must validate BLE-only pinned encrypted echo, identity mismatch, interruption, Bluetooth off/on and fresh-process reconnect. This is not production desktop routing acceptance."
       ]
     }
   ],

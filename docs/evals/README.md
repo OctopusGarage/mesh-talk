@@ -19,7 +19,7 @@ For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-o
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual
 citations and claim accuracy separately; source-review model scores do not prove
-search placement. Follow the [publication contract](../help-system.md#public-discovery-and-factual-accuracy)
+search placement. Follow the [publication contract](../development/help-system.md#public-discovery-and-factual-accuracy)
 for authoritative content ownership and generated exports.
 
 The [English live scenario inventory](public-discovery-live-scenario-suite.json)
@@ -51,11 +51,11 @@ the real model-backed AI eval. The canonical executable suite is
 | MT-AI-003 | `.claude/agents/bug-hunter.md`         | Reports only verified bugs with repro, severity, blast radius, and fix direction.                                                                                                                                                   |
 | MT-AI-004 | `AGENTS.md`                            | Project guidance preserves module boundaries, validation commands, and security expectations.                                                                                                                                       |
 | MT-AI-005 | `docs/evals/README.md`                 | Delivery guidance distinguishes deterministic and model-backed evaluation, trigger rules, and human review.                                                                                                                         |
-| MT-AI-006 | `docs/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
-| MT-AI-007 | `docs/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
-| MT-AI-008 | `docs/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
-| MT-AI-009 | `docs/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
-| MT-AI-010 | `docs/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
+| MT-AI-006 | `docs/network/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
+| MT-AI-007 | `docs/network/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
+| MT-AI-008 | `docs/network/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
+| MT-AI-009 | `docs/network/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
+| MT-AI-010 | `docs/network/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
 | MT-PERF-IDLE-001 | `docs/performance-requirements.md` | Review idle work after synchronization, interpret syscall and storage counters, and identify missing desktop or relay evidence. |
 
 Suite version 2 follows the [current communication baseline](../network-design-reference.md).
@@ -116,7 +116,7 @@ node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --repor
 ## English blog review
 
 The [blog evaluator](../../tools/help/blog-eval.mjs) creates one case per
-[article](../help-system.md#publishing-blog-articles) automatically. A new
+[article](../development/help-system.md#publishing-blog-articles) automatically. A new
 article needs only its Markdown file. Run a fresh model session for the new
 slug before publication. Omit the slug to review the entire archive.
 
@@ -188,14 +188,14 @@ node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --
 ```
 
 For executable media acceptance, use the
-[two-site deployment and validation guide](../post-office-federation.md#one-to-one-call-deployment).
+[two-site deployment and validation guide](../network/post-office-federation.md#one-to-one-call-deployment).
 
 ## Attachment transfer
 
 The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews
 payload modes, native copy boundaries, checkpoints and recovery, signed device
 receipts, short post-office custody, and desktop controls. Use the
-[attachment transfer guide](../attachment-transfer.md) to select the matching
+[attachment transfer guide](../architecture/attachment-transfer.md) to select the matching
 runtime checks. Model findings supplement the loopback, browser and desktop
 evidence.
 
@@ -265,7 +265,7 @@ A separate Favorites case reviews atomic capture refusal, selection redaction,
 retained file access and sibling synchronization without changing ordinary
 Favorites' independent lifetime or wire layout.
 Its scope is accidental-disclosure control in supported clients, as defined by
-the [privacy guide](../privacy-controls.md#protected-messages), rather than
+the [privacy guide](../features/privacy-controls.md#protected-messages), rather than
 resistance to a modified recipient or secure browser-memory erasure. Supplied
 contexts include delegated production owners; source judgments supplement unit,
 real-process and browser evidence and cannot certify native OS authentication.
@@ -315,7 +315,7 @@ never replace missing native or model evidence with source assertions.
 
 UI review uses [the reusable screenshot prompt](prompts/ui-ux-review.md), actual
 screenshots and interaction assertions. A screenshot alone cannot establish task
-success. See [platform validation](../platform-validation.md) for native/browser
+success. See [platform validation](../development/platform-validation.md) for native/browser
 boundaries and [quality gates](../quality-gates.md) for evidence requirements.
 
 ### Desktop interaction review
@@ -504,7 +504,7 @@ Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the co
 
 ## Mobile PWA acceptance inventory
 
-Use the [mobile acceptance matrix](../mobile-architecture-decisions.md#acceptance-matrix)
+Use the [mobile acceptance matrix](../requirements/mobile-architecture-decisions.md#acceptance-matrix)
 for route changes, local history and physical device evidence.
 
 Use the [pinned playbook](https://github.com/Kingson4Wu/pwa-playbook/tree/07b72bb9b144d30072a4bcd4e0692d6538d7f41a)

@@ -43,7 +43,7 @@
       "context_files": [
         "scripts/validation/stage-inputs.mjs",
         "scripts/build-retention.py",
-        "docs/build-retention.md",
+        "docs/development/build-retention.md",
         "docs/testing-feedback-loop.md",
         "scripts/check-health.sh"
       ],

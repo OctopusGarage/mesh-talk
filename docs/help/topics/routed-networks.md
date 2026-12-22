@@ -45,8 +45,8 @@ Trusted relays need an existing reachable path between sites; enabling discovery
 
 ## Further reference
 
-[Routed discovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/routed-network-discovery.md)
+[Routed discovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/routed-network-discovery.md)
 
-[Relay operator federation setup](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md)
+[Relay operator federation setup](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md)
 
 [Network topology and communication boundaries](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network-design-reference.md)

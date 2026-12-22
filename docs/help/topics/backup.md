@@ -21,7 +21,7 @@ and appearance data. Export and verification can pause messaging for longer.
 If you choose 2 GiB parts, copy every part into one folder, keep the filenames
 unchanged and open the `.mtbackup` file. Keep the recovery key separately.
 Check the missing counts and open important files on the new computer before
-removing anything from the old one. See [migration limits and space requirements](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/backup-recovery.md#move-to-another-computer).
+removing anything from the old one. See [migration limits and space requirements](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/backup-recovery.md#move-to-another-computer).
 
 ## Use Google Drive
 
@@ -63,4 +63,4 @@ Backups exclude machine settings, device-only UI customizations, pending deliver
 
 ## Further reference
 
-[Complete backup and recovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/backup-recovery.md)
+[Complete backup and recovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/backup-recovery.md)

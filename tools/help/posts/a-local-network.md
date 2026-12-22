@@ -2,7 +2,7 @@
 date: 2026-12-16
 category: Overview
 revision: bdbf0f2040c550041afeb8ff06d6d3220ebd6c05
-evidence: docs/help/topics/about-mesh-talk.md, docs/help/topics/offline-office.md, docs/help/topics/find-people.md, docs/help/topics/verify-contact.md, docs/help/topics/routed-networks.md, docs/help/topics/post-offices.md, docs/help/topics/channels.md, docs/help/topics/delivery.md, crates/mesh-talk-core/tests/channel_peer_recovery.rs, docs/post-office-metadata-privacy.md
+evidence: docs/help/topics/about-mesh-talk.md, docs/help/topics/offline-office.md, docs/help/topics/find-people.md, docs/help/topics/verify-contact.md, docs/help/topics/routed-networks.md, docs/help/topics/post-offices.md, docs/help/topics/channels.md, docs/help/topics/delivery.md, crates/mesh-talk-core/tests/channel_peer_recovery.rs, docs/network/post-office-metadata-privacy.md
 ---
 
 # What still works when the internet goes down?

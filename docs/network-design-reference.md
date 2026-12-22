@@ -2,7 +2,7 @@
 
 This document defines the network architecture and development principles for Mesh Talk's discovery, direct communication, post-office custody, federation, group recovery, file delivery, calls and linked devices. It combines the product intent, current implementation contracts, concrete topology examples and the limits of available evidence.
 
-It is the starting point for evaluating whether a change preserves the agreed communication model. [Architecture](ARCHITECTURE.md) owns the broader protocol and cryptographic reference; the [topology guide](network-topologies.md) provides a compact switch and diagram overview. Operator commands belong in the linked deployment guides.
+It is the starting point for evaluating whether a change preserves the agreed communication model. [Architecture](ARCHITECTURE.md) owns the broader protocol and cryptographic reference; the [topology guide](network/network-topologies.md) provides a compact switch and diagram overview. Operator commands belong in the linked deployment guides.
 
 **Status vocabulary:** **Implemented** means a code path exists under stated conditions. **Configured** means endpoints, permissions or trust must be supplied. **Verified** means a named test observed the specified outcome. **Conditional** names an environmental dependency. **Future** is an explicit extension, not a current promise. A normative statement below describes an invariant to preserve; it does not establish that every topology has passed a physical test.
 
@@ -44,7 +44,7 @@ platforms and failed subscriptions check every two seconds. Windows callbacks
 coalesce into one pending wake for the existing discovery task. An inventory change wakes
 the existing gated producers. Queue replay and authenticated receipts remain owned by the delivery
 runtime. Network-namespace handoff acceptance and its limits are maintained in
-[routed discovery](routed-network-discovery.md#network-changes-and-recovery).
+[routed discovery](network/routed-network-discovery.md#network-changes-and-recovery).
 Physical Wi-Fi/hotspot latency remains a separate hardware acceptance boundary.
 
 Production LAN discovery separates known-peer presence from unknown-host recovery.
@@ -64,7 +64,7 @@ Visibility is checked before inventory work and again at each admitted send.
 Desktop discovery defaults to UDP 47474. The desktop's local UDP discovery port
 setting is installation-local and applies on the next runtime startup. The control
 starts locked. Editing stages a local draft, and submitting a changed port requires
-[fresh identity verification](privacy-controls.md#verify-sensitive-operations).
+[fresh identity verification](features/privacy-controls.md#verify-sensitive-operations).
 The desktop verifies the current session at commit and persists a port-only edit
 without writing account preferences or rebinding the live socket. LAN participants need matching ports for multicast discovery. If the override
 cannot bind, desktop startup uses the default and diagnostics report the actual
@@ -76,7 +76,7 @@ inventories supply host addresses. Desktops probe their effective discovery port
 and the managed relay port within the existing candidate budget. Managed post
 offices use main TCP 47479. Desktops choose and attempt to reuse their TCP port. Signed discovery advertises the applicable TCP port;
 port numbers and VPN membership never establish identity or authority. Raw CLI
-custom-port overrides remain available for isolated tests and explicit endpoints. See [routed setup](routed-network-discovery.md).
+custom-port overrides remain available for isolated tests and explicit endpoints. See [routed setup](network/routed-network-discovery.md).
 For an OS-assigned discovery port (`0`), participant preparation retains the
 actual IPv4 socket port and uses it for the optional IPv6 socket, runtime endpoint
 reporting and discovery producers. Test callers bind atomically through this
@@ -113,7 +113,7 @@ The drawing shows ownership and dependencies, not a requirement that every messa
 
 The [canonical domain glossary](../CONTEXT.md) defines identity, conversations,
 network availability, acceptance and delivery. Use its terms here rather than
-maintaining a second set of definitions. [DDD conventions](domain-design.md)
+maintaining a second set of definitions. [DDD conventions](architecture/domain-design.md)
 explain overloaded code identifiers and translation rules.
 
 The sections below own network-specific mechanisms and invariants: route
@@ -144,7 +144,7 @@ Desktop address inventory is owned by
 [`EasyTier`](../src-tauri/src/easytier_discovery.rs) adapters. Both use the same
 signed discovery and privacy gates. Concurrent bounded snapshots merge fairly
 into one 256-candidate budget; VPN-specific commands and schemas stay outside
-core. See the [routed setup guide](routed-network-discovery.md) for refresh,
+core. See the [routed setup guide](network/routed-network-discovery.md) for refresh,
 CLI/RPC configuration and supported-version boundaries.
 
 | Owner                              | Implementation                                                                                                                                                                                                                                                                                          | Contract                                                                                                                                                                                                                     |
@@ -189,7 +189,7 @@ Role classification and route classification are separate. A post office belongs
 
 ### User-facing identity, membership and network details
 
-The [group reception contract](group-conversation-reception.md) separates author
+The [group reception contract](features/group-conversation-reception.md) separates author
 time, causal conversation order and local arrival observation. Recovery status
 must describe only local work and checked reachable peers; it cannot certify
 global history completeness. Catch-up and own-device replication must not replay
@@ -850,7 +850,7 @@ cross-site routing and federation require separate authorization. See
 
 ### Client and channel switches
 
-The optional [declared sharing filter](settings.md#declared-group-sharing)
+The optional [declared sharing filter](features/settings.md#declared-group-sharing)
 uses the authenticated requester's latest accepted ChannelReplica event in
 the attachment's group. Only an explicit positive value qualifies. Apply the
 filter to cached body export, including verified range fetches. Preserve
@@ -858,7 +858,7 @@ inventory, original-author delivery and linked-device access. A local network
 pause does not publish a group preference. No discovery or wire format changes
 are needed.
 
-The [network assistance settings](settings.md#network-preferences-and-effective-behavior)
+The [network assistance settings](features/settings.md#network-preferences-and-effective-behavior)
 are local restrictions on top of group permissions. Apply them before startup
 and when settings change. Revalidate group history projections when sharing
 changes. Check cached bodies separately from the message announcing the file.
@@ -922,11 +922,11 @@ Physical-only adapter classification is conservative. Common overlay, point-to-p
 
 All relays may use the same executable, role flags, public trust manifest and retention policy. Each must keep unique persistent keys, its own data directory, valid local endpoints and host-specific boot-service configuration. An app and relay on one host remain separate identities. Windows deployment data belongs on drive D in the maintained operator setup.
 
-Alternatively, `--relay-network` plus `--relay-membership` enables automatic discovery within an operator-approved network, using mutual expiring device certificates and a public revocation policy. It authorizes relay reconciliation only and does not attest the running binary. See [network membership operations](post-office-federation.md#automatic-membership-in-an-approved-network).
+Alternatively, `--relay-network` plus `--relay-membership` enables automatic discovery within an operator-approved network, using mutual expiring device certificates and a public revocation policy. It authorizes relay reconciliation only and does not attest the running binary. See [network membership operations](network/post-office-federation.md#automatic-membership-in-an-approved-network).
 
 The versioned public manifest provides enrollment, listing and whole-identity revocation, with serialized edits. Changes take effect after restarting each affected relay. Identity rotation requires verified replacement enrollment and removal of the old identity. Revocation cannot erase copies a previously trusted operator already obtained.
 
-See [federation operations](post-office-federation.md), [deployment](../specifications/deployment_guide.md), [macOS service](post-office-macos-service.md), [Windows service](post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
+See [federation operations](network/post-office-federation.md), [deployment](../specifications/deployment_guide.md), [macOS service](network/post-office-macos-service.md), [Windows service](network/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
 
 ### Tailscale link shapes and application participation
 
@@ -1384,7 +1384,7 @@ transient chunks after its durable local copy is verified.
 
 ### Ordinary file custody
 
-See the [attachment transfer architecture](attachment-transfer.md) for the
+See the [attachment transfer architecture](architecture/attachment-transfer.md) for the
 end-to-end behavior shared by both modes and their payload-specific implementations.
 
 The durable download queue owns receive consent, bounded work admission and
@@ -1888,7 +1888,7 @@ active-transfer acceptance remain separate from simulated policy assertions.
 ### E. Files, folders, consent and completion
 
 This sequence illustrates the default encrypted transfer. The
-[attachment transfer architecture](attachment-transfer.md#push-pull-and-destination-selection)
+[attachment transfer architecture](architecture/attachment-transfer.md#push-pull-and-destination-selection)
 specifies when each endpoint starts an offer, body transfer or recovery.
 
 ```mermaid
@@ -1938,7 +1938,7 @@ authenticates the connection and protects control frames. File bytes between tho
 frames are readable on the payload route and at a post office holding plaintext
 custody. A source must authorize the exact manifest and recipient before serving
 ranges. The receiver only acknowledges a completed file after verifying and
-publishing it. See the [attachment transfer architecture](attachment-transfer.md)
+publishing it. See the [attachment transfer architecture](architecture/attachment-transfer.md)
 for native I/O, digest pages, checkpointing, scheduling and custody implementation.
 
 ### F. Calls: live signaling and separate media
@@ -1956,7 +1956,7 @@ sequenceDiagram
   B->>B: Release capture and peer connection
 ```
 
-Device-addressed call signals use direct Noise when available or an authenticated, short-lived sealed envelope via a call-capable office and at most one trusted federation hop. A destination device confirms ringing. Signals stay outside durable mailboxes. ICE negotiates WebRTC media independently using host candidates and optional site-managed STUN/TURN. See [deployment and limits](post-office-federation.md#one-to-one-call-deployment).
+Device-addressed call signals use direct Noise when available or an authenticated, short-lived sealed envelope via a call-capable office and at most one trusted federation hop. A destination device confirms ringing. Signals stay outside durable mailboxes. ICE negotiates WebRTC media independently using host candidates and optional site-managed STUN/TURN. See [deployment and limits](network/post-office-federation.md#one-to-one-call-deployment).
 
 Distributed group voice negotiates per-speaker UDP tracks through the same
 authenticated group signaling path. Source devices encrypt 20 ms G.711 frames
@@ -1967,7 +1967,7 @@ without decoding, and sends at most one upstream copy per active downstream
 site and track. Each native generation has a lease; reducing the roster retires
 the source's previous key before further transmission. An eight-device room
 retains all seven remote voices. The native endpoints keep no packet history.
-See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
+See [site configuration](network/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 Shared-route meetings require `group-voice-3` at both endpoints. Version 2
 carried the audio key inside the signaling envelope. Its static recipient key
@@ -2545,7 +2545,7 @@ explicitly versioned sibling request preserves frozen history encodings and uses
 bounded pages/chunks. Both endpoints' history permission gates snapshots, notes
 and removal tombstones; attachment permission additionally gates retained bytes.
 The ordinary self-chat and contact preference journals do not own this capability.
-See [Favorites](favorites.md) for revision ordering, resource limits, independent
+See [Favorites](features/favorites.md) for revision ordering, resource limits, independent
 retention and exact-reference acceptance requirements.
 
 After restart, the account-device registry reconstructs expected bindings and obsolete roster presence stays retired. Certified siblings use their own live authenticated account-sync path and device-local category controls for ongoing history/settings/media catch-up. Ordinary message fanout or directory visibility does not replace that protocol. Pairing/replay must retain original logical IDs and avoid duplicating local history.
@@ -3181,7 +3181,7 @@ Direct connections use authenticated Noise/TCP. Conversation events retain their
 
 Opaque wrapping uses domain-separated key derivation from the device pair, authenticated encryption and padded size buckets. V3 preserves mailbox identity across trusted relays; legacy opaque wrapping also binds the relay. Recipients validate wrapper integrity, inner signatures, event identity, causal constraints and feature permissions. Production relays reject old clear-header event shapes; there is no automatic downgrade that exposes inner metadata to obtain delivery.
 
-This minimizes readable metadata; it does not provide anonymity or eliminate relationship inference. A trusted federation extends the set of operators that can correlate pseudonymous mailboxes. Opaque wrapping has no forward secrecy against later compromise of a pair's long-term X25519 key. Conversation encryption has additional bootstrap and group-distribution limits under endpoint-key compromise; see the [security policy](../SECURITY.md#known-limitations). Public presence is signed rather than confidential. See [metadata privacy](post-office-metadata-privacy.md) for the exact cryptographic and migration boundary.
+This minimizes readable metadata; it does not provide anonymity or eliminate relationship inference. A trusted federation extends the set of operators that can correlate pseudonymous mailboxes. Opaque wrapping has no forward secrecy against later compromise of a pair's long-term X25519 key. Conversation encryption has additional bootstrap and group-distribution limits under endpoint-key compromise; see the [security policy](../SECURITY.md#known-limitations). Public presence is signed rather than confidential. See [metadata privacy](network/post-office-metadata-privacy.md) for the exact cryptographic and migration boundary.
 
 ### Independent clocks and ownership
 

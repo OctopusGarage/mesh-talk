@@ -18,7 +18,7 @@
         "src-tauri/src/runtime_admission.rs",
         "crates/mesh-talk-core/src/node/host_reception.rs",
         "crates/mesh-talk-core/src/node/reception_effects/mod.rs",
-        "docs/scheduled-work.md",
+        "docs/architecture/scheduled-work.md",
         "crates/mesh-talk-core/src/node/reception_effects/pages.rs"
       ],
       "min_score": 0.85,
@@ -61,7 +61,7 @@
         "frontend/src/lib/api/notifications.ts",
         "src-tauri/src/notifications.rs",
         "src-tauri/src/notifications/mac_callbacks.rs",
-        "docs/platform-validation.md"
+        "docs/development/platform-validation.md"
       ],
       "min_score": 0.85,
       "scenario": "A user returns from system notification settings. Focus and visibility fire in the same turn, a second observer is mounted, and the active observer stops while an activation is pending. Review periodic work, permission checks and authorization.",
@@ -75,10 +75,10 @@
     {
       "id": "MT-SCHEDULE-004",
       "name": "AI guidance routes scheduling changes to owners and preserves recovery",
-      "subject_file": "docs/scheduled-work.md",
+      "subject_file": "docs/architecture/scheduled-work.md",
       "context_files": [
         "AGENTS.md",
-        "docs/event-driven-design.md",
+        "docs/architecture/event-driven-design.md",
         "docs/performance-requirements.md",
         "frontend/src/features/chat/useSerialPoll.ts",
         "frontend/src/lib/readDeadline.ts",

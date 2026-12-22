@@ -243,7 +243,7 @@ signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
 includes the macOS kit before either role is created; native collection rejects
 missing images, declaration/version/architecture mismatches and invalid nested
 signatures. The kit adds no updater authority, runtime download or idle work. See
-[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
+[built-in defaults](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
@@ -268,7 +268,7 @@ It preserves the package identity and uses a separate GStreamer registry.
 The candidate links the distribution's `gstreamer1.0-pipewire` plugin
 into that registry and declares the package as a dependency. The ScreenCast
 patch allows shared-memory video from the selected portal node when the
-preferred DMA format is unavailable. Check [Linux viewing](remote-control-requirements.md#linux-viewing-checks)
+preferred DMA format is unavailable. Check [Linux viewing](requirements/remote-control-requirements.md#linux-viewing-checks)
 before accepting the candidate. Reinstalling the stock DEB restores the distribution engine.
 
 The pinned engine requires independent security maintenance. Keep this candidate

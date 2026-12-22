@@ -15,7 +15,7 @@
         "frontend/src/locales/en.json",
         "frontend/src/locales/zh-Hans.json",
         "frontend/src/store/appLock.ts",
-        "docs/platform-validation.md"
+        "docs/development/platform-validation.md"
       ],
       "min_score": 0.85,
       "scenario": "Review a one-to-one call from both participants’ perspectives. Compare source and user guidance with the rubric. Evaluate source evidence, distinguish simulated window media from real OS picker and desktop evidence, and identify actionable gaps.",

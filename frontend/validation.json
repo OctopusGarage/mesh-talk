@@ -38,11 +38,11 @@
       ],
       "capability": {
         "summary": "Offer on-device Apple translation and opt-in Google Translate or up to ten OpenAI-compatible AI translation profiles on desktop.",
-        "guide": "docs/settings.md#desktop-chat-translation",
+        "guide": "docs/features/settings.md#desktop-chat-translation",
         "invariants": [
           {
             "name": "Search opens translation defaults under Appearance & language. A relay model may be blank. More is the shared entry in direct and group chats. Enabled translation never adds a header control. Online services require explicit selection. Highlight the privacy risk for Google and remote AI in translation settings, service setup and comparison. Replacing a profile revokes its automation and cached results independently. Compare at most three sources including the primary. Store credentials only in the OS credential store. Switching providers turns off automatic translation and draft previews. Only device preferences persist. Keep bounded results above page navigation across full chat unmounts. Retire cached, queued and late results on account change, logout or lock. Restore exact automatic results during settings reads without authorizing work or revealing hidden results. Keep the loading menu entry identifiable and offer retry on read failure. Never translate protected or expiring messages or drafts, including selections, comparisons and history. Exclude drafts from caching and recheck queued requests before dispatch. Allow one job per service. Compare only explicitly selected services per message or for visible messages in the selected chat and direction, including history. Never scan history in the background. Only an explicitly authorized primary AI service may receive up to 20 preceding loaded rows (3000 characters total). Device history defaults apply to direct chats only. Regular groups require a per-group grant or a one-time action. Reset clears group consent. Send request-local speaker numbers without member identifiers. One-time consent covers at most five rows. Use only the eligible in-window parent for replies. Slide the ordinary history window across pauses without backfilling excluded rows. Report included count and limit, including zero when enabled. Exclude concealed, recalled, protected and expiring content. Bind cache reuse to the exact dialogue. Keep drafts on the primary service. A draft target follows the message target unless overridden. Off hides the button and permits explicit shortcuts. Manual reveals the button without enabling preview. Preserve existing preview grants on upgrade. Tab accepts only a ready preview. Never send on replacement or overwrite a later edit.",
-            "reference": "docs/settings.md#desktop-chat-translation"
+            "reference": "docs/features/settings.md#desktop-chat-translation"
           }
         ]
       }
@@ -50,8 +50,8 @@
     {
       "id": "frontend-linked-view",
       "escalation": [
-        "Run the opt-in Xvfb display check in docs/remote-control-requirements.md. Confirm a stationary monitor, scaled drag, typed text, returned pixels and view-only reconnect on an isolated display.",
-        "Exercise RC-08 with the linked loopback quota fixture, coturn and the current SDK test host as described in docs/remote-control-requirements.md.",
+        "Run the opt-in Xvfb display check in docs/requirements/remote-control-requirements.md. Confirm a stationary monitor, scaled drag, typed text, returned pixels and view-only reconnect on an isolated display.",
+        "Exercise RC-08 with the linked loopback quota fixture, coturn and the current SDK test host as described in docs/requirements/remote-control-requirements.md.",
         "Run MESH_TEST_LINKED_VIEW=1 MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 in frontend with Docker and MESH_TALK_TURN_SDK_HOST set to the core libtest executable. Repeat with MESH_TALK_TEST_NAT_IMAGE set to a trusted local gateway image in a disposable Linux Docker environment. Inspect the nat-counters attachment for distinct translations and replies at both gateways, with zero flows without ICE servers. Check that isolated clients fail without ICE servers, use both relay addresses with UDP and TCP listeners under default ICE policy, and fail without video or input on blocked transit. Check simulated input, interruption during a drag, fresh control after recovery, downgrade across another request and host revocation. Set MESH_TEST_TURN_LOOPBACK=1 with local coturn for an additional direct media case without ICE servers and forced TURN on the same machine. Check that identical live frames keep control active and that pausing playback ends input. End the sending clone during a drag and verify the queued key is rejected and the original grant retires. Verify the picker separately on native desktops.",
         "With the prepared Mac and Windows network-acceptance hosts, set MESH_TEST_LINKED_VIEW=1 and MESH_TALK_PHYSICAL_MEDIA=1 for e2e/call-media-physical.spec.ts. Exercise real pairing, both directions and three visits per grant on LAN and Tailscale. Verify native capture and input separately on isolated desktops."
       ],
@@ -96,7 +96,7 @@
       ],
       "capability": {
         "summary": "View a linked screen and separately authorize experimental Mac and Windows control.",
-        "guide": "docs/remote-control-requirements.md#attended-viewing-prototype",
+        "guide": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype",
         "invariants": [
           {
             "name": "Only the local host offers screen or input recovery after a failed visit. Permission changes never retry a visit or approve control.",
@@ -104,31 +104,31 @@
           },
           {
             "name": "Saved access is explicitly authorized. Restart restores policy only. A new visit must validate membership and the selected display. Revocation discards pending frames.",
-            "reference": "docs/remote-control-requirements.md#saved-access-and-monitor-switching"
+            "reference": "docs/requirements/remote-control-requirements.md#saved-access-and-monitor-switching"
           },
           {
             "name": "Only a visible viewer may retry up to three interruptions after established playback. Clipboard exchange requires negotiated control, explicit actions and a live unexpired offer. Stop, revocation and teardown cancel recovery. Recheck membership and verify control afresh.",
-            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
           },
           {
             "name": "Retain at most 20 completed visits in memory for the active local user. Record only device, direction, times, highest enabled access, initial route and outcome. Ignore stale route results. Release input before waiting for a peer stop. Only the same grant and visit can update a retained connection loss to a confirmed peer stop. Clear on request and runtime teardown.",
-            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
           },
           {
             "name": "Report TURN reachability only after empty candidate gathering and a TURN-specific 701. Give confirmed quota rejection precedence. Never expose the server URL or override a successful route.",
-            "reference": "docs/remote-control-requirements.md#attended-viewing-prototype"
+            "reference": "docs/requirements/remote-control-requirements.md#attended-viewing-prototype"
           },
           {
             "name": "Explain device, picker, monitor and local verification failures on the affected computer. Preserve the first reason across late approvals. A failed control approval must release capture without sharing or disclosing local details to the peer.",
-            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+            "reference": "docs/requirements/remote-control-requirements.md#input-admission-and-verification"
           },
           {
             "name": "A remote press requires confirmed local pointer capture. Capture failure ends the visit without pressing a host button. Only the active received stream can establish viewing. Control requires recent frame presentation. A late message cannot renew expired control. Recheck challenge age and local queue delay before native dispatch using both local clocks. A muted, ended or stalled picture cannot keep input active, even during a drag. Losing the original capture or the current sending clone retires the whole grant before queued input, even before notification.",
-            "reference": "docs/remote-control-requirements.md#input-admission-and-verification"
+            "reference": "docs/requirements/remote-control-requirements.md#input-admission-and-verification"
           },
           {
             "name": "Opening remote access settings must not start capture or enable calls. Discard pending and selected devices on session or device changes. Reject late reads and stale clicks before the system picker. Require explicit reselection. Show missing routes separately from local call availability. An explicit attempt may use a known route after presence expires. Distinguish a matching peer stop from connection loss and setup or visit expiry. Only a manual retry may reconnect and must revalidate the selected linked peer. Ending a visit on the host must preserve the selected device and original expiry. A stale disconnect cannot close a replacement visit. A downgrade must survive reconnect. Bind local input verification to the original picker generation. Observe membership before the first read and recheck it after approval. Removal, read failure or expiry of the shared ten-second membership deadline retires the whole grant without affecting a replacement. Follow-up reads cannot renew the deadline. Check setup, visit, grant and device read deadlines against both wall and monotonic clocks before accepting late callbacks. TURN quota rejection must allow other routes and require manual retry after setup failure.",
-            "reference": "docs/remote-control-requirements.md#prepare-a-computer-before-leaving"
+            "reference": "docs/requirements/remote-control-requirements.md#prepare-a-computer-before-leaving"
           }
         ]
       }
@@ -175,11 +175,11 @@
       ],
       "capability": {
         "summary": "Send one live file to the accepting device or retrieve an existing personal card from a certified sibling.",
-        "guide": "docs/attachment-transfer.md#live-direct-transfer",
+        "guide": "docs/architecture/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
             "name": "Open standard attachments with collapsed settings and visible file and folder actions. Keep plaintext warnings visible when collapsed. Keep controls in place during same-account route refresh. Disable direct transfer without a current device and recheck the selected device before sending. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
-            "reference": "docs/attachment-transfer.md#live-direct-transfer"
+            "reference": "docs/architecture/attachment-transfer.md#live-direct-transfer"
           }
         ]
       }
@@ -266,27 +266,27 @@
       ],
       "capability": {
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
-        "guide": "docs/communication-channels.md#nearby-posts",
+        "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           },
           {
             "name": "Revalidated rows recover focus only in their active pane. Embedded Forum uses the shared Chat destination and reserves native controls. Navigation changes preserve mounted panes and keep disabled destinations absent. Unpinned tools remain in the menu. Focus and adaptive split sizing preserve the saved list preference and restore the requested divider position.",
-            "reference": "docs/settings.md#workspace-navigation"
+            "reference": "docs/features/settings.md#workspace-navigation"
           },
           {
             "name": "Desktop pages retain progress within one runtime, retire hidden requests and permit chat alongside one page. Forum edits survive list refreshes and saved drafts remain local to the account and device.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           },
           {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time. Check the displayed grants at submission, paginate visible rows and skip evictions below the full cache boundary. Keep unavailable routes neutral, bound automatic retries and allow manual refresh. Admit at most 16 devices through two workers, park hidden work and coalesce local invalidations behind one native read.",
-            "reference": "docs/communication-channels.md#personal-moments"
+            "reference": "docs/architecture/communication-channels.md#personal-moments"
           },
           {
             "name": "Post titles survive edit and offline reads. Index cards never render clipped image references or fetch media for display.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           },
           {
             "name": "Opening displays local posts before contacting peers. Closing releases the board and suppresses queued and retired reader results.",
@@ -315,11 +315,11 @@
       ],
       "capability": {
         "summary": "Browse personal files and shared files from the desktop.",
-        "guide": "docs/mesh-drive.md",
+        "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
             "name": "Network search walks unseen pages without transmitting terms, preserves overlapping access scopes and groups only matching digest and size.",
-            "reference": "docs/mesh-drive.md#network-resources"
+            "reference": "docs/features/mesh-drive.md#network-resources"
           },
           {
             "name": "Drive reviews share renderer deadlines. Hidden windows park queued page reads and placement between files until activation or retirement.",
@@ -327,19 +327,19 @@
           },
           {
             "name": "Network resources omit confirmed sharing pauses, count sources independently of files, distinguish failed and empty listings, retry only the same identity on reconnect, reject retired reads and keep each device and revision on transfer.",
-            "reference": "docs/mesh-drive.md#network-resources"
+            "reference": "docs/features/mesh-drive.md#network-resources"
           },
           {
             "name": "Filtering preserves the selected recipient. Only explicit bearer selection can issue an unrestricted link. Recheck the exact grant before copying.",
-            "reference": "docs/mesh-drive.md#temporary-links"
+            "reference": "docs/features/mesh-drive.md#temporary-links"
           },
           {
             "name": "Late personal results cannot replace a remote listing.",
-            "reference": "docs/mesh-drive.md#sharing"
+            "reference": "docs/features/mesh-drive.md#sharing"
           },
           {
             "name": "Placement attempts at most four files per visit, rotates past failures and retires superseded work without blocking navigation.",
-            "reference": "docs/mesh-drive.md#automatic-placement"
+            "reference": "docs/features/mesh-drive.md#automatic-placement"
           }
         ]
       }
@@ -377,7 +377,7 @@
         "invariants": [
           {
             "name": "Message Yourself defaults to expanded. Collapsing only this row leaves a bookmark, preserves other contacts and restores the acknowledged device-local choice after sign-in.",
-            "reference": "docs/settings.md#personal-chat-in-the-sidebar"
+            "reference": "docs/features/settings.md#personal-chat-in-the-sidebar"
           },
           {
             "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
@@ -455,7 +455,7 @@
       ],
       "capability": {
         "summary": "Open code mode from composer tools, keep its exit visible while active and preserve literal code in encrypted text and durable drafts.",
-        "guide": "docs/module-boundaries.md#code-block-messages",
+        "guide": "docs/architecture/module-boundaries.md#code-block-messages",
         "invariants": [
           {
             "name": "Code whitespace and embedded fences survive admission; code never becomes HTML, links or mentions. Failed sends retain the draft; protected reveal keeps its existing lifetime and copy restrictions.",
@@ -480,11 +480,11 @@
       "frontend": ["src/features/chat/AboutDialog.test.ts"],
       "capability": {
         "summary": "Show offline licenses and artwork sources from the current desktop build on demand.",
-        "guide": "docs/module-boundaries.md#desktop-license-notices",
+        "guide": "docs/architecture/module-boundaries.md#desktop-license-notices",
         "invariants": [
           {
             "name": "Opening About does not read notices. The local catalog contains license text for the shipped module and target dependency graph.",
-            "reference": "docs/module-boundaries.md#desktop-license-notices"
+            "reference": "docs/architecture/module-boundaries.md#desktop-license-notices"
           }
         ]
       }
@@ -508,7 +508,7 @@
       ],
       "capability": {
         "summary": "Supply local country-flag glyphs only on Windows while retaining original Unicode text.",
-        "guide": "docs/module-boundaries.md#windows-country-flag-presentation",
+        "guide": "docs/architecture/module-boundaries.md#windows-country-flag-presentation",
         "invariants": [
           {
             "name": "Windows selects a bundled limited-coverage font before system RI letter glyphs; other platforms retain native fonts. No remote asset request or message conversion.",
@@ -641,11 +641,11 @@
       ],
       "capability": {
         "summary": "Preserve active focus ownership and visible keyboard indication across shared dialogs, menus and subsequent user interactions.",
-        "guide": "docs/module-boundaries.md#dialog-focus-ownership",
+        "guide": "docs/architecture/module-boundaries.md#dialog-focus-ownership",
         "invariants": [
           {
             "name": "Restoring trigger focus keeps hints closed until deliberate focus or hover. Default dialog close restoration preserves a newer connected focus owner outside the closing content; ordinary and nested trigger restoration, consumer handlers and neutral document/focus-guard behavior remain intact.",
-            "reference": "docs/module-boundaries.md#dialog-focus-ownership"
+            "reference": "docs/architecture/module-boundaries.md#dialog-focus-ownership"
           }
         ]
       },
@@ -761,7 +761,7 @@
           },
           {
             "name": "Bounded member snapshots disclose incompleteness and never invent owner or self permissions; missing native fields preserve older hosts. Reference state retires pending member actions and attachment intake, including asynchronous staging.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           },
           {
             "name": "Previous-account modern membership stays in a collapsed local-history section, outside the current account directory; stale invitation flags cannot enable actions or mislabel the archive as a current-account departure.",
@@ -769,15 +769,15 @@
           },
           {
             "name": "Typed operation IPC retains explicit local owner, expected account and caller-generated operation ID, preserving pending lifecycle outcomes separately from committed public event IDs.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "Existing outgoing state retains bounded body-free account operation tickets, preserves original IDs across uncertain retries, protects active/message-linked records from pruning, and suppresses stale responses and reactive session retirement; pending admission is distinct from committed public effects. Terminal receipts alone do not sustain fast observation; incomplete pages, failed reads, capacity-deferred rows and retained invalidations preserve prompt recovery. Activation/events remain immediate and quiet discovery uses the existing five-minute recovery.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Channel message, File, reaction and recall requests reuse durable account operation IDs and pending tickets; committed effects alone refresh history and File settlement requires canonical metadata. File intake follows verified account participation rather than physical source availability. Cancellation retries retain the same operation ID through admission and refresh. Certified native account ownership governs sibling reaction toggles and chip actions, with the existing identifier fallback only when the ownership field is absent.",
-            "reference": "docs/module-boundaries.md#account-and-device-ownership"
+            "reference": "docs/architecture/module-boundaries.md#account-and-device-ownership"
           },
           {
             "name": "New group selection lists each foreign account once, uses its canonical display identity, and excludes the creator account; desktop creation authenticates account grants before distribution.",
@@ -785,7 +785,7 @@
           },
           {
             "name": "Operation mint reads are bounded; a ten-second presentation deadline observes the exact retained ticket without cancelling or resubmitting a native mutation. Late committed, rejected and definite pre-admission outcomes apply only to the current session; late non-admission retains transferred outgoing payload for explicit retry.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -854,7 +854,7 @@
         "frontend/src/store/packs.ts",
         "frontend/e2e/customization-pending-storage.spec.ts",
         "frontend/e2e/pack-storage.spec.ts",
-        "docs/CUSTOMIZATION_PACKS.md"
+        "docs/features/CUSTOMIZATION_PACKS.md"
       ],
       "frontend": [
         "src/features/chat/notes/notebook.test.ts",
@@ -874,7 +874,7 @@
         "invariants": [
           {
             "name": "Protected note titles and bodies require fresh identity verification on each open. The desktop notebook retains divergent edits for explicit resolution. Only a chosen contact receives the approved static text snapshot.",
-            "reference": "docs/multi-device-sync-design.md#desktop-private-notes"
+            "reference": "docs/architecture/multi-device-sync-design.md#desktop-private-notes"
           },
           {
             "name": "Certified same-account authority, bounded versioned records and deletion tombstones preserve convergence without exposing private records to other group members",
@@ -882,19 +882,19 @@
           },
           {
             "name": "Avatar and receipt reads have bounded observation waits; a stalled receipt write retains mutation serialization while remote receipt polling continues independently, and retired owners cannot publish late snapshots. Only a complete scan with one stable nonzero domain digest permits skipping later receipt pages for that owner. Check consent and preserve local writes on a hit.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Pending customization lookup selects indexed durable metadata before asset cloning; schema migration and row/index writes are atomic and failed acknowledgment cannot lose pending edits or tombstones.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           },
           {
             "name": "Catalog and payload updates commit atomically; quiet catalog and unchanged linked-version reads do not hydrate archives, and pending publication streams one payload without losing failure fairness or exact-sequence acknowledgment.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
           },
           {
             "name": "Only the active account and public pack database retain connections; owner/session replacement, versionchange and closure retire them while admitted operations retain their own leases. Fresh equal-version compact reads skip read-write admission, atomic edits recheck scope/version, and only committed local edits trigger publication rather than selection or remote projection.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
           }
         ]
       },
@@ -947,11 +947,11 @@
       ],
       "capability": {
         "summary": "Restore selected private appearance from a verified account scope before unrelated gallery loading and retain it through transient runtime readiness changes.",
-        "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
+        "guide": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
           {
             "name": "Native installation appearance contains explicit public choices. Account-local theme and language feedback follows the latest native edit independently of linked publication. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
           },
           {
             "name": "Authenticated appearance starts before lazy chat; initial native acknowledgement waits for the matching selected-theme preparation, decoded selected image and committed safe surface. Unrelated gallery enumeration cannot block a prepared theme; locked or retired account assets cannot paint.",
@@ -959,7 +959,7 @@
           },
           {
             "name": "The image-free catalog is distinct from prepared assets. Shared reads have finite admission, retiring queued observers start no work without surviving demand, and local appearance edits remain publishable while remote assets hydrate.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
           }
         ]
       },
@@ -989,11 +989,11 @@
         "invariants": [
           {
             "name": "Ten-second idle saves send only dirty conversation patches; retired sessions and stale versions cannot overwrite a newer account draft",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Protected text and policy restore atomically; accepted sends clear only their originating revision and rejected sends preserve their sole draft retry owner",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -1028,31 +1028,31 @@
       ],
       "capability": {
         "summary": "Collect ordered messages as independent favorites with editable searchable group descriptions and individual notes.",
-        "guide": "docs/favorites.md",
+        "guide": "docs/features/favorites.md",
         "invariants": [
           {
             "name": "Opening Favorites starts a visible read immediately. Loading, search, empty results and detail navigation preserve the viewport and only matching rows remain visible.",
-            "reference": "docs/favorites.md#collection-and-metadata"
+            "reference": "docs/features/favorites.md#collection-and-metadata"
           },
           {
             "name": "File cards and retained contents have independent outcomes. Only retained files enable preview and export. Visible copy progress stops on settlement, and storage shows scoped backup and replica evidence.",
-            "reference": "docs/favorites.md#lifetime-and-files"
+            "reference": "docs/features/favorites.md#lifetime-and-files"
           },
           {
             "name": "Favorites are distinct from self-chat and contact pins; notes never modify original message content",
-            "reference": "docs/favorites.md#collection-and-metadata"
+            "reference": "docs/features/favorites.md#collection-and-metadata"
           },
           {
             "name": "Selections, editor drafts and asynchronous collection results cannot cross conversation or owner/runtime lifetimes",
-            "reference": "docs/favorites.md#ownership-and-acceptance"
+            "reference": "docs/features/favorites.md#ownership-and-acceptance"
           },
           {
             "name": "One successful local favorites mutation refreshes the list once while notifying other document readers. An independent change during that read retains a follow-up. List reads have bounded observation waits; an unavailable projection cannot conceal or duplicate durable collection acceptance.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Favorite membership and list observations ignore known pure sync-status invalidations, retain same-owner document and legacy broad refresh, and reject retired owner/runtime callbacks. Hidden or minimized favorites dialogs defer list IPC, including queued retries and additional pages. Restoring the view reconciles once, and closing it retires its refresh. Open views use real expiry/calendar deadlines and event/activation refresh with five-minute repair; same-query background reads remain coalesced until actual native retirement, including after the UI watchdog.",
-            "reference": "docs/favorites.md#ownership-and-acceptance"
+            "reference": "docs/features/favorites.md#ownership-and-acceptance"
           }
         ]
       },
@@ -1115,19 +1115,19 @@
       ],
       "capability": {
         "summary": "Expose acknowledged scope, explicit temporary/continuous duration, read-only expiry and safe recent activity for desktop local automation.",
-        "guide": "docs/settings.md#local-agent-access",
+        "guide": "docs/features/settings.md#local-agent-access",
         "invariants": [
           {
             "name": "Only explicitly selected conversations are granted and no bearer token is exposed in the UI or copied prompt. New account scopes reuse current-owner contact visibility; existing grants remain revocable.",
-            "reference": "docs/settings.md#local-agent-access"
+            "reference": "docs/features/settings.md#local-agent-access"
           },
           {
             "name": "Closed/replaced views cannot publish stale results and auxiliary file failures reload canonical readiness.",
-            "reference": "docs/settings.md#local-agent-access"
+            "reference": "docs/features/settings.md#local-agent-access"
           },
           {
             "name": "Agent access owns local agent setup and save feedback; conversation selection stays collapsed by default with a selected count, searchable bounded results and selected-only review; filtering preserves grants and the 16-conversation limit.",
-            "reference": "docs/settings.md#local-agent-access"
+            "reference": "docs/features/settings.md#local-agent-access"
           }
         ]
       },
@@ -1390,7 +1390,7 @@
       "consumers": ["frontend-chat"],
       "capability": {
         "summary": "Own optimistic outgoing intents and project backend acceptance within the current frontend owner lifetime.",
-        "guide": "docs/module-boundaries.md#coordinated-state-owners",
+        "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
             "name": "Staged files release the composer on local handoff and render in the log. Automatic and explicit history refreshes retire committed group file placeholders by exact event ID without reordering or resubmitting same-name sends.",
@@ -1410,15 +1410,15 @@
           },
           {
             "name": "File offer receipt does not stop approval and byte-progress refresh. Mixed device decisions remain separate from payload completion.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Channel durable IDs settle acceptance independently of fanout and custody",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Outgoing static previews inspect bounded PNG/JPEG headers before creating a decoder; oversized or unknown geometry retains preparation without changing the send.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           }
         ]
       }
@@ -1437,11 +1437,11 @@
       ],
       "capability": {
         "summary": "Bound inactive presentation payloads while retaining active navigation and exact deletion/intent authority.",
-        "guide": "docs/module-boundaries.md#coordinated-state-owners",
+        "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
             "name": "Conversation switches and history pages arriving after a switch both enforce the inactive count and charged-payload budgets; no-op expiry preserves references and active pages retain their own lifecycle.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       }
@@ -1460,19 +1460,19 @@
       "frontend": ["src/store/chat.test.ts"],
       "capability": {
         "summary": "Bound identity startup waits and recover automatically after transient identity failures while retaining owner and runtime authority.",
-        "guide": "docs/module-boundaries.md#coordinated-state-owners",
+        "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
             "name": "A discovery contact deadline, online/offline roster transitions and the first accepted direct text or file recheck native contact visibility without reading conversation bodies. Online contacts bypass automatic expiry, including previously expired contacts, while unchanged online heartbeats reuse the account list. An older account read cannot remove a newly chatted contact. Backfill from the same eligible account or unmapped device shares a bounded two-second trailing recheck and cannot prevent an in-flight result from publishing.",
-            "reference": "docs/privacy-controls.md#network-privacy-and-contact-lists"
+            "reference": "docs/features/privacy-controls.md#network-privacy-and-contact-lists"
           },
           {
             "name": "The thirty-second identity boot window includes native read waits; failure retains bounded background recovery without crossing owner/run lifetimes",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Empty expiry state publishes no periodic clock; actual message, ledger, file and search-context deadlines retain monotonic/resume safety, and control recovery runs only while pending.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -1526,7 +1526,7 @@
           },
           {
             "name": "Committed group operations remain successful when optional roster or member hydration times out; bounded reads cannot undo or resubmit a durable mutation.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       }
@@ -1782,7 +1782,7 @@
       ],
       "capability": {
         "summary": "Give each text submission one retry owner: ordinary text transfers immediately to its outgoing intent; protected text retains its captured composer draft until durable acceptance and removes a rejected temporary intent.",
-        "guide": "docs/module-boundaries.md#coordinated-state-owners",
+        "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
             "name": "Each submission has one retry owner; acceptance and recipient confirmation remain separate",
@@ -1790,7 +1790,7 @@
           },
           {
             "name": "Late acceptance or failure never restores submitted text over the next draft",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       }
@@ -1805,7 +1805,7 @@
       ],
       "capability": {
         "summary": "Verify that duplicate live DM callbacks and logical history rows contribute one unread identity to sidebar and OS badge projections.",
-        "guide": "docs/module-boundaries.md#coordinated-state-owners",
+        "guide": "docs/architecture/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
             "name": "Live DM and account history share a logical message identity",
@@ -1992,7 +1992,7 @@
           },
           {
             "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Visible-only recovery parks when hidden. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
-            "reference": "docs/scheduled-work.md#choose-an-existing-owner"
+            "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },
           {
             "name": "Hidden views defer membership queries until activation. Read timeouts retain native admission and serialize membership pages through physical settlement. Visible attachments joining a timed-out file read share one follow-up; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
@@ -2000,7 +2000,7 @@
           },
           {
             "name": "Linked read receipt pages and bounded local publication turns apply exact identities together per conversation. Replay cannot echo remote receipts, and successful local writes are applied before a failed write is retried.",
-            "reference": "docs/event-driven-design.md#event-catalog-and-registration"
+            "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
           },
           {
             "name": "Preference projection uses the same revision and author ordering as the core; imported complete contact records publish after bounded batch persistence.",
@@ -2012,11 +2012,11 @@
           },
           {
             "name": "Contact and privacy policy reads release presentation loading after a bounded wait, preserve explicit error recovery and reject late snapshots from expired reads or retired sessions without timing out mutation ownership.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "A synchronous listener failure preserves later invalidation and activation delivery and allows the publisher to continue. Semantic invalidations and coalesced activation remain prompt; modern quiet projections use sparse recovery, presentation-only owners park timers when the page is hidden or the native window is minimized, durable background recovery keeps its deadline, and legacy reads preserve bounded progress.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           },
           {
             "name": "Qualified document/status notifications skip group and personal-state hydration; document-only listeners ignore known sync-status scope while absent/unknown scope keeps legacy repair and mixed domains remain independently observable.",
@@ -2132,7 +2132,7 @@
       ],
       "capability": {
         "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
-        "guide": "docs/settings.md#system-notification-permission",
+        "guide": "docs/features/settings.md#system-notification-permission",
         "invariants": [
           {
             "name": "Built-in message tones play once on demand. Message alerts coalesce bursts, stop on teardown and can be disabled independently of previews and calls.",
@@ -2140,11 +2140,11 @@
           },
           {
             "name": "Message submission never checks notification permission or displays authorization guidance",
-            "reference": "docs/settings.md#system-notification-permission"
+            "reference": "docs/features/settings.md#system-notification-permission"
           },
           {
             "name": "Passive observations never request permission and originating-view retirement prevents delayed prompting",
-            "reference": "docs/settings.md#system-notification-permission"
+            "reference": "docs/features/settings.md#system-notification-permission"
           }
         ]
       },
@@ -2175,23 +2175,23 @@
       ],
       "capability": {
         "summary": "Connect Google Drive and save a recovery key once, then manually back up with native retained setup and restore through a single download-and-verify action.",
-        "guide": "docs/backup-recovery.md#google-drive-backup-and-restore",
+        "guide": "docs/features/backup-recovery.md#google-drive-backup-and-restore",
         "invariants": [
           {
             "name": "Drive progress retries failed listener installation on activation and terminal phases yield to the parent. Initial Google authorization and every backup require user actions; later views silently resume remembered grants, while retiring a view cancels only its operation connection and ignores late results.",
-            "reference": "docs/backup-recovery.md#google-drive-security-and-boundaries"
+            "reference": "docs/features/backup-recovery.md#google-drive-security-and-boundaries"
           },
           {
             "name": "Local migration and volume splitting require explicit selection. Recovery keys are acknowledged once, hidden on later visits and reused natively; failed setup cannot create an unrecoverable backup.",
-            "reference": "docs/backup-recovery.md#create-a-backup"
+            "reference": "docs/features/backup-recovery.md#create-a-backup"
           },
           {
             "name": "Cloud restoration uses the existing verified archive preview and explicit new-profile commit.",
-            "reference": "docs/backup-recovery.md#google-drive-backup-and-restore"
+            "reference": "docs/features/backup-recovery.md#google-drive-backup-and-restore"
           },
           {
             "name": "Verified previews distinguish Favorites and independently retained files from ordinary history and show missing Favorite bytes",
-            "reference": "docs/favorites.md#backup-and-recovery"
+            "reference": "docs/features/favorites.md#backup-and-recovery"
           }
         ]
       },
@@ -2254,15 +2254,15 @@
       ],
       "capability": {
         "summary": "Keep unread channel mentions distinguishable from ordinary unread messages in the sidebar.",
-        "guide": "docs/module-boundaries.md",
+        "guide": "docs/architecture/module-boundaries.md",
         "invariants": [
           {
             "name": "Mention alerts follow exact read identities across ordinary arrivals, navigation and owner-scoped persistence; own messages do not trigger alerts",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Mention alerts follow exact read identities across ordinary arrivals, navigation and owner-scoped persistence; own and protected messages do not trigger alerts",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Channel mention browser assertions await the current virtual message list's actual presentation under the existing whole-test watchdog; retained real animation frames cannot produce premature readiness, and message visibility and mention-clear assertions remain intact",
@@ -2329,15 +2329,15 @@
       "consumers": ["frontend-chat", "frontend-history"],
       "capability": {
         "summary": "Protected text and raster images use owner-scoped reveal, local temporary plaintext and revocable image URLs, fresh verification and concealed shared projections.",
-        "guide": "docs/privacy-controls.md#protected-messages",
+        "guide": "docs/features/privacy-controls.md#protected-messages",
         "invariants": [
           {
             "name": "Device-local concealment suppresses previews until native load, resumes owner-only legacy cleanup without resurrecting removals, and preserves sender-required verification",
-            "reference": "docs/privacy-controls.md#hide-a-message-on-this-device"
+            "reference": "docs/features/privacy-controls.md#hide-a-message-on-this-device"
           },
           {
             "name": "Protected content never enters ordinary history, sidebar, reply quotes, accepted intents or accessible summaries; each reveal expires after thirty visible seconds and closes on lifetime or foreground changes",
-            "reference": "docs/privacy-controls.md#protected-messages"
+            "reference": "docs/features/privacy-controls.md#protected-messages"
           }
         ]
       },
@@ -2383,19 +2383,19 @@
       "consumers": ["frontend-chat"],
       "capability": {
         "summary": "Edit one ordinary profile and show the same About text in conversation headers and contact details with session-bound refresh.",
-        "guide": "docs/peer-trust.md",
+        "guide": "docs/features/peer-trust.md",
         "invariants": [
           {
             "name": "Creation dates are read-only metadata; legacy unknown dates stay unknown",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Retired asynchronous reads cannot populate a replacement account or contact; accepted profile changes refresh visible biographies",
-            "reference": "docs/peer-trust.md"
+            "reference": "docs/features/peer-trust.md"
           },
           {
             "name": "Account-change diagnostics are read-only until explicit exact-device old/new binding acceptance; stale contact or runtime lifetimes cannot publish recovery results and manual verification remains separate",
-            "reference": "docs/peer-trust.md#recover-a-device-that-changed-accounts"
+            "reference": "docs/features/peer-trust.md#recover-a-device-that-changed-accounts"
           }
         ]
       },
@@ -2502,7 +2502,7 @@
           },
           {
             "name": "Public discovery exports reuse the manual; current and snapshot canonical URLs preserve source scope, sitemaps cover current HTML, and structured data makes no unverified Stable-release claim.",
-            "reference": "docs/help-system.md#public-discovery-and-factual-accuracy"
+            "reference": "docs/development/help-system.md#public-discovery-and-factual-accuracy"
           }
         ]
       },
@@ -2691,31 +2691,31 @@
       ],
       "capability": {
         "summary": "Send selected sticker artwork as bounded ordinary media while preserving legacy sticker identities and account-owned file retry.",
-        "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Saving an eligible image preserves its original media identity and checksum without installing a pack. Private tags, ranks and undo state never enter outgoing metadata. A stale offline edit cannot resurrect a linked removal.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
           },
           {
             "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Selected artwork is snapshotted before asynchronous staging; stale account work cannot dispatch, retained file intents retry the same bytes, and retention removes visible blob URLs.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Authenticated file-message aliases coalesce late live/history copies into one unread identity, preserve any actual read, survive bounded persistence and never merge independent sends by content.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Sent v2 semantic labels survive pack removal and retry; compact surfaces share one summary with localized legacy fallback and protected/recalled/expired content takes priority.",
-            "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           }
         ]
       },
@@ -2756,19 +2756,19 @@
       ],
       "capability": {
         "summary": "Show acknowledged privacy and agent state and authorize only the exact pending sensitive operation through backend-requested identity verification.",
-        "guide": "docs/privacy-controls.md#verify-sensitive-operations",
+        "guide": "docs/features/privacy-controls.md#verify-sensitive-operations",
         "invariants": [
           {
             "name": "Cancellation and retired prompt/session lifetimes never resubmit credentials; ordinary changes do not prompt and verification is never cached.",
-            "reference": "docs/privacy-controls.md#verify-sensitive-operations"
+            "reference": "docs/features/privacy-controls.md#verify-sensitive-operations"
           },
           {
             "name": "The macOS startup verification toggle is installation-local, depends on saved login, and displays only acknowledged credential-policy changes without altering app-lock settings.",
-            "reference": "docs/privacy-controls.md#startup-verification"
+            "reference": "docs/features/privacy-controls.md#startup-verification"
           },
           {
             "name": "Device-linking authentication precedes sync expansion and source code display waits for snapshot preparation.",
-            "reference": "docs/privacy-controls.md#verify-sensitive-operations"
+            "reference": "docs/features/privacy-controls.md#verify-sensitive-operations"
           }
         ]
       },
@@ -2801,7 +2801,7 @@
           },
           {
             "name": "Bounded source-device metadata persists encrypted, supports offline display, rejects generic writes and preserves legacy synchronization through an independent cooldown.",
-            "reference": "docs/module-boundaries.md#account-document-projections"
+            "reference": "docs/architecture/module-boundaries.md#account-document-projections"
           }
         ]
       }
@@ -2929,27 +2929,27 @@
       ],
       "capability": {
         "summary": "Navigate task-based settings with one mounted category and category-owned save feedback.",
-        "guide": "docs/settings.md",
+        "guide": "docs/features/settings.md",
         "invariants": [
           {
             "name": "Early access switches apply to this local account, remove disabled entry points and preserve saved data. Restoring Drive does not resume paused shares. Labels share one localized catalog with search. Search by name, alias or stage focuses the matching entry without starting feature work or granting access.",
-            "reference": "docs/settings.md#early-access"
+            "reference": "docs/features/settings.md#early-access"
           },
           {
             "name": "Custom local windows require confirmation before shortening. Expired history disappears from open views without a database timer per message.",
-            "reference": "docs/settings.md#retention-and-backup"
+            "reference": "docs/features/settings.md#retention-and-backup"
           },
           {
             "name": "Pausing device assistance preserves per-feature choices and incoming help remains independently selectable.",
-            "reference": "docs/settings.md#network-preferences-and-effective-behavior"
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
           },
           {
             "name": "Search matches localized labels without loading other pages or changing values. One settings model owns grouped navigation, category order and control routes. Language lives in Appearance & language, screenshot edits/save feedback live in Shortcuts, and Agent privacy links reach Agent access.",
-            "reference": "docs/settings.md#categories"
+            "reference": "docs/features/settings.md#categories"
           },
           {
             "name": "App behavior contains startup/window preferences; Agent access owns local permissions and setup. Only the active category is mounted and all locales provide its navigation label.",
-            "reference": "docs/settings.md"
+            "reference": "docs/features/settings.md"
           }
         ]
       },
@@ -2992,7 +2992,7 @@
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-screenshot-dark-760x620.png",
         "frontend/e2e/tauri-mock.ts",
-        "docs/settings.md",
+        "docs/features/settings.md",
         "docs/help/topics/screenshots.md"
       ],
       "frontend": [
@@ -3009,7 +3009,7 @@
       ],
       "capability": {
         "summary": "Customize device-local screenshot bindings with default application scope, opt-in native global activation and truthful floating-control hints.",
-        "guide": "docs/settings.md#screenshot-shortcuts",
+        "guide": "docs/features/settings.md#screenshot-shortcuts",
         "invariants": [
           {
             "name": "Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
@@ -3017,7 +3017,7 @@
           },
           {
             "name": "Native registration is transactional and scoped to the unlocked session; retired cleanup cannot release a newer registration.",
-            "reference": "docs/settings.md#screenshot-shortcuts"
+            "reference": "docs/features/settings.md#screenshot-shortcuts"
           },
           {
             "name": "Local and global input share conversation-owned capture; editor and modal input never accidentally launch or send a screenshot.",
@@ -3204,7 +3204,7 @@
           },
           {
             "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
-            "reference": "docs/settings.md#ringtone-preview"
+            "reference": "docs/features/settings.md#ringtone-preview"
           },
           {
             "name": "Local device checks live inside enabled call settings, acquire microphone/camera independently only on explicit action, release resources across view/session/call retirement, and use advancing media statistics for advanced local-only diagnostics.",
@@ -3241,7 +3241,7 @@
         ]
       },
       "escalation": [
-        "Set MESH_TALK_GROUP_SDK_HOST to the core libtest binary for the two-member group browser scenario to use authenticated two-office signals and real membership queries. For relay-only media, supply MESH_TALK_GROUP_TEST_TURN_URL and MESH_TALK_GROUP_TEST_TURN_SECRET matching the test TURN service. See docs/post-office-federation.md for physical browser pairs, pinned deployed offices, per-site TURN URLs and explicit direct candidate pair verification.",
+        "Set MESH_TALK_GROUP_SDK_HOST to the core libtest binary for the two-member group browser scenario to use authenticated two-office signals and real membership queries. For relay-only media, supply MESH_TALK_GROUP_TEST_TURN_URL and MESH_TALK_GROUP_TEST_TURN_SECRET matching the test TURN service. See docs/network/post-office-federation.md for physical browser pairs, pinned deployed offices, per-site TURN URLs and explicit direct candidate pair verification.",
         "Run e2e/call-media.spec.ts for two, three and four independent group members joining from the controls with advancing inbound audio samples on every leg, real browser voice/video/fallback playback and hangup cleanup. A participant without a camera must decode the other camera in either dialing direction. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
         "From frontend run MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 with Docker. Confirm relay/relay ICE, bidirectional decoded media and the blocked-transit negative. The default fixture substitutes signaling IPC and uses fixture credentials. Set MESH_TALK_TURN_SDK_HOST to the core libtest executable to exercise the two-office Rust signaling and credential issuer together.",
         "Use opt-in call-media-physical.spec.ts with prepared SDK fixtures and exact LAN addresses (MESH_TALK_MEDIA_TOPOLOGY=lan) for two-machine voice/video acceptance, or Tailscale addresses for routed media evidence; check physical microphone, camera, acoustic playback and hangup in each claimed native WebView separately."
@@ -3279,7 +3279,7 @@
           },
           {
             "name": "Personal group photos take priority; clearing restores shared content. Only current owner authority can publish, and stale sessions or revisions cannot overwrite newer state.",
-            "reference": "docs/module-boundaries.md#shared-group-photos-and-announcements"
+            "reference": "docs/architecture/module-boundaries.md#shared-group-photos-and-announcements"
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
@@ -3365,27 +3365,27 @@
       ],
       "capability": {
         "summary": "Fit decoded images to their original proportions within bounded thumbnails, reuse known geometry on virtualized remounts within bounded session ownership, and support bounded full-size image zoom and pan.",
-        "guide": "docs/module-boundaries.md#inline-media-presentation",
+        "guide": "docs/architecture/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
             "name": "QR decoding starts only on explicit ordinary image preview demand. The result precedes external navigation or opening an existing account conversation.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
             "name": "Ordinary image previews support anchored bounded zoom and pan without dismissing on drag; reset/reopen restores window fit, and native text-copy policy remains enforced.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
             "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Input admits deferral before virtualizer movement; one cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
             "name": "Poster failure preserves video playback and only an actual player failure offers retry and external playback. PNG and JPEG quotes share bounded previews. Cached video posters avoid reloading the clip until play. Ordinary media reuse shares admitted reads and URLs, bounds idle Blob bytes and entries, expires idle URLs, and revokes on owner/runtime retirement; protected reveals remain ephemeral. Failed full reads retain only three short commit-race retries, then owned file/activation events and five-minute repair, with serial coalescing and no recovery timer after success. Failed bounded previews do not fall back to originals or retry automatically.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
             "name": "Image receipt keeps an opaque, bounded frame with measured radial progress and phase-only announcements; preparation lasts until the current source loads, cached remounts skip it, and stale callbacks or a previous source failure cannot affect a replacement.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           }
         ]
       },
@@ -3540,7 +3540,7 @@
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/e2e/unread-badge.spec.ts",
-        "docs/group-conversation-reception.md",
+        "docs/features/group-conversation-reception.md",
         "frontend/e2e/ui-visual-regression.spec.ts",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/unread-review-light-1280x800.png",
         "frontend/e2e/ui-visual-regression.spec.ts-snapshots/unread-review-light-1280x800-linux.png",
@@ -3582,27 +3582,27 @@
       ],
       "capability": {
         "summary": "Every application unread count has a review and explicit clear path; confirmed local suppression reconciles exact unread without claiming viewed content; badge writes retry within the current owner lifetime.",
-        "guide": "docs/group-conversation-reception.md#unread-review-and-badge-recovery",
+        "guide": "docs/features/group-conversation-reception.md#unread-review-and-badge-recovery",
         "invariants": [
           {
             "name": "Explicit source/global actions cover hidden, missing and unknown senders, preserve later arrivals and persist counters; incomplete history never proves deletion. Browser recovery-batch navigation uses distinct partial/terminal deliveries, live traffic and a duplicate signal; dedicated large-history navigation and deterministic announcement batching/deduplication controls retain their coverage.",
-            "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
+            "reference": "docs/features/group-conversation-reception.md#unread-review-and-badge-recovery"
           },
           {
             "name": "Confirmed local suppression and known expiry are separate from seen receipts, survive bounded cache eviction and do not manufacture cross-device read evidence.",
-            "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
+            "reference": "docs/features/group-conversation-reception.md#unread-review-and-badge-recovery"
           },
           {
             "name": "Durable reception reconciles retained history baselines once on startup even when the observed runtime revision is unchanged. Later unchanged refreshes do not repeat completed reads.",
-            "reference": "docs/group-conversation-reception.md#unread-messages-and-notifications"
+            "reference": "docs/features/group-conversation-reception.md#unread-messages-and-notifications"
           },
           {
             "name": "Foreground activation coalesces badge reconciliation. At four unresolved writes the writer parks until a native settlement, retains the latest count, and retires with its desktop/account/runtime.",
-            "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
+            "reference": "docs/features/group-conversation-reception.md#unread-review-and-badge-recovery"
           },
           {
             "name": "Receipt persistence coalesces within a fixed 100 ms window and flushes before restoration and owner retirement; unchanged conversations retain immutable projections and existing unread/alias bounds.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           },
           {
             "name": "Peer-check recovery observations update their small status owner without rerendering unchanged message viewports; new messages, unread review and conversation/session replacement retain their independent reactive ownership.",
@@ -3610,7 +3610,7 @@
           },
           {
             "name": "Notification context follows only the active conversation and canonical active-account device set; roster freshness, names and ordering do not republish unchanged context. Actual membership/conversation changes, session replacement and unmount retain publication and cleanup, with native monotonic revision fencing.",
-            "reference": "docs/group-conversation-reception.md#unread-messages-and-notifications"
+            "reference": "docs/features/group-conversation-reception.md#unread-messages-and-notifications"
           }
         ]
       },
@@ -3642,7 +3642,7 @@
           },
           {
             "name": "Image progress uses existing theme tokens and reduced-motion preferences, exposes no unsupported transfer actions, and preserves ordinary file progress and consent semantics.",
-            "reference": "docs/module-boundaries.md#inline-media-presentation"
+            "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           }
         ]
       }
@@ -3744,7 +3744,7 @@
           },
           {
             "name": "Confirmed photos and videos join the existing attachment queue and cannot cross conversation or auth lifetimes.",
-            "reference": "docs/module-boundaries.md"
+            "reference": "docs/architecture/module-boundaries.md"
           }
         ]
       },
@@ -3769,7 +3769,7 @@
       ],
       "capability": {
         "summary": "Preview a single selected message, disclose same-network plaintext HTTP exposure, and create or revoke a temporary review link only by explicit user action.",
-        "guide": "docs/lan-review.md",
+        "guide": "docs/features/lan-review.md",
         "invariants": [
           {
             "name": "Link creation requires confirmation of the actual preview and the current runtime owner. Retired sessions cannot publish previews. Revocation failure retains the URL and its revoke control.",
@@ -3800,23 +3800,23 @@
       ],
       "capability": {
         "summary": "Review exact forwarding sources and account-authorized destinations, preserve stable partial batch identities, and observe pending group admission within the current runtime.",
-        "guide": "docs/message-forwarding.md",
+        "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
             "name": "Reference-only member and owner accounts remain eligible independently of local signer availability; unknown, retired and invited accounts do not become writable targets.",
-            "reference": "docs/message-forwarding.md#interaction"
+            "reference": "docs/features/message-forwarding.md#interaction"
           },
           {
             "name": "Pending is distinct from failure and public message acceptance. Observation uses existing batch identities without source inspection or new admission, and retired runtimes cannot publish completion.",
-            "reference": "docs/message-forwarding.md#reliability-and-verification"
+            "reference": "docs/features/message-forwarding.md#reliability-and-verification"
           },
           {
             "name": "Partial retries retain the original request and accepted item identities; protected, recalled and expired sources remain subject to canonical core admission.",
-            "reference": "docs/message-forwarding.md#source-admission-and-lifecycle"
+            "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           },
           {
             "name": "Source inspection reads have bounded observation waits and stale previews cannot enable forwarding. Existing batch status remains visible while its original invocation is unresolved, with busy mutation ownership preserved to prevent duplicate retry.",
-            "reference": "docs/module-boundaries.md#coordinated-state-owners"
+            "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
           }
         ]
       },
@@ -3874,7 +3874,7 @@
       "paths": [
         "frontend/src/features/help/",
         "frontend/e2e/help.spec.ts",
-        "docs/help-system.md"
+        "docs/development/help-system.md"
       ],
       "frontend": [
         "src/features/help/HelpDialog.test.ts",
@@ -3882,11 +3882,11 @@
       ],
       "capability": {
         "summary": "Open bundled offline help on demand while preserving scoped navigation and dialog focus.",
-        "guide": "docs/help-system.md#desktop-behavior",
+        "guide": "docs/development/help-system.md#desktop-behavior",
         "invariants": [
           {
             "name": "Closed help loads no article bodies or search/render work; failed imports retry locally and retired views cannot publish a reader or navigate.",
-            "reference": "docs/help-system.md#desktop-behavior"
+            "reference": "docs/development/help-system.md#desktop-behavior"
           }
         ]
       },
@@ -3951,7 +3951,7 @@
       ],
       "capability": {
         "summary": "Mute ordinary group attention while preserving raw unread and existing mention exceptions.",
-        "guide": "docs/module-boundaries.md#group-notification-attention",
+        "guide": "docs/architecture/module-boundaries.md#group-notification-attention",
         "invariants": [
           {
             "name": "Muting changes attention only; real unread and history remain recoverable.",

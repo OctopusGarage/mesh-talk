@@ -8,7 +8,7 @@ Build the test binaries first:
 Then run: python3 scripts/e2e-tailnet-bridge.py mac2015
 For the three-machine scenario, cross-build target/x86_64-pc-windows-gnu/debug/
 mesh-talk-node.exe with --features fast-test-kdf (use the Windows build recipe
-in docs/post-office-windows-service.md, without --release), then run:
+in docs/network/post-office-windows-service.md, without --release), then run:
   python3 scripts/e2e-tailnet-bridge.py mac2015 --windows-host windows10
 """
 

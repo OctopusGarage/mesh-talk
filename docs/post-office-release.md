@@ -11,8 +11,8 @@ Unzip the archive for your platform and check `release/SHA256SUMS` before
 installing. Use the binary with `--post-office`, a persistent `--keystore`, and
 a private `--password-file`. Keep the keystore and password together when
 updating; replacing either can make queued events inaccessible. The
-[Windows](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-windows-service.md) and
-[macOS](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-macos-service.md) runbooks give service commands.
+[Windows](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-windows-service.md) and
+[macOS](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-macos-service.md) runbooks give service commands.
 
 On Windows, open an elevated PowerShell after extracting the archive, verify
 the binary's hash against `release/SHA256SUMS`, then run the bundled installer:
@@ -79,7 +79,7 @@ must use `--network host` so the relay can join the LAN multicast group and
 advertise an address peers can reach. Docker Desktop's host network has
 different network semantics, so use the native relay package on macOS and
 Windows. This standalone configuration has no federation peers. To exchange eligible
-mailboxes between relays, follow the [federation deployment guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md).
+mailboxes between relays, follow the [federation deployment guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-federation.md).
 
 The owner may need to set the GHCR package visibility to public before
 anonymous `docker pull` works. Private package pulls require registry
@@ -116,7 +116,7 @@ permits allocation peers only on the same relay address (UDP 49160–49259).
 Both PCs must share a reachable relay. It allows eight allocations per
 username and 64 total. Review limits before increasing the device count.
 For distinct relays with cross-site transit, follow the
-[site configuration](post-office-federation.md#one-to-one-call-deployment).
+[site configuration](network/post-office-federation.md#one-to-one-call-deployment).
 The installer does not configure DNS, a public directory or firewall rules.
 
 In the installation directory as root, use

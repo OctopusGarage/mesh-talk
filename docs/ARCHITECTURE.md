@@ -8,20 +8,20 @@ channel, and store messages as an append-only, hash-linked **event log** that sy
 When a peer is offline, a peer-operated **post office** node stores-and-forwards the (still-encrypted)
 events. Existing routed networks can supply optional peer discovery; opted-in
 post-office bridges introduce registered peers across sites without merging
-their IP subnets. See [routed discovery](routed-network-discovery.md) and
+their IP subnets. See [routed discovery](network/routed-network-discovery.md) and
 [Network Topology and Communication Architecture](network-design-reference.md)
 for cross-module design contracts, illustrated scenarios and development guardrails;
-[network topologies](network-topologies.md) provides the compact overview.
+[network topologies](network/network-topologies.md) provides the compact overview.
 
 ---
 
 Use the [canonical domain glossary](../CONTEXT.md) and
-[DDD conventions](domain-design.md) for terminology and identifier translations.
+[DDD conventions](architecture/domain-design.md) for terminology and identifier translations.
 This reference owns technical mechanisms and invariants.
 
 ## 1. Process & layers
 
-See the [module ownership and reuse guide](module-boundaries.md) before assigning
+See the [module ownership and reuse guide](architecture/module-boundaries.md) before assigning
 parallel feature work or adding shared business logic. It maps current owners and
 feature-local interfaces across the core, desktop host and frontend.
 
@@ -143,7 +143,7 @@ Ordinary history IPC, accessibility summaries, notifications, conversation
 previews and reply quotes carry placeholders. This is a supported-client
 presentation control, separate from encryption at rest, message expiry and
 retention; it cannot prevent a recipient from modifying their client or capturing
-already displayed content. See [protected-message behavior](privacy-controls.md#protected-messages).
+already displayed content. See [protected-message behavior](features/privacy-controls.md#protected-messages).
 
 ### Fixed-deadline messages
 
@@ -307,7 +307,7 @@ handshake_hash` and verifies the advertised X25519 == the Noise-authenticated st
   another owner invitation. Legacy device-only groups retain their signed device
   lifetimes until an authorized account-format migration is available. A restored
   archive alone does not prove membership. See the
-  [account/device boundaries](multi-device-sync-design.md#account-and-device-decision-boundaries).
+  [account/device boundaries](architecture/multi-device-sync-design.md#account-and-device-decision-boundaries).
   In Invisible mode, a manually trusted carrier may send
   a new channel's earlier signed ancestry, but the receiving sync connection
   stages it only in bounded memory (8 MiB). It is never advertised as durable
@@ -429,7 +429,7 @@ Lamport value being monotonic. Plaintext-only account archive rows have a
 timestamp/ID fallback until signed ancestry is available. The desktop reception
 contract carries event identity, local observation and processing-batch context
 for bounded unread reconciliation, calm notifications and message-anchored
-history insertion. See [group conversation reception](group-conversation-reception.md)
+history insertion. See [group conversation reception](features/group-conversation-reception.md)
 for user behavior, compatibility and resource limits. A successful bounded peer
 exchange is an observation, never a claim that offline members have no more data.
 
@@ -559,7 +559,7 @@ wall_clock, kind, ciphertext, sig`. `EventKind`: Message/Edit/Delete/React/ReadM
   contact count, serialized event payload estimate, and convergence time.
   `channel_real_tcp_scale_rehearsal` runs complete Nodes over loopback TCP and
   measures encrypted application-frame bytes sent by the origin to its initial
-  targets. See [channel release rehearsal](channel-release-rehearsal.md) for
+  targets. See [channel release rehearsal](development/channel-release-rehearsal.md) for
   the repeatable commands and mixed-version binary check.
   This protocol rehearsal does not measure real LAN discovery, TCP overhead,
   or sustained throughput; use the sync-cost debug metrics and a real LAN trial
@@ -812,9 +812,9 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
     metadata, excluding message bodies and identity identifiers. Shared discovery observes interface names,
     addresses and indexes every two seconds; changes rejoin multicast and wake
     privacy-gated LAN/routed producers without restarting the participant. A
-    30-second multicast retry remains as a fallback. See [routed network discovery](routed-network-discovery.md)
+    30-second multicast retry remains as a fallback. See [routed network discovery](network/routed-network-discovery.md)
     for the protocol, limitations, and cross-network release checks; see
-    [network topologies](network-topologies.md) for the A–F deployment scenarios.
+    [network topologies](network/network-topologies.md) for the A–F deployment scenarios.
 - **Automatic account delivery** — after a direct durable-have response, the sender
   also requests the intended device's authenticated receipt scope over the same
   reachable path, within the existing control-attempt deadline. A recipient need
@@ -926,7 +926,7 @@ while a public node participates in a bridge-enabled post office's authenticated
 directory, its fresh, self-signed introductions can be polled from that post
 office's opaque mailboxes. This does not mark safety numbers verified, persists
 no bridge permission, and expires with the directory membership. Invisible mode
-does not participate. See [routed network discovery](routed-network-discovery.md).
+does not participate. See [routed network discovery](network/routed-network-discovery.md).
 For multi-site federation, post offices have equal roles. Operators can use a
 shared set of identity-pinned seeds or an approved network authority with
 per-device expiring memberships and a public revocation policy. Network mode
@@ -935,7 +935,7 @@ inventories/presence and never downgrades to pin-only federation on failure.
 It automatically discovers LAN members; optional pinned seeds locate routed
 members. The offline authority key stays off relays; policy changes require
 distribution and restart. Membership is operator approval, not software integrity.
-See [network administration](post-office-federation.md).
+See [network administration](network/post-office-federation.md).
 Both modes exchange short-lived signed opt-in presence and reconcile version-3
 pairwise opaque mailboxes over Noise. The original mailbox arrival time follows
 each federated copy, preserving the 30-day maximum. Clients can prefer a local
@@ -1019,7 +1019,7 @@ waits until the extracted folder is durable so failed extraction remains retryab
 
 #### Device-local attachment exports
 
-See the [attachment transfer architecture](attachment-transfer.md) for offer,
+See the [attachment transfer architecture](architecture/attachment-transfer.md) for offer,
 consent, receipt, transfer modes and restartable delivery before export.
 
 The desktop download projection owns a separate device-local index of original
@@ -1093,7 +1093,7 @@ the global policy and the sender-account override. Raster images sent as media a
 automatic up to 16 MiB; SVG and larger images require approval. The recipient checks
 the first decrypted chunk against the claimed raster signature before durably ingesting it,
 while text and legacy ID-only stickers remain ordinary message events. New
-[sticker media](CUSTOMIZATION_PACKS.md#sticker-message-delivery) uses the same
+[sticker media](features/CUSTOMIZATION_PACKS.md#sticker-message-delivery) uses the same
 encrypted media manifest and chunk path, with bounded presentation metadata in
 the filename so deployed media-capable clients still show the image. Same-host,
 same-deadline verified transfer reuse does not share keys between conversations.
@@ -1416,7 +1416,7 @@ Equal-relay enrollment uses the optional, authoritative versioned public
 `--federation-config` manifest; repeated seed flags remain compatible when no
 file is supplied. Atomic operator mutations serialize through a persistent
 companion lock. Running services use a startup snapshot and require restart
-for enrollment/revocation. See [federation operations](post-office-federation.md).
+for enrollment/revocation. See [federation operations](network/post-office-federation.md).
 Modern directory v3/v4 and federation v2 admit up to 1,024 presence entries, while legacy
 requests keep 128. Client refresh streams all eligible relays with eight queries
 in flight and publishes each persisted result immediately; policy generations
@@ -1545,7 +1545,7 @@ running while an account and its newly added device are hidden, then reopens dur
 The `native-contact-eval` example uses the same desktop builder with isolated data/config
 roots and a dev-only embedded WebDriver. The normal entry point has no driver plugin or
 storage override. Three-platform native scenarios and the usability rubric are documented
-in [platform validation](platform-validation.md).
+in [platform validation](development/platform-validation.md).
 
 Unchanged expiry maintenance keeps a constant-size successful-scan schedule,
 qualified by received/file repository revisions, the immutable account and linked
@@ -2629,7 +2629,7 @@ proxy tasks. Cooperative shutdown stops admission, cancels and joins those
 owners, lets admitted synchronous database work return, then releases profile
 ownership. Unix SIGINT/SIGTERM use this path. Windows hard service termination
 requires separate crash/reopen evidence. See the
-[relay resource bounds](post-office-federation.md#indexed-relay-runtime-and-resource-bounds)
+[relay resource bounds](network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds)
 and [data-directory ownership](../specifications/deployment_guide.md#data-directory-ownership).
 
 Profile maintenance records pending conversations on disk and examines candidates
@@ -3060,7 +3060,7 @@ The desktop supplies exact-session admission; a dedicated headless host supplies
 profile/lifecycle admission. Private Unix sockets or Windows named pipes expose
 a closed local API. The MCP adapter in `crates/mesh-talk-mcp` translates four
 context/send/status tools using the official SDK. See the
-[setup and limits](bot-integrations.md).
+[setup and limits](features/bot-integrations.md).
 
 Core `node/outgoing_message.rs` accepts retry keys through guarded enqueue.
 Bot and desktop sends retain the host's authorization guard through synchronous
@@ -3328,7 +3328,7 @@ The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
 managed node. Only the post-office role reads that setting. Participant output
 remains on stdout even if its environment inherits the directory. Managed readiness
 records a fixed listening state without the node identifier or endpoint. The opt-in
-[relay activity sample](post-office-federation.md#opt-in-ingestion-observation)
+[relay activity sample](network/post-office-federation.md#opt-in-ingestion-observation)
 adds only cumulative scalar counts of ingestion, successful outbound rounds
 and committed maintenance. It carries no peer, mailbox, payload, address,
 path or health sequence. Service output goes to private `service.log` and
@@ -3362,7 +3362,7 @@ identifier. Process-local sequence numbers order health transitions even when
 concurrent writers publish in reverse order. Both reset at process restart.
 A terminal service error gets a sanitized exit category. SQL and physical
 progress targets remain opt-in. Raw dependency logs can carry addresses or
-paths and stay outside the service allowlist. See [SDK logging](sdk-business-boundary.md#receiving-sdk-diagnostics).
+paths and stay outside the service allowlist. See [SDK logging](architecture/sdk-business-boundary.md#receiving-sdk-diagnostics).
 
 ## 6. Binaries
 
@@ -3427,7 +3427,7 @@ device-administrator access and software integrity.
 A post office can observe connection identities, mailbox use, size buckets and
 timing while it holds recipient-encrypted events. Mailbox wrapping provides no
 forward secrecy against later device-key compromise. See the
-[relay privacy guide](post-office-metadata-privacy.md) for visible metadata,
+[relay privacy guide](network/post-office-metadata-privacy.md) for visible metadata,
 legacy upload handling and retention.
 
 ## Retired profile and snapshot metadata
@@ -3466,12 +3466,12 @@ Profile edits accept no timestamps, and old self-declared card dates never becom
 system-recorded creation metadata. Local clocks and account signatures do not
 establish independently trusted wall time or human identity.
 
-The [profile and verification guide](peer-trust.md) owns the complete lifecycle,
+The [profile and verification guide](features/peer-trust.md) owns the complete lifecycle,
 resource limits, compatibility and delivery invariants.
 
 ## Experimental native Bluetooth boundary
 
-The [native Bluetooth guide](native-bluetooth.md) owns the explicit two-host macOS
+The [native Bluetooth guide](network/native-bluetooth.md) owns the explicit two-host macOS
 rehearsal and its bounded adapter contract. It reuses device-bound Noise channels
 but is not part of production node discovery, routing or account presence. Native
 radio endpoints must not be represented by synthetic IP addresses; desktop

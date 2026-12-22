@@ -22,4 +22,4 @@ It must not introduce a dependency from Foundation back into Mesh Talk.
 Run `cargo test -p mesh-talk-protocol`. Compatibility-profile tests pin the old
 account identifier, certificate signing domain, event tag and framing magic.
 
-See [ownership and migration](../../docs/sdk-business-boundary.md).
+See [ownership and migration](../../docs/architecture/sdk-business-boundary.md).

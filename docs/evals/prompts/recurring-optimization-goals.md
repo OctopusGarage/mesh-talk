@@ -46,7 +46,7 @@ Set a goal to verify and, where measurements justify it, improve Mesh Talk post-
 4. Check errors and recurring warnings, verify recovery and leave the workflow handoff. Finish with a per-node before/after table, revisions, workload, evidence links and remaining gaps. If the current build already meets the targets and profiling reveals no material waste, finish with the verified baseline. If the run ends early, record the next measurement or fix so a later session can resume.
 ```
 
-The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
+The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
 
 ## Desktop app performance
 
@@ -60,7 +60,7 @@ Set a goal to reduce Mesh Talk desktop CPU, wakeups and energy use while keeping
 5. Verify the sustained result and inspect errors and recurring warnings using the workflow. Report each platform separately. Stop at a verified baseline if it already meets the targets and there is no material waste. Otherwise iterate within scope and leave a reproducible handoff for any unfinished work.
 ```
 
-See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
+See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../architecture/event-driven-design.md) and [scheduled work](../../architecture/scheduled-work.md).
 
 ## Idle load and spikes
 
@@ -140,7 +140,7 @@ build with profilers and extra tracing disabled.
 1. Correlate the spike with the [operational logs](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports). On desktop, match `host_work_v1` windows to host CPU and separate helper costs. Check dropped observations, skipped windows and rotation. SQL guard calls, elapsed query time and IPC dispatches alone cannot establish CPU cost. Add bounded aggregate counts at the owning boundary when attribution is missing.
 2. Follow one wake through scheduling, admission, useful work and completion. Compare attempts with actual changes, rows, bytes or deliveries. For historical routes, distinguish scheduled probes, TCP connect failures, repeated failures, slot eviction and generation or network resets. Counters overlap. Count skipped scans separately from actual TCP attempts. Separate local capacity, remote failure and cancellation.
 3. Prefer event-driven invalidation, coalescing at the owner and bounded repair through the existing scheduler. Preserve fair progress, cancellation and prompt recovery on fresh evidence. Check that first-choice work starts without a redundant timer and that background work leaves capacity for both sending and receiving. Measure queue pressure before changing socket limits.
-4. For repeated reads, compare versions at the authoritative owner. Bound retained entries and bytes, define eviction and test source, scope, membership and permission changes. Reuse prepared SQL with fresh bindings. Verify unchanged work with operation counts and changed work with real results. For shared mechanisms follow the [SDK boundary](../../sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) and verify the consumer actually uses the candidate SDK.
+4. For repeated reads, compare versions at the authoritative owner. Bound retained entries and bytes, define eviction and test source, scope, membership and permission changes. Reuse prepared SQL with fresh bindings. Verify unchanged work with operation counts and changed work with real results. For shared mechanisms follow the [SDK boundary](../../architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) and verify the consumer actually uses the candidate SDK.
 
 ### Finish or resume
 
@@ -169,7 +169,7 @@ Set a goal to find and fix user-visible failures and avoidable background work i
 
 1. Establish coverage. Review the interval since the last check, defaulting to the last 24 hours on a first run. Record actual retained times, time zone, process starts, versions, binary identity and candidate revision. Separate restarts, builds, test processes and hosts. Include rotated logs and active and archived OS crash or hang reports. Flag missing intervals, dropped samples and uncertain source matches. Keep message content, secrets, identities, addresses and raw logs out of reports.
 2. Revisit previous findings and scan for new patterns across all levels, including informational counters. Look for crashes, stalls, storage errors, timeouts, queue pressure, authentication and protocol failures, stuck sends or transfers, repeated rejection, sync without progress and unexpected resource use. Check rare severe events as well as frequent ones. Compare rates and worst bursts across comparable windows. Decode counter resets, overlapping categories, sampled summaries and denominators before adding counts.
-3. Trace user impact. Follow docs/communication-channels.md to distinguish local acceptance, relay custody, recipient delivery and read state. Separate attempts from unique operations, background probes from interactive sends, and recovered retries from terminal failures or unknown outcomes. Check pending age and eventual progress where observable. Silence alone cannot establish success. Report what evidence would resolve an unknown outcome.
+3. Trace user impact. Follow docs/architecture/communication-channels.md to distinguish local acceptance, relay custody, recipient delivery and read state. Separate attempts from unique operations, background probes from interactive sends, and recovered retries from terminal failures or unknown outcomes. Check pending age and eventual progress where observable. Silence alone cannot establish success. Report what evidence would resolve an unknown outcome.
 4. Correlate spikes with startup, catch-up, active use, visible or hidden idle and return to idle. Check CPU, memory, physical reads and writes, wakeups, connections and database work against actual progress. Verify quiet conditions before making idle claims. For slow operations, locate timer boundaries and distinguish queue or lock wait, work under lock and commit. Use bounded profiling or isolated fixtures to test competing explanations. Mark hypotheses separately from confirmed causes.
 5. Prioritize data loss, crashes and blocked user actions, then recurring latency and wasted work. For each selected issue, trace the trigger to the owning code and callers, define an acceptance check and reproduce the failure. In analysis-only mode, report the proposed fix and verification plan. Otherwise fix confirmed defects at their owner within budget. Preserve authorization, delivery evidence, retry recovery and resource bounds. Avoid hiding symptoms by suppressing logs, relaxing deadlines or skipping necessary checks.
 6. Run focused regressions and affected verification via make verify-plan and make verify-changed. Exercise failure, recovery and return to idle. Repeat matched measurements on the candidate and check for costs shifted elsewhere. Use isolated test peers. Restarting or replacing an installed app and contacting real users require explicit scope. Restore temporary diagnostics. Distinguish tested source from verified deployment.
@@ -211,7 +211,7 @@ Set a goal to reduce the bytes users download and install for Mesh Talk while pr
 ## Mesh Foundation SDK and application boundaries
 
 ```text
-Review how Mesh Talk uses Mesh Foundation on the requested branch. Use the current branch if none is specified. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
+Review how Mesh Talk uses Mesh Foundation on the requested branch. Use the current branch if none is specified. Use docs/architecture/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/architecture/sdk-business-boundary.md and docs/architecture/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
 
 Trace each selected path from its production entry point through the application adapter to the released SDK operation or local implementation. Include discovery, direct sessions, relay and federation paths in the initial inventory. Identify what each layer owns. Distinguish active writers, historical readers and test fixtures. Answer four questions:
 
@@ -313,7 +313,7 @@ Run a broad review monthly or after a material product or positioning change.
 Run a focused comparison after deploying a GEO change. Supply the previous
 artifact and any authorized search surfaces if available. Use the
 [public discovery review](public-discovery-review.md) for scoring and the
-[publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+[publication contract](../../development/help-system.md#public-discovery-and-factual-accuracy)
 for content ownership.
 
 Use [seo-audit](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/seo-audit/SKILL.md)

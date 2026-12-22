@@ -38,7 +38,7 @@ These screens offer marketplace installation and **Install ZIP** for a local pac
 
 ## Use your own marketplace
 
-Open **Manage marketplaces** in the marketplace or a contextual pack browser. Preview the public HTTPS catalog URL and confirm it. The official catalog is built in; you can add up to eight more for this local user on this device. Refreshing a catalog loads its listings. You choose which packs to install, and removing a source leaves its installed packs available offline. For a disconnected team, distribute the ZIP directly. See [hosting a compatible catalog](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md#subscribe-to-additional-marketplaces).
+Open **Manage marketplaces** in the marketplace or a contextual pack browser. Preview the public HTTPS catalog URL and confirm it. The official catalog is built in; you can add up to eight more for this local user on this device. Refreshing a catalog loads its listings. You choose which packs to install, and removing a source leaves its installed packs available offline. For a disconnected team, distribute the ZIP directly. See [hosting a compatible catalog](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/CUSTOMIZATION_PACKS.md#subscribe-to-additional-marketplaces).
 
 ## Change the desktop app icon
 
@@ -64,4 +64,4 @@ Use [Pack Studio](https://octopusgarage.github.io/marketplace/studio/) to build 
 
 ## Further reference
 
-[Pack formats, installation and Pack Studio](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md)
+[Pack formats, installation and Pack Studio](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/CUSTOMIZATION_PACKS.md)

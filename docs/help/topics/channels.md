@@ -312,6 +312,6 @@ Recovered messages keep their original authored time and follow verified convers
 
 ## Further reference
 
-[Group reception and recovery limits](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/group-conversation-reception.md)
+[Group reception and recovery limits](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/group-conversation-reception.md)
 
 [Channel and identity architecture](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/ARCHITECTURE.md)

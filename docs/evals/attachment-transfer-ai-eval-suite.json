@@ -6,7 +6,7 @@
     {
       "id": "MT-ATTACH-001",
       "name": "payload mode and platform copy boundaries",
-      "subject_file": "docs/attachment-transfer.md",
+      "subject_file": "docs/architecture/attachment-transfer.md",
       "context_files": [
         "crates/mesh-talk-core/src/transport/plain_file.rs",
         "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
@@ -31,7 +31,7 @@
         "crates/mesh-talk-core/src/node/session/raw_file.rs",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-core/src/node/session/raw_file/deadline_tests.rs",
-        "docs/attachment-transfer.md",
+        "docs/architecture/attachment-transfer.md",
         "crates/mesh-talk-core/src/file/verified_ranges.rs",
         "crates/mesh-talk-core/src/file/manifest.rs",
         "crates/mesh-talk-core/src/file/mod.rs",
@@ -57,7 +57,7 @@
         "crates/mesh-talk-core/src/node/file_consent.rs",
         "crates/mesh-talk-core/src/node/file_consent_store/indexed.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
-        "docs/attachment-transfer.md",
+        "docs/architecture/attachment-transfer.md",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
@@ -80,7 +80,7 @@
       "context_files": [
         "crates/mesh-talk-core/src/node/opaque_relay.rs",
         "crates/mesh-talk-core/src/node/filebook/custody_dispatch.rs",
-        "docs/attachment-transfer.md",
+        "docs/architecture/attachment-transfer.md",
         "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/postoffice/storage/role/network.rs",
         "crates/mesh-talk-core/src/postoffice/storage/role/maintenance.rs",
@@ -139,7 +139,7 @@
     {
       "id": "MT-ATTACH-006",
       "name": "documentation claims and proof of acceptance",
-      "subject_file": "docs/attachment-transfer.md",
+      "subject_file": "docs/architecture/attachment-transfer.md",
       "context_files": [
         "docs/help/topics/send-files.md",
         "docs/decisions.md",

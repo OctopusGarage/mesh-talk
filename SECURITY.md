@@ -19,7 +19,7 @@ there is no central server. Key security properties:
   channels a sender-key ratchet; transport is Noise (`snow`) with the peer's device
   identity bound into the handshake. Message content stays encrypted at a relay.
   The relay sees the connecting device’s authenticated identity and IP address
-  and can infer communication relationships from [mailbox activity](docs/post-office-metadata-privacy.md#what-remains-visible). Forward
+  and can infer communication relationships from [mailbox activity](docs/network/post-office-metadata-privacy.md#what-remains-visible). Forward
   secrecy has the bootstrap and key-distribution limitations described below.
 - **Encryption at rest** — the device and account keystores use password-derived
   AES-256-GCM keys. SQLCipher encrypts indexed profile data, including message
@@ -42,11 +42,11 @@ from the host operating system. Mesh-Talk cannot promise privacy from a device
 administrator or reliably detect every monitoring tool.
 
 Privacy presets and notification previews are documented in
-[privacy controls](docs/privacy-controls.md). Explicit exports remain plaintext;
+[privacy controls](docs/features/privacy-controls.md). Explicit exports remain plaintext;
 older backups may retain copies after local deletion. Native lock/unlock,
 notification privacy, CSP-dependent features and interrupted media migrations
 need platform acceptance evidence; browser mocks cannot establish those results.
-See [platform validation](docs/platform-validation.md) for the evidence boundary.
+See [platform validation](docs/development/platform-validation.md) for the evidence boundary.
 
 ## Relay membership and software integrity
 
@@ -94,7 +94,7 @@ This is an experimental project. The following are tracked, not yet hardened:
   authenticated Noise connection protects subsequent transport.
 - A backup restore preserves the account identity but creates a new device. It does
   not revoke a lost or compromised old device. Restored channels are read-only until
-  a new invitation; see [backup and recovery](docs/backup-recovery.md).
+  a new invitation; see [backup and recovery](docs/features/backup-recovery.md).
 - Encryption and app locking cannot hide content displayed, copied, notified, or
   exported on a device controlled by someone else. Privacy presets reduce some of
   those exposures but cannot prevent privileged screen or endpoint monitoring.

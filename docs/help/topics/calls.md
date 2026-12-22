@@ -94,7 +94,7 @@ need to forward anything, especially when a site office is available.
 
 New listeners must be accepted group members. Leaving, disabling calls, or
 locking the session releases audio resources. See
-[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/post-office-federation.md#distribute-conference-audio-at-a-site).
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/network/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 In the four-device mode, devices use WebRTC. Each device
 establishes a separate audio connection to each other participant and plays their
@@ -200,12 +200,12 @@ may have no call route or media service.
 For two isolated LANs, each client can use its local TURN service when the two
 services can reach each other's advertised relay addresses and UDP allocation
 ports. A link that allows only the federation TCP port cannot carry this media.
-See [site call configuration](https://github.com/OctopusGarage/mesh-talk/blob/2694668ba15706dc0af37e04c351db2b8c4f6662/docs/post-office-federation.md#one-to-one-call-deployment).
+See [site call configuration](https://github.com/OctopusGarage/mesh-talk/blob/2694668ba15706dc0af37e04c351db2b8c4f6662/docs/network/post-office-federation.md#one-to-one-call-deployment).
 
 If a call fails, use the microphone/camera check and **More → Connection**. See [Connect across networks](routed-networks.md) for topology limits.
 
 ## Further reference
 
-[Settings and calls](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md)
+[Settings and calls](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md)
 
 [Network model](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network-design-reference.md)
