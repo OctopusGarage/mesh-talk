@@ -2301,6 +2301,10 @@ button:disabled {
   position:absolute;
   inset:15% 0 auto;
 }
+/* Keep the assistant header and typed request visible. */
+.reel-slide video[src$="tour-agents.mp4"] + .window-caption {
+  inset:auto 0 1%;
+}
 .reel:fullscreen .window-caption { font-size:clamp(.875rem,1.3vw,1.25rem); }
 @media (max-width:720px) {
   /* The story and cue share a row so the frame stays still on cue changes. */

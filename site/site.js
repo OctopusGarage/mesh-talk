@@ -613,6 +613,13 @@
         [5.6, 11.5, "Verify each time to view the message for up to 30 seconds."],
         [14.5, 19.9, "The timer starts at send time. Fast-forward to the final seconds."],
       ],
+      "reel-agents": [
+        [0, 4.6, "Alex selects Design Team for one hour of access."],
+        [5, 8, "Enabling access requires identity verification."],
+        [8.04, 14.6, "Alex asks an external AI assistant to notify the group."],
+        [17.6, 22.9, "Mia receives the update from Alex’s account."],
+        [23.2, 26, "Alex turns off access. The assistant cannot read chat history."],
+      ],
       "reel-temporary": [
         [5.1, 9.4, "This chat expires three days after creation."],
         [11.84, 18.3, expiryNote],
@@ -674,6 +681,7 @@
       offline: ["Offline", "#85efac", "M12 2v13m-5-5 5 5 5-5M3 15v6h18v-6"],
       privacy: ["Privacy", "#fcd17b", "M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3"],
       temporary: ["Temporary", "#ff9eaf", "M4 3h16M4 21h16M6 3c0 9 12 9 12 18M18 3c0 9-12 9-12 18"],
+      agents: ["AI", "#90e4cd", "M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"],
       style: ["Style", "#eea5ff", "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z"],
     };
     const stories = {
@@ -686,6 +694,7 @@
       offline: "Watch two members reconnect and receive a file.",
       privacy: "Unlock a protected message and watch it disappear.",
       temporary: "See what happens when a temporary chat expires.",
+      agents: "Let an AI assistant post test results to an approved group.",
       style: "Change your theme, avatar and stickers.",
     };
     const tools = reel.querySelector(".reel-tools");
@@ -854,6 +863,7 @@
       devices: [["Offline", 0], ["Reconnect", 9]],
       offline: [["Offline", 0], ["Reconnect", 9]],
       privacy: [["Protected", 0], ["Expiry", 14.5]],
+      agents: [["Access", 0], ["Send", 8.04], ["Revoke", 23.2]],
       temporary: [["New message", 0], ["Expiry", 11.84]],
     };
     const jumps = reel.querySelector(".scenes");

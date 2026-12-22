@@ -229,6 +229,7 @@ test("manual mode loads only the selected clip and releases it on dismissal", as
     "offline",
     "privacy",
     "temporary",
+    "agents",
     "style",
   ];
   await expect(links).toHaveCount(clips.length);
