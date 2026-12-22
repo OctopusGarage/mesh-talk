@@ -1,4 +1,10 @@
-import { accountOfficeKey, inboxIndex, sameAddresses } from "./directory.js";
+import {
+  gatewayExchange,
+  nearbyListeners,
+  accountOfficeKey,
+  inboxIndex,
+  sameAddresses,
+} from "./directory.js";
 import { voiceSession } from "./voice-session.js";
 import { privacy } from "./privacy.js";
 import { alerts } from "./alerts.js";
@@ -34,7 +40,6 @@ import {
   mailRequest,
   mailProof,
   leaseDelay,
-  officeCandidateLimit,
   officeListener,
   longPollListener,
 } from "./office.js";
@@ -45,6 +50,8 @@ import {
   accountChat,
   findRecipient,
   listContacts,
+  readGateways,
+  suggestionLimit,
   gatewayChallenge,
   desktopProof,
   activeDesktop,
@@ -855,17 +862,31 @@ async function bind(binding: Binding, fresh = false) {
   backups = orderedOffices(accountOffices);
   backupOffice = backups[0];
   directoryRead = undefined;
+  gatewayRevision = undefined;
+  gatewayRead = undefined;
+  gatewayDue = false;
   directoryDue = !navigator.onLine;
   welcomePending = fresh;
   $("network-welcome").hidden = true;
   linked = binding;
   clearTrust();
+  nearby.clear();
+  pendingNearby.clear();
+  baseHints = [];
+  baseHintsLoaded = false;
+  gatewayCopy = undefined;
   renderHints([]);
   desktops = [];
   const initial = desktops;
   void localPreference<Gateway[]>(directoryKey(binding))
     .then((cached) => {
-      if (linked !== binding || initial !== desktops || !cached?.length) return;
+      if (
+        linked !== binding ||
+        gatewayRevision ||
+        initial !== desktops ||
+        !cached?.length
+      )
+        return;
       desktops = cached;
       scheduleLease();
       updateNodes();
@@ -1690,7 +1711,8 @@ async function syncDirectory(
     discovered = routes;
   });
   guard();
-  await applyDirectory(binding, discovered, offices, guard);
+  if (!gatewayRevision)
+    await applyDirectory(binding, discovered, offices, guard);
   guard();
   for (const id of online) observe(id, Date.now() + 10000);
   if (!local || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
@@ -1724,7 +1746,10 @@ async function applyDirectory(
   guard();
   const candidates = new Map<string, Gateway>();
   const original = hex(binding.source.ed25519_pub);
-  for (const route of [...discovered, ...desktops]) {
+  // The original desktop owns the current sibling set. An isolated
+  // standby can add routes but cannot retire the other desktops.
+  const primary = discovered[0]?.gateway === binding.gateway;
+  for (const route of primary ? discovered : [...discovered, ...desktops]) {
     const id = hex(route.source.ed25519_pub);
     if (
       id === original ||
@@ -1744,7 +1769,8 @@ async function applyDirectory(
   const next = [...candidates.values()].sort((a, b) =>
     hex(a.source.ed25519_pub).localeCompare(hex(b.source.ed25519_pub)),
   );
-  if (JSON.stringify(next) !== JSON.stringify(desktops)) {
+  const desktopsChanged = JSON.stringify(next) !== JSON.stringify(desktops);
+  if (desktopsChanged) {
     desktops = next;
     scheduleLease();
     updateNodes();
@@ -1759,7 +1785,9 @@ async function applyDirectory(
     networkSummary(JSON.parse(shownHints ?? "[]"));
     $("network-welcome").hidden = false;
   }
-  if (dialog.open && priorHints === shownHints) void showTrust();
+  // An unchanged background snapshot must not cancel an active trust check.
+  if (desktopsChanged && dialog.open && priorHints === shownHints)
+    void showTrust();
 }
 async function loadContacts() {
   const view = ++contactView;
@@ -1819,8 +1847,8 @@ async function loadContacts() {
       // A phone may need the LAN root to reconnect to any desktop.
       const hints = await localPreference<Suggestion[]>(hintKey());
       guard();
-      if (hints && JSON.stringify(hints) !== shownHints) {
-        renderHints(hints);
+      if (hints && !gatewayRevision && !gatewayCopy) {
+        setBaseHints(hints);
       }
       cached = true;
     }
@@ -2307,7 +2335,8 @@ async function openChat(peer: Contact, restore = false, home = false) {
       choice?.backup,
     );
     backupOffice = backups[0];
-    renderHints(hints);
+    if (!gatewayRevision && !gatewayCopy && !baseHintsLoaded)
+      setBaseHints(hints ?? []);
     hideGrant();
     $("office-guide").hidden = true;
     $("office-status").textContent = "";
@@ -2917,8 +2946,8 @@ function showRoute() {
       ? t("Automatic · My computer", "自动选路 · 我的电脑")
       : t("Using your computer", "正在使用你的电脑");
 }
-async function updateHints(offices: unknown) {
-  if (!Array.isArray(offices) || offices.length > officeCandidateLimit)
+function parseHints(offices: unknown) {
+  if (!Array.isArray(offices) || offices.length > suggestionLimit)
     throw Error("Invalid office list");
   const hints = offices.flatMap((row) => {
     try {
@@ -2944,26 +2973,201 @@ async function updateHints(offices: unknown) {
     return [];
   });
   if (hints.length !== offices.length) throw Error("Invalid office suggestion");
-  if (JSON.stringify(hints) !== shownHints) {
-    renderHints(hints);
-    await localPreference(hintKey(), hints);
+  return hints;
+}
+
+let baseHints: Suggestion[] = [];
+let baseHintsLoaded = false;
+const nearby = new Map<string, Suggestion[]>();
+const pendingNearby = new Map<string, Office>();
+let nearbyReading = false;
+let gatewayCopy: { revision: number; hints: Suggestion[] } | undefined;
+async function replicateHints(
+  binding: Binding,
+  office: Office,
+  guard: () => void,
+) {
+  const name = "gateway-copy/" + hex(binding.certificate.signature);
+  const local =
+    gatewayCopy ?? (await localPreference<typeof gatewayCopy>(name));
+  guard();
+  const result = await gatewayExchange(binding, office, local, guard);
+  guard();
+  const snapshot = result ?? local;
+  if (
+    !snapshot ||
+    gatewayRevision ||
+    (gatewayCopy && snapshot.revision <= gatewayCopy.revision)
+  )
+    return;
+  const hints = parseHints(snapshot.hints);
+  gatewayCopy = { revision: snapshot.revision, hints };
+  setBaseHints(hints);
+  if (result)
+    await navigator.locks.request(name, async () => {
+      const prior = await localPreference<typeof gatewayCopy>(name);
+      guard();
+      if (!gatewayRevision && (!prior || prior.revision < snapshot.revision))
+        await localPreference(name, { revision: snapshot.revision, hints });
+    });
+}
+async function storeHints(binding: Binding, guard: () => void) {
+  const name = "gateway-copy/" + hex(binding.certificate.signature);
+  const hints = baseHints;
+  await navigator.locks.request(name, async () => {
+    const prior = await localPreference<typeof gatewayCopy>(name);
+    guard();
+    if (prior && JSON.stringify(prior.hints) === JSON.stringify(hints)) {
+      gatewayCopy = prior;
+      return;
+    }
+    gatewayCopy = {
+      revision: Math.max(Date.now(), (prior?.revision ?? 0) + 1),
+      hints,
+    };
+    await localPreference(name, gatewayCopy);
+    guard();
+    for (const office of directoryNodes())
+      if (
+        listener.ready(office) &&
+        accountOffices.some((o) => o.key === office.key && o.url === office.url)
+      )
+        pendingNearby.set(office.key, office);
+    void drainNearby();
+  });
+}
+function setBaseHints(hints: Suggestion[]) {
+  baseHints = hints;
+  const combined = hints.slice();
+  for (const [source, rows] of nearby) {
+    if (!accountOffices.some((o) => o.key === source)) continue;
+    for (const row of rows) {
+      if (combined.length >= suggestionLimit) break;
+      if (
+        ![...combined, ...accountOffices].some(
+          (o) => o.key === row.key || o.url === row.url,
+        )
+      )
+        combined.push(row);
+    }
+  }
+  if (JSON.stringify(combined) !== shownHints) {
+    renderHints(combined);
     discoverAccountOffices();
+  }
+}
+
+async function updateHints(offices: unknown) {
+  const hints = parseHints(offices);
+  if (JSON.stringify(hints) !== JSON.stringify(baseHints) || !baseHintsLoaded) {
+    setBaseHints(hints);
+    await localPreference(hintKey(), hints);
+    if (baseHints === hints) baseHintsLoaded = true;
   }
   return hints.length;
 }
 
-// Office pulls never supply desktop recommendations. Refresh on demand using
-// the existing sealed read, without switching routes or advancing inbox state.
+// Coalesce all mailbox-ready frames from the same office. Never let discovery
+// block the inbox or make an untrusted suggestion a configured route.
+async function drainNearby() {
+  if (nearbyReading) return;
+  nearbyReading = true;
+  try {
+    while (pendingNearby.size) {
+      const office = required(pendingNearby.values().next().value);
+      pendingNearby.delete(office.key);
+      const binding = linked,
+        session = nearbySession;
+      if (!binding) continue;
+      const guard = () => {
+        if (
+          linked !== binding ||
+          session !== nearbySession ||
+          document.hidden ||
+          !navigator.onLine ||
+          $("privacy-gate").open ||
+          !listener.ready(office) ||
+          !accountOffices.some(
+            (o) => o.key === office.key && o.url === office.url,
+          )
+        )
+          throw new DOMException("Inactive", "AbortError");
+      };
+      try {
+        guard();
+        await replicateHints(binding, office, guard).catch(() => {});
+        guard();
+        if (addressScope(office.url) !== "lan") continue;
+        const rows = parseHints(await nearbyListeners(binding, office, guard));
+        guard();
+        nearby.set(
+          office.key,
+          rows.filter(
+            (row) => row.root && new URL(row.url).hostname.endsWith(".local"),
+          ),
+        );
+        setBaseHints(baseHints);
+      } catch {
+        // Older offices and transient failures leave the verified list intact.
+      }
+    }
+  } finally {
+    nearbyReading = false;
+  }
+}
+let nearbySession = 0,
+  nearbyTimer: number | undefined;
+
+// The paired desktop authenticates a topology snapshot independently of chat.
 const hintStatus = $("hint-status");
 const refreshOffices = $("refresh-offices");
-let hintSession = 0,
-  hintRead:
-    | {
-        peer: Contact;
-        binding: Binding;
-        request: ReturnType<typeof accountChat>;
+let hintSession = 0;
+let gatewayRevision: string | undefined;
+let gatewayRead: Promise<number | undefined> | undefined;
+let gatewayDue = false;
+function refreshGateways(force = false): Promise<number | undefined> {
+  if (!linked || !navigator.onLine || document.hidden || $("privacy-gate").open)
+    return Promise.reject(new DOMException("Inactive", "AbortError"));
+  if (gatewayRead) {
+    if (!force) gatewayDue = true;
+    return gatewayRead;
+  }
+  const owner = linked;
+  const guard = () => {
+    if (
+      linked !== owner ||
+      gatewayRead !== run ||
+      document.hidden ||
+      !navigator.onLine ||
+      $("privacy-gate").open
+    )
+      throw new DOMException("Inactive", "AbortError");
+  };
+  const run: Promise<number | undefined> = readGateways(
+    force ? undefined : gatewayRevision,
+  )
+    .then(async (result) => {
+      guard();
+      if (!result) return;
+      if (result.desktops && result.offices) {
+        await applyDirectory(owner, result.desktops, result.offices, guard);
+        guard();
+        gatewayRevision = result.revision;
+        await storeHints(owner, guard).catch(() => {});
       }
-    | undefined;
+      return JSON.parse(shownHints ?? "[]").length;
+    })
+    .finally(() => {
+      if (gatewayRead !== run) return;
+      gatewayRead = undefined;
+      if (gatewayDue) {
+        gatewayDue = false;
+        void refreshGateways().catch(() => {});
+      }
+    });
+  gatewayRead = run;
+  return run;
+}
 function stopHintRefresh() {
   hintSession++;
   refreshOffices.disabled = false;
@@ -2972,7 +3176,6 @@ function stopHintRefresh() {
 async function refreshSuggestions() {
   if (
     !linked ||
-    !recipient ||
     !dialog.open ||
     !$("office-settings").open ||
     refreshOffices.disabled
@@ -2991,17 +3194,15 @@ async function refreshSuggestions() {
   hintStatus.hidden = false;
   hintStatus.textContent = t("Checking your computer…", "正在从电脑获取邮局…");
   try {
-    if (!hintRead || hintRead.peer !== peer || hintRead.binding !== linked) {
-      const request = accountChat(peer, undefined, undefined, linked).finally(
-        () => {
-          if (hintRead?.request === request) hintRead = undefined;
-        },
-      );
-      hintRead = { peer, binding: linked, request };
-    }
-    const { offices } = await hintRead.request;
+    let count = await refreshGateways(true);
     if (!current()) return;
-    const count = await updateHints(offices);
+    if (count === undefined) {
+      if (!peer)
+        throw Error("Update Mesh Talk on your computer to load contacts.");
+      const { offices } = await accountChat(peer, undefined, undefined, linked);
+      if (!current()) return;
+      count = await updateHints(offices);
+    }
     if (current())
       hintStatus.textContent = count
         ? t("Office list updated.", "邮局列表已更新。")
@@ -3067,7 +3268,7 @@ async function renderReplies(
     paint(rows);
     if (remote && rows.more && active() && epoch === routeEpoch)
       invalidate(office);
-    if (remote && !office && Array.isArray(rows.offices)) {
+    if (!gatewayRevision && remote && !office && Array.isArray(rows.offices)) {
       // Invalid optional recommendations must never interrupt ordinary chat.
       await updateHints(rows.offices).catch(() => {});
       if (recipient !== peer || officeRoute !== office) return;
@@ -3100,6 +3301,8 @@ async function renderReplies(
 }
 let notified = false;
 const dirty = new Map<string | undefined, Endpoint>();
+let gatewayTimer: number | undefined,
+  gatewayNext = 0;
 let directoryTimer: number | undefined;
 const longPoll = longPollListener(() => invalidate(officeRoute));
 function invalidate(office: Endpoint) {
@@ -3292,6 +3495,20 @@ async function drainOthers() {
 const listener = officeListener(
   (office, event, mailbox, tail) => {
     if (
+      office &&
+      (event === "directory" || event === "ready") &&
+      (event === "ready" || addressScope(office.url) === "lan") &&
+      accountOffices.some((o) => o.key === office.key && o.url === office.url)
+    ) {
+      pendingNearby.set(office.key, office);
+      if (!nearbyTimer)
+        nearbyTimer = setTimeout(() => {
+          nearbyTimer = undefined;
+          void drainNearby();
+        }, 1200);
+      if (event === "directory") return;
+    }
+    if (
       event !== "directory" &&
       mailbox &&
       (mailbox !== activeMailbox || screen === "choose")
@@ -3316,6 +3533,19 @@ const listener = officeListener(
         void drainOthers();
       }
       return;
+    }
+    if (!office && (event === "ready" || event === "directory")) {
+      if (!gatewayTimer)
+        gatewayTimer = setTimeout(
+          () => {
+            gatewayTimer = undefined;
+            gatewayNext = performance.now() + 10000;
+            void refreshGateways().catch(() => {});
+          },
+          event === "ready"
+            ? 1200
+            : Math.max(1200, gatewayNext - performance.now()),
+        );
     }
     if (!office && event === "directory" && screen === "chat")
       directoryDue = true;
@@ -3358,6 +3588,7 @@ const listener = officeListener(
   },
   (office, ready, rtt) => {
     if (!office && desktops.length) updateNodes(false);
+    if (office && !ready && nearby.delete(office.key)) setBaseHints(baseHints);
     panel.live(office, ready, rtt);
     if (ready && office && office.key === officeRoute?.key) showCall();
     if (
@@ -3504,6 +3735,17 @@ function suspendListener() {
   activeMailbox = undefined;
   longPoll.reset();
   dirty.clear();
+  nearbySession++;
+  clearTimeout(nearbyTimer);
+  nearbyTimer = undefined;
+  pendingNearby.clear();
+  nearby.clear();
+  if (linked && shownHints !== JSON.stringify(baseHints))
+    renderHints(baseHints);
+  clearTimeout(gatewayTimer);
+  gatewayTimer = undefined;
+  gatewayDue = false;
+  gatewayRead = undefined;
   clearTimeout(directoryTimer);
   directoryTimer = undefined;
   notified = false;

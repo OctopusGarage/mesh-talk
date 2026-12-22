@@ -130,6 +130,7 @@ impl Accounts {
     }
 }
 pub(super) struct Office {
+    pub(super) lan_directory: std::sync::OnceLock<mesh_talk_core::node::LanOfficeDirectory>,
     exclusions: std::path::PathBuf,
     denial_change: tokio::sync::watch::Sender<()>,
     denial_writer: Mutex<()>,
@@ -526,6 +527,7 @@ pub(super) fn router(
         public_custody.as_ref(),
     )?;
     let office = Arc::new(Office {
+        lan_directory: Default::default(),
         inbox,
         identity,
         store,
@@ -739,7 +741,14 @@ async fn events<const DESKTOP: bool>(
             let exchange = |message| {
                 mail_frame(&session, &primary, &permitted, Some(live.clone()), message)
             };
-            tokio::select! {_=denied.changed()=>{},_=publish=>{},_=serve_session(socket,lifetime,rx,exchange)=>{}}
+            let topology = async {
+                if !DESKTOP && office.accounts.admits(&primary)
+                    && let Some(directory) = office.lan_directory.get() {
+                    directory.notify(&tx).await;
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {_=denied.changed()=>{},_=publish=>{},_=topology=>{},_=serve_session(socket,lifetime,rx,exchange)=>{}}
             session.live.retire(&live);
         }))
 }
@@ -1022,6 +1031,29 @@ async fn handle(
         }
         let packet: Value =
             serde_json::from_str(field(&body, "packet")?).map_err(|_| StatusCode::BAD_REQUEST)?;
+        if let Some(challenge) = packet.get("gateways") {
+            let challenge = challenge.as_str().ok_or(StatusCode::BAD_REQUEST)?;
+            decode::<32>(challenge)?;
+            let directory = office.lan_directory.get().ok_or(StatusCode::NOT_FOUND)?;
+            if !account_access
+                || !valid_certificate(&scope, certificate)
+                || !office.phone_allowed(&scope)
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let rows = directory
+                .listeners(&office.identity)
+                .await
+                .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+            let _writer = office.denial_writer.lock().expect("denial writer");
+            if !office.phone_allowed(&scope) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let proof = json!(["mesh-talk-lan-directory-v1", challenge, rows]);
+            return Ok(Json(
+                json!({"offices":rows,"signature":hex::encode(office.identity.sign(proof.to_string().as_bytes()))}),
+            ));
+        }
         let revision = packet["revision"].as_u64().ok_or(StatusCode::BAD_REQUEST)?;
         let data = match packet.get("data") {
             Some(Value::String(value)) => Some(value.clone()),
@@ -2272,6 +2304,77 @@ mod tests {
             custody_rejection(LogError::BadSignature),
             StatusCode::UNPROCESSABLE_ENTITY
         );
+    }
+
+    #[tokio::test]
+    async fn lan_directory_requires_a_certified_account_and_fresh_proof() {
+        use mesh_talk_core::{identity::account::Account, storage::profile::ProfileStorageLease};
+        let root = tempfile::tempdir().unwrap();
+        let identity = DeviceIdentity::generate();
+        let pin = identity.public().ed25519_pub;
+        let (ed, x) = identity.secret_bytes();
+        let store = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "test-password",
+            identity,
+        )
+        .unwrap();
+        let phone = DeviceIdentity::generate();
+        let cert = Account::generate().certify(&phone.public().ed25519_pub);
+        let account = hex::encode(cert.account_ed25519_pub);
+        let device = hex::encode(cert.device_ed25519_pub);
+        let grants = root.path().join("grants.json");
+        std::fs::write(
+            &grants,
+            json!([{"role":"account","account":account}]).to_string(),
+        )
+        .unwrap();
+        let (_, office) = router(
+            store,
+            DeviceIdentity::from_secret_bytes(ed, x),
+            &grants,
+            None,
+            "https://example.org".parse().unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        office
+            .lan_directory
+            .get_or_init(|| mesh_talk_core::node::LanOfficeDirectory::new(Default::default()));
+        let mailbox = format!("4d544633{}", "01".repeat(28));
+        let mut body = json!({"account":account,"device":device,"mailbox":mailbox});
+        let request =
+            |action: &str, body| handle(office.clone(), action.to_owned(), body, None, None);
+        assert!(matches!(
+            request("challenge", body.clone()).await,
+            Err(StatusCode::FORBIDDEN)
+        ));
+        body["certificate"] = json!(hex::encode(cert.signature));
+        let nonce = request("challenge", body.clone()).await.unwrap().0["nonce"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let challenge = "42".repeat(32);
+        let packet = json!({"gateways":challenge}).to_string();
+        let digest = hex::encode(Sha256::digest(packet.as_bytes()));
+        let proof = office_request_text("directory", &account, &device, &mailbox, &nonce, &digest);
+        body["signature"] = json!(hex::encode(phone.sign(proof.as_bytes())));
+        body["packet"] = json!(packet);
+        body["nonce"] = json!(nonce);
+        let response = request("directory", body.clone()).await.unwrap().0;
+        let signed = json!(["mesh-talk-lan-directory-v1", challenge, []]);
+        assert_eq!(response["offices"], json!([]));
+        assert!(DeviceIdentity::verify(
+            &pin,
+            signed.to_string().as_bytes(),
+            &decode::<64>(response["signature"].as_str().unwrap()).unwrap()
+        ));
+        assert!(matches!(
+            request("directory", body).await,
+            Err(StatusCode::FORBIDDEN)
+        ));
     }
 
     #[test]

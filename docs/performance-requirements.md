@@ -709,6 +709,20 @@ Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
 while idle. Verify selected candidate types and stopped tracks in the
 [phone call fixture](post-office-federation.md#foreground-phone-notifications).
 
+The separate gateway directory considers at most 32 live LAN listener
+identities in stable key order, plus eight configured suggestions. Keep the
+16 approved office and six active office socket budgets independent. Use
+two concurrent 200 ms queries per discovery owner and reuse a complete
+batch for 30 seconds. An unchanged signed digest omits the directory.
+Coalesce office membership changes for 500 ms and phone wake bursts for
+1.2 seconds. Limit recurring desktop roster refreshes of gateway metadata
+to one per ten seconds, with a trailing refresh. Reconnect and explicit
+refresh can bypass this delay. Do not poll while idle. Each approved
+office can hold one additional opaque hint row per installation within
+the existing quota. Test removal, unchanged renewals, replay and recovery
+without a conversation. Physical-device power and latency need separate
+measurement.
+
 An authenticated phone contact refresh can query up to eight locally
 announced LAN offices, two at a time with 200 ms per attempt. Reuse one
 in-memory batch for 30 seconds while the eligible addresses, keys and

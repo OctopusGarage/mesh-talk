@@ -3,6 +3,7 @@
 mod account;
 mod lan;
 pub(super) use account::OfficeHint;
+pub use lan::LanOfficeDirectory;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -354,7 +355,10 @@ impl BrowserAccess {
         )?;
         // Never hold phone authorization or a privacy guard over a network wait.
         drop(self.granted(device).await?);
-        let discovered = self.lan.lookup(&self.node, &self.offices).await;
+        let discovered = self
+            .lan
+            .lookup(&self.node, &self.offices, LAN_OFFICE_LIMIT)
+            .await;
         let _grant = self.granted(device).await?;
         let _transition = self.node.privacy.gate.read().await;
         self.require_certified(device)?;

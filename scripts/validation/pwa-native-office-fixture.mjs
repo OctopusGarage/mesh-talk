@@ -1193,8 +1193,9 @@ export async function verifyNativeOffice({
       const original = window.fetch;
       window.fetch = (input, ...args) => {
         if (
-          new URL(input.url ?? input, location.href).pathname ===
-          "/v1/account-chat"
+          ["/v1/account-chat", "/v1/gateways"].includes(
+            new URL(input.url ?? input, location.href).pathname,
+          )
         )
           return Promise.reject(new TypeError("Desktop offline during reload"));
         return original.call(window, input, ...args);
@@ -1241,7 +1242,11 @@ export async function verifyNativeOffice({
     await page.evaluate(() => {
       const original = window.fetch;
       window.fetch = (...args) => {
-        if (String(args[0]).endsWith("/v1/account-chat")) {
+        if (
+          ["/v1/gateways", "/v1/account-chat"].includes(
+            new URL(args[0]).pathname,
+          )
+        ) {
           window.fetch = original;
           return Promise.reject(new TypeError("PC unavailable"));
         }

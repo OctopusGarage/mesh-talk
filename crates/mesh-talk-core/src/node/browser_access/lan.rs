@@ -123,8 +123,9 @@ pub(super) struct Discovery {
     cache: tokio::sync::Mutex<Option<(Instant, Vec<Candidate>, Batch)>>,
 }
 
+const MAX_LISTENERS: usize = 32;
 impl Discovery {
-    pub(super) async fn lookup(&self, node: &Node, known: &[OfficeHint]) -> Batch {
+    pub(super) async fn lookup(&self, node: &Node, known: &[OfficeHint], limit: usize) -> Batch {
         if !node.post_office_enabled.load(Ordering::Acquire) {
             return Batch::default();
         }
@@ -141,16 +142,17 @@ impl Discovery {
                 !known.iter().any(|hint| hint.key == key)
             })
             .filter_map(Candidate::from_lan)
-            .take(super::LAN_OFFICE_LIMIT)
             .collect();
         peers.sort_by_key(|peer| peer.0.ed25519_pub);
+        peers.truncate(MAX_LISTENERS);
         if let Some((at, prior, batch)) = &*cache
-            && prior == &peers
+            && (prior == &peers || (prior.len() == limit && peers.starts_with(prior)))
             && batch.generation == generation
             && at.elapsed() < Duration::from_secs(30)
         {
             return batch.clone();
         }
+        peers.truncate(limit);
         let replies = stream::iter(peers.clone())
             .map(|peer| async move {
                 let hint =
@@ -173,6 +175,147 @@ impl Discovery {
     }
 }
 
+impl super::BrowserAccess {
+    /// A phone can refresh routes without disclosing or enumerating a conversation.
+    pub(crate) async fn gateway_directory(
+        &self,
+        device: &PublicIdentity,
+        nonce: [u8; 32],
+        signature: [u8; 64],
+        known: &str,
+    ) -> Result<serde_json::Value, super::super::NodeError> {
+        use sha2::{Digest, Sha256};
+        self.authenticate(
+            device,
+            nonce,
+            b"mesh-talk-browser-gateways-v1",
+            known.as_bytes(),
+            signature,
+        )?;
+        drop(self.granted(device).await?);
+        let discovered = self
+            .lan
+            .lookup(&self.node, &self.offices, MAX_LISTENERS)
+            .await;
+        let _grant = self.granted(device).await?;
+        let _transition = self.node.privacy.gate.read().await;
+        self.require_certified(device)?;
+        let mut offices = self.offices.clone();
+        let gateways = self.node.phone_gateways(&mut offices);
+        *self.directory_offices.lock().expect("office directory") =
+            (offices.clone(), discovered.clone());
+        super::merge_unique(
+            &mut offices,
+            discovered.current(&self.node),
+            super::CONFIGURED_OFFICE_LIMIT + MAX_LISTENERS,
+        );
+        let rows = serde_json::json!([gateways, offices]);
+        let revision = hex::encode(Sha256::digest(rows.to_string().as_bytes()));
+        let data = (known != revision).then_some(rows);
+        let proof = serde_json::json!([
+            "mesh-talk-phone-directory-v1",
+            hex::encode(nonce),
+            revision,
+            data
+        ]);
+        let signature = self.node.identity.sign(proof.to_string().as_bytes());
+        Ok(serde_json::json!({"revision":revision,"data":data,"signature":hex::encode(signature)}))
+    }
+}
+
+type SharedRoster = std::sync::Arc<std::sync::Mutex<crate::discovery::Roster>>;
+type ListenerCache = (Instant, Vec<Candidate>, Vec<OfficeHint>);
+
+/// The LAN relay never forwards another relay's list. Only fresh, directly
+/// authenticated listeners can appear, with no device or account roster.
+pub struct LanOfficeDirectory {
+    roster: SharedRoster,
+    cache: tokio::sync::Mutex<Option<ListenerCache>>,
+}
+
+impl LanOfficeDirectory {
+    pub fn new(roster: SharedRoster) -> Self {
+        Self {
+            roster,
+            cache: Default::default(),
+        }
+    }
+    fn peers(&self) -> Vec<Candidate> {
+        let mut peers: Vec<_> = self
+            .roster
+            .lock()
+            .expect("relay roster")
+            .peer_records()
+            .filter(|p| p.post_office)
+            .filter_map(Candidate::from_lan)
+            .collect();
+        peers.sort_by_key(|peer| peer.0.ed25519_pub);
+        peers.truncate(MAX_LISTENERS);
+        peers
+    }
+    pub async fn notify(&self, tx: &tokio::sync::mpsc::Sender<String>) {
+        let mut changes = self
+            .roster
+            .lock()
+            .expect("relay roster")
+            .subscribe_changes();
+        let mut prior = self.peers();
+        while changes.changed().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            changes.borrow_and_update();
+            let next = self.peers();
+            if prior != next {
+                prior = next;
+                if tx.send("directory".into()).await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    pub async fn listeners(
+        &self,
+        identity: &crate::identity::device::DeviceIdentity,
+    ) -> Option<serde_json::Value> {
+        let mut cache = self.cache.lock().await;
+        let peers = self.peers();
+        if let Some((at, old, hints)) = &*cache
+            && old == &peers
+            && at.elapsed() < Duration::from_secs(30)
+        {
+            return Some(serde_json::json!(hints));
+        }
+        let mut replies = stream::iter(peers.clone())
+            .map(|peer| async move {
+                tokio::time::timeout(Duration::from_millis(200), async {
+                    let stream = tokio::net::TcpStream::connect(peer.1).await.ok()?;
+                    if !crate::lan_https::lan_pair(stream.local_addr().ok()?.ip(), peer.1.ip()) {
+                        return None;
+                    }
+                    let mut transport =
+                        crate::transport::SecureChannel::connect(stream, identity, Some(&peer.0))
+                            .await
+                            .ok()?;
+                    transport.send(OFFICE_QUERY).await.ok()?;
+                    peer.parse(&transport.recv().await.ok()?)
+                })
+                .await
+                .ok()
+                .flatten()
+            })
+            .buffer_unordered(2)
+            .filter_map(std::future::ready)
+            .collect::<Vec<_>>()
+            .await;
+        if peers != self.peers() {
+            return None;
+        }
+        replies.sort_by(|a, b| a.key.cmp(&b.key));
+        let rows = serde_json::json!(replies);
+        *cache = Some((Instant::now(), peers, replies));
+        Some(rows)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,6 +329,38 @@ mod tests {
         transport::SecureChannel,
     };
     use std::net::Ipv4Addr;
+
+    #[tokio::test]
+    async fn lan_directory_signals_membership_without_repeating_heartbeats() {
+        let roster = SharedRoster::default();
+        let directory = LanOfficeDirectory::new(roster.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let notify = directory.notify(&tx);
+        tokio::pin!(notify);
+        let relay = DeviceIdentity::generate();
+        let announce = Announce::new_post_office(&relay, "Office", 9000);
+        let update = || {
+            roster
+                .lock()
+                .unwrap()
+                .update(&announce, "127.0.0.1".parse().unwrap(), "local")
+        };
+        let flow = async {
+            tokio::task::yield_now().await;
+            update();
+            assert_eq!(rx.recv().await.as_deref(), Some("directory"));
+            update();
+            tokio::time::sleep(Duration::from_millis(650)).await;
+            assert!(rx.try_recv().is_err());
+            roster.lock().unwrap().evict_stale(Duration::ZERO);
+            assert_eq!(rx.recv().await.as_deref(), Some("directory"));
+        };
+        tokio::select! {
+            biased;
+            _ = &mut notify => panic!("watch ended"),
+            result = tokio::time::timeout(Duration::from_secs(5),flow) => result.unwrap(),
+        }
+    }
 
     #[tokio::test]
     async fn signed_contacts_paginate_beyond_one_watch_batch() {
@@ -328,12 +503,14 @@ mod tests {
         let endpoint = IndexedRelayEndpoint::new(store, None, None)
             .with_lan_listener(Some(OfficeListener::new("lan.local", 8878, &ca)));
         let serving = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let channel = SecureChannel::accept(socket, &relay).await.unwrap();
-            endpoint
-                .serve_tcp_connection_checked(channel, &relay)
-                .await
-                .unwrap();
+            for _ in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let channel = SecureChannel::accept(socket, &relay).await.unwrap();
+                endpoint
+                    .serve_tcp_connection_checked(channel, &relay)
+                    .await
+                    .unwrap();
+            }
         });
         let first = contacts().await;
         let mut combined = configured.clone();
@@ -341,12 +518,52 @@ mod tests {
             serde_json::json!({"url":"https://lan.local:8878","key":hex::encode(pin.ed25519_pub),"root":expected})
         );
         assert_eq!(first, combined);
-        serving.await.unwrap();
+        let read = async |known: String| {
+            let (nonce, _) = access.challenge(&[7; 32]).unwrap();
+            let signature = phone.sign(
+                &[
+                    b"mesh-talk-browser-gateways-v1".as_slice(),
+                    &desktop.identity.public().ed25519_pub,
+                    &nonce,
+                    known.as_bytes(),
+                ]
+                .concat(),
+            );
+            let reply = access
+                .gateway_directory(&phone.public(), nonce, signature, &known)
+                .await
+                .unwrap();
+            assert!(
+                access
+                    .gateway_directory(&phone.public(), nonce, signature, &known)
+                    .await
+                    .is_err()
+            );
+            reply
+        };
+        let response = read(String::new()).await;
+        assert_eq!(response["data"][1], combined);
+        let revision = response["revision"].as_str().unwrap().to_string();
+        assert!(read(revision.clone()).await["data"].is_null());
+        let lan = LanOfficeDirectory::new(desktop.roster.clone());
+        let observer = DeviceIdentity::generate();
+        let nearby = lan.listeners(&observer).await.unwrap();
+        assert_eq!(nearby, serde_json::json!([combined[8]]));
+        assert_eq!(lan.listeners(&observer).await.unwrap(), nearby);
+        tokio::time::timeout(Duration::from_secs(3), serving)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(contacts().await, first);
         desktop.set_post_office_enabled(false);
         assert_eq!(contacts().await, configured);
         desktop.set_post_office_enabled(true);
         desktop.roster.lock().unwrap().evict_stale(Duration::ZERO);
+        assert_eq!(
+            lan.listeners(&observer).await.unwrap(),
+            serde_json::json!([])
+        );
+        assert_eq!(read(revision).await["data"][1], configured);
         assert_eq!(contacts().await, configured);
     }
 }

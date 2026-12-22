@@ -1012,6 +1012,9 @@ async fn run_post_office(
         {
             Ok(office) => office.map(|(office, listener, configured)| {
                 upstreams.extend(configured);
+                office
+                    .lan_directory
+                    .get_or_init(|| mesh_talk_core::node::LanOfficeDirectory::new(roster.clone()));
                 lan_listener = Some(listener);
                 office
             }),

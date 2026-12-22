@@ -303,12 +303,19 @@ export async function phoneProfiles(browser, origin) {
       );
       const [first, second] = pages;
       await first.evaluate(async ({ office, peer }) => {
-        const { directoryExchange, accountOfficeKey, sameAddresses } = await import("./directory.js");
+        const { gatewayExchange, directoryExchange, accountOfficeKey, sameAddresses } = await import("./directory.js");
         const { savedBinding } = await import("./device.js");
         const { localPreference } = await import("./outbox.js");
         const routes = await localPreference(accountOfficeKey(await savedBinding()));
         if (!routes?.some(r => r.key === office.key && r.url === office.url))
           throw Error("Missing approved account route");
+        const source = await savedBinding();
+        const copy = {revision:Date.now(),hints:[{key:office.key,url:office.url}]};
+        await gatewayExchange(source,office,copy,()=>{});
+        const recovered = await gatewayExchange(source,office,undefined,()=>{});
+        if (recovered?.hints[0]?.key !== office.key || recovered.revision !== copy.revision ||
+            await gatewayExchange(source,office,copy,()=>{}))
+          throw Error("Gateway-only recovery or revision check failed");
         const snapshot = { revision: Date.now(), contacts: [peer] };
         await directoryExchange([office], peer, snapshot, () => {});
         const restored = await directoryExchange([office], undefined, undefined, () => {});

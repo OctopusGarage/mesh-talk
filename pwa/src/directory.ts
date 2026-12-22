@@ -16,7 +16,7 @@ import {
   protect,
   unprotect,
 } from "./message-storage.js";
-import { utf8, hex, unhex } from "./wire.js";
+import { utf8, hex, unhex, verify } from "./wire.js";
 
 type Target = Pick<Contact, "account" | "device" | "public">;
 type PairedDevice = DeviceKeys & { certificate: Binding["certificate"] };
@@ -263,6 +263,79 @@ function partition(contacts: Contact[], limit: number) {
   return pages;
 }
 
+async function directoryCodec(scope: string) {
+  const db = await openDatabase();
+  let key: CryptoKey;
+  try {
+    key = await storageKey(db);
+  } finally {
+    db.close();
+  }
+
+  async function seal(id: string, value: unknown) {
+    const { iv, encrypted } = await protect(key, scope + "/" + id, value);
+    const data = new Uint8Array(encrypted);
+    let binary = "";
+    for (let i = 0; i < data.length; i += 8192)
+      binary += String.fromCharCode(...data.subarray(i, i + 8192));
+    return hex(iv) + btoa(binary);
+  }
+  async function open<T = Contact[] | Manifest>(id: string, reply: Replica) {
+    if (typeof reply.data !== "string" || reply.data.length > 120 * 1024)
+      throw Error("Missing directory page");
+    return unprotect<T>(key, scope + "/" + id, {
+      iv: unhex(reply.data.slice(0, 24), 12),
+      encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
+        c.charCodeAt(0),
+      ).buffer,
+    });
+  }
+  return { seal, open };
+}
+
+// A separate opaque row keeps gateway recovery independent of contact pages.
+// Only this installation can decrypt it. No grants or active routes are restored.
+interface GatewayCopy {
+  revision: number;
+  hints: unknown[];
+}
+export async function gatewayExchange(
+  binding: Binding,
+  office: Office,
+  local: GatewayCopy | undefined,
+  guard: Guard,
+) {
+  const scope = "gateway-hints-v1/" + hex(binding.certificate.signature);
+  const mailbox = "4d544633" + (await checksum(scope)).slice(0, 56);
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
+  const { seal, open } = await directoryCodec(scope);
+  const send = (revision: number, data?: string) =>
+    mailRequest(
+      { ...office, beforeRequest: guard, signal: AbortSignal.timeout(5000) },
+      device,
+      hex(binding.certificate.account_ed25519_pub),
+      mailbox,
+      "directory",
+      JSON.stringify({ revision, data }),
+    );
+  return navigator.locks.request(scope + "/" + office.key, async () => {
+    guard();
+    const version = local?.revision ?? 0;
+    const reply = await send(version);
+    guard();
+    if (!Number.isSafeInteger(reply.revision) || reply.revision < 0) return;
+    if (reply.revision < version && local) {
+      const data = await seal(String(version), local.hints);
+      guard();
+      await send(version, data);
+    } else if (reply.revision > version) {
+      const hints = await open<unknown[]>(String(reply.revision), reply);
+      guard();
+      return { revision: reply.revision, hints };
+    }
+  });
+}
+
 // Each office gets only the paired phone's authenticated ciphertext. The
 // local key stays inside the same privacy boundary as history and drafts.
 export async function directoryExchange(
@@ -282,32 +355,8 @@ export async function directoryExchange(
   const account = hex(binding.certificate.account_ed25519_pub);
   const scope =
     "contacts-v1/" + account + "/" + hex(binding.certificate.signature);
-  const db = await openDatabase();
-  let key: CryptoKey;
-  try {
-    key = await storageKey(db);
-  } finally {
-    db.close();
-  }
+  const { seal, open } = await directoryCodec(scope);
   const version = local?.revision ?? 0;
-  async function seal(id: string, value: Contact[] | Manifest) {
-    const { iv, encrypted } = await protect(key, scope + "/" + id, value);
-    const data = new Uint8Array(encrypted);
-    let binary = "";
-    for (let i = 0; i < data.length; i += 8192)
-      binary += String.fromCharCode(...data.subarray(i, i + 8192));
-    return hex(iv) + btoa(binary);
-  }
-  async function open(id: string, reply: Replica) {
-    if (typeof reply.data !== "string" || reply.data.length > 120 * 1024)
-      throw Error("Missing directory page");
-    return unprotect<Contact[] | Manifest>(key, scope + "/" + id, {
-      iv: unhex(reply.data.slice(0, 24), 12),
-      encrypted: Uint8Array.from(atob(reply.data.slice(24)), (c) =>
-        c.charCodeAt(0),
-      ).buffer,
-    });
-  }
   const pageBox = async (slot: number) =>
     "4d544633" + (await checksum([scope, "page", slot])).slice(0, 56);
   let prepared: Contact[][] | undefined;
@@ -526,4 +575,43 @@ export async function inboxIndex(
     entries.set(id, peer);
   }
   return entries;
+}
+
+// Only an approved LAN office can introduce other local listeners. Bind
+// the answer to this request even when the WSS session is multiplexed.
+export async function nearbyListeners(
+  binding: Binding,
+  office: Office,
+  guard: Guard,
+) {
+  const device = { ...(await loadDevice()), certificate: binding.certificate };
+  const box = await federatedMailbox(device, { public: binding.source });
+  const challenge = hex(crypto.getRandomValues(new Uint8Array(32)));
+  guard();
+  const result = (await mailRequest(
+    { ...office, beforeRequest: guard, signal: AbortSignal.timeout(5500) },
+    device,
+    hex(binding.certificate.account_ed25519_pub),
+    hex(box.id),
+    "directory",
+    JSON.stringify({ gateways: challenge }),
+  )) as unknown as { offices: unknown[]; signature: string };
+  if (
+    !Array.isArray(result.offices) ||
+    result.offices.length > 32 ||
+    !(await verify(
+      unhex(office.key, 32),
+      unhex(result.signature, 64),
+      utf8(
+        JSON.stringify([
+          "mesh-talk-lan-directory-v1",
+          challenge,
+          result.offices,
+        ]),
+      ),
+    ))
+  )
+    throw Error("Invalid office suggestion");
+  guard();
+  return result.offices;
 }

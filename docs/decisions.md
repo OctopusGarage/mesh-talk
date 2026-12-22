@@ -2171,6 +2171,19 @@ user-initiated identity check for one node. Do not poll saved alternatives.
 Network labels describe the address only. Keep up to 32 drafts and short
 previews per tab in memory. Browser navigation state contains only view names.
 
+Use the native signed roster for service discovery and .local for hostname
+resolution. A paired phone can request a nonce-bound gateway directory with
+a conditional content digest before selecting any contact. Keep signed contact
+pages for earlier clients. The primary computer can withdraw sibling offers.
+A standby can contribute additional routes while isolated. An account-approved
+LAN phone can also ask a LAN office for directly observed HTTPS listeners.
+Only return pinned Noise replies with matching LAN issuers. Never forward
+another office's recommendations recursively. A WSS wake conveys no authority.
+Keep live office suggestions scoped to their connection. The phone alone writes
+its installation-bound encrypted copy of desktop office hints, separately
+from contact pages. A hosted office can return that opaque copy but cannot
+enumerate the private LAN or authorize a new route by replaying it.
+
 The signed contacts response binds both the gateway list and office suggestions
 to the request nonce. The responding desktop can append live LAN offices using a
 policy-checked Noise query on a contacts request. Recheck authorization after

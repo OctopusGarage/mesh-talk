@@ -131,6 +131,33 @@ struct ContactLookup {
     signature: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GatewayLookup {
+    device: PublicIdentity,
+    nonce: [u8; 32],
+    signature: String,
+    revision: String,
+}
+
+async fn gateways(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(lookup): Json<GatewayLookup>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    if !lookup.revision.is_empty()
+        && (lookup.revision.len() != 64 || !lookup.revision.bytes().all(|v| v.is_ascii_hexdigit()))
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let mut signature = [0; 64];
+    hex::decode_to_slice(lookup.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    access
+        .gateway_directory(&lookup.device, lookup.nonce, signature, &lookup.revision)
+        .await
+        .map(Json)
+        .map_err(|_| StatusCode::FORBIDDEN)
+}
+
 async fn contacts(
     State(access): State<Arc<BrowserAccess>>,
     Json(lookup): Json<ContactLookup>,
@@ -465,6 +492,7 @@ pub fn router(access: Arc<BrowserAccess>, origins: PwaOrigins) -> Router {
             .route("/v1/pull", post(pull))
             .route("/v1/challenge", post(challenge))
             .route("/v1/recipient", post(recipient))
+            .route("/v1/gateways", post(gateways))
             .layer(DefaultBodyLimit::max(2048))
             .route(
                 "/v1/contacts",

@@ -209,6 +209,11 @@ function post(
 ): Promise<unknown>;
 function post(
   gateway: string,
+  path: "/v1/gateways",
+  body: unknown,
+): Promise<GatewayReply | undefined>;
+function post(
+  gateway: string,
   path: "/v1/contacts",
   body: unknown,
 ): Promise<ContactReply>;
@@ -234,6 +239,7 @@ async function post(
     body: JSON.stringify(body),
   });
   if (path === "/v1/challenge") return identityReply(response);
+  if (path === "/v1/gateways" && response.status === 404) return;
   if (path === "/v1/contacts" && response.status === 404)
     throw Error("Update Mesh Talk on your computer to load contacts.");
   if (response.status === 404)
@@ -432,6 +438,83 @@ async function publicDevice(device: DeviceKeys) {
   };
 }
 
+function parseDesktops(binding: Binding, gateways: ContactReply["gateways"]) {
+  const desktops = gateways.map(([gateway, ed, x, root]) => {
+    const url = new URL(gateway);
+    if (
+      url.protocol !== "https:" ||
+      url.origin !== gateway ||
+      (root !== null && (typeof root !== "string" || root.length > 1090)) ||
+      gateway.length > 255
+    )
+      throw Error("Invalid desktop origin");
+    return {
+      gateway,
+      ...(root ? { root } : {}),
+      source: {
+        ed25519_pub: [...unhex(ed, 32)],
+        x25519_pub: [...unhex(x, 32)],
+      },
+    };
+  });
+  desktops.unshift({ gateway: binding.gateway, source: binding.source });
+  return desktops;
+}
+
+export const suggestionLimit = 8 + 32;
+interface GatewayReply {
+  revision: string;
+  data: [ContactReply["gateways"], unknown[]] | null;
+  signature: string;
+}
+
+export async function readGateways(revision = "") {
+  const { binding, device, nonce, signature } = await authorized(
+    "mesh-talk-browser-gateways-v1",
+    utf8(revision),
+    3000,
+  );
+  const reply = await post(binding.gateway, "/v1/gateways", {
+    device: await publicDevice(device),
+    nonce,
+    signature,
+    revision,
+  });
+  if (!reply) return; // Legacy desktop. Keep its existing signed contacts path.
+  const { revision: next, data } = reply;
+  if (
+    !/^[0-9a-f]{64}$/.test(next) ||
+    !(await verify(
+      bytes(binding.source.ed25519_pub, 32),
+      unhex(reply.signature, 64),
+      utf8(
+        JSON.stringify([
+          "mesh-talk-phone-directory-v1",
+          hex(nonce),
+          next,
+          data,
+        ]),
+      ),
+    ))
+  )
+    throw Error("Invalid desktop directory");
+  if (data === null && next === revision) return { revision };
+  if (
+    !Array.isArray(data) ||
+    data.length !== 2 ||
+    !Array.isArray(data[0]) ||
+    data[0].length > 64 ||
+    !Array.isArray(data[1]) ||
+    data[1].length > suggestionLimit
+  )
+    throw Error("Invalid desktop directory");
+  return {
+    revision: next,
+    desktops: parseDesktops(binding, data[0]),
+    offices: data[1],
+  };
+}
+
 type Avatars = Record<string, string | undefined>;
 function lookup(target: string): Promise<Announcement>;
 function lookup(
@@ -518,25 +601,7 @@ async function lookup(
     )
       throw Error("Invalid desktop directory");
   }
-  const desktops = gateways.map(([gateway, ed, x, root]) => {
-    const url = new URL(gateway);
-    if (
-      url.protocol !== "https:" ||
-      url.origin !== gateway ||
-      (root !== null && (typeof root !== "string" || root.length > 1090)) ||
-      gateway.length > 255
-    )
-      throw Error("Invalid desktop origin");
-    return {
-      gateway,
-      ...(root ? { root } : {}),
-      source: {
-        ed25519_pub: [...unhex(ed, 32)],
-        x25519_pub: [...unhex(x, 32)],
-      },
-    };
-  });
-  desktops.unshift({ gateway: binding.gateway, source: binding.source });
+  const desktops = parseDesktops(binding, gateways);
   return {
     desktops,
     offices,

@@ -1286,6 +1286,23 @@ try {
     await page.waitForFunction(() => history.state?.view !== "details");
     await context.setOffline(false);
   }
+  await page.evaluate(async () => {
+    const { readGateways } = await import("./recipient.js");
+    const snapshot = await readGateways();
+    if (!snapshot?.desktops?.length || !Array.isArray(snapshot.offices))
+      throw Error("Missing independent gateway directory");
+    const again = await readGateways(snapshot.revision);
+    if (again?.revision !== snapshot.revision || again.desktops || again.offices)
+      throw Error("Unchanged directory returned a full snapshot");
+  });
+  alteredReplies.set("/v1/gateways", (reply) => ({...reply, revision:"ff".repeat(32)}));
+  try {
+    assert.equal(await page.evaluate(async () => {
+      const { readGateways } = await import("./recipient.js");
+      try { await readGateways(); } catch (error) { return error.message; }
+    }), "Invalid desktop directory");
+  } finally { alteredReplies.delete("/v1/gateways"); }
+  console.log("Passed nonce-bound gateway discovery and conditional refresh without a chat.");
   alteredReplies.set("/v1/contacts", (reply) => ({
     ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
   }));

@@ -7,7 +7,7 @@
 //! re-exports, not every internal type.
 
 mod browser_access;
-pub use browser_access::BrowserAccess;
+pub use browser_access::{BrowserAccess, LanOfficeDirectory};
 mod peer_mailbox;
 mod public_mailbox;
 pub use mesh_talk_protocol::forum::{
