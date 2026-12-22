@@ -53,6 +53,14 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Save channel predicate progress only when replay needs to resume
+
+A channel checkpoint reduction owns the answers for one event. Stage bounded
+predicate progress until the decision suspends, then save it atomically under
+the same source and event checks. A successful checkpoint retires its decision
+without writing disposable answers. An interruption may repeat this bounded
+turn. The published checkpoint and the retained event log remain authoritative.
+
 ## Read settled group operation inputs in projection order
 
 Use the existing paired source and destructive revisions. Read file headers,

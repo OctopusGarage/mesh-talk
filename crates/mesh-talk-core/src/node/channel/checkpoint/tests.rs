@@ -301,7 +301,25 @@ fn channel_completed_query_drop_does_not_rewrite_retirement() {
 fn channel_indexed_authority_tail_and_warm_turns_read_no_historical_bodies() {
     for count in [8, 256] {
         let fixture = Fixture::new(count);
+        let db = fixture.store.profile.database();
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TEMP TABLE predicate_writes(n INTEGER);
+                INSERT INTO predicate_writes VALUES(0);
+                CREATE TEMP TRIGGER count_predicates AFTER INSERT ON channel_decision_answers
+                BEGIN UPDATE predicate_writes SET n=n+1; END;",
+            )?;
+            Ok(())
+        })
+        .unwrap();
         fixture.project();
+        let writes: i64 = db
+            .read(|c| Ok(c.query_row("SELECT n FROM predicate_writes", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(
+            writes, 0,
+            "single-turn channel predicates need no persisted answers"
+        );
         let repository = fixture.log.repository().unwrap();
         // Genesis and initial rotation are the only decoded bodies, regardless
         // of history length. Header admission does not fetch message ciphertext.
@@ -2673,6 +2691,111 @@ fn pending_channel_decision_fixture(
         .unwrap();
     drop(graph);
     (fixture, binding, selection.try_into().unwrap())
+}
+
+#[test]
+fn channel_decision_replay_flushes_only_when_suspended_and_rechecks_ownership() {
+    use crate::eventlog::sync::network::PreparationBudget;
+    use crate::node::channel::graph::{
+        AuthorityGraph, PredicateProgress,
+        preparing::{DecisionBinding, PreparingGraph},
+    };
+    let fixture = Fixture::new(2);
+    fixture.project();
+    let source = fixture
+        .store
+        .source_binding(fixture.channel)
+        .unwrap()
+        .unwrap();
+    let open = |event| {
+        PreparingGraph::open(
+            fixture.store.profile.clone(),
+            fixture.log.repository().unwrap(),
+            DecisionBinding {
+                job: source.job,
+                source_job: source.job,
+                revision: source.revision,
+                channel: fixture.channel,
+                event,
+            },
+            PreparationBudget {
+                rows: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let id = fixture.messages[0].id;
+    let initial = open(id);
+    for _ in 0..16 {
+        if initial.prepare().unwrap() {
+            break;
+        }
+    }
+    let graph = open(id).for_replay();
+    let db = fixture.store.profile.database();
+    let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+    let before = changes();
+    graph
+        .save_predicate(b"cursor", Some(b"first"), None)
+        .unwrap();
+    graph
+        .save_predicate(b"cursor", Some(b"last"), None)
+        .unwrap();
+    graph.save_predicate(b"done", None, Some(false)).unwrap();
+    assert!(matches!(
+        graph.predicate(b"done").unwrap(),
+        PredicateProgress::Complete(false)
+    ));
+    assert!(!graph.suspend_if_pending().unwrap());
+    assert_eq!(changes(), before);
+    assert!(graph.admit_fact(256).unwrap());
+    assert!(!graph.admit_fact(256).unwrap());
+    db.transaction(|c| {
+        c.execute_batch("CREATE TEMP TRIGGER reject_flush BEFORE INSERT ON channel_decision_answers WHEN NEW.key=x'646f6e65' BEGIN SELECT RAISE(ABORT,'test'); END;")?;
+        Ok(())
+    }).unwrap();
+    assert!(graph.suspend_if_pending().is_err());
+    let resumed = open(id);
+    assert!(matches!(
+        resumed.predicate(b"cursor").unwrap(),
+        PredicateProgress::Scan(None)
+    ));
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER reject_flush")?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(graph.suspend_if_pending().unwrap());
+    assert!(
+        matches!(resumed.predicate(b"cursor").unwrap(), PredicateProgress::Scan(Some(v)) if v==b"last")
+    );
+    assert!(matches!(
+        resumed.predicate(b"done").unwrap(),
+        PredicateProgress::Complete(false)
+    ));
+    let stale = open(id).for_replay();
+    stale.save_predicate(b"local", None, Some(true)).unwrap();
+    let next = open(fixture.messages[1].id);
+    for _ in 0..16 {
+        if next.prepare().unwrap() {
+            break;
+        }
+    }
+    assert!(matches!(
+        stale.predicate(b"local"),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(stale.admit_fact(256).unwrap());
+    assert!(!stale.admit_fact(256).unwrap());
+    assert!(matches!(
+        stale.suspend_if_pending(),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
+        next.predicate(b"local").unwrap(),
+        PredicateProgress::Scan(None)
+    ));
 }
 
 #[test]

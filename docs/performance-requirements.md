@@ -2162,6 +2162,16 @@ No new cache, background wake or durable mutation is needed.
 
 ### Channel decision replacement
 
+Within one header reduction, keep at most eight predicate keys with at most
+160 bytes of key and cursor per entry. Larger entries and excess keys use the
+existing guarded SQL path. On suspension, save the last fully examined cursor
+or result for each buffered key in one transaction. Do not persist buffered
+answers when committing the checkpoint. Exercise
+`channel_decision_replay_flushes_only_when_suspended_and_rechecks_ownership`
+for interrupted writes, retry and replacement, and
+`channel_indexed_authority_tail_and_warm_turns_read_no_historical_bodies`
+for single-turn replay.
+
 During projection replay the same job and channel can advance to another
 event. Retire any ancestry selection and remove old answers in bounded
 steps. Once the last answers fit, reset the existing decision in place in
