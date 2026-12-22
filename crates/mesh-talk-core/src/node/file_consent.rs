@@ -268,14 +268,30 @@ impl Node {
         };
         let mut controls = Vec::new();
         let scope = super::conversation::dm_conversation_id(&self.identity.public(), sender);
-        for &(file, manifest) in offers {
-            #[cfg(test)]
-            offered_observations::check();
-            let parent = self
+        // Select at most eight scopes under one log guard. Release it before
+        // group and delivery work. The incoming offer still loads the live
+        // event or rechecks its retention after group completion handling.
+        let single;
+        let page;
+        let parents = if let [(_, manifest)] = offers {
+            single = self
                 .log
                 .lock()
                 .expect("log lock")
-                .event_conversation(&manifest)?;
+                .event_conversation(manifest)?;
+            std::slice::from_ref(&single)
+        } else {
+            let ids: Vec<_> = offers.iter().map(|&(_, manifest)| manifest).collect();
+            page = self
+                .log
+                .lock()
+                .expect("log lock")
+                .event_conversation_page(&ids)?;
+            page.as_slice()
+        };
+        for (&(file, manifest), &parent) in offers.iter().zip(parents) {
+            #[cfg(test)]
+            offered_observations::check();
             let direct_only = if parent == Some(scope) && self.known_account_allowed(sender) {
                 // Conversation IDs are not disjoint DM/group types. Use the
                 // receive scheduler's conservative metadata classification;
@@ -690,6 +706,41 @@ fn status(decision: ReceiveDecision) -> crate::eventlog::sync::FileConsentStatus
 mod tests {
     use super::*;
     use crate::node::file_consent_store::FileConsentStore;
+
+    #[tokio::test]
+    async fn consent_scope_page_rejects_a_failed_tail_before_processing_any_offer() {
+        use crate::{discovery::Announce, identity::account::Account};
+        let dir = tempfile::tempdir().unwrap();
+        let sender = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&sender, &Account::generate(), "Sender", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        let offers = std::array::from_fn::<_, 8, _>(|i| {
+            (
+                ConversationId::new([i as u8; 32]),
+                EventId::new([i as u8; 32]),
+            )
+        });
+        node.log.lock().unwrap().fail_read_for(Some(offers[7].1));
+        offered_observations::reset();
+        assert!(
+            node.prepare_file_consent_controls(&sender.public(), &offers, false)
+                .is_err()
+        );
+        assert_eq!(offered_observations::count(), 0);
+        node.log.lock().unwrap().fail_read_for(None);
+        assert!(
+            node.prepare_file_consent_controls(&sender.public(), &offers, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(offered_observations::count(), offers.len());
+    }
 
     fn payload(recipient: &DeviceIdentity) -> Decision {
         Decision {
