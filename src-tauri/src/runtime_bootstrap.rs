@@ -1,7 +1,7 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
-mod phone_tls;
+pub(crate) mod phone_tls;
 mod publication;
 
 use crate::chat_commands::RuntimeAuthority;

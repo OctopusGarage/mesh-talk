@@ -350,6 +350,11 @@ Keep approved routes warm and coalesce mailbox hints at the existing
 foreground read owner. Choose one route for each submission. Preserve a
 pinned route after ambiguous acceptance, even if a faster socket appears.
 Only authenticated reads and verified receipts advance durable state.
+Keep the subscription when display names or avatars change. Rebuild only
+the native address watch when verified membership changes. A foreground
+network recovery during an active operation schedules one follow-up for
+the same conversation. A rate-limited read can probe a paired desktop
+without changing the ownership of a submitted message.
 See [foreground phone notifications](post-office-federation.md#foreground-phone-notifications).
 
 ## Attribute recurring desktop work before tuning intervals
@@ -2115,6 +2120,12 @@ owns relay ingress. Never infer a bridge grant or cross-account read
 permission from a device grant.
 
 ### One phone enrollment across same-account desktops
+
+Store the opt-in LAN endpoint under the local owner, cryptographic account
+and desktop device. Do not replicate listener settings between computers.
+Explicit launcher overrides take precedence. Restart to change a listener.
+Revoke an individual phone through the running grant owner so that pending
+authorizations and account-signed withdrawals remain ordered.
 
 Enroll a phone once. Each full desktop holds the account signing key and
 its own device keys. A browser keeps its own keys and receives only a

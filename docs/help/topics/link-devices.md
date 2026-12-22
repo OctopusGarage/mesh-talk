@@ -276,6 +276,17 @@ section.
 
 ### Configure a desktop gateway for the preview
 
+Open **More → Link a device → LAN phone access**. Check that your phone
+can resolve the suggested `.local` name. Enter the HTTPS origin of your
+trusted PWA installation without a path, select **Save**, then restart
+Mesh Talk. This enables port 8877 only for this local profile, account
+and computer. Reopen **Link a device → Link a phone** to show the code.
+**Turn off** takes effect on restart. It keeps the certificate and grants.
+To withdraw a specific grant while the gateway is running, compare its
+device ID with the phone, select **Remove**, then **Revoke phone gateway
+access**. Independent post offices have separate access rules.
+
+Launcher settings take precedence, including incomplete overrides.
 Use a stable HTTPS app origin with the PWA at `/mesh-talk/pwa/`. Choose a separate HTTPS gateway origin. Use either the built-in LAN listener below or an HTTPS reverse proxy forwarding to the loopback port. Set the following environment variables for the desktop app before launching it.
 
 - `MESH_TALK_PWA_URL` is the gateway origin, for example `https://desktop.local`.

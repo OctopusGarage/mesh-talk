@@ -52,10 +52,14 @@ pub(super) async fn install<R: tauri::Runtime>(
     // invalidation can fall between capturing the receiver and spawn.
     let (installed, installation) = tokio::sync::watch::channel(false);
     // Direct LAN TLS must be explicitly selected. Never fall back to cleartext on a bad bind.
-    if let (Ok(gateway), Ok(origin)) = (
-        std::env::var("MESH_TALK_PWA_URL"),
-        std::env::var("MESH_TALK_PWA_ORIGIN"),
-    ) && let Ok(url) = mesh_talk_core::browser_gateway::https_origin(&gateway)
+    if let Some((gateway, origin)) = super::phone_tls::endpoints(
+        base_dir,
+        &reception_scope.owner,
+        &reception_scope.account_id,
+        &reception_scope.device_id,
+    )
+    .await
+        && let Ok(url) = mesh_talk_core::browser_gateway::https_origin(&gateway)
     {
         if url.domain().is_some_and(|host| host.ends_with(".local")) && url.port().is_some() {
             super::phone_tls::attach(

@@ -42,7 +42,7 @@
         "crates/mesh-talk-core/src/browser_gateway.rs"
       ],
       "rust": [
-        {"package": "mesh-talk", "filters": ["phone_certificate::tests::"]},
+        {"package": "mesh-talk", "filters": ["phone_certificate::tests::", "runtime_bootstrap::phone_tls::tests::"]},
         {
           "package": "mesh-talk-core",
           "filters": ["device_hostnames_use_encrypted_sibling_sync_with_optional_categories_off", "invalid_and_stale_profiles_cannot_replace_a_newer_avatar", "node::browser_access::account::tests::", "node::browser_access::lan::tests::", "phone_history_", "phone_mailbox_without_presence_", "node::name_directory::tests::", "lan_https::tests::", "browser_gateway::tests::", "phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog", "node::linking::pairing_selection_tests::", "ipv4_mapped_authenticated_route_is_canonical_and_can_reply"]

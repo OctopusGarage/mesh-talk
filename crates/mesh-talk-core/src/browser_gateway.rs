@@ -500,6 +500,7 @@ fn phone_url(node: &Node, app: &str, gateway: &str) -> String {
 }
 
 pub(crate) struct PhoneEndpoint {
+    access: Arc<BrowserAccess>,
     app: String,
     gateway: String,
     public_root: Option<Arc<[u8]>>,
@@ -579,14 +580,16 @@ impl NodeRuntime {
                 let router = router(access.clone(), origin);
                 if let Some((public_root, serve)) = prepare(router, stopped).await {
                     let root = public_root.clone();
+                    let publisher = access.clone();
                     let published = tokio::task::spawn_blocking(move || {
-                        access.publish(&advertised, root.as_deref())
+                        publisher.publish(&advertised, root.as_deref())
                     })
                     .await;
                     if !matches!(published, Ok(Ok(()))) {
                         return;
                     }
                     ready.send_replace(Some(PhoneEndpoint {
+                        access,
                         app,
                         gateway,
                         public_root,
@@ -605,6 +608,12 @@ impl NodeRuntime {
             .borrow()
             .as_ref()
             .map(|endpoint| endpoint.gateway.clone())
+    }
+
+    pub fn phone_access(&self) -> Option<Arc<BrowserAccess>> {
+        let state = self.phone_link.as_ref()?;
+        state.has_changed().ok()?;
+        Some(state.borrow().as_ref()?.access.clone())
     }
 
     pub fn phone_gateway_root(&self) -> Option<Arc<[u8]>> {

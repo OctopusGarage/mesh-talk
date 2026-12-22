@@ -685,6 +685,7 @@ function OwnedLinkDeviceDialog({
             {t("linkDevice.phone")}
           </Button>
         )}
+        {!code && <PhoneGateway owner={owner} />}
         <label
           className="flex items-start gap-3 text-sm leading-relaxed"
           htmlFor="link-sync-all"
@@ -1180,5 +1181,139 @@ function OwnedLinkDeviceDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function PhoneGateway({ owner }: { owner: string }) {
+  const { t } = useTranslation();
+  const [value, setValue] =
+    useState<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [selected, select] = useState("");
+  async function revoke(device: string) {
+    if (!value || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      await chat.revokePhoneAccess(owner, device);
+      setValue({
+        ...value,
+        phones: value.phones?.filter((id) => id !== device),
+      });
+      select("");
+    } catch (error) {
+      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function update(change?: [string, string]) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const saved = await chat.phoneGatewaySettings(owner, change);
+      setValue(saved);
+      if (change) setNotice(t("linkDevice.gatewayRestart"));
+    } catch (error) {
+      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      data-testid="phone-gateway"
+      className="text-sm"
+      onToggle={(event) => {
+        if (event.currentTarget.open && !value) void update();
+      }}
+    >
+      <DisclosureSummary className="cursor-pointer py-1">
+        {t("linkDevice.gateway")}
+      </DisclosureSummary>
+      {value?.managed ? (
+        <p>{t("linkDevice.gatewayManaged")}</p>
+      ) : (
+        value && (
+          <div className="grid gap-2 py-2">
+            <p>{t("linkDevice.gatewayHelp")}</p>
+            <label>
+              {t("linkDevice.gatewayHost")}
+              <Input
+                value={value.host}
+                disabled={busy}
+                placeholder="computer.local"
+                onChange={(e) => setValue({ ...value, host: e.target.value })}
+              />
+            </label>
+            <label>
+              {t("linkDevice.gatewayOrigin")}
+              <Input
+                value={value.origin}
+                disabled={busy}
+                placeholder="https://chat.example.org"
+                onChange={(e) => setValue({ ...value, origin: e.target.value })}
+              />
+            </label>
+            <div className="flex gap-2">
+              <Button
+                disabled={busy || !value.host.trim() || !value.origin.trim()}
+                onClick={() =>
+                  void update([
+                    value.host.trim().toLowerCase(),
+                    value.origin.trim(),
+                  ])
+                }
+              >
+                {t("common.save")}
+              </Button>
+              {value.enabled && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void update(["", ""])}
+                >
+                  {t("linkDevice.gatewayOff")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      )}
+      {value?.phones?.map((device) => (
+        <div key={device} className="flex flex-wrap items-center gap-2 py-2">
+          <code className="break-all">{device}</code>
+          {selected === device ? (
+            <>
+              <Button
+                disabled={busy}
+                variant="destructive"
+                onClick={() => void revoke(device)}
+              >
+                {t("linkDevice.gatewayRevoke")}
+              </Button>
+              <Button
+                disabled={busy}
+                variant="outline"
+                onClick={() => select("")}
+              >
+                {t("common.cancel")}
+              </Button>
+            </>
+          ) : (
+            <Button
+              disabled={busy}
+              variant="outline"
+              onClick={() => select(device)}
+            >
+              {t("common.remove")}
+            </Button>
+          )}
+        </div>
+      ))}
+      <p role="status">{busy ? t("common.loading") : notice}</p>
+    </details>
   );
 }

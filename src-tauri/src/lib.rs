@@ -570,6 +570,8 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_to_account,
                 crate::chat_commands::account_history,
                 crate::chat_commands::start_linking,
+                crate::runtime_bootstrap::phone_tls::phone_gateway_settings,
+                crate::runtime_bootstrap::phone_tls::revoke_phone_access,
                 crate::chat_commands::start_phone_linking,
                 crate::chat_commands::stop_linking,
                 crate::chat_commands::link_device,

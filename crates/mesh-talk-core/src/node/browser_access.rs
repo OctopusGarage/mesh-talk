@@ -150,8 +150,28 @@ impl BrowserAccess {
         Ok(certificate)
     }
     pub async fn revoke(&self, fingerprint: &str) -> Result<bool, super::NodeError> {
+        self.revoke_if(fingerprint, |commit| commit()).await
+    }
+
+    pub fn paired_phones(&self) -> Vec<String> {
+        self.node
+            .linked_devices()
+            .into_iter()
+            .filter_map(|d| {
+                self.node
+                    .phone_grant_hash(&d.public)
+                    .map(|_| d.public.user_id())
+            })
+            .collect()
+    }
+
+    pub async fn revoke_if<E: From<super::NodeError>>(
+        &self,
+        fingerprint: &str,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<bool, super::NodeError>) -> Result<bool, E>,
+    ) -> Result<bool, E> {
         let _guard = self.grants.write().await;
-        if !self.node.revoke_phone(fingerprint)? {
+        if !authorize(&mut || self.node.revoke_phone(fingerprint))? {
             return Ok(false);
         }
         self.history_windows

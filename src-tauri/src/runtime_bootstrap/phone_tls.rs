@@ -40,3 +40,206 @@ pub(super) fn attach(
         },
     );
 }
+
+use crate::{commands::CommandError, config_store};
+use mesh_talk_core::browser_gateway::PwaOrigins;
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    host: String,
+    origin: String,
+}
+
+impl Settings {
+    fn endpoints(&self) -> Option<(String, String)> {
+        if !valid_lan_host(&self.host) || self.origin.len() > 512 || self.origin.contains(',') {
+            return None;
+        }
+        self.origin.parse::<PwaOrigins>().ok()?;
+        Some((format!("https://{}:8877", self.host), self.origin.clone()))
+    }
+}
+
+fn path(base: &Path, owner: &str, account: &str, device: &str) -> Option<std::path::PathBuf> {
+    config_store::account_path(
+        base,
+        owner,
+        &format!("phone-gateway-{account}-{device}.json"),
+    )
+}
+
+fn managed() -> bool {
+    ["MESH_TALK_PWA_URL", "MESH_TALK_PWA_ORIGIN"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+}
+
+pub(super) async fn endpoints(
+    base: &Path,
+    owner: &str,
+    account: &str,
+    device: &str,
+) -> Option<(String, String)> {
+    if managed() {
+        return Some((
+            std::env::var("MESH_TALK_PWA_URL").ok()?,
+            std::env::var("MESH_TALK_PWA_ORIGIN").ok()?,
+        ));
+    }
+    let file = path(base, owner, account, device)?;
+    tokio::task::spawn_blocking(move || {
+        config_store::read_optional_json::<Settings>(&file, 4096)
+            .ok()
+            .flatten()?
+            .endpoints()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn suggested_host() -> String {
+    #[cfg(target_os = "macos")]
+    let label = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "LocalHostName"])
+        .output()
+        .ok()
+        .filter(|r| r.status.success())
+        .and_then(|r| String::from_utf8(r.stdout).ok());
+    #[cfg(windows)]
+    let label = std::env::var("COMPUTERNAME").ok();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let label = std::fs::read_to_string("/etc/hostname").ok();
+    let host = format!(
+        "{}.local",
+        label
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .trim_end_matches(".local")
+    );
+    if valid_lan_host(&host) {
+        host
+    } else {
+        String::new()
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn phone_gateway_settings(
+    owner: String,
+    change: Option<(String, String)>,
+    password: Option<String>,
+    app: tauri::State<'_, crate::state::AppState>,
+    state: tauri::State<'_, crate::chat_commands::NodeState>,
+) -> Result<serde_json::Value, CommandError> {
+    let mut admission = crate::runtime_admission::RuntimeAdmission::capture(&app, &state, &owner)?;
+    if managed() {
+        if change.is_some() {
+            return Err(CommandError::Validation(
+                "Phone gateway is managed by the launcher".into(),
+            ));
+        }
+        return admission.with_runtime(|rt| Ok(serde_json::json!({
+            "managed": true, "phones": rt.phone_access().map(|access| access.paired_phones())
+        }))).await;
+    }
+    if change.is_some() {
+        admission = admission
+            .verify_identity(password, "change LAN phone access")
+            .await?;
+    }
+    let suggested = if change.is_none() {
+        tokio::task::spawn_blocking(suggested_host)
+            .await
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    admission
+        .blocking_at_commit(move |rt, auth, revision| {
+            let file = path(&crate::data_dir(), &owner, rt.account_id(), rt.user_id())
+                .ok_or_else(|| CommandError::InvalidInput("Invalid phone profile".into()))?;
+            let settings = if let Some((host, origin)) = change {
+                let value = Settings { host, origin };
+                if !(value.host.is_empty() && value.origin.is_empty())
+                    && value.endpoints().is_none()
+                {
+                    return Err(CommandError::Validation(
+                        "Expected a .local hostname and an exact HTTPS origin".into(),
+                    ));
+                }
+                let write = config_store::prepare_account_write(&file, &value)?;
+                auth.checked_at_lock_revision(rt, revision, || write.commit_durable())?;
+                value
+            } else {
+                config_store::read_optional_json::<Settings>(&file, 4096)?.unwrap_or_default()
+            };
+            Ok(serde_json::json!({
+                "enabled": settings.endpoints().is_some(),
+                "host": if settings.host.is_empty() { suggested } else { settings.host },
+                "origin": settings.origin,
+                "running": rt.phone_gateway_origin().is_some(),
+                "phones": rt.phone_access().map(|access| access.paired_phones()),
+            }))
+        })
+        .await
+}
+
+#[tauri::command]
+pub(crate) async fn revoke_phone_access(
+    owner: String,
+    device: String,
+    password: Option<String>,
+    app: tauri::State<'_, crate::state::AppState>,
+    state: tauri::State<'_, crate::chat_commands::NodeState>,
+) -> Result<bool, CommandError> {
+    let admission = crate::runtime_admission::RuntimeAdmission::capture(&app, &state, &owner)?
+        .verify_identity(password, "revoke phone access")
+        .await?;
+    admission
+        .detached(move |rt, auth| {
+            Box::pin(async move {
+                let access = rt
+                    .phone_access()
+                    .ok_or_else(|| CommandError::Validation("Phone gateway unavailable".into()))?;
+                access
+                    .revoke_if(&device, |commit| auth.checked(rt, || Ok(commit()?)))
+                    .await
+            })
+        })
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_phone_access_requires_explicit_local_host_and_single_origin() {
+        assert!(Settings::default().endpoints().is_none());
+        for (host, origin) in [
+            ("pc.local", "http://app.test"),
+            ("pc.local", "https://a.test,https://b.test"),
+            ("pc.local", "https://app.test/pwa"),
+            ("other.test", "https://app.test"),
+        ] {
+            assert!(
+                Settings {
+                    host: host.into(),
+                    origin: origin.into()
+                }
+                .endpoints()
+                .is_none()
+            );
+        }
+        let value = Settings {
+            host: "pc.local".into(),
+            origin: "https://app.test".into(),
+        };
+        assert_eq!(value.endpoints().unwrap().0, "https://pc.local:8877");
+        let file = |device| path(Path::new("base"), "owner", "account", device);
+        assert_ne!(file("one"), file("two"));
+    }
+}

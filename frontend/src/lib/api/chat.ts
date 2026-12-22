@@ -922,6 +922,17 @@ export const chat = {
   searchContext: (owner: string, reference: SearchReference) =>
     invoke<SearchContext>("owner_search_context", { owner, reference }),
   search: (query: string) => invoke<SearchHitInfo[]>("search", { query }),
+  phoneGatewaySettings: (owner: string, change?: [string, string]) =>
+    invokeSensitive<{
+      phones?: string[] | null;
+      managed?: boolean;
+      enabled: boolean;
+      host: string;
+      origin: string;
+      running: boolean;
+    }>("phone_gateway_settings", { owner, change }),
+  revokePhoneAccess: (owner: string, device: string) =>
+    invokeSensitive<boolean>("revoke_phone_access", { owner, device }),
   startPhoneLinking: () => invokeSensitive<string>("start_phone_linking", {}),
   startLinking: (syncAll = false) =>
     invokeSensitive<string>("start_linking", { syncAll }),

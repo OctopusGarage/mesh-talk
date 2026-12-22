@@ -1229,3 +1229,61 @@ it("retains only the public root fingerprint after the phone code expires", asyn
   ).toContain("ABABABAB");
   expect(dialog()!.querySelector('[data-testid="link-phone"]')).not.toBeNull();
 });
+
+it("loads LAN access on demand and disables only this owner's listener on restart", async () => {
+  const saved = {
+    managed: false,
+    enabled: true,
+    host: "desk.local",
+    origin: "https://app.test",
+    running: true,
+  };
+  const settings = vi
+    .spyOn(chat, "phoneGatewaySettings")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce({ ...saved, enabled: false, origin: "" });
+  await render();
+  await open();
+  expect(settings).not.toHaveBeenCalled();
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  expect(settings).toHaveBeenCalledWith("owner-a", undefined);
+  const buttons = panel.querySelectorAll("button");
+  await act(async () => buttons[buttons.length - 1].click());
+  expect(settings).toHaveBeenLastCalledWith("owner-a", ["", ""]);
+  expect(panel.textContent).toContain(i18n.t("linkDevice.gatewayRestart"));
+});
+
+it("requires confirmation before revoking a launcher-managed phone", async () => {
+  const device = "ac".repeat(16);
+  vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+    managed: true,
+    phones: [device],
+    host: "",
+    origin: "",
+    enabled: true,
+    running: true,
+  });
+  const revoke = vi.spyOn(chat, "revokePhoneAccess").mockResolvedValue(true);
+  await render();
+  await open();
+  const panel = dialog()!.querySelector<HTMLDetailsElement>(
+    '[data-testid="phone-gateway"]',
+  )!;
+  await act(async () => {
+    panel.open = true;
+    panel.dispatchEvent(new Event("toggle"));
+  });
+  const click = async () =>
+    act(async () => panel.querySelector("button")!.click());
+  await click();
+  expect(revoke).not.toHaveBeenCalled();
+  await click();
+  expect(revoke).toHaveBeenCalledWith("owner-a", device);
+  expect(panel.textContent).not.toContain(device);
+});

@@ -9879,7 +9879,16 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
     );
     assert_eq!(directory["offices"][0]["url"], "https://relay.example");
     assert!(directory["offices"][0].get("peers").is_none());
-    assert!(source.revoke_phone(&phone.user_id()).unwrap());
+    assert_eq!(access.paired_phones(), vec![phone.user_id()]);
+    assert!(
+        access
+            .revoke_if(&phone.user_id(), |_| Err::<bool, NodeError>(invalid()))
+            .await
+            .is_err()
+    );
+    assert_eq!(access.paired_phones(), vec![phone.user_id()]);
+    assert!(access.revoke(&phone.user_id()).await.unwrap());
+    assert!(access.paired_phones().is_empty());
     let bytes = std::fs::read(
         dir.path()
             .join("target")
