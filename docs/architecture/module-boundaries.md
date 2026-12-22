@@ -83,6 +83,20 @@ feature handler. They do not expose a third-party plugin API.
 | Catalog reads | [Pagination](../../crates/mesh-talk-core/src/node/catalog.rs) and [resource directory](../../frontend/src/lib/resourceDirectory.ts) | Validate metadata and authority before use. Keep cursor order per source. A digest and length group visible copies for display only. |
 | Content reads | [Content windows, frame reception and sources](../../crates/mesh-talk-core/src/node/content.rs) | Pin the version, select a byte budget and authenticate each usable unit. Check the grant at return or commit. Never feed unauthenticated segments to a decoder. |
 
+Install the direct host guard once for the unlocked desktop session. The
+legacy forum setter delegates to it. Candidate discovery takes a single
+roster snapshot, tests for one eligible endpoint and releases the lock before
+running host or privacy checks. Only dialing requires sorted addresses.
+Saved-post refresh and index notifications run inside the current feature
+lease. A disable and immediate reactivation retires the old batch.
+
+Drive retries an unavailable source under the original deadline. A local
+failure, including a rejected commit guard, terminates the operation even
+when the text matches a retryable error. Download and replica repair use
+same-directory staging with separate no-clobber and replacement policies.
+Account history routing decodes one first frame and matches its version
+and operation together. Preserve the checks in each individual handler.
+
 All operations are driven by existing requests. The registry uses the five
 existing node-local watch channels. It starts no worker. Directory selection
 consumes the supplied snapshot and keeps no global cache. A video read is

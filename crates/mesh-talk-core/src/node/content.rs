@@ -137,9 +137,55 @@ pub(super) async fn receive_frames(
     Ok(bytes)
 }
 
+/// Private, same-directory staging. Only the owner can decide whether the
+/// verified file may replace a prior object or must use no-clobber publication.
+pub(super) struct StagedWrite {
+    pub output: tokio::fs::File,
+    path: tempfile::TempPath,
+}
+
+impl StagedWrite {
+    pub fn new(parent: &std::path::Path) -> std::io::Result<Self> {
+        let (file, path) = tempfile::NamedTempFile::new_in(parent)?.into_parts();
+        Ok(Self {
+            output: tokio::fs::File::from_std(file),
+            path,
+        })
+    }
+
+    pub async fn finish(mut self) -> std::io::Result<tempfile::TempPath> {
+        use tokio::io::AsyncWriteExt;
+        self.output.flush().await?;
+        self.output.sync_all().await?;
+        drop(self.output);
+        Ok(self.path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn abandoned_staging_cannot_replace_an_existing_destination() {
+        use tokio::io::AsyncWriteExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("existing");
+        std::fs::write(&path, b"keep").unwrap();
+        drop(StagedWrite::new(dir.path()).unwrap());
+        let mut stage = StagedWrite::new(dir.path()).unwrap();
+        stage.output.write_all(b"new").await.unwrap();
+        assert!(
+            stage
+                .finish()
+                .await
+                .unwrap()
+                .persist_noclobber(&path)
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn rejected_frames_do_not_consume_the_next_boundary() {

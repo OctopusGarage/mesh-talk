@@ -31,6 +31,28 @@ const UNAVAILABLE: &str = "Drive source unavailable or access expired";
 fn unavailable() -> NodeError {
     invalid(UNAVAILABLE)
 }
+// Only an unavailable source can be retried. A host callback or filesystem
+// error stays terminal even if its display text matches a remote failure.
+#[derive(Debug)]
+pub(super) enum FetchError {
+    Source,
+    Terminal(NodeError),
+}
+
+impl From<NodeError> for FetchError {
+    fn from(error: NodeError) -> Self {
+        Self::Terminal(error)
+    }
+}
+impl From<FetchError> for NodeError {
+    fn from(error: FetchError) -> Self {
+        match error {
+            FetchError::Source => unavailable(),
+            FetchError::Terminal(error) => error,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 struct PublicAudience {
     lan: bool,
@@ -323,21 +345,21 @@ impl Node {
         source: &str,
         device: &str,
         req: Request,
-    ) -> Result<Channel, NodeError> {
+    ) -> Result<Channel, FetchError> {
         let mut ch = if source == "office"
             && let Some((key, addr)) = self.pinned_store(device)?
         {
             if !self.relay_allowed(&key) {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             let ch = self
                 .privacy_dial(addr, &key)
                 .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| FetchError::Source)?;
             if !self.relay_allowed(ch.peer_identity())
                 || self.pinned_store(device)? != Some((key, addr))
             {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             ch
         } else {
@@ -350,22 +372,22 @@ impl Node {
                         p.account_id.as_deref() == Some(source)
                     }
                 })
-                .ok_or_else(unavailable)?;
+                .ok_or(FetchError::Source)?;
             let ch = self
                 .privacy_dial(peer.addr, &peer.public)
                 .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| FetchError::Source)?;
             if (!peer.post_office
                 && self.authenticated_peer_account(&ch).as_deref() != Some(source))
                 || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
             {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             ch
         };
         let mut bytes = PREFIX.to_vec();
-        bytes.extend(serde_json::to_vec(&req).map_err(|_| unavailable())?);
-        ch.send(&bytes).await.map_err(|_| unavailable())?;
+        bytes.extend(serde_json::to_vec(&req).map_err(|_| FetchError::Source)?);
+        ch.send(&bytes).await.map_err(|_| FetchError::Source)?;
         Ok(ch)
     }
     pub async fn drive_browse(
@@ -450,6 +472,7 @@ impl Node {
             guard,
         )
         .await
+        .map_err(Into::into)
     }
     /// Each alternate must independently authorize the same content. Local IO
     /// and session failures stop the transfer instead of contacting another host.
@@ -489,8 +512,8 @@ impl Node {
             .await
             .map_err(|_| unavailable())?;
             match result {
-                Err(NodeError::InvalidInput(ref message)) if message == UNAVAILABLE => continue,
-                other => return other,
+                Err(FetchError::Source) => continue,
+                other => return other.map_err(Into::into),
             }
         }
         Err(unavailable())
@@ -503,7 +526,7 @@ impl Node {
         path: &Path,
         pinned: Option<[u8; 32]>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
-    ) -> Result<(), NodeError> {
+    ) -> Result<(), FetchError> {
         timeout(TIME, async {
             // A silent direct source must leave time for the next candidate.
             // Offices can stage a complete snapshot before returning a header.
@@ -512,7 +535,7 @@ impl Node {
                 self.drive_request(source, device, request),
             )
             .await
-            .map_err(|_| unavailable())??;
+            .map_err(|_| FetchError::Source)??;
             let header = timeout(
                 if source == "office" {
                     TIME
@@ -522,49 +545,44 @@ impl Node {
                 ch.recv(),
             )
             .await
-            .map_err(|_| unavailable())?
-            .map_err(|_| unavailable())?;
+            .map_err(|_| FetchError::Source)?
+            .map_err(|_| FetchError::Source)?;
             let (left, expected): (u64, [u8; 32]) =
-                serde_json::from_slice(&header).map_err(|_| unavailable())?;
+                serde_json::from_slice(&header).map_err(|_| FetchError::Source)?;
             if pinned.is_some_and(|digest| digest != expected) {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             let parent = path.parent().ok_or_else(unavailable)?;
             if left > 64 << 30
                 || crate::storage::space::available_bytes(parent).map_err(io)? < left + (64 << 20)
             {
-                return Err(invalid("Insufficient space or oversized file"));
+                return Err(invalid("Insufficient space or oversized file").into());
             }
-            let (file, tmp) = tempfile::NamedTempFile::new_in(parent)
-                .map_err(io)?
-                .into_parts();
-            let mut file = tokio::fs::File::from_std(file);
+            let mut file = crate::node::content::StagedWrite::new(parent).map_err(io)?;
             let mut digest = Sha256::new();
             let mut reader = crate::node::content::FrameReader::variable(left);
             while let Some(part) = timeout(Duration::from_secs(10), reader.next(&mut ch))
                 .await
-                .map_err(|_| unavailable())?
-                .map_err(|_| unavailable())?
+                .map_err(|_| FetchError::Source)?
+                .map_err(|_| FetchError::Source)?
             {
                 guard(&mut || Ok(()))?;
                 digest.update(&part);
-                file.write_all(&part).await.map_err(io)?;
+                file.output.write_all(&part).await.map_err(io)?;
             }
             if <[u8; 32]>::from(digest.finalize()) != expected {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
-            file.flush().await.map_err(io)?;
-            file.sync_all().await.map_err(io)?;
-            drop(file);
-            let mut tmp = Some(tmp);
+            let mut tmp = Some(file.finish().await.map_err(io)?);
             guard(&mut || {
                 tmp.take()
                     .ok_or_else(unavailable)?
                     .persist_noclobber(path)
                     .map_err(|e| io(e.error))
             })
+            .map_err(FetchError::Terminal)
         })
         .await
-        .map_err(|_| unavailable())?
+        .map_err(|_| FetchError::Source)?
     }
 }

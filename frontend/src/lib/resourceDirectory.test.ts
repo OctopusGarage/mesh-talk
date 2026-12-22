@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { groupResourceCopies, resourcePeers } from "./resourceDirectory";
+import {
+  indexResourceCopies,
+  pageFrontier,
+  resourcePeers,
+} from "./resourceDirectory";
 
 it("keeps routed service observations separate from direct browsing", () => {
   const base = {
@@ -46,10 +50,40 @@ it("preserves source revisions and isolates unknown digests", () => {
   const other = copy("b", 3, "a".repeat(64), 11),
     x = copy("a", 4),
     y = copy("b", 5, "bad");
-  expect(groupResourceCopies([a, b, other, x, y])).toEqual([
+  expect(indexResourceCopies([a, b, other, x, y]).select()).toEqual([
     [a, b],
     [other],
     [x],
     [y],
   ]);
+});
+
+it("chooses the first matching copy in filtered discovery order", () => {
+  const copy = (id: string, hash: string) => ({
+    origin: { device: id, source: "s" },
+    file: { id, size: 1, sha256: hash.repeat(64) },
+  });
+  const a = copy("a", "a"),
+    b = copy("b", "b"),
+    c = copy("c", "a");
+  const index = indexResourceCopies([a, b, c]);
+  expect(index.count).toBe(2);
+  expect(index.select((r) => r !== a)).toEqual([[b], [c]]);
+  expect(index.select()).toEqual([[a, c], [b]]);
+});
+
+it("keeps failed continuations ahead of older retries and retires a device", () => {
+  const pages = pageFrontier(
+    [
+      { device: "a", offset: 40 },
+      { device: "a", offset: 0 },
+    ],
+    20,
+  );
+  expect(pages.advance("a", 20)).toBeUndefined();
+  expect(pages.advance("a", 40)).toBe(60);
+  expect(pages.advance("a", 40)).toBeUndefined();
+  expect(pages.advance("b", 0)).toBe(20);
+  pages.retire("a");
+  expect(pages.advance("a", 0)).toBe(20);
 });

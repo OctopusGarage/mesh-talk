@@ -17,6 +17,7 @@ use tokio::sync::Semaphore;
 
 mod mailbox_watch;
 mod progressive;
+pub(super) use progressive::THUMBNAIL;
 
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
@@ -84,6 +85,7 @@ struct AttachmentPullStatus {
 }
 
 struct ChunkClaim<'a> {
+    _flight: Option<super::content_flights::Flight<'a>>,
     claims: &'a ChunkClaims,
     key: (Author, u32),
 }
@@ -1080,29 +1082,39 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
-        let browser_submit = first.strip_prefix(super::browser_access::SUBMIT);
-        let browser_pull = first.strip_prefix(super::browser_access::PULL);
-        if browser_submit.is_some() || browser_pull.is_some() {
-            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                let receipt = {
-                    let _guard = self.privacy.gate.read().await;
-                    channel
-                        .peer_announcement()
-                        .and_then(|gateway| match browser_submit {
-                            Some(body) => self.receive_browser_message(gateway, body),
-                            None => self.browser_reply(gateway, browser_pull?),
-                        })
-                };
-                if let Some(receipt) = receipt {
-                    let _ = channel.send(&receipt).await;
-                }
-            })
-            .await;
-            return;
-        }
         use super::service_router::ServiceRequest;
         if let Some(service) = ServiceRequest::decode(&first) {
             match service {
+                ServiceRequest::Browser { submit, body } => {
+                    let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                        let receipt = {
+                            let _guard = self.privacy.gate.read().await;
+                            channel.peer_announcement().and_then(|gateway| {
+                                if submit {
+                                    self.receive_browser_message(gateway, body)
+                                } else {
+                                    self.browser_reply(gateway, body)
+                                }
+                            })
+                        };
+                        if let Some(receipt) = receipt {
+                            let _ = channel.send(&receipt).await;
+                        }
+                    })
+                    .await;
+                }
+                ServiceRequest::Thumbnail => {
+                    let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                        if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                            let _ = channel.send(&bytes).await;
+                        }
+                    })
+                    .await;
+                }
+                ServiceRequest::ImageProbe => {
+                    let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
+                }
+
                 ServiceRequest::PersonalPull(request) => {
                     if !is_relay {
                         let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
@@ -1150,19 +1162,6 @@ impl Node {
             }
             return;
         }
-        if first.starts_with(progressive::THUMBNAIL) {
-            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
-                    let _ = channel.send(&bytes).await;
-                }
-            })
-            .await;
-            return;
-        }
-        if first == super::files::IMAGE_FRAME_PROBE {
-            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
-            return;
-        }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
         {
             self.serve_account_group_request(&mut channel, request)
@@ -1188,140 +1187,136 @@ impl Node {
                 .await;
             return;
         }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::SessionRequest {
-                request_id,
-                request,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_session(channel, request_id, request)
-                .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::Wake {
-                account_id,
-                epoch,
-                revision,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_wake(&mut channel, version, &account_id, epoch, revision)
-                .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::DocumentsRequest { body },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            if let Some(request) = super::account_documents::wire::DocumentRequest::decode(&body) {
-                self.serve_account_documents(&mut channel, request).await;
+        match super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first) {
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::SessionRequest {
+                    request_id,
+                    request,
+                },
+            )) => {
+                self.serve_account_session(channel, request_id, request)
+                    .await;
+                return;
             }
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FavoritesRequest {
-                version: 1,
-                account_id,
-                after,
-                known_digest,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_message_favorites(&mut channel, &account_id, after, known_digest)
-                .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FavoriteAttachmentRequest {
-                version: 1,
-                account_id,
-                file_conv,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_favorite_attachment(
-                &mut channel,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::Request {
-                account_id,
-                cursor,
-                known_digest,
-                wanted,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_history(
-                &mut channel,
+            Some((
                 version,
-                &account_id,
-                cursor,
-                known_digest,
-                wanted,
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FileMessageIdentitiesRequest {
-                account_id,
-                requests,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_file_message_identities(&mut channel, &account_id, requests)
+                super::account_sync_wire::AccountHistoryFrame::Wake {
+                    account_id,
+                    epoch,
+                    revision,
+                },
+            )) => {
+                self.serve_account_wake(&mut channel, version, &account_id, epoch, revision)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::DocumentsRequest { body },
+            )) => {
+                if let Some(request) =
+                    super::account_documents::wire::DocumentRequest::decode(&body)
+                {
+                    self.serve_account_documents(&mut channel, request).await;
+                }
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FavoritesRequest {
+                    version: 1,
+                    account_id,
+                    after,
+                    known_digest,
+                    ..
+                },
+            )) => {
+                self.serve_message_favorites(&mut channel, &account_id, after, known_digest)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FavoriteAttachmentRequest {
+                    version: 1,
+                    account_id,
+                    file_conv,
+                },
+            )) => {
+                self.serve_favorite_attachment(
+                    &mut channel,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
                 .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::AttachmentRequestChecked {
-                account_id,
-                file_conv,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_attachment_checked(
-                &mut channel,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::AttachmentRequest {
-                account_id,
-                file_conv,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_attachment(
-                &mut channel,
+                return;
+            }
+            Some((
                 version,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
+                super::account_sync_wire::AccountHistoryFrame::Request {
+                    account_id,
+                    cursor,
+                    known_digest,
+                    wanted,
+                    ..
+                },
+            )) => {
+                self.serve_account_history(
+                    &mut channel,
+                    version,
+                    &account_id,
+                    cursor,
+                    known_digest,
+                    wanted,
+                )
+                .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FileMessageIdentitiesRequest {
+                    account_id,
+                    requests,
+                },
+            )) => {
+                self.serve_account_file_message_identities(&mut channel, &account_id, requests)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::AttachmentRequestChecked {
+                    account_id,
+                    file_conv,
+                },
+            )) => {
+                self.serve_account_attachment_checked(
+                    &mut channel,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
+                .await;
+                return;
+            }
+            Some((
+                version,
+                super::account_sync_wire::AccountHistoryFrame::AttachmentRequest {
+                    account_id,
+                    file_conv,
+                    ..
+                },
+            )) => {
+                self.serve_account_attachment(
+                    &mut channel,
+                    version,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
+                .await;
+                return;
+            }
+            _ => {}
         }
         // A call signal (SDP/bye): surface it live (bound to the authenticated peer) and
         // close — it is ephemeral and never enters the sync/event-log path.
@@ -2793,7 +2788,11 @@ impl Node {
             if !claims.lock().expect("chunk claims lock").insert(key) {
                 continue;
             }
-            let claim = ChunkClaim { claims, key };
+            let claim = ChunkClaim {
+                claims,
+                key,
+                _flight: self.signed_downloads.track(file, author, index),
+            };
 
             if self
                 .log

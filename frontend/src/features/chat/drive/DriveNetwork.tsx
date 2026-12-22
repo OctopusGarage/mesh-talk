@@ -1,4 +1,8 @@
-import { groupResourceCopies, resourcePeers } from "@/lib/resourceDirectory";
+import {
+  indexResourceCopies,
+  pageFrontier,
+  resourcePeers,
+} from "@/lib/resourceDirectory";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { waitForDriveWindow } from "./driveScheduling";
@@ -279,15 +283,8 @@ export function DriveNetwork({
     }
     // Earlier pages may finish after a prioritized page. Only extend the
     // last known page per device, including pages awaiting explicit retry.
-    const furthest = new Map<string, number>();
-    for (const page of [
-      ...queue,
-      ...(resume ? failedPages().flatMap(reconcile) : []),
-    ])
-      furthest.set(
-        page.device,
-        Math.max(furthest.get(page.device) ?? 0, page.offset),
-      );
+    const retries = resume ? failedPages().flatMap(reconcile) : [];
+    const frontier = pageFrontier([...queue, ...retries], 20);
     setRestoring(queue.some((c) => c.recheck));
     setPending(queue.length);
     setRunning(false);
@@ -300,9 +297,7 @@ export function DriveNetwork({
     const ready = new Map<string, Cursor>();
     let currentRead: Cursor | undefined;
     const firstFailures = new Set(
-      (resume ? failedPages().flatMap(reconcile) : [])
-        .filter((c) => !c.offset)
-        .map(originKey),
+      retries.filter((c) => !c.offset).map(originKey),
     );
     const valid = (c: Origin) => eligible.get(c.device)?.source === c.source;
     const unsubscribe = useChat.subscribe((next, prev) => {
@@ -331,7 +326,7 @@ export function DriveNetwork({
             interrupted.add(key);
           retired.add(id);
           eligible.delete(id);
-          furthest.delete(id);
+          frontier.retire(id);
         }
       if (!retired.size) {
         recover();
@@ -475,13 +470,13 @@ export function DriveNetwork({
               file,
               origin: cursor,
             });
-          if (page.more && offset >= (furthest.get(device) ?? 0)) {
-            furthest.set(device, offset + 20);
+          const next = page.more ? frontier.advance(device, offset) : undefined;
+          if (next !== undefined) {
             queue.push({
               source,
               device,
               label: cursor.label,
-              offset: offset + 20,
+              offset: next,
             });
           }
           dirty = true;
@@ -579,33 +574,28 @@ export function DriveNetwork({
     [rows, ext],
   );
   const term = query.trim().toLowerCase();
-  const groups = useMemo(() => groupResourceCopies(rows), [rows]);
+  const copies = useMemo(() => indexResourceCopies(rows), [rows]);
   const matches = useMemo(() => {
     // Filter copies before choosing the displayed source. Preserve discovery
     // order when the first matching copy differs from the original one.
-    const result =
-      access || filter || ext || term
-        ? groupResourceCopies(
-            rows.filter(
-              ({ origin, file }) =>
-                (!access || scopes({ origin, file }, own).includes(access)) &&
-                (!filter || originKey(origin) === filter) &&
-                (!ext || extension(file) === ext) &&
-                (!term ||
-                  file.name.toLowerCase().includes(term) ||
-                  label(origin).toLowerCase().includes(term)),
-            ),
-          )
-        : groups;
+    const result = copies.select(
+      ({ origin, file }) =>
+        (!access || scopes({ origin, file }, own).includes(access)) &&
+        (!filter || originKey(origin) === filter) &&
+        (!ext || extension(file) === ext) &&
+        (!term ||
+          file.name.toLowerCase().includes(term) ||
+          label(origin).toLowerCase().includes(term)),
+    );
     if (sort === "found") return result;
-    return [...result].sort(([{ file: a }], [{ file: b }]) =>
+    return result.sort(([{ file: a }], [{ file: b }]) =>
       sort === "name"
         ? a.name.localeCompare(b.name)
         : sort === "size"
           ? b.size - a.size
           : b.modified - a.modified,
     );
-  }, [rows, groups, access, filter, ext, term, sort, own, label]);
+  }, [copies, access, filter, ext, term, sort, own, label]);
   const selectStyle =
     "h-9 w-full min-w-0 truncate rounded-md border bg-background px-2 text-sm";
   return (
@@ -772,11 +762,11 @@ export function DriveNetwork({
       <div role="status" className="text-sm text-muted-foreground">
         {!sourceCount && sharingOff
           ? null
-          : !groups.length && !pending && !running
+          : !copies.count && !pending && !running
             ? t("meshDrive.scanSources", { sources: sourceCount })
             : t("meshDrive.results", {
                 shown: Math.min(limit, matches.length),
-                total: groups.length,
+                total: copies.count,
                 sources: sourceCount,
                 pending,
               })}{" "}

@@ -4312,6 +4312,7 @@
       "id": "core-large-directory-enqueue",
       "paths": [
         "crates/mesh-talk-core/src/node/content.rs",
+        "crates/mesh-talk-core/src/node/content_flights.rs",
         "crates/mesh-talk-core/src/node/serving/progressive.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/session.rs",
@@ -4331,6 +4332,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::content::tests::",
+            "node::content_flights::tests::",
+            "encrypted_signed_pull_commits_a_window_in_one_transaction",
             "node::serving::progressive::tests::",
             "encrypted_media_",
             "protected_image_loopback_retains_policy_and_blocks_ordinary_receive_reads",

@@ -194,7 +194,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let guard = unlocked.clone();
-    alice.set_forum_host_guard(move || guard.load(std::sync::atomic::Ordering::Acquire));
+    alice.set_direct_host_guard(move || guard.load(std::sync::atomic::Ordering::Acquire));
     for (node, dir, socket) in [
         (&alice, &a, &listener),
         (&bob, &b, &other),
@@ -363,6 +363,27 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .await
             .is_err()
     );
+    assert!(!target.exists());
+    // A guard can return the same public message as an unavailable source.
+    // Never fall through to a second network request on that basis.
+    let mut calls = 0;
+    let result = charlie
+        .drive_fetch(
+            host.clone(),
+            vec![host.clone()],
+            discovered.entries[0].sha256.clone(),
+            &target,
+            |commit| {
+                calls += 1;
+                if calls == 2 {
+                    return Err(invalid("Drive source unavailable or access expired"));
+                }
+                commit()
+            },
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(calls, 2);
     assert!(!target.exists());
     charlie
         .drive_fetch(

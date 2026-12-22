@@ -217,7 +217,15 @@ Neither a preview nor a playable range advances the receipt or save cursor.
   and tries another on failure. The peer serves through normal export policy.
   Each chunk must match the offer author, file, position, signature, integrity,
   authenticated decryption and expected length. Playback does not append
-  events. Overlap with ongoing downloads can cost duplicate traffic.
+  events. A read overlapping an active signed download can wait up to 50 ms
+  across the whole range for local publication. Each node tracks up to 256
+  (file, author, chunk) keys. A watch channel is allocated only for an
+  observed claim and closes when the claim retires, including cancellation.
+  After waking, check the current offer and read verified local records again.
+  Never share a grant, plaintext or a transfer permit. A timeout, failed write,
+  untracked request or different transport may still require a separate fetch.
+  Exercise `playback_uses_committed_download_when_source_has_disconnected`
+  and `cancellation_releases_only_its_own_readers` for these boundaries.
 - The opaque reader token is scoped to the window, node and app-lock revision.
   Each read checks the live offer and the result is withheld after closure or
   authority loss. Reader data is never written to a preview cache. A missing

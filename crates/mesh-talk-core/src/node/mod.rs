@@ -9,6 +9,7 @@
 mod browser_access;
 mod catalog;
 mod content;
+mod content_flights;
 mod direct_service;
 mod feature_registry;
 mod service_router;

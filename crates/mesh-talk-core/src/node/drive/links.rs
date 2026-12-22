@@ -103,5 +103,6 @@ impl Node {
             guard,
         )
         .await
+        .map_err(Into::into)
     }
 }

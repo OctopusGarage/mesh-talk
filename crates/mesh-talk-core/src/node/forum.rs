@@ -102,7 +102,9 @@ impl Node {
     }
 
     pub fn forum_peers(&self) -> Vec<String> {
-        self.direct_service_peers(self.forum_effective_scope(false))
+        self.direct_service_candidates(self.forum_effective_scope(false))
+            .map(|(announce, _)| announce.user_id)
+            .collect()
     }
 
     fn carry_author_allowed(&self, author: &str) -> bool {

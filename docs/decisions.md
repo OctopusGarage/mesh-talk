@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Coordinate playback through durable chunk publication
+
+When a signed download overlaps a [playback read](architecture/attachment-transfer.md),
+share a bounded completion signal inside the node. The reader rechecks its own
+offer and repository. Cancellation never transfers download ownership or
+creates a preview receipt. Resource lists group copies inside one snapshot
+and filter in discovery order before selecting a source.
+
 ## Share resource services across built-in features
 
 Use the [built-in resource services](architecture/module-boundaries.md#built-in-resource-services)

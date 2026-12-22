@@ -288,13 +288,16 @@ impl Node {
                 }
                 let part = &mut block[..left.min(BLOCK as u64) as usize];
                 if mode == Protection::Encrypted {
+                    use crate::node::content::{FrameReader, ReadError};
+                    let mut frames = FrameReader::fixed(part.len() as u64, FRAME as u64);
                     for frame in part.chunks_mut(FRAME) {
-                        let data = timeout(IDLE, channel.recv())
+                        let data = timeout(IDLE, frames.next(&mut channel))
                             .await?
-                            .map_err(io::Error::other)?;
-                        if data.len() != frame.len() {
-                            return Err(denied());
-                        }
+                            .map_err(|err| match err {
+                                ReadError::Transport(err) => io::Error::other(err),
+                                ReadError::Framing => denied(),
+                            })?
+                            .ok_or_else(denied)?;
                         frame.copy_from_slice(&data);
                     }
                 } else {

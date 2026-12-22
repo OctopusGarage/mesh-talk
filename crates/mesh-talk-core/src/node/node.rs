@@ -298,7 +298,7 @@ pub struct Node {
     pub(super) moment_grants: Mutex<std::collections::BTreeMap<(String, String), String>>,
     pub(super) moment_refresh_locks: [tokio::sync::Mutex<()>; 32],
     pub(super) forum_readers: tokio::sync::Semaphore,
-    pub(super) forum_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    pub(super) direct_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     pub(in crate::node) forwarding: Mutex<super::forwarding::ForwardStore>,
     pub(in crate::node) forwarding_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) outgoing_requests_gate: tokio::sync::Mutex<()>,
@@ -582,6 +582,7 @@ pub struct Node {
     /// [`Node::take_profile_receiver`].
     pub(in crate::node) profile_incoming: super::runtime_delivery::HostPayload<ReceivedProfile>,
     pub(in crate::node) profile_rx: Mutex<Option<mpsc::UnboundedReceiver<ReceivedProfile>>>,
+    pub(super) signed_downloads: super::content_flights::Downloads,
     optional_features: super::feature_registry::FeatureRegistry,
     /// Live stream of inbound call signals (WebRTC SDP/bye), surfaced to the app. Like
     /// `profile_incoming`, the node owns BOTH ends (created in `open_with_account`) so the
@@ -1417,7 +1418,7 @@ impl Node {
             moment_grants: Default::default(),
             moment_refresh_locks: Default::default(),
             forum_readers: tokio::sync::Semaphore::new(2),
-            forum_host: std::sync::OnceLock::new(),
+            direct_host: std::sync::OnceLock::new(),
             storage,
             local_history_policy: Default::default(),
             expiry_clock_start: (std::time::Instant::now(), now_millis()),
@@ -1514,6 +1515,7 @@ impl Node {
             profiles,
             profile_incoming: profile_tx,
             profile_rx: Mutex::new(profile_rx),
+            signed_downloads: Default::default(),
             optional_features: Default::default(),
             relay_calls_enabled: Default::default(),
             relay_calls: Default::default(),

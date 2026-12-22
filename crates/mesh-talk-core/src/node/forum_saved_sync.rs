@@ -29,42 +29,41 @@ impl Node {
                 && self.forum_host_available()
             {
                 let mut routes = BTreeMap::new();
-                for device in self.forum_peers() {
-                    let route = {
-                        let roster = self.roster.lock().expect("roster lock");
-                        roster.get(&device).and_then(|peer| {
-                            let certificate =
-                                roster.announcement(&peer.public)?.account_cert.as_ref()?;
-                            Some((
-                                certificate.account_id(),
-                                certificate.account_ed25519_pub,
-                                peer.addr,
-                            ))
-                        })
-                    };
-                    if let Some((author, key, port)) = route
-                        && authors.contains(&author)
-                    {
-                        routes.insert(device, (author, key, port));
+                let Some(lease) = self.feature_lease(super::OptionalFeature::Forum) else {
+                    reload = true;
+                    continue;
+                };
+                for (announce, addr) in
+                    self.direct_service_candidates(self.forum_effective_scope(false))
+                {
+                    if let Some(cert) = announce.account_cert {
+                        let author = cert.account_id();
+                        if authors.contains(&author) {
+                            routes
+                                .insert(announce.user_id, (author, cert.account_ed25519_pub, addr));
+                        }
                     }
                 }
-                for (device, route) in &routes {
-                    if previous.get(device) == Some(route) && hinted.as_ref() != Some(device) {
-                        continue;
+                super::feature_registry::serve(lease, async {
+                    for (device, route) in &routes {
+                        if previous.get(device) == Some(route) && hinted.as_ref() != Some(device) {
+                            continue;
+                        }
+                        let (author, key, _) = route;
+                        let Ok(known) = self.forum_store.favorite_revisions(key) else {
+                            continue;
+                        };
+                        if !known.is_empty()
+                            && self
+                                .refresh_saved_status(device, author, known)
+                                .await
+                                .is_ok()
+                        {
+                            let _ = self.refresh_nearby_favorites_for(device).await;
+                        }
                     }
-                    let (author, key, _) = route;
-                    let Ok(known) = self.forum_store.favorite_revisions(key) else {
-                        continue;
-                    };
-                    if !known.is_empty()
-                        && self
-                            .refresh_saved_status(device, author, known)
-                            .await
-                            .is_ok()
-                    {
-                        let _ = self.refresh_nearby_favorites_for(device).await;
-                    }
-                }
+                })
+                .await;
                 previous = routes;
             } else {
                 previous.clear();

@@ -103,9 +103,14 @@ impl DirectLink {
 }
 
 impl Node {
-    // The legacy desktop host setter installs the unlocked-session guard.
+    /// Install the device session guard once before exposing direct services.
+    pub fn set_direct_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
+        let _ = self.direct_host.set(Box::new(guard));
+        self.forum_saved_changed.notify_one();
+    }
+
     pub(super) fn direct_host_available(&self) -> bool {
-        self.forum_host.get().is_some_and(|guard| guard())
+        self.direct_host.get().is_some_and(|guard| guard())
     }
     pub(super) fn direct_scope(&self, requested: DirectScope) -> DirectScope {
         if requested == DirectScope::AllEligible && self.physical_lan_only() {
@@ -172,18 +177,42 @@ impl Node {
 
     /// Snapshot of direct candidates. A successful service probe is still
     /// required before attributing a capability to a peer.
-    pub(super) fn direct_service_peers(&self, scope: DirectScope) -> Vec<String> {
+    pub(super) fn direct_service_candidates(
+        &self,
+        scope: DirectScope,
+    ) -> impl Iterator<Item = (Announce, SocketAddr)> + '_ {
         let interfaces = self.direct_interfaces();
-        let peers = self.roster.lock().expect("roster lock").peers();
-        peers
+        // Release the roster before calling host guards or entering privacy policy.
+        let candidates: Vec<_> = {
+            let roster = self.roster.lock().expect("roster lock");
+            roster
+                .peer_records()
+                .filter(|peer| !peer.post_office && peer.account_id.is_some())
+                .filter_map(|peer| {
+                    let announcement = roster.announcement(&peer.public)?;
+                    peer.presence_routes(Instant::now())
+                        .any(|(route, _, _)| {
+                            route.addr.port() == announcement.tcp_port
+                                && eligible_route(
+                                    route.source,
+                                    scope::permits(&interfaces, route.addr),
+                                    scope,
+                                )
+                        })
+                        .then(|| (peer.account_id.clone(), announcement.clone(), peer.addr))
+                })
+                .collect()
+        };
+        candidates
             .into_iter()
-            .filter(|peer| {
-                !self
-                    .direct_destinations(peer, &interfaces, scope)
-                    .is_empty()
+            .filter_map(|(account, announce, addr)| {
+                let account = account?;
+                (self.direct_host_available()
+                    && !self.runtime_work.is_closed()
+                    && announce.account_id().as_ref() == Some(&account)
+                    && self.direct_policy(&announce, &account))
+                .then_some((announce, addr))
             })
-            .map(|peer| peer.public.user_id())
-            .collect()
     }
 
     pub(super) fn direct_destinations(

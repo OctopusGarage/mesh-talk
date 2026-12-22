@@ -112,22 +112,16 @@ impl Node {
                     {
                         return Err(failed());
                     }
-                    let (file, temp) = tempfile::NamedTempFile::new_in(&root)
-                        .map_err(io)?
-                        .into_parts();
-                    let mut output = tokio::fs::File::from_std(file);
+                    let mut staged = crate::node::content::StagedWrite::new(&root).map_err(io)?;
                     let mut reader = crate::node::content::FrameReader::fixed(len, 32768);
                     let mut verify = Verifier::new(&object);
                     while let Some(part) = reader.next(&mut channel).await.map_err(|_| failed())? {
                         guard(&mut || Ok(()))?;
-                        output.write_all(&part).await.map_err(io)?;
+                        staged.output.write_all(&part).await.map_err(io)?;
                         verify.push(&part)?;
                     }
                     verify.finish(&object)?;
-                    output.flush().await.map_err(io)?;
-                    output.sync_all().await.map_err(io)?;
-                    drop(output);
-                    let mut temp = Some(temp);
+                    let mut temp = Some(staged.finish().await.map_err(io)?);
                     guard(&mut || {
                         self.drive_object(id, revision)?;
                         temp.take()

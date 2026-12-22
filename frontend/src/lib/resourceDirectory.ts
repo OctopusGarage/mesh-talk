@@ -33,19 +33,60 @@ interface ResourceCopy {
 
 // Group metadata within a single authorized listing. Preserve each source
 // and its original version for independent authorization on retrieval.
-export function groupResourceCopies<T extends ResourceCopy>(
+export function indexResourceCopies<T extends ResourceCopy>(
   rows: readonly T[],
-): T[][] {
-  const groups = new Map<string, T[]>();
-  for (const row of rows) {
-    const { file, origin } = row;
+) {
+  // Keep only the ordinal of each validated key after indexing. Filtering
+  // still visits rows in discovery order, including non-adjacent copies.
+  const ordinals = new Map<string, number>();
+  const ids = rows.map(({ origin, file }) => {
     const key =
       file.sha256 && /^[a-f0-9]{64}$/i.test(file.sha256)
         ? JSON.stringify([file.sha256.toLowerCase(), file.size])
         : JSON.stringify([origin.source, origin.device, file.id]);
-    const found = groups.get(key);
-    if (found) found.push(row);
-    else groups.set(key, [row]);
-  }
-  return [...groups.values()];
+    const prior = ordinals.get(key);
+    if (prior !== undefined) return prior;
+    const id = ordinals.size;
+    ordinals.set(key, id);
+    return id;
+  });
+  return {
+    count: ordinals.size,
+    select(include: (row: T) => boolean = () => true) {
+      const groups = new Map<number, T[]>();
+      rows.forEach((row, i) => {
+        if (!include(row)) return;
+        const id = ids[i];
+        const found = groups.get(id);
+        if (found) found.push(row);
+        else groups.set(id, [row]);
+      });
+      return [...groups.values()];
+    },
+  };
+}
+
+// A prioritized page may complete out of order. Track queued and failed
+// offsets together so an earlier retry cannot enqueue a second continuation.
+export function pageFrontier(
+  pages: Iterable<{ device: string; offset: number }>,
+  pageSize: number,
+) {
+  const furthest = new Map<string, number>();
+  for (const page of pages)
+    furthest.set(
+      page.device,
+      Math.max(furthest.get(page.device) ?? 0, page.offset),
+    );
+  return {
+    retire(device: string) {
+      furthest.delete(device);
+    },
+    advance(device: string, offset: number) {
+      if (offset < (furthest.get(device) ?? 0)) return;
+      const next = offset + pageSize;
+      furthest.set(device, next);
+      return next;
+    },
+  };
 }

@@ -86,8 +86,7 @@ impl Node {
     /// The desktop host supplies current unlocked session authority. A node with
     /// no host policy installed cannot exchange forum data.
     pub fn set_forum_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
-        let _ = self.forum_host.set(Box::new(guard));
-        self.forum_saved_changed.notify_one();
+        self.set_direct_host_guard(guard);
     }
 
     pub fn notify_forum_reader_unlocked(&self) {
