@@ -1319,8 +1319,24 @@
     "expirySaveFailed": "儲存唔到呢個對話嘅到期設定，請再試。",
     "messageSound": "訊息提示音",
     "messageSoundDesc": "喺背景收到訊息時播放。支援最多 512 KiB、最長 10 秒嘅 MP3 或 WAV，播頭 3 秒。",
+    "soundProfile": "聲音方案",
+    "soundProfiles": {
+      "original": "Mesh 原聲",
+      "quiet": "安靜",
+      "classic": "經典"
+    },
+    "soundDescriptions": {
+      "original": "有人提及你、裝置配對成功、傳送或配對失敗時有專屬提示音。",
+      "quiet": "訊息音量減半，操作時靜音。",
+      "classic": "所有訊息用同一提示音，操作時靜音。"
+    },
+    "send_sound": "本機接受傳送要求時播放提示音",
+    "save_sound": "儲存檔案後播放提示音",
     "messageTones": {
-      "chime": "雙音（預設）",
+      "relay": "接力",
+      "felt": "毛氈",
+      "prism": "稜鏡",
+      "chime": "雙音",
       "drop": "水滴",
       "wood": "木魚",
       "glass": "玻璃鈴",
@@ -1878,6 +1894,7 @@
       "classic": "經典鈴聲",
       "oldPhone": "舊式電話",
       "digital": "電子鈴聲",
+      "mesh": "尋呼",
       "marimba": "馬林巴"
     }
   },

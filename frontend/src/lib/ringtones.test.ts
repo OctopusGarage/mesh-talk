@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   createMessageAlert,
+  bindActionSounds,
+  playActionSound,
   MESSAGE_TONES,
   importMessageTone,
   asRingtoneId,
@@ -46,6 +48,8 @@ describe("ringtone lifetime", () => {
 
   function audioContext() {
     vi.useFakeTimers();
+    const start = vi.fn();
+    const buffers: Float32Array[] = [];
     const gain = vi.fn(() => ({
       value: 1,
       setValueAtTime: vi.fn(),
@@ -76,6 +80,12 @@ describe("ringtone lifetime", () => {
     vi.stubGlobal("window", {
       AudioContext: class {
         currentTime = 0;
+        createBuffer = (_channels: number, length: number) => {
+          const samples = new Float32Array(length);
+          buffers.push(samples);
+          return { getChannelData: () => samples };
+        };
+        createBufferSource = () => ({ connect: vi.fn(), start });
         destination = {};
         createGain = () => ({ gain: gain(), connect: vi.fn() });
         createOscillator = oscillator;
@@ -84,7 +94,7 @@ describe("ringtone lifetime", () => {
         close = close;
       },
     });
-    return { oscillator, filter, gain, resume, close };
+    return { oscillator, filter, gain, resume, close, start, buffers };
   }
 
   it.each(["unknown", "unavailable", "undecodable"])(
@@ -117,18 +127,65 @@ describe("ringtone lifetime", () => {
     },
   );
 
+  it("synthesizes one call buffer per context and cancels the recurring ring", () => {
+    const { buffers, start, close } = audioContext();
+    const stop = playCallTone("incoming", "mesh");
+    vi.advanceTimersByTime(3100);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(buffers).toHaveLength(1);
+    expect(buffers[0]).toHaveLength(1371 * 48);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("limits action bursts, respects policy and retires the correct owner", () => {
+    const { start, close } = audioContext();
+    const old = bindActionSounds(() => false);
+    playActionSound("send");
+    expect(start).not.toHaveBeenCalled();
+    const current = bindActionSounds(() => true);
+    old.release();
+    playActionSound("send");
+    playActionSound("ready");
+    expect(start).toHaveBeenCalledOnce();
+    playActionSound("retry");
+    playActionSound("retry");
+    expect(start).toHaveBeenCalledTimes(2);
+    current.release();
+    playActionSound("retry");
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("uses half gain for quiet and shares the alert budget with mentions", () => {
+    const { buffers, gain } = audioContext();
+    const alert = createMessageAlert();
+    alert.play("felt", true);
+    expect(gain.mock.results[0].value.value).toBe(0.5);
+    alert.play("mention");
+    expect(buffers).toHaveLength(1);
+    vi.advanceTimersByTime(1200);
+    alert.play("mention");
+    expect(buffers[1]).toHaveLength(357 * 48);
+    alert.stop();
+  });
+
   it.each(MESSAGE_TONES)(
     "plays preset %s once and releases its audio context",
     (tone) => {
-      const { oscillator, close, resume } = audioContext();
+      const { oscillator, close, resume, start } = audioContext();
       const player = createMessageAlert();
       player.play(tone);
-      const count = oscillator.mock.calls.length;
+      const count = oscillator.mock.calls.length + start.mock.calls.length;
       expect(count).toBeGreaterThan(0);
       expect(count).toBeLessThanOrEqual(6);
       expect(resume).toHaveBeenCalledOnce();
       vi.advanceTimersByTime(1200);
-      expect(oscillator).toHaveBeenCalledTimes(count);
+      expect(oscillator.mock.calls.length + start.mock.calls.length).toBe(
+        count,
+      );
       expect(close).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
     },

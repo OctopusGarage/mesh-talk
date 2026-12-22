@@ -495,7 +495,7 @@ it("selects a built-in message tone and maps the original chime to the legacy em
   const select = host.querySelector<HTMLSelectElement>(
     "#setting-message-tone",
   )!;
-  expect(select.options).toHaveLength(6);
+  expect(select.options).toHaveLength(9);
   expect(select.value).toBe("");
   controller.settings!.message_tone = "data:audio/wav;base64,UklGRg==";
   await render();
@@ -512,8 +512,39 @@ it("selects a built-in message tone and maps the original chime to the legacy em
     controller.settings!.message_tone = id;
     await render();
     expect(select.value).toBe(id);
-    expect(select.options).toHaveLength(6);
+    expect(select.options).toHaveLength(9);
   }
+});
+
+it("switches local profiles without replacing an imported clip or changing calls", async () => {
+  const s = controller.settings!;
+  s.notifications = true;
+  s.sound_profile = "original";
+  await render();
+  expect(host.querySelector("#send_sound")).not.toBeNull();
+  const select = host.querySelector<HTMLSelectElement>(
+    "#setting-sound-profile",
+  )!;
+  await act(async () => {
+    select.value = "quiet";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { sound_profile: "quiet", message_tone: "felt" },
+    "notifications",
+  );
+  s.sound_profile = "quiet";
+  s.message_tone = "data:audio/wav;base64,UklGRg==";
+  await render();
+  expect(host.querySelector("#send_sound")).toBeNull();
+  await act(async () => {
+    select.value = "classic";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { sound_profile: "classic" },
+    "notifications",
+  );
 });
 
 async function chooseToneFile(file: File) {

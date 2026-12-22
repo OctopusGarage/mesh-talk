@@ -1,3 +1,4 @@
+import { playActionSound } from "@/lib/ringtones";
 import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { AppSelect } from "@/components/ui/app-select";
 import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
@@ -108,8 +109,10 @@ export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
         menuItem={menuItem}
         onLinked={() => {
           const current = useAuth.getState();
-          if (current.user?.id === owner && current.generation === generation)
+          if (current.user?.id === owner && current.generation === generation) {
             setLinkedScope(scope);
+            playActionSound("linked");
+          }
         }}
       />
       {linkedScope === scope &&
@@ -511,6 +514,7 @@ function OwnedLinkDeviceDialog({
         openRef.current &&
         session === dialogSession.current
       ) {
+        if (ownsSession()) playActionSound("retry");
         setLinkError(() => e ?? new Error(errorMessage(e)));
       }
     } finally {

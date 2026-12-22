@@ -2119,6 +2119,7 @@
     {
       "id": "frontend-notification-permission",
       "paths": [
+        "frontend/src/lib/meshSounds.ts",
         "frontend/src/lib/ringtones.ts",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",
         "frontend/src/lib/notify.ts",
@@ -3099,6 +3100,7 @@
       "id": "frontend-call-media",
       "paths": [
         "frontend/src/lib/api/calls.ts",
+        "frontend/src/lib/meshSounds.ts",
         "frontend/src/lib/ringtones.ts",
         "frontend/src/lib/ringtones.test.ts",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",

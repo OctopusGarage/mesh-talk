@@ -1,5 +1,6 @@
 import { describe, beforeEach, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({
+  sound: vi.fn(),
   favoriteAvailable: vi.fn(),
   saveFavorite: vi.fn(),
   save: vi.fn(),
@@ -17,6 +18,7 @@ const m = vi.hoisted(() => ({
   ready: true as boolean | undefined,
   dir: "/configured",
 }));
+vi.mock("./ringtones", () => ({ playActionSound: m.sound }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: m.reveal }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   save: m.save,
@@ -199,6 +201,7 @@ it("does not remember a result after ownership changes during native save", asyn
   });
   await saveAttachment(file, { current: () => current }, { mode: "as" });
   expect(m.remember).not.toHaveBeenCalled();
+  expect(m.sound).not.toHaveBeenCalled();
 });
 it("Save default falls back to a dialog when no directory resolves", async () => {
   m.dir = "";
@@ -206,10 +209,12 @@ it("Save default falls back to a dialog when no directory resolves", async () =>
   expect(m.save).toHaveBeenCalledOnce();
   expect(m.saveFileToDir).not.toHaveBeenCalled();
   expect(m.saveFile).toHaveBeenCalledWith("fc", "/chosen/report.txt");
+  expect(m.sound).toHaveBeenCalledExactlyOnceWith("ready");
 });
 it("canceling Save as leaves the attachment and remembered downloads unchanged", async () => {
   m.save.mockResolvedValueOnce(null);
   await saveAttachment(file, { current: () => true }, { mode: "as" });
+  expect(m.sound).not.toHaveBeenCalled();
   expect(m.saveFile).not.toHaveBeenCalled();
   expect(m.remember).not.toHaveBeenCalled();
 });

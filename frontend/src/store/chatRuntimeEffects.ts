@@ -15,7 +15,11 @@ import type {
 import { useAccountProfiles } from "./accountProfiles";
 import { useAvatars } from "./avatars";
 import { useCalls } from "./calls";
-import { handleGroupVoiceSignal, stopGroupVoice } from "./groupVoice";
+import {
+  handleGroupVoiceSignal,
+  stopGroupVoice,
+  useGroupVoice,
+} from "./groupVoice";
 import { resetFileAvailability } from "./fileAvailability";
 import { useTransfers } from "./transfers";
 
@@ -24,6 +28,12 @@ export function resetChatFiles() {
   useTransfers.getState().reset();
   useAccountProfiles.getState().clear();
   resetFileAvailability();
+}
+
+export function chatAudioBusy() {
+  return (
+    useCalls.getState().phase !== "idle" || !!useGroupVoice.getState().active
+  );
 }
 
 export function stopChatCalls() {

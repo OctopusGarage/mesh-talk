@@ -522,6 +522,9 @@ export interface AppSettings extends Partial<ChatLayout> {
   hidden_through_ms?: number;
   conversation_expiry?: Record<string, number>;
   message_sound?: boolean;
+  sound_profile?: "original" | "quiet" | "classic";
+  send_sound?: boolean;
+  save_sound?: boolean;
   message_tone?: string;
   /** Direct voice/video and group voice. Defaults to true in native settings. */
   calls_enabled: boolean;

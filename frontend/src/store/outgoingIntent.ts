@@ -1,3 +1,4 @@
+import { playActionSound } from "@/lib/ringtones";
 import {
   retainOutgoingMediaPreview,
   releaseOutgoingMediaPreview,
@@ -688,10 +689,13 @@ export async function dispatchIntent(
       if (result.kind === "pending" || result.kind === "committed") {
         admitted = true;
         acknowledgeGroupIntent(guarded, get, clientId);
+        if (lease.current()) playActionSound("send");
       }
       if (!("status" in result)) return false;
       settleGroupSendIntents(guarded, get, result.status);
       if (result.kind === "rejected" || result.kind === "cancelled") {
+        if (result.kind === "rejected" && lease.current())
+          playActionSound("retry");
         if (!retainFailure) update(null);
         return false;
       }
@@ -763,6 +767,7 @@ export async function dispatchIntent(
       }
       admitted = true;
       if (!lease.current()) return false;
+      playActionSound("send");
       const hadIntent = !!get().intents[clientId];
       update(accepted);
       if (!lease.current()) return false;
@@ -798,6 +803,7 @@ export async function dispatchIntent(
     if (!lease.current()) return false;
     // Durable acceptance survives hydration failure, even if history already removed the intent.
     if (admitted) return true;
+    playActionSound("retry");
     if (payload.kind === "file") useTransfers.getState().clear(clientId);
     // A durable protected-text composer retains its rejected draft and sole retry ownership.
     if (!retainFailure) {

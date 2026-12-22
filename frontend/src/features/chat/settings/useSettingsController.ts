@@ -428,6 +428,9 @@ export function useSettingsController(open: boolean) {
           patch.draft_translation_shortcut !== undefined ||
           patch.retention_days !== undefined ||
           patch.retention_seconds !== undefined ||
+          patch.sound_profile !== undefined ||
+          patch.send_sound !== undefined ||
+          patch.save_sound !== undefined ||
           patch.message_sound !== undefined ||
           patch.message_tone !== undefined;
         const publish = (value: AppSettings) => {

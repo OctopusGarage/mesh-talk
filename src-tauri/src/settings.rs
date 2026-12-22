@@ -15,6 +15,17 @@ use crate::{commands::CommandError, runtime_admission::RuntimeAdmission};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+/// Existing documents retain their original alert behavior. Only a new
+/// account document starts with the Mesh sound profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundProfile {
+    #[default]
+    Classic,
+    Original,
+    Quiet,
+}
+
 /// Account-local permission on this installation. Excluded from portable preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -214,6 +225,12 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub message_sound: bool,
     #[serde(default)]
+    pub sound_profile: SoundProfile,
+    #[serde(default)]
+    pub send_sound: bool,
+    #[serde(default)]
+    pub save_sound: bool,
+    #[serde(default)]
     pub conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
     #[serde(default)]
     pub hidden_through_ms: u64,
@@ -345,7 +362,10 @@ impl Default for AppSettings {
             startup_verification: true,
             last_user: None,
             retention_days: 0,
-            message_tone: "".into(),
+            message_tone: "relay".into(),
+            sound_profile: SoundProfile::Original,
+            send_sound: false,
+            save_sound: false,
             message_sound: true,
             conversation_expiry: Default::default(),
             hidden_through_ms: 0,
@@ -443,8 +463,13 @@ struct AccountSettings {
     notifications: bool,
     download_dir: String,
     retention_days: u32,
+    #[serde(default)]
     message_tone: std::sync::Arc<str>,
     message_sound: bool,
+    #[serde(default)]
+    sound_profile: SoundProfile,
+    send_sound: bool,
+    save_sound: bool,
     conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
     hidden_through_ms: u64,
     retention_seconds: u32,
@@ -512,6 +537,9 @@ impl From<&AppSettings> for AccountSettings {
             retention_days: value.retention_days,
             message_tone: value.message_tone.clone(),
             message_sound: value.message_sound,
+            sound_profile: value.sound_profile,
+            send_sound: value.send_sound,
+            save_sound: value.save_sound,
             conversation_expiry: value.conversation_expiry.clone(),
             hidden_through_ms: value.hidden_through_ms,
             retention_seconds: value.retention_seconds,
@@ -570,6 +598,9 @@ impl AccountSettings {
             retention_days: self.retention_days,
             message_tone: self.message_tone.clone(),
             message_sound: self.message_sound,
+            sound_profile: self.sound_profile,
+            send_sound: self.send_sound,
+            save_sound: self.save_sound,
             conversation_expiry: self.conversation_expiry.clone(),
             hidden_through_ms: self.hidden_through_ms,
             retention_seconds: self.retention_seconds,
@@ -748,7 +779,7 @@ impl AppSettings {
         }
         let valid_tone = matches!(
             self.message_tone.as_ref(),
-            "" | "drop" | "wood" | "glass" | "bloom" | "pulse"
+            "" | "drop" | "wood" | "glass" | "bloom" | "pulse" | "relay" | "felt" | "prism"
         ) || ["data:audio/mpeg;base64,", "data:audio/wav;base64,"]
             .iter()
             .any(|prefix| {
@@ -1769,6 +1800,9 @@ async fn save_chat_reading(
                 inner.current.speech_auto_transcribe = next.speech_auto_transcribe;
                 inner.current.speech_shortcut = next.speech_shortcut;
                 inner.current.message_sound = next.message_sound;
+                inner.current.sound_profile = next.sound_profile;
+                inner.current.send_sound = next.send_sound;
+                inner.current.save_sound = next.save_sound;
                 inner.current.message_tone = next.message_tone;
                 Ok(())
             })
@@ -3474,6 +3508,13 @@ mod tests {
 
     #[test]
     fn local_chat_preferences_are_bounded_private_and_backward_compatible() {
+        let fresh = AccountSettings::default();
+        assert_eq!(fresh.message_tone.as_ref(), "relay");
+        assert_eq!(fresh.sound_profile, SoundProfile::Original);
+        assert!(!fresh.send_sound && !fresh.save_sound);
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.message_tone.as_ref(), "");
+        assert_eq!(legacy.sound_profile, SoundProfile::Classic);
         let old = AppSettings {
             retention_days: 1,
             ..Default::default()
@@ -3482,6 +3523,9 @@ mod tests {
         let mut new = AppSettings {
             retention_seconds: 30,
             message_sound: false,
+            sound_profile: SoundProfile::Quiet,
+            send_sound: true,
+            save_sound: true,
             message_tone: "data:audio/wav;base64,UklGRg==".into(),
             conversation_expiry: Arc::new([("account:a".into(), 60_000)].into()),
             ..Default::default()
@@ -3493,7 +3537,9 @@ mod tests {
         let restored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(restored.with_global(&GlobalSettings::from(&new)), new);
         new.validate_local().unwrap();
-        for id in ["", "drop", "wood", "glass", "bloom", "pulse"] {
+        for id in [
+            "", "drop", "wood", "glass", "bloom", "pulse", "relay", "felt", "prism",
+        ] {
             new.message_tone = id.into();
             new.validate_local().unwrap();
             let bytes = serde_json::to_vec(&AccountSettings::from(&new)).unwrap();

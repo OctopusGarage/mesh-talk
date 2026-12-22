@@ -104,6 +104,7 @@ struct NotificationContext {
     language: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 enum NotificationTarget<'a> {
     Dm(&'a str),
     Channel(&'a str),
@@ -274,7 +275,8 @@ fn notify_if_unfocused<R: Runtime>(
         log::warn!("Failed to show notification: {e}");
     } else if !focused && settings.message_sound {
         // Reuse the existing mute, mention and catch-up policy. No message content crosses here.
-        let _ = app_handle.emit_to("main", "message-alert", ());
+        let mention = matches!(target, NotificationTarget::MentionedChannel(_));
+        let _ = app_handle.emit_to("main", "message-alert", mention);
     }
 }
 

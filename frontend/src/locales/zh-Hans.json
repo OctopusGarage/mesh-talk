@@ -1322,8 +1322,24 @@
     "expirySaveFailed": "无法保存此会话的过期设置，请重试。",
     "messageSound": "消息提示音",
     "messageSoundDesc": "在后台收到消息时播放。支持 512 KiB 以内、最长 10 秒的 MP3 或 WAV，播放前 3 秒。",
+    "soundProfile": "声音方案",
+    "soundProfiles": {
+      "original": "Mesh 原声",
+      "quiet": "安静",
+      "classic": "经典"
+    },
+    "soundDescriptions": {
+      "original": "被提及、设备配对成功、发送或配对失败时有专属提示音。",
+      "quiet": "消息音量减半，操作时静音。",
+      "classic": "所有消息共用同一提示音，操作时静音。"
+    },
+    "send_sound": "本机接受发送请求时播放提示音",
+    "save_sound": "保存文件后播放提示音",
     "messageTones": {
-      "chime": "双音（默认）",
+      "relay": "接力",
+      "felt": "毛毡",
+      "prism": "棱镜",
+      "chime": "双音",
       "drop": "水滴",
       "wood": "木鱼",
       "glass": "玻璃铃",
@@ -1878,6 +1894,7 @@
       "classic": "经典铃声",
       "oldPhone": "老式电话",
       "digital": "数码铃声",
+      "mesh": "寻呼",
       "marimba": "马林巴"
     }
   },

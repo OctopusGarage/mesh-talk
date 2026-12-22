@@ -83,6 +83,9 @@ function localPreferences(settings: Partial<AppSettings>) {
     hiddenThrough: settings.hidden_through_ms ?? 0,
     sound: settings.message_sound ?? true,
     tone: settings.message_tone ?? "",
+    profile: settings.sound_profile ?? "classic",
+    sendSound: settings.send_sound ?? false,
+    saveSound: settings.save_sound ?? false,
   };
 }
 let muteUpdate: Promise<void> = Promise.resolve();

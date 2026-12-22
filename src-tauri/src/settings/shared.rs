@@ -43,7 +43,7 @@ fn valid(field: &str, value: &Value) -> bool {
     match field {
         "ringtone" => value
             .as_str()
-            .is_some_and(|v| matches!(v, "classic" | "oldPhone" | "digital" | "marimba")),
+            .is_some_and(|v| matches!(v, "classic" | "oldPhone" | "digital" | "marimba" | "mesh")),
         "privacy_level" => value
             .as_str()
             .is_some_and(|v| matches!(v, "balanced" | "private" | "strict" | "custom")),
@@ -110,6 +110,9 @@ pub(super) fn chat_reading_patch(patch: &Value) -> bool {
         "workspace_order",
         "conversation_expiry",
         "message_sound",
+        "sound_profile",
+        "send_sound",
+        "save_sound",
         "message_tone",
     ];
     patch.as_object().is_some_and(|fields| {

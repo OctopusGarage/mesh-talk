@@ -1,7 +1,14 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createStore } from "zustand/vanilla";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, sound } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  sound: vi.fn(),
+}));
+vi.mock("@/lib/ringtones", async (original) => ({
+  ...(await original<typeof import("@/lib/ringtones")>()),
+  playActionSound: sound,
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 import {
   reconcileMessages,
@@ -77,6 +84,7 @@ function session() {
 }
 
 beforeEach(() => {
+  sound.mockClear();
   invoke.mockReset();
   invoke.mockResolvedValue([]);
   useAuth.setState({
@@ -109,6 +117,7 @@ it.each([false, true])(
     try {
       await vi.advanceTimersByTimeAsync(10_001);
       expect(await sending).toBe(true);
+      expect(sound).not.toHaveBeenCalled();
       reject({ kind: "authorization", message: "app locked" });
       await vi.advanceTimersByTimeAsync(0);
       const intent = Object.values(store.getState().intents)[0];
@@ -138,11 +147,25 @@ it("keeps durable acceptance when presentation hydration rejects", async () => {
       replyTo: null,
     }),
   ).toBe(true);
+  expect(sound).toHaveBeenCalledExactlyOnceWith("send");
   const accepted = Object.values(store.getState().intents)[0].message;
   expect(accepted).toMatchObject({ id: "event-a", pending: false });
   expect(accepted.failed).not.toBe(true);
   expect(store.getState().messages[key]).toEqual([accepted]);
   expect(store.getState().setError).not.toHaveBeenCalled();
+});
+
+it("signals rejection without a send sound when the host cannot enqueue", async () => {
+  const store = session();
+  invoke.mockRejectedValueOnce(new Error("enqueue failed"));
+  expect(
+    await beginSendIntent(store.setState, store.getState, conversation, {
+      kind: "text",
+      text: "hello",
+      replyTo: null,
+    }),
+  ).toBe(false);
+  expect(sound).toHaveBeenCalledExactlyOnceWith("retry");
 });
 
 it("cannot refresh a replacement contact owner from an accepted-message subscriber", async () => {

@@ -57,7 +57,7 @@ import { chat } from "@/lib/api/chat";
 import { contactPolicy, favorites as favoritesApi } from "@/lib/api/contacts";
 import { errorMessage } from "@/lib/error";
 import { useSettings } from "./settings";
-import { createMessageAlert } from "@/lib/ringtones";
+import { createMessageAlert, bindActionSounds } from "@/lib/ringtones";
 import { subscribeNodeEvents } from "@/lib/events";
 import {
   loadPendingUnread,
@@ -85,6 +85,7 @@ import {
   observeCallPeerRoster,
   applyChatFileProgress,
   applyChatProfile,
+  chatAudioBusy,
   finishChatAvatarIdentity,
   resetChatFileAvailability,
   resetChatFiles,
@@ -1644,14 +1645,38 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       );
     const expire = expiry.refresh;
     const alert = createMessageAlert();
+    const actions = bindActionSounds((action) => {
+      const { local, owner, notificationsEnabled } = useSettings.getState();
+      if (
+        !lease.current() ||
+        owner !== lease.owner ||
+        !notificationsEnabled ||
+        !local.sound ||
+        local.profile !== "original" ||
+        typeof document === "undefined" ||
+        document.hidden ||
+        chatAudioBusy()
+      )
+        return false;
+      if (action === "send") return local.sendSound;
+      if (action === "ready") return local.saveSound;
+      return true;
+    });
     const stopPolicy = useSettings.subscribe((current, old) => {
       if (
         current.owner !== old.owner ||
         current.local.tone !== old.local.tone ||
+        current.local.profile !== old.local.profile ||
         !current.local.sound ||
         !current.notificationsEnabled
       )
         alert.stop();
+      if (
+        current.local !== old.local ||
+        current.owner !== old.owner ||
+        !current.notificationsEnabled
+      )
+        actions.stop();
       if (
         current.local.windowMs !== old.local.windowMs ||
         current.local.hiddenThrough !== old.local.hiddenThrough
@@ -1944,15 +1969,21 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       applyInvalidation("roster");
     };
     const unlisten = subscribeNodeEvents({
-      onMessageAlert: () => {
+      onMessageAlert: (mention) => {
         const { local, owner, notificationsEnabled } = useSettings.getState();
         if (
           lease.current() &&
           owner === lease.owner &&
           notificationsEnabled !== false &&
           local.sound
-        )
-          alert.play(local.tone);
+        ) {
+          actions.stop();
+          if (local.profile === "quiet") alert.play(local.tone, true);
+          else
+            alert.play(
+              mention && local.profile === "original" ? "mention" : local.tone,
+            );
+        }
       },
       onReceptionWake: (scope) => {
         // Runtime installation emits this wake. It can accelerate a fresh
@@ -2106,6 +2137,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         document.removeEventListener?.("visibilitychange", resumeReception);
       }
       alert.stop();
+      actions.release();
       unlisten();
       if (get().runEpoch === lease.run) {
         resetOutgoingMediaPreviews();

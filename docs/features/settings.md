@@ -326,8 +326,14 @@ restoration. Those remain packaged native acceptance boundaries on each platform
 ## System notification permission
 
 A successful background notification submission can also request one local
-message sound. The main window receives a content-free event after the existing
-notification policy accepts the alert. The app plays this through its audio
+message sound. The main window receives only a mention flag after the existing
+notification policy accepts the alert. New account documents use Mesh Original
+and Relay. Older documents without a profile keep Classic and their saved tone.
+The native account settings writer owns the profile and optional send and save
+switches on this device. Switching profiles leaves the shared ringtone alone.
+Foreground action sounds use the active chat owner, require notifications and
+message sound, and stay silent during calls. Only confirmed local admission
+triggers send feedback. A cancelled save or an unconfirmed result stays silent. The app plays this through its audio
 output, so OS banner delivery and Focus behavior can differ. The independent
 sound switch never changes call ringtones or preview privacy. Bursts within
 1.2 seconds share an alert. The account stores at most one imported clip on

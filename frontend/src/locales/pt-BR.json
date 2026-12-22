@@ -1319,8 +1319,24 @@
     "expirySaveFailed": "Não foi possível salvar a expiração da conversa. Tente novamente.",
     "messageSound": "Som de mensagem",
     "messageSoundDesc": "Em segundo plano, reproduz os primeiros 3 segundos de um MP3 ou WAV de até 512 KiB e 10 segundos.",
+    "soundProfile": "Perfil de som",
+    "soundProfiles": {
+      "original": "Mesh Original",
+      "quiet": "Discreto",
+      "classic": "Clássico"
+    },
+    "soundDescriptions": {
+      "original": "Sons para menções, vinculação e falhas de envio ou vinculação.",
+      "quiet": "Mensagens com metade do volume. Ações sem som.",
+      "classic": "Um toque para mensagens e menções. Ações sem som."
+    },
+    "send_sound": "Tocar quando o dispositivo aceitar o envio",
+    "save_sound": "Tocar ao salvar um arquivo",
     "messageTones": {
-      "chime": "Sino (padrão)",
+      "relay": "Revezamento",
+      "felt": "Feltro",
+      "prism": "Prisma",
+      "chime": "Sino",
       "drop": "Gota",
       "wood": "Madeira",
       "glass": "Cristal",
@@ -1878,6 +1894,7 @@
       "classic": "Toque clássico",
       "oldPhone": "Telefone antigo",
       "digital": "Digital",
+      "mesh": "Chamada Mesh",
       "marimba": "Marimba"
     }
   },

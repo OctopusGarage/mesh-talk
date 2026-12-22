@@ -35,7 +35,9 @@ it("forwards only subscribed event payloads and releases every listener", async 
     "file-progress",
   ]);
   subscriptions.get("message-alert")!({ payload: null });
-  expect(onMessageAlert).toHaveBeenCalledOnce();
+  expect(onMessageAlert).toHaveBeenCalledExactlyOnceWith(false);
+  subscriptions.get("message-alert")!({ payload: true });
+  expect(onMessageAlert).toHaveBeenLastCalledWith(true);
   const message = { text: "hello" };
   subscriptions.get("dm-received")?.({ payload: message });
   subscriptions.get("file-progress")?.({ payload: { done: 2 } });

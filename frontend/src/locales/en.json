@@ -1322,8 +1322,24 @@
     "expirySaveFailed": "Couldn’t save the expiry for this chat. Try again.",
     "messageSound": "Message sound",
     "messageSoundDesc": "Play an alert in the background. MP3 or WAV, up to 512 KiB and 10 seconds. The first 3 seconds play.",
+    "soundProfile": "Sound profile",
+    "soundProfiles": {
+      "original": "Mesh Original",
+      "quiet": "Quiet",
+      "classic": "Classic"
+    },
+    "soundDescriptions": {
+      "original": "Distinct sounds for mentions, device linking and failed sends or pairing.",
+      "quiet": "Half volume for messages. No action sounds.",
+      "classic": "One message tone, including mentions. No action sounds."
+    },
+    "send_sound": "Play a sound when a send is accepted locally",
+    "save_sound": "Play a sound after saving a file",
     "messageTones": {
-      "chime": "Chime (default)",
+      "relay": "Relay",
+      "felt": "Felt",
+      "prism": "Prism",
+      "chime": "Chime",
       "drop": "Droplet",
       "wood": "Woodblock",
       "glass": "Glass",
@@ -1878,6 +1894,7 @@
       "classic": "Classic ring",
       "oldPhone": "Old phone",
       "digital": "Digital",
+      "mesh": "Mesh Call",
       "marimba": "Marimba"
     }
   },

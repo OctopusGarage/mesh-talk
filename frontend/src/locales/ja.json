@@ -1319,8 +1319,24 @@
     "expirySaveFailed": "このチャットの有効期限を保存できませんでした。もう一度お試しください。",
     "messageSound": "メッセージ通知音",
     "messageSoundDesc": "バックグラウンドで着信時に先頭の3秒を再生します。512 KiB 以下、10秒以内の MP3 または WAV。",
+    "soundProfile": "サウンド設定",
+    "soundProfiles": {
+      "original": "Mesh オリジナル",
+      "quiet": "静か",
+      "classic": "クラシック"
+    },
+    "soundDescriptions": {
+      "original": "メンション、端末の連携、送信や連携の失敗を専用音で知らせます。",
+      "quiet": "メッセージの音量は半分、操作音はオフです。",
+      "classic": "メンションも同じ通知音を使い、操作音は鳴りません。"
+    },
+    "send_sound": "この端末が送信を受け付けたときに音を鳴らす",
+    "save_sound": "ファイル保存時に音を鳴らす",
     "messageTones": {
-      "chime": "チャイム（既定）",
+      "relay": "リレー",
+      "felt": "フェルト",
+      "prism": "プリズム",
+      "chime": "チャイム",
       "drop": "しずく",
       "wood": "木琴",
       "glass": "ガラスの鈴",
@@ -1878,6 +1894,7 @@
       "classic": "クラシック",
       "oldPhone": "固定電話",
       "digital": "デジタル",
+      "mesh": "Mesh コール",
       "marimba": "マリンバ"
     }
   },

@@ -1319,8 +1319,24 @@
     "expirySaveFailed": "이 채팅의 만료 설정을 저장하지 못했습니다. 다시 시도하세요.",
     "messageSound": "메시지 알림음",
     "messageSoundDesc": "백그라운드에서 처음 3초를 재생합니다. 512 KiB 이하, 최대 10초의 MP3 또는 WAV 파일을 선택하세요.",
+    "soundProfile": "소리 프로필",
+    "soundProfiles": {
+      "original": "Mesh 오리지널",
+      "quiet": "조용히",
+      "classic": "클래식"
+    },
+    "soundDescriptions": {
+      "original": "멘션, 기기 연결, 전송 또는 연결 실패 시 전용 알림음을 사용합니다.",
+      "quiet": "메시지 음량을 절반으로 줄이고 동작음을 끕니다.",
+      "classic": "멘션도 같은 메시지 알림음을 사용하며 동작음은 없습니다."
+    },
+    "send_sound": "기기에서 전송 요청을 수락하면 소리 재생",
+    "save_sound": "파일 저장 후 소리 재생",
     "messageTones": {
-      "chime": "차임벨(기본값)",
+      "relay": "릴레이",
+      "felt": "펠트",
+      "prism": "프리즘",
+      "chime": "차임벨",
       "drop": "물방울",
       "wood": "나무 소리",
       "glass": "유리 종",
@@ -1878,6 +1894,7 @@
       "classic": "기본 벨소리",
       "oldPhone": "옛날 전화기",
       "digital": "디지털",
+      "mesh": "Mesh 호출",
       "marimba": "마림바"
     }
   },

@@ -9476,6 +9476,53 @@ it("resends saved bytes after pack removal and records recents only on acceptanc
   }
 });
 
+it("gates action sounds by owner, profile, visibility, call state and explicit choices", async () => {
+  const { useSettings } = await import("./settings");
+  const tones = await import("@/lib/ringtones");
+  const effects = await import("./chatRuntimeEffects");
+  const busy = vi.spyOn(effects, "chatAudioBusy").mockReturnValue(false);
+  const bind = vi.spyOn(tones, "bindActionSounds");
+  const previous = useSettings.getState();
+  const stop = useChat.getState().start();
+  try {
+    const allowed = bind.mock.calls[0][0];
+    const page = { hidden: false };
+    vi.stubGlobal("document", page);
+    useSettings.setState({ owner: "host", notificationsEnabled: true });
+    const setProfile = useSettings.getState().installLocal;
+    setProfile({ sound_profile: "original" });
+    expect(allowed("send")).toBe(false);
+    expect(allowed("ready")).toBe(false);
+    expect(allowed("linked")).toBe(true);
+    setProfile({
+      sound_profile: "original",
+      send_sound: true,
+      save_sound: true,
+    });
+    expect(allowed("send")).toBe(true);
+    expect(allowed("ready")).toBe(true);
+    page.hidden = true;
+    expect(allowed("ready")).toBe(false);
+    page.hidden = false;
+    busy.mockReturnValue(true);
+    expect(allowed("retry")).toBe(false);
+    busy.mockReturnValue(false);
+    setProfile({ sound_profile: "quiet", send_sound: true });
+    expect(allowed("send")).toBe(false);
+    setProfile({ sound_profile: "original", message_sound: false });
+    expect(allowed("linked")).toBe(false);
+    setProfile({ sound_profile: "original" });
+    useSettings.setState({ owner: "other" });
+    expect(allowed("retry")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    stop();
+    bind.mockRestore();
+    busy.mockRestore();
+    useSettings.setState(previous);
+  }
+});
+
 it("plays message alerts only for the current owner with notifications and sound enabled", async () => {
   const { useSettings } = await import("./settings");
   const ringtones = await import("@/lib/ringtones");
@@ -9494,6 +9541,17 @@ it("plays message alerts only for the current owner with notifications and sound
     const notify = () => captured.current!.onMessageAlert(null);
     notify();
     expect(play).toHaveBeenCalledWith("wood");
+    useSettings
+      .getState()
+      .installLocal({ sound_profile: "original", message_tone: "relay" });
+    captured.current!.onMessageAlert(true);
+    expect(play).toHaveBeenLastCalledWith("mention");
+    useSettings
+      .getState()
+      .installLocal({ sound_profile: "quiet", message_tone: "felt" });
+    captured.current!.onMessageAlert(true);
+    expect(play).toHaveBeenLastCalledWith("felt", true);
+    play.mockClear();
     useSettings.getState().installLocal({ message_sound: false });
     notify();
     useSettings.getState().installLocal({ message_sound: true });
@@ -9504,7 +9562,7 @@ it("plays message alerts only for the current owner with notifications and sound
     useSettings.setState({ owner: "host" });
     useAuth.setState({ generation: useAuth.getState().generation + 1 });
     notify();
-    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
     expect(stopAlert).toHaveBeenCalled();
   } finally {
     stop();
