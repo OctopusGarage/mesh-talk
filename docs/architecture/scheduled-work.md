@@ -91,6 +91,15 @@ broad repair. A newly started full sweep consumes older roster hints.
 
 ## Desktop identity recovery
 
+For presentation-only roster notifications, a visible unfocused chat reads
+the first snapshot immediately and combines later renewals into one trailing
+read per three seconds. Use the shared refresh deadline and never postpone it
+on further renewals. Recheck the runtime at dispatch. Discard pending hints on
+hide, focus or stop. Activation refreshes the current snapshot. Keep durable
+reception, delivery and explicit changes independent. In `chat.test.ts`, 30
+one-second renewals produce 11 shared observations including the trailing read
+and an intervening reception wake still reads its page immediately.
+
 [Chat](../../frontend/src/store/chat.ts) retries a missed running identity observation
 once after 500 ms in the existing roster lane. Each read has a ten-second limit.
 Only local read pressure or a runtime admission timeout qualifies. The old native

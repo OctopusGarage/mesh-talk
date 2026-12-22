@@ -1749,7 +1749,18 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       lastRecoveryHint = performance.now();
       get().retryBoot(get().bootFailed);
     };
+    let nextRosterHint = 0;
+    let rosterHintRuntime: string | undefined;
+    let cancelRosterHint: (() => void) | undefined;
+    const resetRosterHints = () => {
+      cancelRosterHint?.();
+      cancelRosterHint = undefined;
+      nextRosterHint = 0;
+      rosterHintRuntime = undefined;
+    };
     const resumeReception = () => {
+      // Activation has its own full reads. A hidden view needs no trailing hint.
+      resetRosterHints();
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
@@ -1919,6 +1930,19 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         scope.runtime_id === state.deliveryRuntime
       );
     };
+    const rosterVisible = (scope: ReceptionScope) =>
+      get().ready &&
+      matchesRuntime(scope) &&
+      (typeof document === "undefined" ||
+        document.visibilityState !== "hidden");
+    const publishRosterHint = (scope: ReceptionScope) => {
+      if (!rosterVisible(scope)) return;
+      // Keep the first renewal prompt. A stream of renewals cannot push
+      // the next observation back or allocate a ticket per notification.
+      rosterHintRuntime = scope.runtime_id;
+      nextRosterHint = performance.now() + 3000;
+      applyInvalidation("roster");
+    };
     const unlisten = subscribeNodeEvents({
       onMessageAlert: () => {
         const { local, owner, notificationsEnabled } = useSettings.getState();
@@ -1948,13 +1972,22 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       onRosterChanged: (scope) => {
         // These hints only update the roster presentation. Activation uses a
         // fresh snapshot, and durable receipt wakes have their own handler.
+        if (!rosterVisible(scope)) return;
+        const delay = nextRosterHint - performance.now();
         if (
-          get().ready &&
-          matchesRuntime(scope) &&
-          (typeof document === "undefined" ||
-            document.visibilityState !== "hidden")
-        )
-          applyInvalidation("roster");
+          delay > 0 &&
+          rosterHintRuntime === scope.runtime_id &&
+          typeof document !== "undefined" &&
+          document.hasFocus?.() === false
+        ) {
+          cancelRosterHint ??= scheduleRefreshDeadline(delay, () => {
+            cancelRosterHint = undefined;
+            publishRosterHint(scope);
+          });
+          return;
+        }
+        resetRosterHints();
+        publishRosterHint(scope);
       },
       onStateChanged: (e) => {
         const state = get();
@@ -2054,6 +2087,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         window.removeEventListener("pagehide", flushReceipts);
       if (typeof document !== "undefined")
         document.removeEventListener?.("visibilitychange", flushReceipts);
+      resetRosterHints();
       stopRosterRecovery();
       stopChannelRecovery();
       stopControlObservation();

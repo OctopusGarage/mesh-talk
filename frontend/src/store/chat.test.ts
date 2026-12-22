@@ -9066,7 +9066,7 @@ it("keeps unknown group admission on fast observation and activation prompt", as
   }
 });
 
-it.each(["held", "failed"])(
+it.each(["held", "failed", "unfocused"])(
   "shares one ordinary roster observation while %s group work cannot block chat",
   async (mode) => {
     vi.useFakeTimers();
@@ -9077,6 +9077,7 @@ it.each(["held", "failed"])(
     });
     const page = Object.assign(new EventTarget(), {
       visibilityState: "visible",
+      hasFocus: () => mode !== "unfocused",
     });
     vi.stubGlobal("document", page);
     const scope = {
@@ -9192,6 +9193,45 @@ it.each(["held", "failed"])(
             cmd === "owner_reception_ack",
         ),
       ).toHaveLength(0);
+      if (mode === "unfocused") {
+        release({ unchanged: true });
+        await vi.advanceTimersByTimeAsync(0);
+        const count = (name: string) =>
+          invoke.mock.calls.filter(([cmd]) => cmd === name).length;
+        const roster = "owner_roster_observation";
+        const groups = "owner_presence_if_groups_changed";
+        for (let i = 0; i < 2; i++) {
+          await vi.advanceTimersByTimeAsync(1000);
+          captured.current?.onRosterChanged(scope);
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        expect([count(roster), count(groups)]).toEqual([1, 1]);
+        const pages = count("owner_reception_page");
+        captured.current?.onReceptionWake(scope);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(count("owner_reception_page")).toBe(pages + 1);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect([count(roster), count(groups)]).toEqual([2, 2]);
+        // Thirty renewals, one per second, including the first three above.
+        for (let second = 3; second < 30; second++) {
+          if (second % 3 === 0) release({ unchanged: true });
+          captured.current?.onRosterChanged(scope);
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect([count(roster), count(groups)]).toEqual([11, 11]);
+        release({ unchanged: true });
+        await vi.advanceTimersByTimeAsync(0);
+        captured.current?.onRosterChanged(scope);
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(3000);
+        expect([count(roster), count(groups)]).toEqual([11, 11]);
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(count("list_peers")).toBeGreaterThan(0);
+        return;
+      }
       if (mode === "failed") rejectGroup(new Error("group storage failed"));
       else release({ unchanged: true });
       await vi.advanceTimersByTimeAsync(0);
