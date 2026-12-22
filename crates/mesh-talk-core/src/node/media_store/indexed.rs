@@ -351,7 +351,7 @@ mod tests {
             assert_eq!(presence.parameter_count(), super::super::PRESENCE_BATCH + 1);
             presence.raw_bind_parameter(1, 1)?;
             for i in 2..=presence.parameter_count() {
-                presence.raw_bind_parameter(i, &[i as u8; 32])?;
+                presence.raw_bind_parameter(i, [i as u8; 32])?;
             }
             assert!(presence.raw_query().next()?.is_none());
             assert_eq!(presence.reset_status(StatementStatus::Sort), 0);
