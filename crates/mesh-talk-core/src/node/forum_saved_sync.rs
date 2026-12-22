@@ -12,6 +12,9 @@ impl Node {
         let mut hints = None;
         let mut hinted = None;
         loop {
+            if self.runtime_work.is_closed() {
+                return;
+            }
             if reload {
                 if self.feature_enabled(crate::node::OptionalFeature::Forum)
                     && self.forum_host_available()
@@ -21,7 +24,11 @@ impl Node {
                     authors.clear();
                 }
                 previous.clear();
-                hints = (!authors.is_empty()).then(|| self.subscribe_forum_catalog_changes());
+                hints = if authors.is_empty() {
+                    None
+                } else {
+                    self.forum_reader().map(|reader| reader.subscribe())
+                };
                 reload = false;
             }
             if !authors.is_empty()
@@ -73,7 +80,7 @@ impl Node {
                 _=self.forum_saved_changed.notified()=>reload=true,
                 state=roster.changed(), if !authors.is_empty()=>{if state.is_err(){return;}},
                 hint=async {hints.as_mut().expect("active subscription").recv().await}, if hints.is_some()=>{
-                    match hint {Ok(device)=>hinted=Some(device),Err(RecvError::Lagged(_))=>previous.clear(),Err(RecvError::Closed)=>return}
+                    match hint {Ok(device)=>hinted=Some(device),Err(RecvError::Lagged(_))=>previous.clear(),Err(RecvError::Closed)=>reload=true}
                 }
             }
         }

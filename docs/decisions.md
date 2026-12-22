@@ -13,7 +13,10 @@ resource. See [SDK ownership](architecture/sdk-business-boundary.md).
 
 Bind the participant certificate to both keys of the authenticated session.
 Capture a feature lease at dispatch for cancellable requests. Re-enabling
-a service admits new requests without reviving old ones.
+a service admits new requests without reviving old ones. Pass a
+[read-only resource handle](architecture/module-boundaries.md#built-in-resource-services)
+to each trusted consumer. Bind catalog subscriptions and page requests to
+that same activation. Keep network and publication authority with the node.
 
 ## Bound local compiler memory across independent builds
 

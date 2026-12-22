@@ -648,6 +648,7 @@ impl Node {
             self.forum_saved_changed.notify_one();
             if !enabled {
                 self.forum_catalog.sharing_restricted();
+                self.forum_catalog.clear_expected_authors();
             }
         }
     }
@@ -659,7 +660,14 @@ impl Node {
         &self,
         feature: OptionalFeature,
     ) -> Option<tokio::sync::watch::Receiver<bool>> {
-        self.optional_features.lease(feature)
+        let lease = self.optional_features.lease(feature)?;
+        (!self.runtime_work.is_closed()).then_some(lease)
+    }
+    pub(super) fn retire_feature_leases(&self) {
+        use OptionalFeature::*;
+        for feature in [Forum, Moments, Drive, DriveSharing, Status] {
+            self.optional_features.set(feature, false);
+        }
     }
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,

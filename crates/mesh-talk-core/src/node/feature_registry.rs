@@ -64,11 +64,27 @@ impl FeatureRegistry {
     }
 }
 
-pub(super) async fn serve(
-    mut lease: watch::Receiver<bool>,
-    work: impl std::future::Future<Output = ()>,
-) {
-    tokio::select! {biased; _=lease.changed()=>{}, _=work=>{} }
+/// Never acknowledge a switch change on the original lease. Repeated calls
+/// and concurrent readers all retire together, including queued events.
+pub(super) async fn during<T>(
+    lease: &watch::Receiver<bool>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    let mut cancellation = lease.clone();
+    tokio::select! {
+        biased;
+        _ = cancellation.changed() => None,
+        result = work => (!lease.has_changed().unwrap_or(true)).then_some(result),
+    }
+}
+
+// Single-use handlers consume their receiver and publish no return value.
+pub(super) async fn serve(mut lease: watch::Receiver<bool>, work: impl Future<Output = ()>) {
+    tokio::select! {
+        biased;
+        _ = lease.changed() => {},
+        _ = work => {},
+    }
 }
 
 #[cfg(test)]

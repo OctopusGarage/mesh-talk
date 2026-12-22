@@ -756,7 +756,13 @@ pub async fn nearby_watch(
         .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     let mut changes = admission
-        .blocking(|runtime, _| Ok(runtime.handle().subscribe_forum_catalog_changes()))
+        .blocking(|runtime, _| {
+            Ok(runtime
+                .handle()
+                .forum_reader()
+                .ok_or_else(closed)?
+                .subscribe())
+        })
         .await?;
     lifetime
         .during(async move {
@@ -828,7 +834,7 @@ pub async fn moment_feed(
                     && author.as_deref() != Some("me")
                     && include_peers.unwrap_or(true)
                 {
-                    node.forum_peers()
+                    node.moment_peers()
                 } else {
                     vec![]
                 },

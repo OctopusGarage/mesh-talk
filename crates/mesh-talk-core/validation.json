@@ -256,6 +256,7 @@
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/direct_service.rs",
         "crates/mesh-talk-core/src/node/feature_registry.rs",
+        "crates/mesh-talk-core/src/node/resource_access.rs",
         "crates/mesh-talk-core/src/node/catalog.rs",
         "crates/mesh-talk-core/src/node/content.rs",
         "crates/mesh-talk-core/src/node/drive/",

@@ -84,7 +84,7 @@ async fn routed_scope_edits_notify_one_registered_reader_and_revoke_live_reads()
         legacy.recv().await.is_err(),
         "v1 retains its physical LAN admission"
     );
-    let mut hints = reader.subscribe_forum_catalog_changes();
+    let mut hints = reader.forum_reader().unwrap().subscribe();
     let id = [31; 16];
     author
         .nearby_write(Some(id), Some(0), Some("initial"))
@@ -201,6 +201,19 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
     let author_id = author.user_id();
     assert_eq!(reader.forum_peers(), vec![author_id.clone()]);
     use crate::node::OptionalFeature;
+    let old = reader.forum_reader().unwrap();
+    let mut changes = old.subscribe();
+    reader.set_optional_feature(OptionalFeature::Forum, false);
+    assert!(reader.forum_peers().is_empty());
+    assert_eq!(reader.moment_peers(), vec![author_id.clone()]);
+    reader.set_optional_feature(OptionalFeature::Forum, true);
+    assert!(old.peers().is_empty());
+    assert!(old.refresh(&author_id).await.is_err());
+    assert!(matches!(
+        changes.recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Closed)
+    ));
+    assert_eq!(reader.forum_peers(), vec![author_id.clone()]);
     let lease = author.feature_lease(OptionalFeature::Forum).unwrap();
     author.set_optional_feature(OptionalFeature::Forum, false);
     assert!(author.feature_lease(OptionalFeature::Forum).is_none());
@@ -460,6 +473,13 @@ async fn authenticated_lan_reads_recheck_authority_and_conditional_status() {
     assert!(active.recv().await.is_err());
     drop(active);
     assert!(author.forum_peers().is_empty());
+    let mut closing = reader.forum_reader().unwrap().subscribe();
+    let _ = reader.retire_prepared_sync_views();
+    assert!(reader.moments_reader().is_none());
+    assert!(matches!(
+        closing.recv().await,
+        Err(tokio::sync::broadcast::error::RecvError::Closed)
+    ));
     server.abort();
     let _ = server.await;
     reader_server.abort();

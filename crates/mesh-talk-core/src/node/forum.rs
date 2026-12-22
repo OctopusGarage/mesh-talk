@@ -101,12 +101,6 @@ impl Node {
             .unwrap_or_default()
     }
 
-    pub fn forum_peers(&self) -> Vec<String> {
-        self.direct_service_candidates(self.forum_effective_scope(false))
-            .map(|(announce, _)| announce.user_id)
-            .collect()
-    }
-
     fn carry_author_allowed(&self, author: &str) -> bool {
         author == self.account_id()
             || self
@@ -373,17 +367,23 @@ impl Node {
         device: &str,
         before: Option<i64>,
     ) -> Result<Option<i64>, NodeError> {
-        self.forum_refresh(device, before, false).await
+        self.forum_reader()
+            .ok_or_else(unavailable)?
+            .page(device, before)
+            .await
     }
 
     pub async fn refresh_forum_peer(
         self: &Arc<Self>,
         device: &str,
     ) -> Result<Option<i64>, NodeError> {
-        self.forum_refresh(device, None, true).await
+        self.forum_reader()
+            .ok_or_else(unavailable)?
+            .refresh(device)
+            .await
     }
 
-    async fn forum_refresh(
+    pub(super) async fn forum_refresh(
         &self,
         device: &str,
         before: Option<i64>,
@@ -394,7 +394,6 @@ impl Node {
             .acquire()
             .await
             .map_err(|_| unavailable())?;
-        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let Some((link, mut channel)) = self.forum_connect(device).await? else {
                 return Ok(None);

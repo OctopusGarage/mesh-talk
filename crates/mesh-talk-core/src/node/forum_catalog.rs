@@ -56,6 +56,14 @@ impl ForumCatalog {
         readers.waiting.clear();
     }
 
+    pub(super) fn clear_expected_authors(&self) {
+        self.readers
+            .lock()
+            .expect("forum catalog lock")
+            .expected_authors
+            .clear();
+    }
+
     pub(super) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }

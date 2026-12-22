@@ -96,6 +96,22 @@ Disabling the service cancels pending work even after immediate reactivation.
 Drive handles its own sharing lease so authenticated callers can receive the
 sharing-off response. Admission creates no worker or polling loop.
 
+Use [resource readers](../../crates/mesh-talk-core/src/node/resource_access.rs)
+for trusted built-in extensions. Give a consumer only the reader it needs.
+Forum and Moments share route discovery but acquire independent leases.
+A Drive reader fixes the source, device and optional group across pages.
+Readers cannot change switches, share files, access keys or obtain the node.
+The host retains session and view cancellation. These Rust interfaces provide
+no sandbox for untrusted code.
+
+Subscribe before reading a forum snapshot. The subscription shares the
+existing 64-entry hint channel. Lag requires refreshing the snapshot.
+Retirement takes precedence over queued data and detaches the receiver on
+the next receive or drop. Reopen with a new reader after activation. Each
+active read holds one runtime permit. No task, timer or per-reader queue is
+created. Cancellation suppresses late results and cannot undo a committed
+write. Keep final authorization checks at the owning operation.
+
 Use `Announce::participant_certificate` to bind a signed participant announcement
 to both authenticated peer keys. Direct links retain that account identity for
 the connection. Recheck network scope, privacy and resource grants before

@@ -12,6 +12,8 @@ mod content;
 mod content_flights;
 mod direct_service;
 mod feature_registry;
+mod resource_access;
+pub use resource_access::{DriveReader, ForumReader, MomentsReader, ResourceSubscription};
 mod service_router;
 pub use browser_access::{BrowserAccess, LanOfficeDirectory};
 mod peer_mailbox;

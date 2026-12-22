@@ -79,6 +79,16 @@ impl Node {
     }
 
     pub async fn refresh_moments(&self, device: &str) -> Result<(bool, bool), NodeError> {
+        self.moments_reader()
+            .ok_or_else(unavailable)?
+            .refresh(device)
+            .await
+    }
+
+    pub(in crate::node) async fn read_moments(
+        &self,
+        device: &str,
+    ) -> Result<(bool, bool), NodeError> {
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             // Same-device exchanges serialize through commit. Fixed stripes bound lock storage.
             let stripe =
@@ -89,7 +99,6 @@ impl Node {
                 .acquire()
                 .await
                 .map_err(|_| unavailable())?;
-            let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
             let (link, mut channel) = self.forum_open(device, false).await?;
             let author = link.direct.account_id().to_owned();
             if author == self.account_id() || device != link.direct.device_id() {

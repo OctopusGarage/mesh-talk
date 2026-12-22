@@ -405,6 +405,19 @@ impl Node {
         offset: u32,
         group: Option<String>,
     ) -> Result<DrivePage, NodeError> {
+        self.drive_reader(source, device, group)
+            .ok_or_else(unavailable)?
+            .page(offset)
+            .await
+    }
+
+    pub(in crate::node) async fn read_drive_page(
+        &self,
+        source: &str,
+        device: &str,
+        offset: u32,
+        group: Option<String>,
+    ) -> Result<DrivePage, NodeError> {
         let request = match group {
             Some(group)
                 if source != "office"
