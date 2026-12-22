@@ -2880,6 +2880,12 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+When a paged reader consults a second index, count the secondary lookups
+across a full page and a short tail. The attachment selector checks 257
+missing manifests in nine media index reads. Keep filesystem checks outside
+the database guard and exercise stale and ambiguous locators in
+`indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names`.
+
 For filtered ordered scans, distinguish examined rows from acknowledged work.
 Test an excluded first row, eviction, append and later eligibility of the gap.
 The publication owner must avoid repeating acknowledged rows without losing

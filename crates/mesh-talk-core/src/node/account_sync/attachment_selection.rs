@@ -47,7 +47,7 @@ impl Node {
                 page.pop_last();
             }
         };
-        let files = self.files.lock().expect("files mutex not poisoned").files();
+        let mut files = self.files.lock().expect("files mutex not poisoned").files();
         let (limit, requests) = {
             let policy = self.account_sync_policy.lock().unwrap();
             (
@@ -58,37 +58,46 @@ impl Node {
         let own = self.account_id();
         let personal = account_conversation_id(&own, &own);
         let mut recall_context = None;
-        for file in files {
-            let file = file?;
-            if self.media.contains(file) {
-                continue;
+        loop {
+            let batch = files
+                .by_ref()
+                .take(super::super::media_store::PRESENCE_BATCH)
+                .collect::<Result<Vec<_>, _>>()?;
+            if batch.is_empty() {
+                break;
             }
-            if let Some(mib) = limit
-                && !requests.contains(file.as_bytes())
-            {
-                let headers = self.received_files.lock().unwrap().file_headers(
-                    &file,
-                    None,
-                    super::super::transcript_repository::TranscriptPageLimit::default(),
-                )?;
-                if headers.rows.iter().any(|h| h.conversation == personal)
-                    && (mib == 0
-                        || self
-                            .files
-                            .lock()
-                            .unwrap()
-                            .manifest(file)?
-                            .is_some_and(|m| m.size() > u64::from(mib) * 1024 * 1024))
-                {
+            let present = self.media.present_files(&batch);
+            for file in batch {
+                if present.contains(&file) {
                     continue;
                 }
-            }
-            if recall_context.is_none() {
-                recall_context = Some(self.account_file_recall_context()?);
-            }
-            let context = recall_context.as_ref().expect("recall context initialized");
-            if !self.account_file_recalled_with(file, context)? {
-                offer(file, false);
+                if let Some(mib) = limit
+                    && !requests.contains(file.as_bytes())
+                {
+                    let headers = self.received_files.lock().unwrap().file_headers(
+                        &file,
+                        None,
+                        super::super::transcript_repository::TranscriptPageLimit::default(),
+                    )?;
+                    if headers.rows.iter().any(|h| h.conversation == personal)
+                        && (mib == 0
+                            || self
+                                .files
+                                .lock()
+                                .unwrap()
+                                .manifest(file)?
+                                .is_some_and(|m| m.size() > u64::from(mib) * 1024 * 1024))
+                    {
+                        continue;
+                    }
+                }
+                if recall_context.is_none() {
+                    recall_context = Some(self.account_file_recall_context()?);
+                }
+                let context = recall_context.as_ref().expect("recall context initialized");
+                if !self.account_file_recalled_with(file, context)? {
+                    offer(file, false);
+                }
             }
         }
         if favorites && self.device_sync_policy().history {

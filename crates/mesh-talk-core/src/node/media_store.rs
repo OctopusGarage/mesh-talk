@@ -43,6 +43,9 @@ pub(in crate::node) const INLINE_IMAGE_LIMIT: u64 = 16 * 1024 * 1024;
 
 const MAGIC: &[u8; 8] = b"MTMEDIA1";
 const CHUNK: usize = 64 * 1024;
+pub(super) const PRESENCE_BATCH: usize = 32;
+#[cfg(test)]
+std::thread_local! { pub(super) static PRESENCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 pub(super) fn encrypted_size(size: u64) -> u64 {
     size.saturating_add(24)
@@ -350,6 +353,42 @@ impl MediaStore {
     /// Whether media bytes for `file_conv` are durably stored.
     pub fn contains(&self, file_conv: ConversationId) -> bool {
         self.path(file_conv).is_some()
+    }
+
+    /// Scheduling hint only. Release the profile connection before filesystem IO.
+    /// Duplicate locators need the ordered, paginated selection used by contains.
+    pub(super) fn present_files(&self, files: &[ConversationId]) -> HashSet<ConversationId> {
+        let fallback = || {
+            files
+                .iter()
+                .copied()
+                .filter(|&file| self.contains(file))
+                .collect()
+        };
+        if files.len() < 2 || files.len() > PRESENCE_BATCH {
+            return fallback();
+        }
+        let Some(index) = &self.index else {
+            return fallback();
+        };
+        let Ok(root) = self.checked_root() else {
+            return fallback();
+        };
+        let Ok(Some(entries)) = index.presence_page(files) else {
+            return fallback();
+        };
+        let mut seen = HashSet::new();
+        if entries.iter().any(|e| !seen.insert(e.file)) {
+            return fallback();
+        }
+        entries
+            .into_iter()
+            .filter(|e| {
+                !e.partial
+                    && std::fs::symlink_metadata(root.join(&e.name)).is_ok_and(|m| m.is_file())
+            })
+            .map(|e| e.file)
+            .collect()
     }
 
     pub fn migration_warning(&self) -> bool {
@@ -1439,6 +1478,27 @@ mod tests {
             "warm media open must load index metadata without walking historical files"
         );
         assert_eq!(store.read(indexed_id(511)).unwrap(), b"media");
+    }
+
+    #[test]
+    fn indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = indexed_store(directory.path());
+        let ids: Vec<_> = (0..32).map(indexed_id).collect();
+        for &id in &ids[..31] {
+            store.store_bytes(id, "item.png", b"ok").unwrap();
+        }
+        std::fs::remove_file(store.path(ids[1]).unwrap()).unwrap();
+        PRESENCE_READS.set(0);
+        let present = store.present_files(&ids);
+        assert_eq!(PRESENCE_READS.get(), 1);
+        assert_eq!(present.len(), 30);
+        assert!(!present.contains(&ids[1]) && !present.contains(&ids[31]));
+        store.store_bytes(ids[0], "second.jpg", b"other").unwrap();
+        PRESENCE_READS.set(0);
+        let both = store.present_files(&ids[..2]);
+        assert_eq!(PRESENCE_READS.get(), 3);
+        assert_eq!(both, HashSet::from([ids[0]]));
     }
 
     #[test]

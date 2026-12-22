@@ -7163,11 +7163,14 @@ async fn initial_attachment_selection_failure_retries_locally_without_history_re
 
 #[tokio::test]
 async fn bounded_attachment_handoff_keeps_exact_total_and_rotates_past_page() {
+    use crate::node::media_store::PRESENCE_READS;
     let (_dir, source, _receiver, _) = manifest_only_attachment_fixture(257).await;
+    PRESENCE_READS.set(0);
     let first = source
         .select_sibling_attachment_page(None, HashSet::new(), false)
         .unwrap();
     assert_eq!(first.total, 257);
+    assert_eq!(PRESENCE_READS.get(), 9, "eight pages and one tail lookup");
     assert_eq!(first.files.len(), 256);
     let next = source
         .select_sibling_attachment_page(first.after, HashSet::new(), false)

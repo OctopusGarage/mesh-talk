@@ -1037,6 +1037,16 @@ separately on a populated profile.
    `media_file_ids`. With 2,048 unrelated names, keep a miss below 100 SQLite
    VM steps and a 32-row continuation below 1,000, with no sort under either
    cold or skewed statistics. Filesystem validation still owns availability.
+   Sibling attachment selection reads up to 32 media IDs per statement and
+   at most 33 locators including the overflow sentinel. A 32-ID miss must
+   stay below 1,500 VM steps without sorting in the same fixture. Release
+   SQLite before filesystem checks. Duplicate or truncated results and
+   lookup failures use existing point checks. Retain no presence facts
+   between batches or after the selection. With 257 distinct absent files,
+   `bounded_attachment_handoff_keeps_exact_total_and_rotates_past_page`
+   requires nine media index reads. File statistics, recall and policy work
+   are separate costs. Startup and periodic repairs share this selection.
+   Add no idle wake, reservation or persistent cache.
    The live participant MAIN pager requests 20 MiB on demand. Keep the
    [connection policy](ARCHITECTURE.md) separate from the scratch pager.
    After reopening and warming 4,609 interleaved data pages, allow at most

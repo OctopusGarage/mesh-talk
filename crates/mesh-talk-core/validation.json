@@ -1654,6 +1654,8 @@
             "node::account_sync_wire::",
             "account_sync_attachment_preparation_releases_commit_guards_and_rechecks_changes",
             "account_sync_attachment_selection_does_not_park_document_scheduler",
+            "indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names",
+            "exact_file_page_seeks_past_unrelated_names_without_statistics",
             "account_history_failure_after_favorites_failure_retains_backoff",
             "account_history_negotiation_timeout_after_favorites_failure_retains_backoff"
           ]
@@ -1663,6 +1665,10 @@
         "summary": "Distinguish unavailable sibling file copies from transfer failures without starving ordinary history, documents or later available files.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",
         "invariants": [
+          {
+            "name": "Sibling selection batches at most 32 indexed media IDs per statement. Validate locators before use and check regular files outside the connection, preserve ordered fallback for ambiguous results and reacquire presence on subsequent selections.",
+            "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
           {
             "name": "One missing-attachment selection lazily prepares its account-to-conversation mapping once instead of once per missing file. This stack-local scheduling context retains no guards or recall decisions; each file keeps current eligibility, row, author and recall checks, errors propagate, and final attachment publication builds a fresh context under its existing commit checks.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"

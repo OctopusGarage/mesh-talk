@@ -195,6 +195,8 @@ impl MediaIndex {
         self.profile
             .database()
             .read(|c| {
+                #[cfg(test)]
+                super::PRESENCE_READS.set(super::PRESENCE_READS.get() + 1);
                 let mut query = c.prepare_cached(EXACT_FILE_PAGE)?;
                 let mut rows =
                     query.query(params![self.namespace, file.as_bytes().as_slice(), after])?;
@@ -206,6 +208,37 @@ impl MediaIndex {
             })
             .map_err(io)
     }
+    /// Fetch a bounded set of locators. Never infer absence from a truncated page.
+    pub(super) fn presence_page(
+        &self,
+        files: &[ConversationId],
+    ) -> std::io::Result<Option<Vec<MediaEntry>>> {
+        self.profile
+            .database()
+            .read(|c| {
+                #[cfg(test)]
+                super::PRESENCE_READS.set(super::PRESENCE_READS.get() + 1);
+                let mut query = c.prepare_cached(PRESENCE_PAGE)?;
+                query.raw_bind_parameter(1, self.namespace)?;
+                for i in 0..super::PRESENCE_BATCH {
+                    query.raw_bind_parameter(
+                        i + 2,
+                        files.get(i).map(|file| file.as_bytes().as_slice()),
+                    )?;
+                }
+                let mut rows = query.raw_query();
+                let mut entries = Vec::new();
+                while let Some(row) = rows.next()? {
+                    if entries.len() == super::PRESENCE_BATCH {
+                        return Ok(None);
+                    }
+                    entries.push(entry(row)?);
+                }
+                Ok(Some(entries))
+            })
+            .map_err(io)
+    }
+
     pub(super) fn page(
         &self,
         after: Option<&str>,
@@ -287,6 +320,14 @@ impl MediaIndex {
     }
 }
 
+// Keep a single statement shape for short tails. Bind unused slots to NULL.
+const PRESENCE_PAGE: &str = "SELECT name,file,legacy,partial,revision
+    FROM media_files INDEXED BY media_file_ids
+    WHERE namespace=CAST(?1 AS INTEGER) AND file IN (
+        ?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,
+        ?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33)
+    LIMIT 33";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +347,15 @@ mod tests {
             if analyze {
                 c.execute_batch("ANALYZE")?;
             }
+            let mut presence = c.prepare_cached(PRESENCE_PAGE)?;
+            assert_eq!(presence.parameter_count(), super::super::PRESENCE_BATCH + 1);
+            presence.raw_bind_parameter(1, 1)?;
+            for i in 2..=presence.parameter_count() {
+                presence.raw_bind_parameter(i, &[i as u8; 32])?;
+            }
+            assert!(presence.raw_query().next()?.is_none());
+            assert_eq!(presence.reset_status(StatementStatus::Sort), 0);
+            assert!(presence.reset_status(StatementStatus::VmStep) < 1500);
             for after in [None, Some("0020")] {
                 let mut rows = query.query(params![1, &[7u8; 32], after])?;
                 assert!(rows.next()?.is_none());
