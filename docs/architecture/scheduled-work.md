@@ -91,6 +91,14 @@ broad repair. A newly started full sweep consumes older roster hints.
 
 ## Desktop identity recovery
 
+The desktop host batches roster changes for one second. For the scoped
+presentation event, an unfocused main window also spaces emissions at least
+three seconds apart. The first batch after a quiet period keeps the ordinary
+delay. Main-window focus releases the extra wait, never the ordinary batch.
+Only pending changes start a wait. Keep this gate off the durable reception,
+legacy state and internal discovery paths. Exercise the watch and runtime
+replacement with `roster_watch_coalesces_outside_reception_and_rejects_retired_authority`.
+
 For presentation-only roster notifications, a visible unfocused chat reads
 the first snapshot immediately and combines later renewals into one trailing
 read per three seconds. Use the shared refresh deadline and never postpone it

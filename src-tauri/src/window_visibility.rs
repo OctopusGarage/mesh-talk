@@ -136,10 +136,27 @@ pub(crate) fn publish_minimized<R: tauri::Runtime>(window: &Window<R>) {
     }
 }
 
+/// Only the main window paces presentation hints. Unknown focus uses the
+/// ordinary foreground cadence until an explicit blur arrives.
+pub(crate) struct MainFocus(pub(crate) tokio::sync::watch::Sender<bool>);
+
+impl Default for MainFocus {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(true).0)
+    }
+}
+
 pub(crate) fn observe_window_event<R: tauri::Runtime>(
     window: &Window<R>,
     event: &tauri::WindowEvent,
 ) {
+    use tauri::Manager;
+    if window.label() == "main"
+        && let tauri::WindowEvent::Focused(focused) = event
+        && let Some(state) = window.try_state::<MainFocus>()
+    {
+        state.0.send_replace(*focused);
+    }
     if matches!(event, tauri::WindowEvent::CloseRequested { .. })
         || (matches!(event, tauri::WindowEvent::Resized(_))
             && window.is_minimized().unwrap_or(false))
@@ -240,6 +257,7 @@ mod tests {
         use tauri::Manager;
         let app = tauri::test::mock_builder()
             .manage(InitialPresentation::new(true))
+            .manage(MainFocus::default())
             .invoke_handler(tauri::generate_handler![initial_presentation_ready])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -279,7 +297,14 @@ mod tests {
                 .0
                 .load(std::sync::atomic::Ordering::SeqCst)
         );
+        let focus = app.state::<MainFocus>();
+        assert!(*focus.0.borrow());
         observe_window_event(&main.as_ref().window(), &tauri::WindowEvent::Focused(false));
+        assert!(!*focus.0.borrow());
+        observe_window_event(&other.as_ref().window(), &tauri::WindowEvent::Focused(true));
+        assert!(!*focus.0.borrow());
+        observe_window_event(&main.as_ref().window(), &tauri::WindowEvent::Focused(true));
+        assert!(*focus.0.borrow());
         observe_window_event(
             &main.as_ref().window(),
             &tauri::WindowEvent::Resized(tauri::PhysicalSize::new(900, 600)),

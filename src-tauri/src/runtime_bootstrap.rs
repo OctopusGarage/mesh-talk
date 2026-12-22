@@ -548,13 +548,29 @@ async fn forward_state_changes<R: tauri::Runtime>(
     roster_scope: Option<crate::reception_host::Scope>,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) {
+    use tokio::time::{Duration, Instant};
+    let mut focus = roster_scope.as_ref().and_then(|_| {
+        app.try_state::<crate::window_visibility::MainFocus>()
+            .map(|state| state.0.subscribe())
+    });
+    let mut next_unfocused = Instant::now();
+    let batch = Duration::from_millis(if kind == "roster" { 1000 } else { 100 });
     while changes.changed().await.is_ok() {
-        tokio::time::sleep(std::time::Duration::from_millis(if kind == "roster" {
-            1000
-        } else {
-            100
-        }))
-        .await;
+        let ordinary = Instant::now() + batch;
+        // A renewal storm must not wake the WebView just to discard a hint.
+        // Keep the first batch prompt, and never extend a pending deadline.
+        // No watch borrow, runtime guard or window query spans the wait.
+        if let Some(focus) = &mut focus
+            && next_unfocused > ordinary
+        {
+            let _ = tokio::time::timeout_at(next_unfocused, focus.wait_for(|v| *v)).await;
+        }
+        if ordinary > Instant::now() {
+            tokio::time::sleep_until(ordinary).await;
+        }
+        if focus.is_some() {
+            next_unfocused = Instant::now() + Duration::from_secs(3);
+        }
         changes.borrow_and_update();
         if authority
             .current(|_| {
@@ -1698,7 +1714,7 @@ mod tests {
         assert!(received.try_recv().is_err());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn roster_watch_coalesces_outside_reception_and_rejects_retired_authority() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
@@ -1725,6 +1741,10 @@ mod tests {
         let reception = crate::reception_host::ReceptionHostState::default();
         reception.install(scope.clone());
         app.manage(reception);
+        app.manage(crate::window_visibility::MainFocus::default());
+        let focus = app.state::<crate::window_visibility::MainFocus>();
+        focus.0.send_replace(false);
+        let start = tokio::time::Instant::now();
         let expected = serde_json::to_value(&scope).unwrap();
         let (changes, receiver) = tokio::sync::watch::channel(0);
         let task = tokio::spawn(forward_state_changes(
@@ -1743,11 +1763,42 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
                 .await
                 .unwrap(),
+            Some(("node-roster-changed", expected.clone()))
+        );
+        use std::time::Duration;
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+        changes.send_replace(101);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv())
+                .await
+                .is_err()
+        );
+        changes.send_replace(102);
+        assert_eq!(
+            received.recv().await,
+            Some(("node-roster-changed", expected.clone()))
+        );
+        assert_eq!(start.elapsed(), Duration::from_secs(4));
+        changes.send_replace(103);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1500), received.recv())
+                .await
+                .is_err()
+        );
+        focus.0.send_replace(true);
+        assert_eq!(
+            received.recv().await,
             Some(("node-roster-changed", expected))
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(5500));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), received.recv())
+                .await
+                .is_err()
         );
         let _replacement =
             RuntimeAuthority::request(session, authority.lease.clone(), node).unwrap();
-        changes.send_replace(101);
+        changes.send_replace(104);
         tokio::time::timeout(std::time::Duration::from_secs(3), task)
             .await
             .unwrap()
