@@ -2140,6 +2140,16 @@ leave work pending. Its storage answer never settles another group effect or
 proves effective canonical preference. An unsupported reverse range export finishes
 the forward MRF/MRA exchange and reports Limited rather than cycling through More.
 
+### Handshake visibility
+
+Both dial and accept read the live visibility flag under the disclosure
+gate without cloning account lists. LAN-only disclosure releases privacy
+state before interface enumeration. Keep the gate across authorization.
+Use `visibility_check_releases_privacy_state_before_interface_inventory`
+and `physical_scope_tcp_presence_preserves_lan_roster_and_hides_overlay_presence`.
+The same constant state cost applies to startup, background and interactive
+handshakes. No new polling, persistent state or per-route samples are needed.
+
 ### Selected message recall
 
 Load the current logical key and verified file aliases under one identity

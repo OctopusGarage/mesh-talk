@@ -1394,6 +1394,7 @@
             "first_send_interrupts_only_the_matching_background_owner",
             "accepted_destination_precedes_repair_and_interruption_restores_exact_trigger",
             "node::privacy_runtime::tests::tcp_pressure_",
+            "node::privacy_runtime::tests::visibility_check_",
             "transport::diagnostics::tests::",
             "completed_receipt_scope_keeps_the_authenticated_connection_for_the_next_message",
             "successful_sync_rounds_reuse_one_authenticated_tcp_connection",

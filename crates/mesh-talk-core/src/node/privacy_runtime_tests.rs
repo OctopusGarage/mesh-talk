@@ -4028,6 +4028,41 @@ pub(super) fn node(path: &Path) -> (Arc<Node>, mpsc::UnboundedReceiver<ReceivedD
 }
 
 #[tokio::test]
+async fn visibility_check_releases_privacy_state_before_interface_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = node(dir.path());
+    let endpoint = "127.0.0.1:4567".parse().unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+    node.initialize_physical_lan_only(true);
+    assert!(!node.publicly_visible_at(endpoint));
+    let weak = Arc::downgrade(&node);
+    let visibility = Arc::new(DiscoveryVisibility::with_inventory(true, move || {
+        let node = weak.upgrade().unwrap();
+        assert!(node.privacy.state.try_write().is_ok());
+        vec![crate::discovery::scope::LanInterface {
+            address: "127.0.0.1".parse().unwrap(),
+            prefix: 8,
+            index: Some(1),
+        }]
+    }));
+    node.configure_privacy(
+        dir.path(),
+        "pw",
+        &node.signed_announce("LAN", 4567),
+        visibility,
+    )
+    .unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+    assert!(!node.publicly_visible_at("192.0.2.1:4567".parse().unwrap()));
+    node.set_invisible(true).await.unwrap();
+    assert!(!node.publicly_visible_at(endpoint));
+    node.set_physical_lan_only(false).await;
+    assert!(!node.publicly_visible_at(endpoint));
+    node.set_invisible(false).await.unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+}
+
+#[tokio::test]
 async fn invisible_node_denies_stranger_before_responder_identity_auth() {
     let dir = tempfile::tempdir().unwrap();
     let (node, _) = node(dir.path());

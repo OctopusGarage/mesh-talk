@@ -258,12 +258,23 @@ impl Drop for HistoricalAuthenticationAttempt<'_> {
 }
 
 const SLOW_AUTHENTICATION_REPORT_INTERVAL: Duration = Duration::from_secs(300);
+/// All offsets refer to the same attempt, after admission. A late poll can
+/// outlive the budget even if the underlying operation ultimately succeeds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::node) struct AuthenticationTiming {
+    pub elapsed: Duration,
+    pub budget: Duration,
+    pub armed: Duration,
+    pub tcp_ready: Option<Duration>,
+    pub returned: Duration,
+    pub expired: bool,
+}
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(in crate::node) struct SlowAuthenticationSummary {
     pub attempts: u64,
     pub failures: u64,
     pub historical: u64,
-    pub longest: Duration,
+    pub longest: AuthenticationTiming,
 }
 #[derive(Default)]
 struct SlowAuthenticationDiagnostics {
@@ -274,19 +285,19 @@ impl SlowAuthenticationDiagnostics {
     fn observe(
         &mut self,
         now: Instant,
-        elapsed: Duration,
+        timing: AuthenticationTiming,
         authenticated: bool,
         historical: bool,
         interactive: bool,
     ) -> Option<SlowAuthenticationSummary> {
-        if elapsed < Duration::from_secs(2) {
+        if timing.elapsed < Duration::from_secs(2) {
             return None;
         }
         let one = SlowAuthenticationSummary {
             attempts: 1,
             failures: u64::from(!authenticated),
             historical: u64::from(historical),
-            longest: elapsed,
+            longest: timing,
         };
         // Explicit user actions retain their own diagnostic; they cannot reset
         // the background window or turn background noise into repeated reports.
@@ -296,7 +307,9 @@ impl SlowAuthenticationDiagnostics {
         self.pending.attempts = self.pending.attempts.saturating_add(1);
         self.pending.failures = self.pending.failures.saturating_add(one.failures);
         self.pending.historical = self.pending.historical.saturating_add(one.historical);
-        self.pending.longest = self.pending.longest.max(elapsed);
+        if timing.elapsed > self.pending.longest.elapsed {
+            self.pending.longest = timing;
+        }
         if self.next_report.is_some_and(|next| now < next) {
             return None;
         }
@@ -656,7 +669,7 @@ impl SessionPool {
 
     pub(in crate::node) fn observe_slow_authentication(
         &self,
-        elapsed: Duration,
+        timing: AuthenticationTiming,
         authenticated: bool,
         historical: bool,
         interactive: bool,
@@ -666,7 +679,7 @@ impl SessionPool {
             .unwrap()
             .observe(
                 Instant::now(),
-                elapsed,
+                timing,
                 authenticated,
                 historical,
                 interactive,
@@ -2324,51 +2337,78 @@ mod tests {
         );
     }
 
+    fn timing(seconds: u64) -> AuthenticationTiming {
+        AuthenticationTiming {
+            elapsed: Duration::from_secs(seconds),
+            returned: Duration::from_secs(seconds),
+            budget: Duration::from_secs(10),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn slow_authentication_keeps_the_longest_attempt_offsets_together() {
+        let now = Instant::now();
+        let mut diagnostics = SlowAuthenticationDiagnostics::default();
+        diagnostics
+            .observe(now, timing(3), false, false, false)
+            .unwrap();
+        let late = AuthenticationTiming {
+            elapsed: Duration::from_secs(178),
+            budget: Duration::from_secs(20),
+            armed: Duration::from_millis(4),
+            tcp_ready: Some(Duration::from_millis(30)),
+            returned: Duration::from_secs(175),
+            expired: true,
+        };
+        assert!(diagnostics.observe(now, late, false, true, false).is_none());
+        let report = diagnostics
+            .observe(
+                now + SLOW_AUTHENTICATION_REPORT_INTERVAL,
+                timing(9),
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(report.longest, late);
+        assert_eq!(report.failures, 1);
+        assert_eq!(report.attempts, 2);
+    }
+
     #[test]
     fn slow_authentication_diagnostics_coalesce_background_and_preserve_interactive_reports() {
         let now = Instant::now();
         let mut diagnostics = SlowAuthenticationDiagnostics::default();
         assert!(
             diagnostics
-                .observe(now, Duration::from_secs(1), false, true, false)
+                .observe(now, timing(1), false, true, false)
                 .is_none()
         );
         assert_eq!(
-            diagnostics.observe(now, Duration::from_secs(10), false, true, false),
+            diagnostics.observe(now, timing(10), false, true, false),
             Some(SlowAuthenticationSummary {
                 attempts: 1,
                 failures: 1,
                 historical: 1,
-                longest: Duration::from_secs(10)
+                longest: timing(10)
             })
         );
         assert!(
             diagnostics
-                .observe(
-                    now + Duration::from_secs(1),
-                    Duration::from_secs(10),
-                    false,
-                    true,
-                    false
-                )
+                .observe(now + Duration::from_secs(1), timing(10), false, true, false)
                 .is_none()
         );
         assert!(
             diagnostics
-                .observe(
-                    now + Duration::from_secs(2),
-                    Duration::from_secs(3),
-                    true,
-                    false,
-                    false
-                )
+                .observe(now + Duration::from_secs(2), timing(3), true, false, false)
                 .is_none()
         );
         assert_eq!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(299),
-                    Duration::from_secs(4),
+                    timing(4),
                     false,
                     false,
                     true
@@ -2380,7 +2420,7 @@ mod tests {
         assert_eq!(
             diagnostics.observe(
                 now + Duration::from_secs(300),
-                Duration::from_secs(8),
+                timing(8),
                 false,
                 true,
                 false
@@ -2389,14 +2429,14 @@ mod tests {
                 attempts: 3,
                 failures: 2,
                 historical: 2,
-                longest: Duration::from_secs(10)
+                longest: timing(10)
             })
         );
         assert!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(301),
-                    Duration::from_secs(10),
+                    timing(10),
                     false,
                     true,
                     false
@@ -2407,7 +2447,7 @@ mod tests {
         let mut independent = SlowAuthenticationDiagnostics::default();
         assert!(
             independent
-                .observe(now, Duration::from_secs(3), false, false, false)
+                .observe(now, timing(3), false, false, false)
                 .is_some()
         );
     }
@@ -2421,19 +2461,19 @@ mod tests {
                 attempts: u64::MAX,
                 failures: u64::MAX,
                 historical: u64::MAX,
-                longest: Duration::from_secs(10),
+                longest: timing(10),
             },
         };
         assert!(
             diagnostics
-                .observe(now, Duration::from_secs(3), false, true, false)
+                .observe(now, timing(3), false, true, false)
                 .is_none()
         );
         assert_eq!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(300),
-                    Duration::from_secs(3),
+                    timing(3),
                     false,
                     true,
                     false

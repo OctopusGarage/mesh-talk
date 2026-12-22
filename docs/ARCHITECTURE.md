@@ -800,8 +800,9 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
     departed peer's ICMP port-unreachable response as receive error 10054. Local
     socket failures remain fatal and are logged with their OS error.
     The roster and encrypted route cache retain multiple addresses per device and
-    a pinned dial staggers up to two candidate handshakes by 200 ms, with a
-    ten-second authentication deadline per candidate. Every attempt owns separate
+    a pinned dial staggers up to two candidate handshakes by 200 ms. Each
+    candidate starts with a ten-second cold authentication budget and adapts
+    within three to twenty seconds. Every attempt owns separate
     TCP capacity permits; cancellation drops losing attempts. An obsolete LAN
     endpoint accepting TCP through a proxy cannot block the first alternate route
     for a full handshake deadline. Reusing an existing durable contact grant does
@@ -3097,6 +3098,16 @@ Two fixed archive positions preserve write order across clock changes and bursts
 Startup attempts to adopt recent dated archives from older builds. On migration
 failure the live logger still starts and emits a fixed warning. Failed writes retain a
 saturating drop counter. The next successful write reports the loss.
+Slow outbound authentication summaries retain offsets from the longest
+attempt after socket admission. The budget is the selected timeout duration.
+Armed, TCP ready and returned are elapsed milliseconds from that attempt's
+start. Ignore the TCP offset when ready is false. Expired means the outer
+timeout fired. Returned precedes local result bookkeeping and max elapsed
+includes it. A late return can reflect a delayed poll or synchronous work.
+These fields contain no endpoint or account identifiers. The background
+summary retains one sample and counters for five minutes between reports.
+Interactive attempts report separately.
+
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
 boundary failure and a synchronous sync-refresh listener exception each emit one

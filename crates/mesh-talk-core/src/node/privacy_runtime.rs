@@ -1166,18 +1166,26 @@ impl Node {
     // peers stay visible to their actual LAN neighbors while overlay contacts
     // receive private presence. Use the connected endpoint, including IPv6 scope.
     fn publicly_visible_at(&self, endpoint: std::net::SocketAddr) -> bool {
-        if self.privacy_snapshot().invisible {
-            return false;
-        }
-        if !self.physical_lan_only() {
-            return true;
-        }
-        self.privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned")
-            .as_ref()
-            .is_some_and(|state| state.visibility.accepts_source(endpoint))
+        // Dial and accept hold the disclosure gate. Never copy either account
+        // list or hold the state lock while enumerating host interfaces.
+        let visibility = {
+            let privacy = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock not poisoned");
+            let Some(state) = privacy.as_ref() else {
+                return !self.physical_lan_only();
+            };
+            if state.policy.invisible() {
+                return false;
+            }
+            if !self.physical_lan_only() {
+                return true;
+            }
+            Arc::clone(&state.visibility)
+        };
+        visibility.accepts_source(endpoint)
     }
 
     fn own_presence(&self) -> Option<Announce> {
@@ -1966,9 +1974,11 @@ impl Node {
                     }
                     drop(waiting);
                     let started = std::time::Instant::now();
-                    let mut tcp_connected = false;
-                    let result = tokio::time::timeout(
-                        self.sessions.authentication_timeout(expected, candidate),
+                    let mut tcp_ready = None;
+                    let budget = self.sessions.authentication_timeout(expected, candidate);
+                    let armed = started.elapsed();
+                    let outcome = tokio::time::timeout(
+                        budget,
                         async {
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
@@ -1990,7 +2000,7 @@ impl Node {
                                 }
                                 connection?
                             };
-                            tcp_connected = true;
+                            tcp_ready = Some(started.elapsed());
                             let recovering = self.privacy.state.read().expect("privacy lock").as_ref()
                                 .is_some_and(|state| state.routes.has_failure(expected, candidate.ip()));
                             if recovering && let Some(state) = self.privacy.state.write().expect("privacy lock").as_mut() {
@@ -2037,8 +2047,10 @@ impl Node {
                             channel
                         },
                     )
-                    .await
-                    .unwrap_or_else(|_| {
+                    .await;
+                    let returned = started.elapsed();
+                    let expired = outcome.is_err();
+                    let result = outcome.unwrap_or_else(|_| {
                         self.sessions.authentication_timed_out(expected, candidate);
                         Err(super::session_pool::DialFailure::RemoteTimeout.transport())
                     });
@@ -2050,7 +2062,7 @@ impl Node {
                             if purpose == DialPurpose::ScheduledProbe {
                                 activity(Activity::HistoricalScheduled);
                             }
-                            if !tcp_connected {
+                            if tcp_ready.is_none() {
                                 activity(Activity::HistoricalConnect);
                             }
                         }
@@ -2073,17 +2085,23 @@ impl Node {
                             {
                                 self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
                             }
-                            activity(match (historical, tcp_connected) {
+                            activity(match (historical, tcp_ready.is_some()) {
                                 (true, true) => Activity::SlowCachedHandshake,
                                 (true, false) => Activity::SlowCachedConnect,
                                 (false, true) => Activity::SlowHandshake,
                                 (false, false) => Activity::SlowConnect,
                             });
                         }
-                        if let Some(summary) = self.sessions.observe_slow_authentication(elapsed, result.is_ok(), historical, interactive) {
+                        let timing = super::session_pool::AuthenticationTiming {
+                            elapsed, budget, armed, tcp_ready, returned, expired,
+                        };
+                        if let Some(summary) = self.sessions.observe_slow_authentication(timing, result.is_ok(), historical, interactive) {
+                            let peak = summary.longest;
                             log::warn!(target: "mesh_talk::delivery",
-                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} interactive={}",
-                                summary.attempts, summary.failures, summary.historical, summary.longest.as_millis(), interactive);
+                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} interactive={} peak_budget_ms={} peak_armed_ms={} peak_tcp_ready={} peak_tcp_ms={} peak_returned_ms={} peak_expired={}",
+                                summary.attempts, summary.failures, summary.historical, peak.elapsed.as_millis(), interactive,
+                                peak.budget.as_millis(), peak.armed.as_millis(), peak.tcp_ready.is_some(),
+                                peak.tcp_ready.unwrap_or_default().as_millis(), peak.returned.as_millis(), peak.expired);
                         }
                     }
                     result.map(|channel| (channel, permits, started.elapsed()))
