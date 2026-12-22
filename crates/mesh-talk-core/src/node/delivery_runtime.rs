@@ -533,6 +533,8 @@ pub(in crate::node) struct FileTransfer {
     route: Option<(bool, crate::discovery::roster::PeerRecord)>,
     opaque: Option<super::opaque_relay::OpaqueMailboxProgress>,
     relay_custody: Option<(ConversationId, EventId)>,
+    // Scheduler only. Removed before handing the socket back to a worker.
+    retry_observed_files: Option<u64>,
     held_observation: Option<RelayHeldObservation>,
     recipient_observation: Option<HeldPeer>,
 }
@@ -558,6 +560,7 @@ impl FileTransfer {
             route: None,
             opaque: None,
             relay_custody: None,
+            retry_observed_files: None,
             held_observation: None,
             recipient_observation: None,
         }
@@ -888,6 +891,35 @@ impl FileDeliveryScheduler {
         self.advance_at(node, std::time::Instant::now());
     }
 
+    // Only a clean, already admitted continuation can reuse the retry
+    // fingerprint. Current I/O authority remains entirely with the worker.
+    fn step_routes(
+        &self,
+        node: &Node,
+        key: FileKey,
+        transfer: &FileTransfer,
+        files: u64,
+        now: std::time::Instant,
+    ) -> (FileRoutes, bool) {
+        if transfer.retry_observed_files == Some(files)
+            && !matches!(transfer.phase, FilePhase::Dial)
+            && self
+                .retries
+                .status(&key)
+                .is_some_and(|s| !s.reserved && s.next <= now)
+            && node.file_destination_current(&transfer.file, &transfer.destination)
+        {
+            let routes = node.file_route_inputs(&transfer.destination, true, true);
+            if !self.retries.routes_changed(&key, &routes) {
+                return (routes, true);
+            }
+        }
+        (
+            node.file_retry_routes(&transfer.file, &transfer.destination),
+            false,
+        )
+    }
+
     fn advance_at(&mut self, node: &std::sync::Arc<Node>, now: std::time::Instant) {
         // Each exchange owns its socket until a clean protocol boundary. Slow
         // peers consume one bounded worker, never the serial delivery loop.
@@ -914,7 +946,7 @@ impl FileDeliveryScheduler {
                 return;
             };
             let files = *node.file_changes.borrow();
-            let routes = node.file_retry_routes(&transfer.file, &transfer.destination);
+            let (routes, reused) = self.step_routes(node, key, transfer, files, now);
             let Some((token, evicted)) = self.retries.reserve(key, routes.clone(), now) else {
                 // Cooled/capacity-deferred keys retain durable intent but own no
                 // transfer or socket slot. The scan cursor already passed them.
@@ -933,7 +965,8 @@ impl FileDeliveryScheduler {
                 self.transfers.len() + self.workers.len(),
                 std::sync::atomic::Ordering::SeqCst,
             );
-            let transfer = self.transfers.remove(&key).unwrap();
+            let mut transfer = self.transfers.remove(&key).unwrap();
+            transfer.retry_observed_files = None;
             let file = transfer.file.clone();
             let destination = transfer.destination.clone();
             let node = node.clone();
@@ -946,8 +979,10 @@ impl FileDeliveryScheduler {
                     key,
                     transfers,
                     FileStepCompletion {
-                        // A denied or failed read cannot suppress a later observation.
-                        observed_files: routes.custody.then_some(files),
+                        // A reused hint must never qualify a new failure cooldown.
+                        observed_files: (routes.custody
+                            && (!reused || matches!(outcome, FileStepOutcome::Clean(false))))
+                        .then_some(files),
                         token,
                         routes,
                         outcome,
@@ -1032,7 +1067,7 @@ impl FileDeliveryScheduler {
             // Failure never manufactures an immediate wake.
             return false;
         }
-        if let Some(transfer) = transfers.remove(&key) {
+        if let Some(mut transfer) = transfers.remove(&key) {
             let kind = match transfer.phase {
                 FilePhase::RelayHeld => transfer.held_observation.and_then(|mut observation| {
                     let generation = node.privacy.generation.load(Ordering::Acquire);
@@ -1047,6 +1082,7 @@ impl FileDeliveryScheduler {
                     observed_files: None,
                 }),
                 _ => {
+                    transfer.retry_observed_files = completion.observed_files;
                     self.transfers.insert(key, transfer);
                     // This admitted transfer owns its next exchange. The
                     // durable destination, receipt and peer queues did not change.
@@ -4812,6 +4848,7 @@ impl Node {
 
     /// Encrypted custody is independent of the recipient's local download
     /// approval. An explicit refusal still stops further custody publication.
+    #[track_caller]
     fn file_relay_custody_current(
         &self,
         file: &super::delivery_store::FileCard,
@@ -4821,6 +4858,7 @@ impl Node {
             && self.file_dispatch_consent_allows(file, destination)
     }
 
+    #[track_caller]
     fn file_dispatch_consent_allows(
         &self,
         file: &super::delivery_store::FileCard,
@@ -7952,6 +7990,91 @@ mod diagnostic_tests {
         ));
         assert_eq!(scheduler.pending_cursor, Some(key));
         assert_eq!(scheduler.active_cursor, Some(key));
+    }
+
+    #[tokio::test]
+    async fn file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let source = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&DeviceIdentity::generate(), &account, "Bob", 9);
+        let (node, _, _) = node_with_files(
+            source.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let path = source.path().join("continuation.bin");
+        std::fs::write(&path, b"continued transfer").unwrap();
+        let (id, _) = node
+            .enqueue_file_to_account(&account.account_id(), &path, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        let card = node.delivery.lock().unwrap().file_card(id).unwrap().clone();
+        let destination = card.destinations[0].clone();
+        let key = (id, destination.binding.event_id);
+        let mut scheduler = super::FileDeliveryScheduler::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+        let now = std::time::Instant::now();
+        let files = *node.file_changes.borrow();
+        let mut transfer = super::FileTransfer::new(card.clone(), destination.clone());
+        let (routes, reused) = scheduler.step_routes(&node, key, &transfer, files, now);
+        assert!(!reused && routes.custody);
+        transfer.phase = super::FilePhase::RelayChunksLegacy;
+        let reads = || {
+            node.file_consent
+                .lock()
+                .unwrap()
+                .remote_decision_reads
+                .get()
+        };
+        let before = reads();
+        for _ in 0..64 {
+            let token = scheduler
+                .retries
+                .reserve(key, routes.clone(), now)
+                .unwrap()
+                .0;
+            assert!(scheduler.finish_at(
+                &node,
+                Ok((
+                    key,
+                    std::collections::HashMap::from([(key, transfer)]),
+                    super::FileStepCompletion {
+                        observed_files: Some(files),
+                        token,
+                        routes: routes.clone(),
+                        outcome: super::FileStepOutcome::Clean(false),
+                    }
+                )),
+                &mut diagnostic,
+                now
+            ));
+            transfer = scheduler.transfers.remove(&key).unwrap();
+            let (step, reused) = scheduler.step_routes(&node, key, &transfer, files, now);
+            assert!(reused);
+            assert_eq!(step, routes);
+        }
+        assert_eq!(reads() - before, 0);
+        node.note_file_progress_change();
+        let changed = *node.file_changes.borrow();
+        assert!(!scheduler.step_routes(&node, key, &transfer, changed, now).1);
+        assert_eq!(reads() - before, 1);
+        node.roster.lock().unwrap().forget(&proof.public());
+        assert!(!scheduler.step_routes(&node, key, &transfer, files, now).1);
+        assert_eq!(reads() - before, 2);
+        node.record_outgoing_file_consent(
+            key.0,
+            key.1,
+            crate::eventlog::sync::FileConsentStatus::Declined,
+        )
+        .unwrap();
+        assert!(!node.file_relay_custody_current(&card, &destination));
+        let (refused, reused) =
+            scheduler.step_routes(&node, key, &transfer, *node.file_changes.borrow(), now);
+        assert!(!reused && !refused.custody);
     }
 
     #[tokio::test]

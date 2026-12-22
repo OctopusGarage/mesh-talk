@@ -1250,6 +1250,13 @@ separately on a populated profile.
    optional file generation per reservation and parked retry, even after
    exhausting all candidates and releasing the socket.
    A changed generation, new endpoint or due retry must recheck consent.
+   During a clean transfer, keep at most one optional file generation per
+   admitted destination between steps. Compare current eligibility and the
+   complete retry route set before reuse. Require zero scheduler decision
+   reads over 64 unchanged continuations. Discard the hint before dispatch
+   and on failure, eviction, cancellation or completion. Startup and redial
+   always begin with a fresh observation. This adds no idle work.
+   Exercise `file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`.
    See `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`.
    Delivery recovery validates the installed outbox against the device and
    account once per replay. Qualify new message and receipt rows on insertion

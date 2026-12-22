@@ -644,6 +644,7 @@ impl Node {
         Ok(previous.is_none())
     }
 
+    #[track_caller]
     pub(in crate::node) fn outgoing_file_consent_status(
         &self,
         card: EventId,

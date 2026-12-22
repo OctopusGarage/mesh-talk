@@ -2056,9 +2056,10 @@ A retained, authenticated receipt waiting for its original keeps a bounded hint
 in the profile delivery owner. When either delivery key appears, authenticate
 again before committing its outcome. See [desktop resource limits](performance-requirements.md).
 
-Private file retry pacing may reuse an unchanged scheduling observation only
-to defer a failed destination. Keep consent and route authority with the
-worker and the indexed store. See [scheduled work](architecture/scheduled-work.md).
+Private file retry pacing may reuse an unchanged scheduling observation
+to defer a failed destination or continue a clean, admitted transfer on
+unchanged routes. A reused observation cannot qualify a new failure cooldown.
+Keep consent and route authority with the worker and the indexed store. See [scheduled work](architecture/scheduled-work.md).
 
 When preparing a file consent control, read the signed decision and its action
 sequence from the same selected row. A legacy policy generation cannot establish

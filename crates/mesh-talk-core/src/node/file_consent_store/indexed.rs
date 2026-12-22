@@ -638,6 +638,7 @@ impl IndexedFileConsentStore {
             })
             .transpose()
     }
+    #[track_caller]
     pub(crate) fn remote_decision(&self, id: EventId) -> Result<Option<ReceiveDecision>, LogError> {
         self.source.profile().database().read(|c| {
             #[cfg(test)]

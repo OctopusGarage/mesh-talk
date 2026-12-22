@@ -1183,6 +1183,12 @@ the file generation before the consent read and carry it across completion.
 A changed generation or failed observation must force fresh evidence.
 `failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`
 checks the read boundary, deadline, refusal and new endpoint.
+For clean file continuations, remove the scheduling hint before worker
+handoff. Verify that unchanged reservations skip redundant reads while
+the worker still observes refusal. Cover the scheduler with
+`file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`
+and live authority with
+`retained_relay_file_exchange_rechecks_signed_consent_and_relay_role`.
 A successful ownership check over installed rows can survive deletion and
 matching insertions under the same store lock. Every insertion must extend or
 invalidate that proof; reopening starts with an unqualified store. Pending WAL

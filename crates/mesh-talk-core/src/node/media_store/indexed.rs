@@ -187,6 +187,7 @@ impl MediaIndex {
    Ok(())
   }).map_err(io)
     }
+    #[track_caller]
     pub(super) fn exact(
         &self,
         file: ConversationId,

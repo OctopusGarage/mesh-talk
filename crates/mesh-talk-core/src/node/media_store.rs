@@ -340,6 +340,7 @@ impl MediaStore {
 
     /// Resolve the stored file for `file_conv` regardless of extension (the accessor knows
     /// only the conv id). Returns the first match whose stem is the conv hex.
+    #[track_caller]
     pub fn path(&self, file_conv: ConversationId) -> Option<PathBuf> {
         match self.selected_file(file_conv) {
             Ok(file) => file.map(|(path, _)| path),
@@ -351,6 +352,7 @@ impl MediaStore {
     }
 
     /// Whether media bytes for `file_conv` are durably stored.
+    #[track_caller]
     pub fn contains(&self, file_conv: ConversationId) -> bool {
         self.path(file_conv).is_some()
     }
@@ -1042,6 +1044,7 @@ impl MediaStore {
         index.finish_import()
     }
 
+    #[track_caller]
     fn selected_file(&self, file: ConversationId) -> std::io::Result<Option<(PathBuf, bool)>> {
         let root = self.checked_root()?;
         if let Some(index) = &self.index {

@@ -3197,6 +3197,9 @@ account profile data and attachment consent owners use the static aliases
 File message identity and file consent storage use `identity_indexed.rs`
 and `file_consent_indexed.rs`. Group file consent snapshots propagate the
 caller to distinguish fetch, admission, custody checks and retries.
+Private file consent reads propagate their caller through the dispatch
+checks to distinguish retry scheduling from live authorization. Exact media
+lookups propagate through path and presence helpers to their callers.
 Selection and checkpoint presentation use `selection_preparation.rs`
 and `presentation_preparation.rs` for their preparation modules.
 Participant authority reads propagate the static caller through the shared
