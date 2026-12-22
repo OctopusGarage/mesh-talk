@@ -330,25 +330,53 @@ impl GuardedSyncStore<'_> {
             .ok_or(LogError::StaleCursor)?
             .park();
         let scope = self.prepared_scope(view.conversation, purpose);
-        let retired = self
-            .node
-            .prepared_sync_views
-            .lock()
-            .expect("cache")
-            .insert_range(
-                scope,
-                stamp,
-                bytes,
-                sql_bytes,
-                RetainedSelection {
-                    purpose,
-                    denied: self.denied,
-                    inbound: self.inbound,
-                    pull_only: self.pull_only,
-                    view,
-                },
-                std::time::Instant::now(),
-            );
+        // A concurrent recent-only request may finish after a complete
+        // source index was returned. Never displace that exact cut with an
+        // untouched builder. Checkouts still requalify the parked selection.
+        let recent_only = purpose == Purpose::Ordinary
+            && view.recent_ready.load(Ordering::Acquire)
+            && view.metadata_stamp.is_some()
+            && view
+                .range_checkpoint
+                .get_mut()
+                .expect("owned checkpoint")
+                .is_none()
+            && view.range.get_mut().expect("owned range").is_pristine()
+            && view
+                .range_receiver
+                .get_mut()
+                .expect("owned receiver")
+                .is_pristine();
+        let mut cache = self.node.prepared_sync_views.lock().expect("cache");
+        if recent_only
+            && let Some(parked) = cache.parked_mut(&scope)
+            && parked.view.metadata_stamp == view.metadata_stamp
+            && parked
+                .view
+                .range
+                .get_mut()
+                .expect("parked range")
+                .snapshot()
+                .is_some()
+        {
+            drop(cache);
+            return Ok(None);
+        }
+        let retired = cache.insert_range(
+            scope,
+            stamp,
+            bytes,
+            sql_bytes,
+            RetainedSelection {
+                purpose,
+                denied: self.denied,
+                inbound: self.inbound,
+                pull_only: self.pull_only,
+                view,
+            },
+            std::time::Instant::now(),
+        );
+        drop(cache);
         if !retired.is_empty() {
             activity(Activity::ViewDisplaced);
         }

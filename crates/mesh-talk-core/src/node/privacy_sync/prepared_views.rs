@@ -78,6 +78,15 @@ impl<T> PreparedCache<T> {
         self.entries.iter().any(|entry| &entry.scope == scope)
     }
 
+    /// Inspect an exclusively parked value without checking it out, refreshing
+    /// its age or changing either charge. Never perform I/O under this guard.
+    pub(super) fn parked_mut(&mut self, scope: &Scope) -> Option<&mut T> {
+        self.entries
+            .iter_mut()
+            .find(|entry| &entry.scope == scope)
+            .map(|entry| &mut entry.value)
+    }
+
     pub(super) fn accepts_bytes(bytes: usize) -> bool {
         #[cfg(test)]
         if REJECT_IDLE.with(|flag| flag.get()) {

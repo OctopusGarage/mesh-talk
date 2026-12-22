@@ -167,6 +167,14 @@ impl<C> RangeBuild<C> {
         self.ready
             .then(|| RangeSnapshot(self.owned.clone(), self.token))
     }
+    pub(crate) fn is_pristine(&self) -> bool {
+        !self.ready
+            && !self.resetting
+            && self.cursor.is_none()
+            && self.owned.sql.is_none()
+            && self.owned.revision() == 0
+    }
+
     /// Lease a complete outgoing subset for a pristine receiver. Never retain
     /// the Arc in the receiver build: the next append needs exclusive access.
     pub(crate) fn borrow_complete_source(
@@ -175,11 +183,7 @@ impl<C> RangeBuild<C> {
         selection: [u8; 16],
         selected: u64,
     ) -> Result<Option<RangeSnapshot>, LogError> {
-        if self.ready
-            || self.resetting
-            || self.cursor.is_some()
-            || self.owned.sql.is_some()
-            || self.owned.revision() != 0
+        if !self.is_pristine()
             || selected == 0
             || !source
                 .0

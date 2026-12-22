@@ -391,7 +391,17 @@ mod production_tests {
                     RangeProgress::Unsupported => panic!("group range unsupported"),
                 })
                 .unwrap();
+            // A second request starts while the completed index is still
+            // checked out. Its recent-only result returns last.
+            let late = store.open_view(&group).unwrap();
+            let page = (0..512)
+                .map(|_| store.recent_page(&late, None, 200, PAGE_BYTES).unwrap())
+                .find(|page| page.status != RecentStatus::More)
+                .expect("recent preparation must finish");
+            assert_eq!(page.status, RecentStatus::Ready);
+            assert!(page.next.is_none());
             assert!(store.retain_range_view(view).unwrap().is_none());
+            assert!(store.retain_range_view(late).unwrap().is_none());
             token
         };
         let (a, b) = tokio::io::duplex(256 * 1024);
