@@ -4,12 +4,19 @@ import {
   storageKey,
   protect,
   unprotect,
+  stageArchive,
+  archivePage,
   checkpoint,
   restore,
 } from "./message-storage.js";
 export { localPreference, saveDraft } from "./message-storage.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
-import { loadDevice, openDatabase, savedBinding } from "./device.js";
+import {
+  loadDevice,
+  borrowDatabase,
+  releaseDatabase,
+  savedBinding,
+} from "./device.js";
 import { outboxPolicy, receiptIsLive, type OutboxPolicy } from "./envelope.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
 import { federatedMailbox, wrapMail, openMail } from "./mailbox.js";
@@ -102,6 +109,7 @@ export interface View extends Array<
     state?: string;
   }
 > {
+  archive?: Inbox["archive"];
   lastDelivery?: string;
   recover?: boolean;
   more?: boolean;
@@ -149,7 +157,11 @@ async function rebaseDrafts(
   office: Office,
 ) {
   const pending: Row[] = await result(
-    db.transaction("outbox").objectStore("outbox").getAll(),
+    db
+      .transaction("outbox")
+      .objectStore("outbox")
+      .index("conversation")
+      .getAll([account, peer.device]),
   );
   const replacements: Replacement[] = [];
   const author = new Uint8Array(
@@ -241,7 +253,7 @@ export async function queueText(
     throw Error("Send route changed");
   const device = await loadDevice();
   return navigator.locks.request("mesh-talk-pwa/dm/" + scope, async () => {
-    const db = await openDatabase();
+    const db = await borrowDatabase();
     try {
       const key = await storageKey(db);
       const last = await result(
@@ -289,7 +301,9 @@ export async function queueText(
           clock: prepared.clock ?? Date.now(),
           text,
         });
-      current.inbox.messages = recentMessages(current.inbox.messages);
+      const before = current.inbox.messages;
+      current.inbox.messages = recentMessages(before);
+      const archive = await stageArchive(key, current.inbox, before);
       const saved = await checkpoint(
         key,
         scope,
@@ -299,7 +313,7 @@ export async function queueText(
       );
       const draft = await protect(key, prepared.eventId, { text, peer });
       const tx = db.transaction(
-          ["outbox", "sessions", "sentHistory", "identity"],
+          ["outbox", "sessions", "sentHistory", "identity", "archive"],
           "readwrite",
         ),
         done = committed(tx);
@@ -342,6 +356,7 @@ export async function queueText(
         const record = await result(store.get(editor.name));
         if (record?.revision === editor.revision) store.delete(editor.name);
       }
+      archive(tx);
       tx.objectStore("sessions").put(saved, scope);
       if (intent) outbox.delete(intent.eventId);
       const row: Row = {
@@ -368,7 +383,7 @@ export async function queueText(
       await done;
       return intent ? row : prepared.eventId;
     } finally {
-      db.close();
+      releaseDatabase(db);
     }
   });
 }
@@ -382,13 +397,18 @@ export async function hasOfficeWork(target: Target, office?: Office) {
     "mesh-talk-account-v1",
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   try {
     const scope = account + "/" + target.device;
     const tx = db.transaction(["sessions", "outbox"]);
     const [record, rows] = await Promise.all([
       result(tx.objectStore("sessions").get(scope)),
-      result(tx.objectStore("outbox").getAll()),
+      result(
+        tx
+          .objectStore("outbox")
+          .index("conversation")
+          .getAll([account, target.device]),
+      ),
     ]);
     if (
       rows.some(
@@ -403,7 +423,7 @@ export async function hasOfficeWork(target: Target, office?: Office) {
     const session = await restore(await storageKey(db), scope, record);
     return !!office && !!session.inbox?.pendingReceipts?.[office.key];
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
 
@@ -574,10 +594,14 @@ export async function pendingWork(target: Target, office?: Office) {
     "mesh-talk-account-v1",
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   try {
     const rows: Row[] = await result(
-      db.transaction("outbox").objectStore("outbox").getAll(),
+      db
+        .transaction("outbox")
+        .objectStore("outbox")
+        .index("conversation")
+        .getAll([owner, target.device]),
     );
     const now = Date.now();
     const waiting: Row[] = [];
@@ -592,7 +616,7 @@ export async function pendingWork(target: Target, office?: Office) {
     if (eligible.length) return "ready";
     return "route";
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
 // Discover work from durable intents, never from the visible conversation list.
@@ -602,10 +626,14 @@ export async function pendingDestinations(binding: Binding) {
     "mesh-talk-account-v1",
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   try {
     const rows: Row[] = await result(
-      db.transaction("outbox").objectStore("outbox").getAll(),
+      db
+        .transaction("outbox")
+        .objectStore("outbox")
+        .index("owner")
+        .getAll(account),
     );
     const groups = new Map<string, Row[]>();
     for (const row of rows) {
@@ -655,7 +683,7 @@ export async function pendingDestinations(binding: Binding) {
     }
     return work;
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
 
@@ -679,7 +707,7 @@ export async function deliverPending(
     Uint8Array.from(binding.certificate.account_ed25519_pub),
   );
   return navigator.locks.request("mesh-talk-pwa/submission", async () => {
-    const db = await openDatabase();
+    const db = await borrowDatabase();
     let attempted;
     try {
       const store = db.transaction("outbox").objectStore("outbox");
@@ -689,7 +717,9 @@ export async function deliverPending(
         ? (
             await Promise.all(eventIds.map((id) => result(store.get(id))))
           ).filter(Boolean)
-        : await result(store.getAll());
+        : await result(
+            store.index("conversation").getAll([owner, target.device]),
+          );
       rows.sort(
         (a, b) =>
           a.recipient.localeCompare(b.recipient) || a.sequence - b.sequence,
@@ -915,7 +945,7 @@ export async function deliverPending(
       }
       throw error;
     } finally {
-      db.close();
+      releaseDatabase(db);
     }
   });
 }
@@ -949,7 +979,7 @@ export async function resumeSentHistory(binding?: Binding) {
     { ifAvailable: true },
     async (owner) => {
       if (!owner) return;
-      const db = await openDatabase();
+      const db = await borrowDatabase();
       try {
         const key = await storageKey(db);
         const range = historyRange(account);
@@ -993,7 +1023,7 @@ export async function resumeSentHistory(binding?: Binding) {
           }
         }
       } finally {
-        db.close();
+        releaseDatabase(db);
       }
     },
   );
@@ -1029,7 +1059,7 @@ async function mirrorSent(
     { ifAvailable: !wait },
     async (owner) => {
       if (!owner) return;
-      const db = await openDatabase();
+      const db = await borrowDatabase();
       try {
         const key = await storageKey(db);
         const range = historyRange(scope);
@@ -1092,7 +1122,7 @@ async function mirrorSent(
           }
         }
       } finally {
-        db.close();
+        releaseDatabase(db);
       }
     },
   );
@@ -1131,6 +1161,7 @@ async function visibleMessages(db: IDBDatabase, inbox: Inbox) {
   rows.forEach((row, i) => {
     row.id = inbox.messages[i].id ?? inbox.messages[i].native;
   });
+  rows.archive = inbox.archive;
   rows.lastDelivery = inbox.lastDelivery;
   return rows;
 }
@@ -1166,7 +1197,7 @@ export async function replies(
     lock,
     async (): Promise<View> => {
       guard?.();
-      const db = await openDatabase();
+      const db = await borrowDatabase();
       try {
         const last = await result(
           db.transaction("sessions").objectStore("sessions").get(scope),
@@ -1253,7 +1284,16 @@ export async function replies(
               !last ||
               JSON.stringify(inbox.messages) !== JSON.stringify(messages)
             ) {
+              const displaced = inbox.messages.filter(
+                (m) =>
+                  m.clock <= (messages[0]?.clock ?? 0) &&
+                  messages.length === 32,
+              );
               inbox.messages = messages;
+              const archive = await stageArchive(key, inbox, [
+                ...displaced,
+                ...merged,
+              ]);
               const saved = await checkpoint(
                 key,
                 scope,
@@ -1261,8 +1301,9 @@ export async function replies(
                 current.next,
                 inbox,
               );
-              const tx = db.transaction("sessions", "readwrite"),
+              const tx = db.transaction(["sessions", "archive"], "readwrite"),
                 done = committed(tx);
+              archive(tx);
               tx.objectStore("sessions").put(saved, scope);
               await done;
               iv = hex(saved.iv);
@@ -1318,6 +1359,9 @@ export async function replies(
             confirmed?: { eventId: string; name: string; record: Sealed },
             replacements: Replacement[] = [],
           ) {
+            const before = inbox.messages;
+            inbox.messages = recentMessages(before);
+            const archive = await stageArchive(key, inbox, before);
             const saved = await checkpoint(
               key,
               scope,
@@ -1326,10 +1370,11 @@ export async function replies(
               inbox,
             );
             const tx = db.transaction(
-              ["sessions", "outbox", "sentHistory"],
+              ["sessions", "outbox", "sentHistory", "archive"],
               "readwrite",
             );
             const done = committed(tx);
+            archive(tx);
             tx.objectStore("sessions").put(saved, scope);
             const store = tx.objectStore("outbox");
             if (confirmed) {
@@ -1548,7 +1593,7 @@ export async function replies(
                   text: reply.text,
                   clock: reply.clock,
                 });
-              inbox.messages = recentMessages(inbox.messages);
+
               {
                 const receipt = await makeReceipt(
                   device,
@@ -1612,7 +1657,7 @@ export async function replies(
         rows.offices = offices;
         return rows;
       } finally {
-        db.close();
+        releaseDatabase(db);
       }
     },
   );
@@ -1628,7 +1673,7 @@ export async function replies(
     const sender = retryDevice;
     void navigator.locks
       .request("mesh-talk-pwa/submission", async () => {
-        const db = await openDatabase();
+        const db = await borrowDatabase();
         try {
           await depositHistory(
             db,
@@ -1641,7 +1686,7 @@ export async function replies(
             { retryIds },
           );
         } finally {
-          db.close();
+          releaseDatabase(db);
         }
       })
       .catch(() => {
@@ -1662,4 +1707,14 @@ export async function replies(
     return updated;
   }
   return history;
+}
+
+export async function olderMessages(refs: NonNullable<Inbox["archive"]>) {
+  const db = await borrowDatabase();
+  try {
+    const messages = await archivePage(db, await storageKey(db), refs);
+    return await visibleMessages(db, { messages, sequence: 0 });
+  } finally {
+    releaseDatabase(db);
+  }
 }

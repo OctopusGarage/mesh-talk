@@ -1135,3 +1135,51 @@ main header #avatar {
   font-weight: 600;
   margin-bottom: 0.5rem;
 }
+
+#read-older {
+  margin: 0 auto 0.75rem;
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+}
+#read-older:not([hidden]) {
+  display: block;
+}
+#older-history[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: 80dvh;
+}
+#older-history :is(header, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+#older-history h2 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+#older-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+}
+#older-list li {
+  margin: 0 0 0.625rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  padding: 0.7rem;
+  border-radius: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#older-list small {
+  display: block;
+  margin-bottom: 0.25rem;
+  opacity: 0.76;
+}
+#storage-status:not([hidden]) {
+  display: block;
+  padding: 0.75rem 1rem;
+}

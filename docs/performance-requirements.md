@@ -709,6 +709,20 @@ Cancel the wait and remove both ICE listeners on retirement. Do no ICE work
 while idle. Verify selected candidate types and stopped tracks in the
 [phone call fixture](post-office-federation.md#foreground-phone-notifications).
 
+On the phone, share identity restoration and a foreground database handle.
+Close idle borrowed connections on hide. No background polling is required.
+Scope queue queries to the account or conversation. Keep 32 visible messages
+and at most 256 older encrypted records per conversation, read in pages of
+32. Publish and evict archive records in the existing session transaction.
+Defer worker startup to storage work. Serialize large jobs with one in-flight
+worker request. Above 256 KiB a recoverable contact directory may use two
+alternating OPFS files with independently authenticated 256 KiB chunks
+up to 32 MiB per file. Keep the published slot until the replacement commits.
+The directory JSON still materializes in memory. This is not a streaming
+attachment protocol. Exercise v4 upgrade, concurrent restore, failed pointer
+publication, tampering and unchanged ciphertext across lock changes in
+`scripts/validation/pwa-mobile.mjs`. Measure physical-device memory separately.
+
 The separate gateway directory considers at most 32 live LAN listener
 identities in stable key order, plus eight configured suggestions. Keep the
 16 approved office and six active office socket budgets independent. Use

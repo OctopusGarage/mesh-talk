@@ -1887,9 +1887,23 @@ local Workers runtime.
 
 The PWA app lock is independent. Enable it in Settings and keep the local
 passkey available. A platform authenticator with PRF is required. Close other
-app windows for key rotation. Each store is limited to 8192 keys and migration
-to 32 MiB of ciphertext total. Oversized or damaged records abort rotation.
-Losing this passkey can make local history unrecoverable. A new pairing cannot
-decrypt that history. The app lock protects encrypted records including drafts
-and sessions. It does not rotate the nonextractable device identity or erase
-all device metadata.
+app windows before changing the lock. New installations encrypt local records
+with a random data key. The PRF-derived key or a local non-exportable key
+protects its envelope. Changing the lock atomically replaces that envelope
+and the lock marker. Existing direct keys require one conversion on the
+first change. Only that conversion has the 8,192 keys per store and 32 MiB
+ciphertext limits. A failure leaves the old records and lock intact.
+
+The lock gates application access to the device identity. The original
+non-exportable signing key and Safari-compatible wrapped exchange identity
+remain in IndexedDB. This does not provide hardware isolation or protect
+against malicious code executing in the same origin. Losing the passkey
+can make local history unrecoverable. New pairing cannot decrypt it.
+
+IndexedDB v5 upgrades v4 in place, adding account and conversation indexes
+and an encrypted recent archive. Close older windows before upgrading.
+An old v4-only bundle cannot open a v5 database. Recover with a compatible
+bundle and keep site data intact. Application code never deletes a device
+identity after a transport denial. The desktop remains the authority for
+revocation. Browser storage persistence is a best-effort request at pairing,
+and clearing site data removes keys as well as ciphertext.

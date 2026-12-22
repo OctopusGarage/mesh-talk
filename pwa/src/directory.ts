@@ -1,4 +1,9 @@
-import { loadDevice, openDatabase, savedBinding } from "./device.js";
+import {
+  loadDevice,
+  borrowDatabase,
+  releaseDatabase,
+  savedBinding,
+} from "./device.js";
 import type { Binding } from "./device.js";
 import type { DeviceKeys } from "./message.js";
 import type { Office } from "./office-request.js";
@@ -264,12 +269,12 @@ function partition(contacts: Contact[], limit: number) {
 }
 
 async function directoryCodec(scope: string) {
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   let key: CryptoKey;
   try {
     key = await storageKey(db);
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 
   async function seal(id: string, value: unknown) {

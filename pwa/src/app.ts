@@ -26,6 +26,7 @@ import {
   pendingWork,
   pendingDestinations,
   temporaryDeliveryFailure,
+  olderMessages,
   openHistory,
   resumeSentHistory,
   verifySentHistory,
@@ -485,6 +486,21 @@ function selectRoot(index: number, reset = false) {
     $("settings").hidden =
       index === 2;
   if (index === 2) {
+    void navigator.storage
+      ?.estimate?.()
+      .then(({ usage, quota }) => {
+        const low =
+          usage !== undefined &&
+          quota &&
+          (usage > quota * 0.9 || quota - usage < 16 * 1024 * 1024);
+        $("storage-status").hidden = !low;
+        if (low)
+          $("storage-status").textContent = t(
+            "Storage is low. Free space on this device. Keep Mesh Talk site data to preserve your keys.",
+            "存储空间不足。请释放设备空间，保留 Mesh Talk 网站数据以免丢失密钥。",
+          );
+      })
+      .catch(() => {});
     $("computer-name").textContent = new URL(required(linked).gateway).host;
   } else {
     $("choose").classList.toggle("directory", index === 1);
@@ -521,6 +537,7 @@ for (const button of $("preferences").querySelectorAll<HTMLElement>(
 let returning = false,
   returnDevice: string | undefined;
 function show(next: string) {
+  if (next !== "chat") ($("older-history") as HTMLDialogElement).close();
   voice.reset();
   returning = screen === "chat" && next === "choose";
   if (screen === "choose" && next === "chat" && rootIndex !== 2) {
@@ -2390,8 +2407,64 @@ function checkOnOpen() {
     } else check();
   }
 }
+const archiveDialog = $("older-history") as HTMLDialogElement;
+let archiveRefs: View["archive"],
+  archivePage = 0,
+  archiveVisit = 0;
+archiveDialog.onclose = () => {
+  archiveVisit++;
+  $("older-list").replaceChildren();
+};
+$("close-older").onclick = () => archiveDialog.close();
+$("close-older").setAttribute("aria-label", t("Close", "关闭"));
+$("read-older").onclick = () => {
+  const refs = archiveRefs,
+    owner = recipient;
+  if (!refs?.length || !owner) return;
+  archiveDialog.showModal();
+  const read = async (page: number) => {
+    const token = ++archiveVisit;
+    const end = refs.length - page * 32;
+    const list = $("older-list");
+    list.replaceChildren();
+    $("older-status").textContent = t("Loading…", "读取中…");
+    ($("older-page") as HTMLButtonElement).disabled = end <= 32;
+    ($("newer-page") as HTMLButtonElement).disabled = page === 0;
+    archivePage = page;
+    try {
+      const rows = await olderMessages(refs.slice(Math.max(0, end - 32), end));
+      if (token !== archiveVisit || recipient !== owner || !archiveDialog.open)
+        return;
+      for (const row of rows) {
+        const li = document.createElement("li"),
+          info = document.createElement("small");
+        info.textContent =
+          (row.own ? t("You", "我") : owner.name) +
+          " · " +
+          new Date(row.clock).toLocaleString();
+        li.append(info, document.createTextNode(row.text));
+        list.append(li);
+      }
+      list.scrollTop = list.scrollHeight;
+      $("older-status").textContent =
+        page + 1 + " / " + Math.ceil(refs.length / 32);
+    } catch {
+      if (token === archiveVisit)
+        $("older-status").textContent = t(
+          "Reopen history to retry.",
+          "请重新打开历史记录。",
+        );
+    }
+  };
+  $("older-page").onclick = () => void read(archivePage + 1);
+  $("newer-page").onclick = () => void read(archivePage - 1);
+  void read(0);
+};
 function paint(rows: View, bottom = false, opening = false) {
   if (!recipient) return;
+  if (opening) archiveDialog.close();
+  archiveRefs = rows.archive;
+  $("read-older").hidden = !archiveRefs?.length;
   const changed =
     deliveredCopy?.id !== rows.lastDelivery ||
     deliveredCopy?.peer !== recipient;

@@ -26,6 +26,22 @@
     <script type="module" src="./app.js"></script>
   </head>
   <body>
+    <dialog id="older-history" aria-labelledby="older-title">
+      <header>
+        <h2 id="older-title" data-zh="本机较早消息">Earlier on this device</h2>
+        <button class="icon" id="close-older" aria-label="Close">
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m6 6 12 12M18 6 6 18" />
+          </svg>
+        </button>
+      </header>
+      <ol id="older-list"></ol>
+      <footer>
+        <button id="older-page" data-zh="更早">Older</button
+        ><span id="older-status" role="status"></span
+        ><button id="newer-page" data-zh="更新">Newer</button>
+      </footer>
+    </dialog>
     <dialog id="privacy-gate">
       <h2>Mesh Talk</h2>
       <p id="privacy-status" role="status"></p>
@@ -75,7 +91,9 @@
         </div>
         <button class="icon" id="audio-call" aria-haspopup="dialog" hidden>
           <svg aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M4 3h4l2 5-3 2a16 16 0 0 0 7 7l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 2 5c0-1 1-2 2-2Z"/>
+            <path
+              d="M4 3h4l2 5-3 2a16 16 0 0 0 7 7l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 2 5c0-1 1-2 2-2Z"
+            />
           </svg>
         </button>
         <button
@@ -126,7 +144,9 @@
       </aside>
       <aside id="network-welcome" hidden>
         <button id="review-network" aria-haspopup="dialog">
-          <strong data-zh="已配对 · 查看连接设置">Linked · Review connections</strong>
+          <strong data-zh="已配对 · 查看连接设置"
+            >Linked · Review connections</strong
+          >
           <span id="welcome-counts"></span>
         </button>
         <button id="skip-network" data-zh="稍后">Later</button>
@@ -264,8 +284,8 @@
             data-zh="配对后，手机会自动验证同账号电脑和推荐的邮局，并在前台向已接入的邮局共享在线状态。局域网证书请在连接详情中核对。"
           >
             Your phone checks your linked computers and their suggested offices.
-            It shares online status with connected offices while open. Review LAN
-            certificates in Connection details.
+            It shares online status with connected offices while open. Review
+            LAN certificates in Connection details.
           </p>
           <p id="scan-note" hidden></p>
           <div id="gateway-certificate" hidden></div>
@@ -372,6 +392,7 @@
         </div>
         <h2 data-zh="应用">App</h2>
         <div class="pref-group">
+          <small id="storage-status" role="status" hidden></small>
           <button id="app-lock">
             <svg aria-hidden="true"><use href="#lock" /></svg
             ><span data-zh="应用锁">App lock</span>
@@ -477,6 +498,9 @@
               ><svg><use href="#lock" /></svg
               ><span data-zh="端到端加密">End-to-end encrypted</span></small
             >
+            <button id="read-older" hidden data-zh="查看更早消息">
+              Earlier messages
+            </button>
             <div id="empty">
               <div class="avatar" id="empty-avatar"></div>
               <h1 data-zh="打个招呼吧">Say hello</h1>
@@ -561,7 +585,9 @@
         >Scan only a Mesh Talk code from your computer</small
       >
       <p id="camera-help" role="status" hidden></p>
-      <button id="retry-scan" class="primary" data-zh="重新打开相机" hidden>Retry camera</button>
+      <button id="retry-scan" class="primary" data-zh="重新打开相机" hidden>
+        Retry camera
+      </button>
       <button id="stop-scan" data-common="common.cancel" data-zh="取消">
         Cancel
       </button>
@@ -573,14 +599,22 @@
         <span data-zh="语音线路">Audio route</span>
         <select id="voice-transport" aria-describedby="voice-issuer">
           <option value="direct" data-zh="仅直连">Direct only</option>
-          <option value="all" data-zh="允许中继，优先直连">Prefer direct, allow relay</option>
+          <option value="all" data-zh="允许中继，优先直连">
+            Prefer direct, allow relay
+          </option>
           <option value="relay" data-zh="仅中继">Relay only</option>
         </select>
         <small id="voice-issuer"></small>
       </label>
-      <button id="voice-check" data-zh="本机测试麦克风（不发送音频）">Test microphone locally · No audio sent</button>
-      <button id="voice-wait" data-zh="允许接听最多 20 秒">Allow a call for up to 20 seconds</button>
-      <button id="voice-start" class="primary" data-zh="呼叫这台设备">Call this device</button>
+      <button id="voice-check" data-zh="本机测试麦克风（不发送音频）">
+        Test microphone locally · No audio sent
+      </button>
+      <button id="voice-wait" data-zh="允许接听最多 20 秒">
+        Allow a call for up to 20 seconds
+      </button>
+      <button id="voice-start" class="primary" data-zh="呼叫这台设备">
+        Call this device
+      </button>
       <button id="voice-end"></button>
       <audio id="voice-output" autoplay></audio>
     </dialog>
@@ -592,22 +626,30 @@
         </button>
       </div>
       <section id="network-summary" hidden>
-        <h2 data-zh="同账号电脑与推荐邮局">Your computers and suggested offices</h2>
+        <h2 data-zh="同账号电脑与推荐邮局">
+          Your computers and suggested offices
+        </h2>
         <p id="network-counts"></p>
-        <button id="verify-network" type="button" data-zh="验证全部节点身份">Verify all node identities</button>
+        <button id="verify-network" type="button" data-zh="验证全部节点身份">
+          Verify all node identities
+        </button>
         <p id="network-result" role="status" hidden></p>
         <details>
           <summary data-zh="查看地址">Show addresses</summary>
           <ul id="network-addresses"></ul>
         </details>
-        <p data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。">
-          Open a chat to check suggested offices. Only approved offices join automatic routing.
+        <p
+          data-zh="打开聊天后会自动验证推荐邮局。只有通过权限验证的邮局才会加入自动选路。"
+        >
+          Open a chat to check suggested offices. Only approved offices join
+          automatic routing.
         </p>
       </section>
       <section id="network-trust" hidden>
         <h2 data-zh="局域网证书">LAN certificates</h2>
         <p data-zh="同一张证书只需安装一次。已能连接的设备无需重复设置。">
-          Install each verified certificate once. Skip devices that already connect.
+          Install each verified certificate once. Skip devices that already
+          connect.
         </p>
         <div id="network-roots"></div>
       </section>

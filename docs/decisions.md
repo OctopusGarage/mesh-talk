@@ -2554,8 +2554,12 @@ Keep challenges ephemeral and recheck device authority after verification.
 Only a matching device, mailbox and operation may consume a challenge.
 For subscriptions, bind the token, endpoint and both push keys. Consume
 the match before verification so a failed response cannot be replayed.
-Rotate encrypted records on an exclusive maintenance
-launch before admitting writers. Trigger private mailbox alerts only from new
+Change the local data-key envelope on an exclusive maintenance launch
+before admitting writers. Only direct-key legacy stores need an atomic
+record migration. Keep device signing and exchange identities stable.
+The live page owns the shared IndexedDB connection and key handles. Do not
+cache mutable ratchets across writers. Read the last committed checkpoint
+under the existing conversation lock. See [PWA app lock](post-office-federation.md#pwa-app-lock). Trigger private mailbox alerts only from new
 bridge deposits. Commit native alert deadlines with new custody and use
 the HTTP listener lifetime for sending. Preserve the subscription revision
 across handoffs and guard completion against replacement. Treat notification

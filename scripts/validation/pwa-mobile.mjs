@@ -10,7 +10,12 @@ const site =
   process.env.PWA_TEST_SITE ||
   fileURLToPath(new URL("../../tmp/site/", import.meta.url));
 
-async function install(browser, model, origin = "https://example.org") {
+async function install(
+  browser,
+  model,
+  origin = "https://example.org",
+  legacy = false,
+) {
   const page = await browser.newPage(devices[model]);
   page.setDefaultTimeout(6000);
   page.on("pageerror", (e) => console.error(e.message));
@@ -42,6 +47,39 @@ async function install(browser, model, origin = "https://example.org") {
       },
     },
   );
+  if (legacy) {
+    await page.goto(origin + "/mesh-talk/pwa/device.js");
+    await page.evaluate(async () => {
+      const { result, committed, protect } =
+        await import("./message-storage.js");
+      const request = indexedDB.open("mesh-talk-pwa-devices", 4);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        for (const name of ["identity", "sessions", "sentHistory"])
+          db.createObjectStore(name);
+        db.createObjectStore("outbox", { keyPath: "eventId" });
+      };
+      const db = await result(request);
+      const key = await crypto.subtle.generateKey(
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"],
+      );
+      const sample = await protect(key, "legacy", "preserved");
+      const tx = db.transaction(["identity", "outbox"], "readwrite"),
+        done = committed(tx);
+      tx.objectStore("identity").put(key, "message-storage-key");
+      tx.objectStore("identity").put(sample, "legacy");
+      for (let i = 0; i < 256; i++)
+        tx.objectStore("outbox").put({
+          eventId: String(i),
+          account: "a",
+          recipient: i === 1 ? "b" : "c",
+        });
+      await done;
+      db.close();
+    });
+  }
   await page.goto(origin + "/mesh-talk/pwa/");
   const ready = () =>
     page.waitForFunction(() => document.querySelector("#launch").hidden);
@@ -95,6 +133,7 @@ export async function startOfficeAuthenticator() {
 export async function checkMobile(request, { push = true } = {}) {
   const browser = await chromium.launch();
   try {
+    await checkStorage(browser);
     const identity = (page) =>
       page.evaluate(async () => {
         const { loadDevice, deviceId, savedBinding } =
@@ -116,6 +155,21 @@ export async function checkMobile(request, { push = true } = {}) {
         value,
       );
     await read("original");
+    const ciphertext = () =>
+      page.evaluate(async () => {
+        const { openDatabase } = await import("./device.js");
+        const { result } = await import("./message-storage.js");
+        const db = await openDatabase();
+        try {
+          const row = await result(
+            db.transaction("identity").objectStore("identity").get("sample"),
+          );
+          return [...new Uint8Array(row.encrypted)];
+        } finally {
+          db.close();
+        }
+      });
+    const original = await ciphertext();
     const change = async () => {
       await page.evaluate(() => document.querySelector("#app-lock").click());
       await page.locator("#privacy-action").waitFor();
@@ -145,10 +199,13 @@ export async function checkMobile(request, { push = true } = {}) {
     await page.locator("#privacy-action").click();
     await ready();
     assert.equal(await read(), "original");
+    assert.deepEqual(await ciphertext(), original);
     await read("updated");
+    const updated = await ciphertext();
     await change();
     await ready();
     assert.equal(await read(), "updated");
+    assert.deepEqual(await ciphertext(), updated);
     console.log(
       "Passkey rotation, lock, unlock, protected write and removal passed",
     );
@@ -313,7 +370,21 @@ export async function checkMobile(request, { push = true } = {}) {
       .waitFor();
     await assert.rejects(read(), /Locked/);
     await assert.rejects(read("replacement"), /Locked/);
-    assert.deepEqual(await identity(page), phone);
+    await assert.rejects(identity(page), /Locked/);
+    const retained = await page.evaluate(async () => {
+      const { openDatabase, deviceId } = await import("./device.js");
+      const { result } = await import("./message-storage.js");
+      const db = await openDatabase();
+      try {
+        const saved = await result(
+          db.transaction("identity").objectStore("identity").get("local"),
+        );
+        return deviceId(saved);
+      } finally {
+        db.close();
+      }
+    });
+    assert.equal(retained, phone.id);
     console.log(
       "Missing local PRF credential kept the original installation locked after reload",
     );
@@ -379,4 +450,194 @@ async function checkProviderSwitch(page) {
   console.log(
     "Provider switch cancellation, unavailable API, changed selection, failure and retry passed",
   );
+}
+
+// Run in a separate profile so legacy data, fault injection and quota-shaped
+// fixtures cannot affect office credentials or the chat acceptance scenario.
+export async function checkStorage(browser) {
+  const { page, ready } = await install(
+    browser,
+    "iPhone 13",
+    "https://legacy.example.org",
+    true,
+  );
+  try {
+    const inspect = () =>
+      page.evaluate(async () => {
+        const { localPreference } = await import("./message-storage.js");
+        return [
+          await localPreference("legacy"),
+          (await localPreference("directory/test"))?.length,
+        ];
+      });
+    const exercise = await page.evaluate(async () => {
+      const { loadDevice, borrowDatabase, releaseDatabase } =
+        await import("./device.js");
+      const {
+        localPreference,
+        stageArchive,
+        archivePage,
+        storageKey,
+        result,
+        committed,
+      } = await import("./message-storage.js");
+      const devices = await Promise.all(
+        Array.from({ length: 50 }, () => loadDevice()),
+      );
+      if (new Set(devices).size !== 1) throw Error("Repeated identity restore");
+      const db = await borrowDatabase();
+      const key = await storageKey(db);
+      if (key.extractable || key !== (await storageKey(db)))
+        throw Error("Unexpected key lifecycle");
+      const rows = await result(
+        db
+          .transaction("outbox")
+          .objectStore("outbox")
+          .index("conversation")
+          .getAll(["a", "b"]),
+      );
+      if (rows.length !== 1 || rows[0].eventId !== "1")
+        throw Error("Queue index lost data");
+      const inbox = { messages: [] };
+      const entries = Array.from({ length: 260 }, (_, i) => ({
+        id: String(i),
+        clock: i,
+        text: "fixture-" + i,
+      }));
+      const archive = await stageArchive(key, inbox, entries);
+      const tx = db.transaction("archive", "readwrite"),
+        done = committed(tx);
+      archive(tx);
+      await done;
+      const refs = inbox.archive.slice(-32);
+      const messages = await archivePage(db, key, refs);
+      if (
+        inbox.archive.length !== 256 ||
+        messages[0].clock !== 228 ||
+        messages.at(-1).clock !== 259
+      )
+        throw Error("History order or retention");
+      await localPreference("page-refs", refs);
+      releaseDatabase(db);
+      return db.version;
+    });
+    assert.equal(exercise, 5);
+    assert.equal((await inspect())[0], "preserved");
+    await page.evaluate(() => document.querySelector("#app-lock").click());
+    const action = page.locator("#privacy-action");
+    await action.filter({ hasText: "Turn on" }).click();
+    await action.filter({ hasText: "Unlock" }).waitFor();
+    await assert.rejects(inspect(), /Locked/);
+    await action.click();
+    await ready();
+    assert.equal((await inspect())[0], "preserved");
+    const info = await page.evaluate(async () => {
+      const { borrowDatabase, releaseDatabase } = await import("./device.js");
+      const { localPreference, archivePage, storageKey, result } =
+        await import("./message-storage.js");
+      const db = await borrowDatabase(),
+        key = await storageKey(db);
+      const rows = await archivePage(
+        db,
+        key,
+        await localPreference("page-refs"),
+      );
+      if (rows[0].text !== "fixture-228") throw Error("Unreadable legacy page");
+      const data = "private".repeat(150000);
+      const start = performance.now();
+      await localPreference("directory/test", data);
+      const stored = () =>
+        result(
+          db
+            .transaction("identity")
+            .objectStore("identity")
+            .get("directory/test"),
+        );
+      const first = await stored();
+      if (first.slot !== 0 || first.encrypted.byteLength > 1024)
+        throw Error("Missing encrypted file");
+      // Abort pointer publication after writing the other slot.
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        const req = put.apply(this, args);
+        if (args[1] === "directory/test") this.transaction.abort();
+        return req;
+      };
+      let aborted = false;
+      try {
+        await localPreference("directory/test", data + "new");
+      } catch {
+        aborted = true;
+      } finally {
+        IDBObjectStore.prototype.put = put;
+      }
+      if (!aborted || (await localPreference("directory/test")) !== data)
+        throw Error("Lost prior slot");
+      await localPreference("directory/test", data + "ok");
+      if ((await stored()).slot !== 1) throw Error("Failed slot recovery");
+      releaseDatabase(db);
+      return {
+        bytes: data.length,
+        writeAbortReadRewriteMs: Math.round(performance.now() - start),
+      };
+    });
+    await page.evaluate(() => document.querySelector("#app-lock").click());
+    await action.filter({ hasText: "Turn off" }).click();
+    await ready();
+    assert.deepEqual(await inspect(), ["preserved", info.bytes + 2]);
+    await page.evaluate(async () => {
+      const dir = await navigator.storage.getDirectory();
+      for await (const [name, handle] of dir.entries()) {
+        if (!name.startsWith("mesh-directory-") || !name.endsWith("-1"))
+          continue;
+        const bytes = new Uint8Array(
+          await (await handle.getFile()).arrayBuffer(),
+        );
+        bytes[40] ^= 1;
+        const writer = await handle.createWritable();
+        await writer.write(bytes);
+        await writer.close();
+      }
+    });
+    await assert.rejects(inspect());
+    await page.reload();
+    await ready();
+    await page.evaluate(async () => {
+      const { localPreference, result } = await import("./message-storage.js");
+      const { openDatabase } = await import("./device.js");
+      const db = await openDatabase();
+      const worker = window.Worker;
+      const directory = navigator.storage.getDirectory;
+      try {
+        window.Worker = undefined;
+        navigator.storage.getDirectory = async () => {
+          throw new DOMException("Unavailable", "NotSupportedError");
+        };
+        const value = "fallback".repeat(40000);
+        await localPreference("directory/test", value);
+        const row = await result(
+          db
+            .transaction("identity")
+            .objectStore("identity")
+            .get("directory/test"),
+        );
+        if (
+          row.slot !== undefined ||
+          !(row.encrypted instanceof ArrayBuffer) ||
+          (await localPreference("directory/test")) !== value
+        )
+          throw Error("Encrypted IndexedDB fallback failed");
+      } finally {
+        window.Worker = worker;
+        navigator.storage.getDirectory = directory;
+        db.close();
+      }
+    });
+    console.log(
+      "Verified v4 migration, 256 indexed drafts, 50 shared restores, bounded encrypted pages, OPFS rollback and corruption rejection",
+      info,
+    );
+  } finally {
+    await page.context().close();
+  }
 }

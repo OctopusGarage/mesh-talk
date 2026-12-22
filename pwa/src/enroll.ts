@@ -123,4 +123,6 @@ export async function enroll(text: string, verified: () => void) {
     source: invitation.source,
     certificate: cert,
   });
+  // Best effort after explicit pairing. Storage policy cannot undo enrollment.
+  void navigator.storage?.persist?.().catch(() => {});
 }

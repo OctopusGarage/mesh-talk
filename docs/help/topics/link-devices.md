@@ -375,7 +375,11 @@ Find device IDs and the option to link again under **Devices and pairing**.
 Type a message and tap **Send**. **Sent to computer** means your paired
 computer accepted the message for delivery. **Delivered** confirms receipt.
 The other person replies in the usual conversation. Keep the chat open to
-check for replies. It shows up to 32 recent messages. A notification opens its conversation. Reloading an open chat keeps it visible.
+check for replies. The chat shows the latest 32 messages. Tap **Earlier messages**
+when available to browse up to 256 older messages saved on this installation,
+32 at a time. This local window does not backfill messages already discarded.
+Keep site data when freeing space. Clearing it removes the phone keys and
+local messages. A notification opens its conversation. Reloading an open chat keeps it visible.
 
 The phone keeps up to 256 pending messages. Open the original chat and keep
 it in the foreground after reconnecting. Mesh Talk retries saved messages

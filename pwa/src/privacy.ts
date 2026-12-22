@@ -1,4 +1,4 @@
-import { openDatabase } from "./device.js";
+import { openDatabase, retireDevice, onRetire } from "./device.js";
 import { hex, unhex, utf8 } from "./wire.js";
 import type { Bytes } from "./wire.js";
 
@@ -10,7 +10,62 @@ interface LockConfig {
   check: ArrayBuffer;
 }
 type Challenge = Omit<LockConfig, "check"> & { check?: ArrayBuffer };
-type StorageKey = CryptoKey | { locked: string };
+type Protector = CryptoKey | { locked: string };
+interface Envelope {
+  version: 1;
+  protector: Protector;
+  iv: Bytes;
+  sealed: ArrayBuffer;
+}
+export type StorageKey = Protector | Envelope;
+const context = utf8("mesh-talk/local-storage/v1");
+const makeProtector = () =>
+  crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+    "encrypt",
+    "decrypt",
+  ]);
+async function sealSecret(
+  raw: Bytes,
+  key: CryptoKey,
+  protector: Protector,
+): Promise<Envelope> {
+  const iv = random().slice(0, 12);
+  return {
+    version: 1,
+    protector,
+    iv,
+    sealed: await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, additionalData: context },
+      key,
+      raw,
+    ),
+  };
+}
+async function openSecret(record: Envelope, key: CryptoKey) {
+  if (record.version !== 1) throw Error("Unknown storage format");
+  return new Uint8Array(
+    await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: record.iv, additionalData: context },
+      key,
+      record.sealed,
+    ),
+  );
+}
+export async function createStorageKey() {
+  const key = await makeProtector(),
+    raw = random();
+  try {
+    return await sealSecret(raw, key, key);
+  } finally {
+    raw.fill(0);
+  }
+}
+function importSecret(raw: Bytes) {
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, [
+    "encrypt",
+    "decrypt",
+  ]);
+}
 interface ProtectedField {
   iv: Bytes;
   encrypted: ArrayBuffer;
@@ -25,7 +80,22 @@ const read = <T>(req: IDBRequest<T>) =>
     req.onerror = () => reject(req.error);
   });
 let unlocked: { id: string; key: CryptoKey } | null = null;
-export function unlockKey(record: StorageKey) {
+onRetire(() => {
+  unlocked = null;
+});
+export async function unlockKey(record: StorageKey): Promise<CryptoKey> {
+  if (!("protector" in record)) return resolveProtector(record);
+  const raw = await openSecret(record, resolveProtector(record.protector));
+  try {
+    return await importSecret(raw);
+  } finally {
+    raw.fill(0);
+  }
+}
+export function isUnlocked(id: string) {
+  return !!unlocked && unlocked.id === id;
+}
+function resolveProtector(record: Protector) {
   if (!("locked" in record)) return record;
   if (unlocked?.id !== record.locked) throw Error("Locked");
   return unlocked.key;
@@ -74,7 +144,14 @@ async function rotate(db: IDBDatabase, config: LockConfig | null | undefined) {
   const prior: StorageKey | undefined = await read(
     db.transaction(store).objectStore(store).get(name),
   );
-  let old: CryptoKey | undefined, next: CryptoKey, record: StorageKey;
+  const previous = prior && "protector" in prior ? prior.protector : prior;
+  if (
+    config
+      ? !previous || !("locked" in previous) || previous.locked !== config.id
+      : previous && "locked" in previous
+  )
+    throw Error("Inconsistent app lock");
+  let old: CryptoKey | undefined, next: CryptoKey, protector: Protector;
   if (config) {
     old = await derive(config);
     next = await crypto.subtle.generateKey(
@@ -83,10 +160,9 @@ async function rotate(db: IDBDatabase, config: LockConfig | null | undefined) {
       ["encrypt", "decrypt"],
     );
     config = null;
-    record = next;
+    protector = next;
   } else {
-    if (prior && "locked" in prior) throw Error("Locked");
-    old = prior;
+    old = previous as CryptoKey | undefined;
     const credential = await navigator.credentials.create({
       publicKey: {
         rp: { name: "Mesh Talk" },
@@ -124,12 +200,23 @@ async function rotate(db: IDBDatabase, config: LockConfig | null | undefined) {
     );
     config = { ...challenge, check };
     await derive(config);
-    record = { locked: config.id };
+    protector = { locked: config.id };
   }
-  const names = [...db.objectStoreNames];
+  // Legacy, non-exportable data keys require one atomic conversion. Future
+  // lock changes only replace the envelope and lock marker, even for OPFS.
+  const modern = prior && "protector" in prior;
+  const raw = modern ? await openSecret(prior, old!) : random();
+  let record: Envelope;
+  try {
+    record = await sealSecret(raw, next, protector);
+    if (!modern) next = await importSecret(raw);
+  } finally {
+    raw.fill(0);
+  }
+  const names = modern ? ["identity"] : [...db.objectStoreNames];
   const changes: { table: string; id: IDBValidKey; value: unknown }[] = [];
   let total = 0;
-  for (const table of names) {
+  for (const table of modern ? [] : names) {
     const keys = await read(
       db.transaction(table).objectStore(table).getAllKeys(undefined, 8193),
     );
@@ -150,13 +237,16 @@ async function rotate(db: IDBDatabase, config: LockConfig | null | undefined) {
         old,
         field.encrypted,
       );
-      field.iv = random().slice(0, 12);
-      field.encrypted = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv: field.iv, additionalData },
-        next,
-        bytes,
-      );
-      new Uint8Array(bytes).fill(0);
+      try {
+        field.iv = random().slice(0, 12);
+        field.encrypted = await crypto.subtle.encrypt(
+          { name: "AES-GCM", iv: field.iv, additionalData },
+          next,
+          bytes,
+        );
+      } finally {
+        new Uint8Array(bytes).fill(0);
+      }
       changes.push({ table, id, value });
     }
   }
@@ -290,7 +380,7 @@ export async function privacy(t: Translate) {
               localStorage.setItem(marker, timeout.value);
             const expire = () => {
               document.documentElement.classList.add("private");
-              unlocked = null;
+              retireDevice();
               location.reload();
             };
             const visibility = () => {

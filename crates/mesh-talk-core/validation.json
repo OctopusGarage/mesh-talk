@@ -67,6 +67,10 @@
             "reference": "docs/post-office-federation.md#phone-directory-replicas"
           },
           {
+            "name": "Upgrading a v4 phone preserves identity and queued messages. After conversion, lock changes replace the envelope without rewriting ciphertext. Failed directory publication leaves the previously committed slot readable.",
+            "reference": "docs/post-office-federation.md#pwa-app-lock"
+          },
+          {
             "name": "Fresh browser launches share one committed device. Identity and ratchet checkpoints store wrapped exchange keys and reject raw or damaged records.",
             "reference": "docs/shared-client-office-architecture.md#typescript-wasm-and-device-continuity"
           },

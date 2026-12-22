@@ -135,6 +135,11 @@ export async function buildPublicSite({
     const name = basename(path);
     if (resolve(path) !== join(pwa, name) || !name.endsWith(".js") || files.includes(name))
       throw Error("Unexpected PWA output " + path);
+    // Remove indentation only when it cannot be part of a multiline
+    // string. Preserve line boundaries for automatic semicolon insertion.
+    const output = await readFile(path, "utf8");
+    if (!output.includes("`") && !/\\[\r\n\u2028\u2029]/.test(output))
+      await writeFile(path, output.replace(/^[ \t]+/gm, ""));
     files.push(name);
   }
   for (const [file, bytes] of bindingAssets) {

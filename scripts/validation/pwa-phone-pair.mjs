@@ -237,6 +237,12 @@ export async function phoneProfiles(browser, origin) {
         { peer: contacts[high], office },
       );
       await pages[low].reload();
+      const archived = await pages[low].evaluate(async (peer) => {
+        const { replies, olderMessages } = await import("./outbox.js");
+        const rows = await replies(peer, false);
+        return (await olderMessages(rows.archive)).map((row) => row.text);
+      }, contacts[high]);
+      assert.deepEqual(archived, [...timeline, "eviction 0"]);
       const pending = await pages[low].evaluate(async () => {
         const { openDatabase } = await import("./device.js");
         const db = await openDatabase();

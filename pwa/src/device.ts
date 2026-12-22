@@ -31,21 +31,44 @@ const localDevice = "local";
 
 export function openDatabase() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 4);
+    const request = indexedDB.open(databaseName, 5);
+    let blocked = false;
     request.onupgradeneeded = (event) => {
-      if (event.oldVersion !== 0) {
+      if (blocked) {
+        request.transaction?.abort();
+        return;
+      }
+      if (event.oldVersion === 4 || event.oldVersion === 0) {
+        const db = request.result;
+        const outbox =
+          event.oldVersion === 4
+            ? request.transaction!.objectStore("outbox")
+            : db.createObjectStore("outbox", { keyPath: "eventId" });
+        outbox.createIndex("conversation", ["account", "recipient"]);
+        outbox.createIndex("owner", "account");
+        db.createObjectStore("archive");
+        if (event.oldVersion === 4) return;
+      } else {
         request.transaction?.abort();
         return;
       }
       const db = request.result;
       db.createObjectStore(storeName);
       db.createObjectStore("sessions");
-      db.createObjectStore("outbox", { keyPath: "eventId" });
+
       db.createObjectStore("sentHistory");
+    };
+    request.onblocked = () => {
+      blocked = true;
+      reject(Error("Close other Mesh Talk windows and reopen."));
     };
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const db = request.result;
+      if (blocked) {
+        db.close();
+        return;
+      }
       db.onversionchange = () => db.close();
       resolve(db);
     };
@@ -72,11 +95,113 @@ async function createDevice(): Promise<StoredDevice> {
   return { signing, exchange: exchange.storage };
 }
 
-export async function loadDevice() {
-  const db = await openDatabase();
+// Internal callers borrow one connection per active page. Independent
+// diagnostic callers still own and close the handle from openDatabase().
+let connection: Promise<IDBDatabase> | undefined;
+let identity: ReturnType<typeof restoreDevice> | undefined;
+let retired = false;
+const users = new WeakMap<IDBDatabase, number>();
+let shared: IDBDatabase | undefined;
+function closeIdle(db: IDBDatabase) {
+  if (!users.get(db) && document.hidden) {
+    db.close();
+    if (shared === db) {
+      shared = undefined;
+      connection = undefined;
+    }
+  }
+}
+if (typeof document !== "undefined")
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) void connection?.then(closeIdle, () => {});
+  });
+const cleanups = new Set<() => void>();
+export function onRetire(clean: () => void) {
+  cleanups.add(clean);
+}
+export function retireDevice() {
+  retired = true;
+  identity = undefined;
+  for (const clean of cleanups) clean();
+  const opening = connection;
+  shared = undefined;
+  connection = undefined;
+  void opening?.then(
+    (db) => db.close(),
+    () => {},
+  );
+}
+export function borrowDatabase() {
+  if (retired) return Promise.reject<IDBDatabase>(Error("Locked"));
+  if (!connection) {
+    const opening = openDatabase().then((db) => {
+      shared = db;
+      db.onversionchange = () => {
+        retireDevice();
+        db.close();
+      };
+      db.onclose = () => {
+        if (connection === opening) {
+          connection = undefined;
+          shared = undefined;
+          identity = undefined;
+        }
+      };
+      return db;
+    });
+    connection = opening;
+    void opening.catch(() => {
+      if (connection === opening) connection = undefined;
+    });
+  }
+  const active = connection;
+  return active.then((db) => {
+    if (retired || active !== connection) throw Error("Locked");
+    users.set(db, (users.get(db) ?? 0) + 1);
+    return db;
+  });
+}
+export function releaseDatabase(db: IDBDatabase) {
+  users.set(db, Math.max(0, (users.get(db) ?? 0) - 1));
+  if (retired) db.close();
+  else closeIdle(db);
+}
+export function loadDevice() {
+  if (retired)
+    return Promise.reject<Awaited<ReturnType<typeof restoreDevice>>>(
+      Error("Locked"),
+    );
+  if (!identity) {
+    const loading = restoreDevice().then((keys) => {
+      if (retired || identity !== loading) throw Error("Locked");
+      return keys;
+    });
+    identity = loading;
+    void loading.catch(() => {
+      if (identity === loading) identity = undefined;
+    });
+  }
+  return identity;
+}
+async function restoreDevice() {
+  const db = await borrowDatabase();
   try {
+    const lock = await new Promise<{ id: string } | undefined>(
+      (resolve, reject) => {
+        const req = db
+          .transaction(storeName)
+          .objectStore(storeName)
+          .get("app-lock-v1");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      },
+    );
+    if (lock && !(await import("./privacy.js")).isUnlocked(lock.id))
+      throw Error("Locked");
     let saved = await readDevice(db);
     if (saved === undefined) {
+      if (lock || (await savedBinding()))
+        throw Error("Stored device key is missing");
       const candidate = await createDevice();
       // Concurrent launches share the first committed identity. Verify the copy
       // IndexedDB returns, including on the launch that created it.
@@ -105,7 +230,7 @@ export async function loadDevice() {
       throw Error("Stored device key is unreadable");
     return { signing, exchange };
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
 
@@ -117,7 +242,7 @@ export async function deviceId(device: Pick<StoredDevice, "signing">) {
 }
 
 export async function savedBinding() {
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   try {
     return await new Promise<Binding | undefined>((resolve, reject) => {
       const read = db
@@ -128,12 +253,12 @@ export async function savedBinding() {
       read.onerror = () => reject(read.error);
     });
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
 
 export async function saveBinding(binding: Binding) {
-  const db = await openDatabase();
+  const db = await borrowDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(storeName, "readwrite");
@@ -158,6 +283,6 @@ export async function saveBinding(binding: Binding) {
         reject(new Error("Could not save this account binding"));
     });
   } finally {
-    db.close();
+    releaseDatabase(db);
   }
 }
