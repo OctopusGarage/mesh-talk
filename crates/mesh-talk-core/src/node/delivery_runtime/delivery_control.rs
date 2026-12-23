@@ -214,3 +214,43 @@ impl ControlRoutes {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn work_keys_keep_independent_retry_lanes() {
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        assert_eq!(
+            ControlWork::Destination(EventId::new([1; 32]))
+                .retry_key(&peer)
+                .0,
+            0
+        );
+        assert_eq!(
+            ControlWork::Receipt(EventId::new([2; 32]))
+                .retry_key(&peer)
+                .0,
+            1
+        );
+        assert_eq!(ControlWork::Pull("account".into()).retry_key(&peer).0, 2);
+    }
+
+    #[test]
+    fn retry_routes_snapshot_preserves_route_generations() {
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        let routes = ControlRoutes {
+            peer,
+            relays: std::collections::BTreeSet::new(),
+            endpoints: std::collections::BTreeSet::new(),
+            publicly_observed: true,
+            policy_generation: 7,
+            demand_generation: 11,
+        };
+        let input = routes.retry_routes();
+        assert!(input.publicly_observed);
+        assert_eq!(input.policy_generation, 7);
+        assert_eq!(input.demand_generation, 11);
+    }
+}
