@@ -1858,8 +1858,10 @@ limited rather than appearing converged.
 The production source index contains only qualified outgoing SQL selection IDs,
 not raw repository rows or pending-only Have contributors. Exact body requests
 use the same selected outgoing rows, existing bounded dependency preparation,
-current access checks and bounded body loader. Each connection pins a source view;
-new probes requalify pooled snapshots and qualified ordinary appends extend the
+current access checks and bounded body loader. A connection pins its source view while a turn
+can continue. Return it to the existing qualified owner before acknowledging
+a completed pull or completion in both directions. New probes requalify
+pooled snapshots and qualified ordinary appends extend the
 prepared prefix. Cold derived preparation, receiver indexes and checkpoints are
 retained under the existing peer/scope-qualified owner across bounded turns.
 

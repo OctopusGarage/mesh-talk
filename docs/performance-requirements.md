@@ -1944,6 +1944,12 @@ preserve an already parked complete source for the same scope and exact
 metadata stamp. Check the original range token after both requests finish
 in reverse order. Preserve checkout validation, cache charges and age.
 Add no cache slots or timers.
+In `production_pull_finish_is_acknowledged_and_stream_remains_reusable`,
+a separate responder for the same peer must check out the completed index
+as soon as the pull acknowledgement arrives. Require the same token and
+zero additional preparation pages across repeated pulls on the open stream.
+For bidirectional turns, release only after both sides report completion.
+Keep partial and limited continuations pinned and revalidate on reuse.
 A page inserts at most 32 IDs in one transaction; failure leaves the prior root
 unchanged. Sort only the incoming page and insert its IDs. A fresh lane
 gets both bounds from that page and needs no neighbor queries. Otherwise

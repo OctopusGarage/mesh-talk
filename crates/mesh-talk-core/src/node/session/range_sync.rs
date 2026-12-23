@@ -212,6 +212,11 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             return Err(SessionError::UnexpectedMessage);
         }
         state.continuing = bytes[36] != 1;
+        // Publish the completed cut before acknowledging it. Another
+        // connection can arrive while this stream is still pooled.
+        if !state.continuing {
+            state.retire(store);
+        }
         channel
             .send(&[b"MRA1".as_slice(), conversation.as_bytes()].concat())
             .await?;
@@ -243,6 +248,9 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             _ => 0,
         };
         state.continuing = !(status == 1 && bytes[76] == 1);
+        if !state.continuing {
+            state.retire(store);
+        }
         channel
             .send(&[b"MRE1".as_slice(), conversation.as_bytes(), &[status]].concat())
             .await?;
@@ -1379,6 +1387,7 @@ mod production_tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let expected = left.identity.public();
+        let responder = Arc::clone(&left);
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let channel = SecureChannel::accept(socket, &left.identity).await.unwrap();
@@ -1389,6 +1398,7 @@ mod production_tests {
             .await
             .unwrap();
         let store = right.pull_sync_store(channel.peer_identity());
+        let mut previous = None;
         for _ in 0..2 {
             let mut complete = false;
             for _ in 0..32 {
@@ -1402,6 +1412,22 @@ mod production_tests {
                 }
             }
             assert!(complete);
+            // A second connection must be able to use the finished index
+            // while the original stream is still pooled.
+            let other = responder.serve_sync_store(&right.identity.public());
+            let mut source = other.lock().unwrap();
+            source.bind_session_peer(&right.identity.public());
+            let view = source
+                .take_custody_view(&group)
+                .unwrap()
+                .expect("terminal acknowledgement must release the index");
+            let RangeProgress::Ready { token, .. } = source.range_prepare(&view).unwrap() else {
+                panic!("finished index must not require another preparation page");
+            };
+            if let Some(prior) = previous.replace(token) {
+                assert_eq!(token, prior);
+            }
+            assert!(source.retain_range_view(view).unwrap().is_none());
         }
         drop(channel);
         server.await.unwrap();
