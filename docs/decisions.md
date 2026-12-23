@@ -12,6 +12,14 @@ This boundary lets scheduling changes evolve without widening the transport or
 storage interfaces. Core compilation is the minimum regression check for the
 parent-child ownership contract.
 
+## Isolate session wire compatibility from reconciliation state
+
+Keep versioned encoding, attachment tags, file request/response validation and
+bounded `have` framing in `node/session/session_protocol.rs`. The session
+module retains the reconciliation state machine and round orchestration. This
+keeps wire compatibility changes local while preserving the existing node-local
+API and strict decoding behavior.
+
 ## Bound replica repair to two distinct holders
 
 The content source rotation tracks holder eligibility across retries. Drive
