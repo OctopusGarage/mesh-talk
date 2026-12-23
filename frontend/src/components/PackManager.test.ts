@@ -335,6 +335,37 @@ it("binds cross-market replacement to the previewed content and rejects modified
   }
 });
 
+
+it("replaces a same-source pack without a second confirmation click", async () => {
+  const { listing, sha256, origin, bytes, fetchPack, finishDownload } =
+    mockMarketDownload();
+  state.packs.push(listing);
+  state.marketplaceOrigin.mockReturnValue({
+    url: `${origin}/marketplace/catalog.json`,
+    sha256,
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(createElement(PackManager, { kind: "theme" })),
+    );
+    const button = [...host.querySelectorAll("button")].find(
+      (item) => item.textContent === "packs.reinstall",
+    )!;
+    await act(async () => button.click());
+    await finishDownload();
+    expect(state.install).toHaveBeenCalledWith(
+      bytes,
+      expect.any(Function),
+      expect.objectContaining({ allowSourceChange: false }),
+    );
+    expect(fetchPack).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("adds two independent markets, keeps same-ID listings visible, and removes only the selected source", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.scope = {

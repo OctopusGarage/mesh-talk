@@ -79,6 +79,7 @@ function subscribe(refresh: () => void) {
   if (readers.size === 1) {
     stopWatching = watchDevicePermissions(recheck);
     window.addEventListener("focus", recheck);
+    window.addEventListener("visibilitychange", recheck);
     recheck();
   }
   return () => {
@@ -89,6 +90,7 @@ function subscribe(refresh: () => void) {
     stopWatching?.();
     stopWatching = undefined;
     window.removeEventListener("focus", recheck);
+    window.removeEventListener("visibilitychange", recheck);
   };
 }
 const inactive = () => () => {};
@@ -210,6 +212,9 @@ export function PermissionLink({
           ...(request ? { request: true } : {}),
           zh: /^(zh|yue)/i.test(i18n.language),
         });
+      // macOS TCC changes made in System Settings do not consistently emit a
+      // native notification, especially for Accessibility. Focus and visibility
+      // listeners refresh the shared snapshot when the user returns.
       if (screenRequest || checkInput) recheck();
       setState(undefined);
     } catch {

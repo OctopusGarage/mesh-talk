@@ -58,6 +58,27 @@ it("rechecks on return, ignores stale reads and never grants on navigation", asy
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
+
+it("refreshes permissions when System Settings returns without a focus event", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  invoke.mockReset().mockResolvedValueOnce({ accessibility: "unconfirmed" });
+  await act(async () => root.render(createElement(DevicePermissions)));
+  expect(host.textContent).toContain("permissions.off");
+
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("#permission-accessibility")!.click(),
+  );
+  expect(invoke).toHaveBeenLastCalledWith("open_device_permission", {
+    target: "accessibility",
+    zh: true,
+  });
+
+  invoke.mockResolvedValueOnce({ accessibility: "granted" });
+  await act(async () => window.dispatchEvent(new Event("visibilitychange")));
+  expect(host.textContent).toContain("notificationPermission.granted");
+  await act(async () => root.unmount());
+});
 const events = vi.hoisted(() => ({ changed: () => {}, stop: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (_: string, changed: () => void) => {
