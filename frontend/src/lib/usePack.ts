@@ -38,20 +38,30 @@ function usePackProjection<T>(
           current &&
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
-        )
+        ) {
+          if (!pack && attempt === 0) {
+            // A scope or catalog generation can retire a native read after it
+            // was admitted. Retry that stale result once instead of presenting
+            // it as a corrupt or missing pack.
+            setAttempt(1);
+            return;
+          }
           setResult(
             pack
               ? { scope, entry, project, value: project(pack) }
               : { scope, entry, project, error: true },
           );
+        }
       })
-      .catch(() => {
+      .catch((error) => {
         if (
           current &&
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
-        )
+        ) {
+          console.error(`Could not load customization pack ${id}`, error);
           setResult({ scope, entry, project, error: true });
+        }
       });
     return () => {
       current = false;
