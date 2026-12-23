@@ -19,6 +19,7 @@ import {
   MarketplaceSourceStatus,
 } from "./MarketplaceSourceControls";
 import { captureRuntimeOwner } from "@/store/ownership";
+import { readWithDeadline } from "@/lib/readDeadline";
 
 export function PackManager({
   kind,
@@ -54,6 +55,10 @@ export function PackManager({
   );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [marketError, setMarketError] = useState<{
+    key: string;
+    message: string;
+  }>();
   const errorMessage = (cause: unknown) =>
     cause instanceof PackIdConflictError
       ? t("packs.idConflict")
@@ -120,8 +125,9 @@ export function PackManager({
     request.current = controller;
     setBusy(key);
     setError("");
+    setMarketError(undefined);
     try {
-      await store.load();
+      await readWithDeadline(() => store.load(), 15_000);
       // Account retirement or dialog teardown is an intentional cancellation.
       // A source disappearing while the operation is in flight is actionable,
       // though. Previously both cases returned silently, leaving the user with
@@ -169,7 +175,11 @@ export function PackManager({
         allowSourceChange: changesSource,
       });
     } catch (cause) {
-      if (activeRuntime()) setError(errorMessage(cause));
+      if (activeRuntime()) {
+        const message = errorMessage(cause);
+        setMarketError({ key, message });
+        setError(message);
+      }
     } finally {
       setBusy(null);
     }
@@ -303,6 +313,14 @@ export function PackManager({
                   {item.rightsStatus === "pending" && (
                     <span className="block text-muted-foreground">
                       {t("packs.rightsPending")}
+                    </span>
+                  )}
+                  {marketError?.key === key && (
+                    <span
+                      role="alert"
+                      className="block break-words text-destructive"
+                    >
+                      {marketError.message}
                     </span>
                   )}
                 </span>
