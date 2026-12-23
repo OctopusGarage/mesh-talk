@@ -849,6 +849,14 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+For active indexed federation, bound the requester to four Followup frames
+per Have exchange. Each frame retains the existing 512-event, wire-size and
+4 MiB allocation accounting limits. This allows up to 16 MiB of selected
+event charges in one burst. It does not increase Have admission, create an
+idle job or extend the exchange deadline. Verify ordered recovery after a
+mid-burst disconnect with
+`budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect`.
+
 Allow up to four outbound office owners per process. Each reuses its own
 bounded socket, reconciliation and backoff. Stop all before joining them.
 On admission of a new upstream envelope, check at most 512 export scopes

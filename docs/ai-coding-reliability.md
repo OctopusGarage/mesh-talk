@@ -812,6 +812,10 @@ When live source checks straddle network waits, separate immutable decoding
 from current availability. Exercise same-length body corruption, binding
 replacement, recovery and a new attempt in
 `group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
+For a batched transfer, count inventory exchanges and payload frames separately.
+Disconnect the receiver after a committed prefix, then check exact missing IDs,
+order and reservation release on reconnect in
+`budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect`.
 For durable range transfers, let new payload work advance through bounded
 network and checkpoint operations. Bound ordinary and parked control waits
 separately from final verification and receipt delivery. A repeated range or

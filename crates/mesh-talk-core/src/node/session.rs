@@ -3856,7 +3856,10 @@ pub(crate) async fn request_round_budgeted<
             channel,
             &PagedNetworkBackend(store, Some(budget)),
             conversation,
-            1,
+            // The indexed federation responder accepts consecutive followups.
+            // Share one Have exchange across the existing bounded frame burst.
+            // A reconnect always starts with fresh peer inventory.
+            FILE_FOLLOWUP_BURST,
         )
         .await?
     {}

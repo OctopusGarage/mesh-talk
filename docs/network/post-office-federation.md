@@ -256,6 +256,13 @@ remain charged until bounded cleanup. Each federation exchange retains its
 absolute 30-second deadline across pages and version attempts. Existing frame,
 Have aggregate, round and file-burst limits remain unchanged.
 
+For a mismatched mailbox, the indexed requester can send up to four existing
+Followup frames after one Have exchange. This shares inventory work for large
+outbound events. The response direction still uses one frame. The responder
+admits each frame independently and the next round checks convergence. After
+disconnect, start from fresh inventory and send only missing events. No queued
+frame or completed write proves remote custody.
+
 Within an inventory session, a repeated page still consumes its raw progress
 budget. Only newly staged keys increase the shared reservation. An identical
 remote digest can lower the recorded first arrival, while an equal or later

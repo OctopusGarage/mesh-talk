@@ -3994,3 +3994,99 @@ async fn independent_custody_refreshes_retained_range_cut_after_incoming_append(
     );
     assert_eq!(owner.lock().unwrap().metadata(&warm).unwrap().count, 2);
 }
+
+#[tokio::test]
+async fn budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect() {
+    let (_src, source, signer, conversation) = tiny_fixture();
+    let (_dst, destination, peer, _) = tiny_fixture();
+    let mut ids = Vec::new();
+    for seq in 1..=10 {
+        let event = Event::new(
+            &signer,
+            conversation,
+            seq,
+            ids.last().copied().into_iter().collect(),
+            seq,
+            0,
+            EventKind::Message,
+            vec![3; 48 * 1024],
+        );
+        source.repo.append(&event).unwrap();
+        ids.push(event.id);
+    }
+    let source = Mutex::new(source.repo);
+    let destination = Mutex::new(destination.repo);
+    let budget = RemoteHaveBudget::default();
+    for disconnect in [true, false] {
+        let (a, b) = tokio::io::duplex(128 * 1024);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &signer, None),
+            SecureChannel::accept(b, &peer)
+        );
+        let send = async {
+            let mut client = client.unwrap();
+            request_round_budgeted(&mut client, &source, conversation, &budget).await
+        };
+        let receive = async {
+            let mut server = server.unwrap();
+            let mut groups = Vec::new();
+            let mut imported = Vec::new();
+            while let Ok(bytes) = server.recv().await {
+                match decode(&bytes).unwrap() {
+                    SyncWire::Request(_)
+                    | SyncWire::RequestV2(_)
+                    | SyncWire::RequestV3(_)
+                    | SyncWire::RequestV4(_)
+                    | SyncWire::RequestV5(_) => groups.push(0),
+                    SyncWire::Followup(frame)
+                    | SyncWire::FollowupV2(frame)
+                    | SyncWire::FollowupV3(frame)
+                    | SyncWire::FollowupV4(frame)
+                    | SyncWire::FollowupV5(frame)
+                        if !frame.events.is_empty() =>
+                    {
+                        assert_eq!(frame.events.len(), 1);
+                        *groups.last_mut().unwrap() += 1;
+                        imported.push(frame.events[0].id);
+                    }
+                    _ => {}
+                }
+                serve_wire_bytes_budgeted(&mut server, &destination, &bytes, &budget)
+                    .await
+                    .unwrap();
+                if disconnect && imported.len() == 2 {
+                    break;
+                }
+            }
+            (groups, imported)
+        };
+        let (result, (groups, imported)) =
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                tokio::join!(send, receive)
+            })
+            .await
+            .expect("federation round stalled");
+        eprintln!("disconnect={disconnect}, outgoing frames per request {groups:?}");
+        if disconnect {
+            assert!(result.is_err());
+            assert_eq!(imported, ids[..2]);
+        } else {
+            result.unwrap();
+            assert_eq!(imported, ids[2..]);
+            assert_eq!(
+                groups
+                    .iter()
+                    .copied()
+                    .filter(|&n| n > 0)
+                    .collect::<Vec<_>>(),
+                [4, 4]
+            );
+            assert!(groups.len() <= 3);
+        }
+        let reservations: Vec<_> = (0..4).map(|_| budget.try_admit().unwrap()).collect();
+        drop(reservations);
+    }
+    for id in ids {
+        assert!(destination.lock().unwrap().has(&id).unwrap());
+    }
+}

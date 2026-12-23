@@ -646,6 +646,14 @@ bytes on every check and verify current retention, author and permissions.
 A changed binding requires full validation. Keep this evidence out of queued
 jobs and discard it with the attempt.
 
+## Amortize indexed federation inventory over bounded followups
+
+Use the existing four-frame requester burst on a mismatched mailbox. A
+single-frame push repeats the peer inventory for each full-size chunk.
+Keep the responder, session reservations and deadlines unchanged. Reconcile
+again after interruption because a sent prefix can exceed the committed one.
+See [relay limits](network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds).
+
 ## Preserve acknowledged history across selection gaps
 
 An excluded early row can prevent a contiguous dispatch prefix from advancing.

@@ -4447,6 +4447,38 @@
       ]
     },
     {
+      "id": "core-federation-reconciliation",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/session/paged_tests.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
+        "crates/mesh-talk-protocol/src/legacy_round.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect",
+            "budgeted_round_saturation_cancellation_and_healthy_retry_release_reservations",
+            "paged_file_burst_fills_four_bounded_frames_across_tiny_scan_pages",
+            "indexed_relay_and_legacy_real_tcp_converge_both_directions_with_budget",
+            "trusted_sql_relays_reconcile_actual_opaque_events_over_tcp_noise",
+            "sql_and_legacy_federation_preserve_wire_compatibility_both_directions"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Reconcile indexed relay mailboxes with bounded inventory and ordered frame bursts.",
+        "guide": "docs/network/post-office-federation.md",
+        "invariants": [
+          {
+            "name": "After an interrupted burst, fresh inventory selects only missing events and the shared Have reservations are released.",
+            "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-incremental-opaque-mailbox",
       "paths": [
         "crates/mesh-talk-core/src/eventlog/repository/policy.rs",
