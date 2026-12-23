@@ -373,6 +373,7 @@
         "crates/mesh-talk-core/src/node/peer_mailbox.rs",
         "crates/mesh-talk-core/src/node/peer_mailbox/",
         "crates/mesh-talk-core/src/node/delivery_runtime.rs",
+        "crates/mesh-talk-core/src/node/delivery_scheduler.rs",
         "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
