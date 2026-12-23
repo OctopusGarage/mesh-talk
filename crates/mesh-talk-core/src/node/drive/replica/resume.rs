@@ -6,6 +6,12 @@ const FRAME: u64 = (256 << 10) + 28;
 const SEGMENT: u64 = FRAME * 8;
 static REPAIR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+enum SegmentResult {
+    Accepted,
+    Damaged,
+    Unreachable,
+}
+
 impl Node {
     async fn fetch_segment(
         &self,
@@ -97,28 +103,64 @@ impl Node {
         // Each holder gets at most one request per offset. Only advancing
         // through an authenticated segment can replenish the candidate list.
         let mut sources = crate::node::content::Sources::new(sources);
+        let mut buffered: Option<(u64, String, Vec<u8>)> = None;
+        let fetch = async |office: &str, start: u64| {
+            let request = self.fetch_segment(office, &object, start, SEGMENT.min(len - start));
+            tokio::time::timeout(Duration::from_secs(30), request)
+                .await
+                .ok()
+                .and_then(Result::ok)
+        };
         while offset < len {
             guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
-            let n = SEGMENT.min(len - offset);
-            let Some(office) = sources.current() else {
-                return Err(failed());
+            let next = offset + SEGMENT.min(len - offset);
+            let ready = buffered
+                .take_if(|(start, _, _)| *start == offset)
+                .filter(|(_, holder, _)| sources.prioritize(holder))
+                .map(|(_, _, bytes)| bytes);
+            let office = sources.current().ok_or_else(failed)?;
+            // Hold at most one later range, including during head retries.
+            // Both futures are scoped to this repair. Commit the head even
+            // when the other holder is slow, and cancel both on local error.
+            let standby = sources
+                .standby()
+                .filter(|_| next < len && ready.is_none() && buffered.is_none());
+            let head = async {
+                let segment = match ready {
+                    Some(bytes) => bytes,
+                    None => match fetch(office, offset).await {
+                        Some(bytes) => bytes,
+                        None => return Ok(SegmentResult::Unreachable),
+                    },
+                };
+                guard(&mut || Ok(()))?;
+                if !verify.accept_segment(&segment) {
+                    return Ok(SegmentResult::Damaged);
+                }
+                file.write_all(&segment).await.map_err(io)?;
+                file.flush().await.map_err(io)?;
+                Ok::<_, NodeError>(SegmentResult::Accepted)
             };
-            let request = self.fetch_segment(office, &object, offset, n);
-            match tokio::time::timeout(Duration::from_secs(30), request).await {
-                Ok(Ok(segment)) => {
-                    guard(&mut || Ok(()))?;
-                    if !verify.accept_segment(&segment) {
-                        sources.reject_segment();
-                        continue;
-                    }
-                    file.write_all(&segment).await.map_err(io)?;
-                    file.flush().await.map_err(io)?;
-                    offset += n;
+            let ahead = async {
+                Ok(match standby {
+                    Some(holder) => Some((holder.clone(), fetch(holder, next).await)),
+                    None => None,
+                })
+            };
+            let (result, preview) = tokio::try_join!(head, ahead)?;
+            // Apply transport failure before rotating either position.
+            match preview {
+                Some((holder, Some(bytes))) => buffered = Some((next, holder, bytes)),
+                Some((_, None)) => sources.retire_standby(),
+                None => {}
+            }
+            match result {
+                SegmentResult::Accepted => {
+                    offset = next;
                     sources.advanced();
                 }
-                _ => {
-                    sources.retire();
-                }
+                SegmentResult::Damaged => sources.reject_segment(),
+                SegmentResult::Unreachable => sources.retire(),
             }
         }
         if let Err(err) = verify.finish(&object) {

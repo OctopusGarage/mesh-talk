@@ -97,7 +97,18 @@ mod tests {
     };
     use std::sync::Arc;
 
-    async fn host(node: &Node, root: &std::path::Path) -> (String, tokio::task::JoinHandle<()>) {
+    #[derive(Default)]
+    struct Ranges {
+        requests: std::sync::Mutex<Vec<(String, u64)>>,
+        head_started: tokio::sync::Notify,
+        tail_served: tokio::sync::Notify,
+    }
+
+    async fn host(
+        node: &Node,
+        root: &std::path::Path,
+        ranges: Arc<Ranges>,
+    ) -> (String, tokio::task::JoinHandle<()>) {
         let key = DeviceIdentity::generate();
         let public = key.public();
         let config = root.join("library.json");
@@ -133,6 +144,29 @@ mod tests {
                             channel.send(RETAIN_BUSY).await.unwrap();
                             continue;
                         }
+                        if let Some(Request::Range(_, offset, _)) = first
+                            .strip_prefix(PREFIX)
+                            .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                        {
+                            let first_pair = {
+                                let mut requests = ranges.requests.lock().unwrap();
+                                requests.push((key.public().user_id(), offset));
+                                requests.len() <= 2
+                            };
+                            // The first head cannot complete until a second
+                            // connection has served the tail. No timing race.
+                            if first_pair && offset == 0 {
+                                ranges.head_started.notify_one();
+                                ranges.tail_served.notified().await;
+                            } else if first_pair {
+                                ranges.head_started.notified().await;
+                            }
+                            service.serve(&mut channel, &first).await;
+                            if first_pair && offset > 0 {
+                                ranges.tail_served.notify_one();
+                            }
+                            continue;
+                        }
                         service.serve(&mut channel, &first).await;
                     }
                 }
@@ -154,7 +188,8 @@ mod tests {
             )
             .is_err()
         );
-        let (device, server) = host(&n, root.path()).await;
+        let ranges = Arc::new(Ranges::default());
+        let (device, server) = host(&n, root.path(), ranges.clone()).await;
         assert!(n.routing_peer(&device).is_none());
         assert_eq!(run(&n, Stores).unwrap().stores.len(), 1);
         assert!(
@@ -217,7 +252,7 @@ mod tests {
             )
         };
         assert!(protect(true).is_err());
-        let (second, other) = host(&n, root.path()).await;
+        let (second, other) = host(&n, root.path(), ranges.clone()).await;
         protect(true).unwrap();
         for _ in 0..2 {
             n.drive_place(&id, 1, |commit| commit()).await.unwrap();
@@ -250,12 +285,30 @@ mod tests {
         assert!(n.drive_resume(&id, 1, |commit| commit()).await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"untouched");
         assert_eq!(part.metadata().unwrap().len(), 0);
+        let requests = std::mem::take(&mut *ranges.requests.lock().unwrap());
+        assert_eq!(requests.len(), 3);
+        assert_ne!(requests[0].0, requests[1].0);
+        assert_ne!(requests[0].1, requests[1].1);
+        assert_eq!(requests[2].1, 0);
         damaged[bad_frame] ^= 1;
         *damaged.last_mut().unwrap() ^= 1;
         std::fs::write(last, damaged).unwrap();
         n.drive_resume(&id, 1, |commit| commit()).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         assert!(!part.exists());
+        // Each holder supplied each offset exactly once, including
+        // the corrupt prefetched tail and its replacement.
+        {
+            let requests = ranges.requests.lock().unwrap();
+            assert_eq!(requests.len(), 4);
+            assert_eq!(
+                requests
+                    .iter()
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                4
+            );
+        }
         std::fs::write(first, &bytes).unwrap();
         std::fs::write(last, &bytes).unwrap();
         std::fs::write(&part, &bytes[..262200]).unwrap();

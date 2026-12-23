@@ -43,6 +43,24 @@ impl<T> Sources<T> {
     pub fn current(&self) -> Option<&T> {
         self.live.front()
     }
+    pub fn standby(&self) -> Option<&T> {
+        self.live.get(1)
+    }
+    pub fn retire_standby(&mut self) {
+        self.live.remove(1);
+    }
+    // A retry at an earlier offset can change rotation or retire the
+    // provider of a buffered response. Never resurrect a retired source.
+    pub fn prioritize(&mut self, source: &T) -> bool
+    where
+        T: PartialEq,
+    {
+        let Some(index) = self.live.iter().position(|s| s == source) else {
+            return false;
+        };
+        self.live.make_contiguous()[..=index].rotate_right(1);
+        true
+    }
     pub fn retire(&mut self) {
         self.live.pop_front();
     }
@@ -213,6 +231,23 @@ mod tests {
         assert_eq!(window(&read.bytes, 6, b"ghijkl"), Some(&b"ghij"[..]));
         assert_eq!(window(&(0..0), 0, b""), Some(&b""[..]));
         assert!(window(&read.bytes, 11, b"x").is_none());
+    }
+
+    #[test]
+    fn buffered_source_tracks_rotation_without_reviving_failed_peers() {
+        let mut sources = Sources::new(vec![1, 2, 3]);
+        assert_eq!(sources.standby(), Some(&2));
+        sources.reject_segment();
+        sources.advanced();
+        assert!(sources.prioritize(&2));
+        assert_eq!(sources.current(), Some(&2));
+        assert_eq!(sources.standby(), Some(&3));
+        sources.retire_standby();
+        sources.retire();
+        assert!(!sources.prioritize(&2));
+        assert!(!sources.prioritize(&3));
+        assert_eq!(sources.current(), Some(&1));
+        assert_eq!(sources.standby(), None);
     }
 
     #[test]

@@ -302,6 +302,13 @@ Each received frame is decrypted and hashed once per attempt. A failed
 segment discards all its digest updates before trying another holder. The
 checkpoint lives only in memory. Complete frames are read directly from the
 segment and only a split frame needs a separate buffer.
+With at least two available holders and two remaining segments, repair can
+fetch adjacent segments from separate holders concurrently. At most two
+segment bodies (4,194,752 ciphertext bytes total) are in memory at once.
+The later response waits in memory during earlier retries. Only contiguous
+authenticated bytes reach the partial file. A single holder or final segment
+uses one request at a time. Cancellation drops both pending reads and any
+uncommitted response. No additional work runs while idle.
 Each request expires after thirty seconds. Older offices
 without range support still work with single-office repair.
 

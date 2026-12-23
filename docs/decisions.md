@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Bound replica repair to two distinct holders
+
+The content source rotation tracks holder eligibility across retries. Drive
+may read one adjacent segment ahead while the head is in flight. Only the
+ordered verifier can advance the partial file. Dropping the repair drops
+both requests. See [resumable repair](features/mesh-drive.md#resumable-repair).
+
 ## Checkpoint the ordered digest for replica retries
 
 Foundation owns the in-memory stream checkpoint. Drive authenticates complete
