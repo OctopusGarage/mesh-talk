@@ -279,6 +279,16 @@ selection and explicit custody checks live. The ordinary and federated cases in
 `settled_history_publication_does_not_refill_replaced_relay_without_a_target`
 require no replacement stamp reads or consent scope reads on warm publication.
 
+Stream indexed Profile headers in key order up to the remaining row and
+byte limits of each transaction. Check parent references in the same query.
+Stage at most two eligible leaves for the current author in memory. Save
+the final pair, cursor and counters with the candidate inserts before commit.
+A failed cursor update must roll back the whole batch. In
+`profile_scan_checkpoints_once_per_bounded_run`, two full runs of 32
+unreferenced leaves from one author require 33 and 37 SQLite row changes
+respectively, including replacement of the first protected pair. Measure
+physical I/O independently because several changes may share a page.
+
 Limit background indexed Profile selection to 32 charged units (16 KiB of
 logical work) per transaction. Let other users of the shared connection run
 between steps. Preserve the existing continuation and idle scheduling.

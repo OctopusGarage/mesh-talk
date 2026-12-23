@@ -2711,6 +2711,12 @@ erasure or unknown/corrupt classification. The
 check unchanged dependent file exports and retained manifest/proof/ancestor facts,
 own-view rejection, classifier rollback/retry, corrupt or missing metadata, and
 logical parent retirement before physical deletion.
+For bounded maintenance, persist the cursor and its protected rows together
+at the transaction boundary. Intermediate progress may stay local only
+while the same transaction owns both the source snapshot and staged rows.
+Fail the final cursor save, verify rollback and retry the same page as in
+`profile_scan_checkpoints_once_per_bounded_run`.
+
 An ordinary active participant view must exclude physical Profile compaction
 before capturing its finite cut, including preparation turns that yield before
 the response is sent. Reuse the existing count-only compaction lease; release it

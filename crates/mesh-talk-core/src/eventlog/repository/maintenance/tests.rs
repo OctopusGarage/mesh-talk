@@ -884,7 +884,7 @@ fn maintenance_active_conversation_and_profile_keysets_seek_owned_indexes() {
     db.read(|c| {
         for (sql,index,args) in [
             ("SELECT conversation,revision,event_count,stored_bytes,max_lamport,v2_count,v3_count,v4_count,estimated_bytes FROM event_conversations INDEXED BY event_conversations_active WHERE domain=?1 AND lifecycle=0 AND event_count>0 AND conversation>?2 ORDER BY conversation LIMIT ?3", "event_conversations_active", vec![rusqlite::types::Value::Blob(vec![1;16]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Integer(2)]),
-            (scan::NEXT_PROFILE, "retained_events_kind_author",vec![rusqlite::types::Value::Blob(vec![1;16]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Blob(vec![1;8]),rusqlite::types::Value::Blob(vec![1;32])]),
+            (scan::NEXT_PROFILE, "retained_events_kind_author",vec![rusqlite::types::Value::Blob(vec![1;16]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Blob(vec![1;8]),rusqlite::types::Value::Blob(vec![1;32]),rusqlite::types::Value::Integer(32)]),
         ] {
             let mut stmt=c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
             let plans:Vec<String>=stmt.query_map(rusqlite::params_from_iter(args),|r|r.get(3))?.collect::<Result<_,_>>()?;
@@ -1420,4 +1420,77 @@ fn committed_kind_observation_baselines_then_bounds_pages_without_writes_or_bodi
     assert_eq!(db.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(db.successful_write_commits(), commits);
     assert_eq!(repo.body_read_counts(), bodies);
+}
+
+#[test]
+fn profile_scan_checkpoints_once_per_bounded_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    for sequence in 1..=66 {
+        repo.append(&event(
+            &author,
+            sequence,
+            vec![],
+            sequence,
+            EventKind::Profile,
+        ))
+        .unwrap();
+    }
+    repo.request_profile_maintenance(&ConversationId::new([1; 32]))
+        .unwrap();
+    let token = repo.begin_profile_maintenance().unwrap();
+    let page = |rows| PageBudget {
+        rows,
+        bytes: rows * WORK_BYTES,
+    };
+    // Bootstrap and admission are charged separately from the measured runs.
+    let admitted = || {
+        db.read(|c| {
+            Ok(c.query_row(
+                "SELECT conversation IS NOT NULL FROM event_profile_jobs WHERE job=?1",
+                [token.job.as_slice()],
+                |r| r.get::<_, bool>(0),
+            )?)
+        })
+        .unwrap()
+    };
+    for _ in 0..3 {
+        if admitted() {
+            break;
+        }
+        assert_eq!(
+            repo.step_profile_maintenance(token, page(1))
+                .unwrap()
+                .examined,
+            1
+        );
+    }
+    assert!(admitted());
+    let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+    let before = changes();
+    let first = repo.step_profile_maintenance(token, page(32)).unwrap();
+    assert_eq!((first.examined, first.candidates), (32, 30));
+    // 30 candidates, two protected leaves and one cursor.
+    let first_changes = changes() - before;
+    let saved = repo.observe_profile_work().unwrap();
+    db.transaction(|c| {
+        c.execute_batch("CREATE TEMP TRIGGER fail_profile_cursor BEFORE UPDATE OF after_id ON event_profile_jobs BEGIN SELECT RAISE(ABORT,'cursor failure'); END")?;
+        Ok(())
+    }).unwrap();
+    assert!(repo.step_profile_maintenance(token, page(32)).is_err());
+    assert_eq!(repo.observe_profile_work().unwrap(), saved);
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER fail_profile_cursor")?;
+        Ok(())
+    })
+    .unwrap();
+    let before = changes();
+    let second = repo.step_profile_maintenance(token, page(32)).unwrap();
+    assert_eq!((second.examined, second.candidates), (32, 62));
+    // Replace the prior two protected leaves as well.
+    assert_eq!((first_changes, changes() - before), (33, 37));
+    assert_eq!(finish(&repo, token).candidates, 64);
+    assert_eq!(repo.apply_profile_maintenance(token).unwrap().dropped, 64);
 }
