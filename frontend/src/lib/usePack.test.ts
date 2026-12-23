@@ -83,7 +83,9 @@ it("exposes a failed demand read and retries without changing the library", asyn
   usePacks.setState({
     packs: [{ id: "one", kind: "avatar" } as CustomizationPack],
   });
-  fixture.read.mockRejectedValueOnce(new Error("temporary read failure"));
+  fixture.read
+    .mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockRejectedValueOnce(new Error("permanent read failure"));
   let request!: ReturnType<typeof usePackRequest>;
   function RequestProbe() {
     request = usePackRequest("one");
@@ -97,6 +99,31 @@ it("exposes a failed demand read and retries without changing the library", asyn
   expect(container.textContent).toBe("failed");
   fixture.read.mockResolvedValueOnce({ id: "one", name: "Recovered" });
   await act(async () => request.retry());
+  expect(container.textContent).toBe("Recovered");
+  expect(fixture.read).toHaveBeenCalledTimes(3);
+  await act(async () => retryRoot.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("retries one transient native failure before showing the load error", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const retryRoot = createRoot(container);
+  usePacks.setState({
+    packs: [{ id: "one", kind: "avatar" } as CustomizationPack],
+  });
+  fixture.read
+    .mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockResolvedValueOnce({ id: "one", name: "Recovered" });
+  let request!: ReturnType<typeof usePackRequest>;
+  function RequestProbe() {
+    request = usePackRequest("one");
+    return createElement(
+      "span",
+      null,
+      request.error ? "failed" : (request.pack?.name ?? "loading"),
+    );
+  }
+  await act(async () => retryRoot.render(createElement(RequestProbe)));
   expect(container.textContent).toBe("Recovered");
   expect(fixture.read).toHaveBeenCalledTimes(2);
   await act(async () => retryRoot.unmount());

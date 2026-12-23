@@ -182,6 +182,7 @@ it("retries a failed pack read and sends the fallback only when enabled", async 
   const readPack = vi
     .fn()
     .mockRejectedValueOnce(new Error("unavailable"))
+    .mockRejectedValueOnce(new Error("still unavailable"))
     .mockResolvedValue(cats);
   usePacks.setState({ packs: [packMetadata(cats)], readPack });
   await render(true);

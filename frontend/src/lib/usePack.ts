@@ -59,6 +59,13 @@ function usePackProjection<T>(
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
         ) {
+          if (attempt === 0) {
+            // Native reads can fail transiently while the first-demand artwork
+            // index is being committed. Treat that the same as a retired read
+            // and give the current catalog generation one fresh attempt.
+            setAttempt(1);
+            return;
+          }
           console.error(`Could not load customization pack ${id}`, error);
           setResult({ scope, entry, project, error: true });
         }
