@@ -1322,7 +1322,7 @@ static void menuSelection(AXObserverRef observer, AXUIElementRef element, CFStri
     // Ignore typing and pointer selection without querying the editor.
     if (CFEqual(name,kAXSelectedTextChangedNotification) &&
         (dragging || (!commandSelection(NSEvent.modifierFlags) && !recentCommand(NSProcessInfo.processInfo.systemUptime)))) return;
-    if ((__bridge id)observer != menuObserver || busy || assistant.visible || bubble.visible ||
+    if ((__bridge id)observer != menuObserver || busy || assistant.visible ||
         !mesh_selection_unlocked()) return;
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     pid_t pid = 0;
@@ -1565,7 +1565,9 @@ static void observe(NSEvent *event) {
         return;
     }
     if (event.type == NSEventTypeKeyUp && !selectAll && !(event.keyCode >= 123 && event.keyCode <= 126)) return;
-    if (selectAll && (event.isARepeat || (event.type == NSEventTypeKeyUp && bubble.visible))) return;
+    // A verified Select All gesture must supersede an older bubble. The menu
+    // can consume key-down, so keep the key-up path even when a bubble exists.
+    if (selectAll && event.isARepeat) return;
     if (event.type == NSEventTypeKeyDown && !commandSelection(event.modifierFlags)) beforeCopy = -1;
     if (event.type == NSEventTypeRightMouseDown) {
         if (!busy && mesh_selection_unlocked()) beforeCopy = NSPasteboard.generalPasteboard.changeCount;

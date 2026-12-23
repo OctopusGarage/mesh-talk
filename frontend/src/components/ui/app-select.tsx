@@ -105,7 +105,7 @@ export function AppSelect({
             onCloseAutoFocus={preserveNewerFocusOnClose}
             onKeyDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
-            className="popover-surface z-50 min-w-[min(calc(100vw-1rem),max(10rem,var(--radix-dropdown-menu-trigger-width)))] max-w-[min(28rem,calc(100vw-1rem))] max-h-[min(22rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto overscroll-contain rounded-lg border bg-popover p-1.5 text-sm text-popover-foreground shadow-elevation outline-none"
+            className="popover-surface z-[130] min-w-[min(calc(100vw-1rem),max(10rem,var(--radix-dropdown-menu-trigger-width)))] max-w-[min(28rem,calc(100vw-1rem))] max-h-[min(22rem,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto overscroll-contain rounded-lg border bg-popover p-1.5 text-sm text-popover-foreground shadow-elevation outline-none"
           >
             <Menu.RadioGroup
               value={items.find((item) => item.selected)?.value}
