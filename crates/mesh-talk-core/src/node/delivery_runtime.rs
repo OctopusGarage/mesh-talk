@@ -387,6 +387,30 @@ impl FileTransfer {
         self.relay_custody = None;
         self.candidate_cursor += 1;
     }
+
+    fn apply_continuation(&mut self, continuation: FileContinuation) {
+        self.recipient_observation = continuation.recipient_observation;
+        self.candidate_cursor = continuation.candidate_cursor;
+        self.legacy = continuation.legacy;
+        self.sticker_proof_attempted = continuation.sticker_proof_attempted;
+        self.identity_offered = continuation.identity_offered;
+    }
+
+    fn into_continuation(
+        self,
+        routes: FileRoutes,
+        observed_files: Option<u64>,
+    ) -> FileContinuation {
+        FileContinuation {
+            routes,
+            observed_files,
+            recipient_observation: self.recipient_observation,
+            candidate_cursor: self.candidate_cursor,
+            legacy: self.legacy,
+            sticker_proof_attempted: self.sticker_proof_attempted,
+            identity_offered: self.identity_offered,
+        }
+    }
 }
 
 type FileKey = (EventId, EventId);
@@ -699,11 +723,7 @@ impl FileDeliveryScheduler {
             // first route observation belongs to advance_at, before reserve.
             let mut transfer = FileTransfer::new(file, destination);
             if let Some(continuation) = continuation {
-                transfer.recipient_observation = continuation.recipient_observation;
-                transfer.candidate_cursor = continuation.candidate_cursor;
-                transfer.legacy = continuation.legacy;
-                transfer.sticker_proof_attempted = continuation.sticker_proof_attempted;
-                transfer.identity_offered = continuation.identity_offered;
+                transfer.apply_continuation(continuation);
             }
             self.transfers.insert(key, transfer);
         }
@@ -869,23 +889,24 @@ impl FileDeliveryScheduler {
         if failed {
             // Exhausting all candidates drops the socket and transfer. The
             // retry deadline and its observation must survive that boundary.
-            let mut parked = FileContinuation {
-                routes: completion.routes,
-                observed_files: completion.observed_files,
-                recipient_observation: None,
-                candidate_cursor: 0,
-                legacy: false,
-                sticker_proof_attempted: false,
-                identity_offered: false,
-            };
             if let Some(transfer) = transfers.remove(&key) {
-                parked.recipient_observation = transfer.recipient_observation;
-                parked.candidate_cursor = transfer.candidate_cursor;
-                parked.legacy = transfer.legacy;
-                parked.sticker_proof_attempted = transfer.sticker_proof_attempted;
-                parked.identity_offered = transfer.identity_offered;
+                let parked =
+                    transfer.into_continuation(completion.routes, completion.observed_files);
+                self.parked.insert(key, parked);
+            } else {
+                self.parked.insert(
+                    key,
+                    FileContinuation {
+                        routes: completion.routes,
+                        observed_files: completion.observed_files,
+                        recipient_observation: None,
+                        candidate_cursor: 0,
+                        legacy: false,
+                        sticker_proof_attempted: false,
+                        identity_offered: false,
+                    },
+                );
             }
-            self.parked.insert(key, parked);
             // Failure never manufactures an immediate wake.
             return false;
         }
