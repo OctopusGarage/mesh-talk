@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   update: vi.fn(),
   preview: vi.fn(),
+  messagePlay: vi.fn(),
+  messageStop: vi.fn(),
   importTone: vi.fn(),
 }));
 vi.mock("@/lib/api/notifications", () => ({ notifications: mocks }));
@@ -26,6 +28,10 @@ vi.mock("@/lib/platform", async (importOriginal) => {
 });
 vi.mock("@/lib/ringtones", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ringtones")>()),
+  createMessageAlert: () => ({
+    play: mocks.messagePlay,
+    stop: mocks.messageStop,
+  }),
   asRingtoneId: (id: string) => id,
   previewRingtone: mocks.preview,
   importMessageTone: mocks.importTone,
@@ -509,11 +515,32 @@ it("selects a built-in message tone and maps the original chime to the legacy em
       { message_tone: id },
       "notifications",
     );
+    expect(mocks.messagePlay).toHaveBeenLastCalledWith(id, false);
     controller.settings!.message_tone = id;
     await render();
     expect(select.value).toBe(id);
     expect(select.options).toHaveLength(9);
   }
+});
+
+it("previews a selected message tone before its preference save completes", async () => {
+  controller.settings!.notifications = true;
+  const save = defer<boolean>();
+  mocks.update.mockReturnValue(save.promise);
+  await render();
+  const select = host.querySelector<HTMLSelectElement>(
+    "#setting-message-tone",
+  )!;
+  await act(async () => {
+    select.value = "glass";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.messagePlay).toHaveBeenLastCalledWith("glass", false);
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { message_tone: "glass" },
+    "notifications",
+  );
+  await act(async () => save.resolve(true));
 });
 
 it("switches local profiles without replacing an imported clip or changing calls", async () => {

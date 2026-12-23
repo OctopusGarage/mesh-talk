@@ -52,6 +52,10 @@ export function NotificationSettings({
       s?.sound_profile,
     ],
   );
+  const playMessagePreview = (tone: string, quiet = profile === "quiet") => {
+    preview.stop();
+    preview.play(tone, quiet);
+  };
   const ringtoneView = useRef<{ stop?: () => void } | null>(null);
   useLayoutEffect(() => {
     if (!s?.calls_enabled) return;
@@ -130,13 +134,21 @@ export function NotificationSettings({
                         id !== "classic"
                       )
                         return;
-                      void c.update(
-                        {
-                          sound_profile: id,
-                          ...(builtIn ? { message_tone: defaults[id] } : {}),
-                        },
-                        "notifications",
-                      );
+                      void c
+                        .update(
+                          {
+                            sound_profile: id,
+                            ...(builtIn ? { message_tone: defaults[id] } : {}),
+                          },
+                          "notifications",
+                        )
+                        .then((saved) => {
+                          if (saved)
+                            playMessagePreview(
+                              builtIn ? defaults[id] : tone,
+                              id === "quiet",
+                            );
+                        });
                     }}
                   >
                     {(["original", "quiet", "classic"] as const).map((id) => (
@@ -159,6 +171,7 @@ export function NotificationSettings({
                     const id = event.target.value;
                     if (!isMessageTone(id)) return;
                     setToneError(false);
+                    playMessagePreview(id);
                     void c.update({ message_tone: id }, "notifications");
                   }}
                 >
@@ -189,11 +202,14 @@ export function NotificationSettings({
                       setToneError(false);
                       try {
                         const tone = await importMessageTone(file);
-                        if (lifetime.active)
-                          await c.update(
+                        if (lifetime.active) {
+                          const saved = await c.update(
                             { message_tone: tone },
                             "notifications",
                           );
+                          if (saved && lifetime.active)
+                            playMessagePreview(tone);
+                        }
                       } catch {
                         if (lifetime.active) setToneError(true);
                       } finally {
@@ -208,8 +224,7 @@ export function NotificationSettings({
                   disabled={importing || c.saving}
                   onClick={() => {
                     ringtoneView.current?.stop?.();
-                    preview.stop();
-                    preview.play(tone, profile === "quiet");
+                    playMessagePreview(tone);
                   }}
                 >
                   {t("settings.ringtonePreview")}
