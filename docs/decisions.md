@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Checkpoint the ordered digest for replica retries
+
+Foundation owns the in-memory stream checkpoint. Drive authenticates complete
+frames against a tentative digest and restores the accepted prefix on any
+segment failure. A checkpoint never replaces rechecking a saved partial file
+or matching the final digest. See [resumable repair](features/mesh-drive.md#resumable-repair).
+
 ## Share only the durable part of repeated consent reads
 
 Qualify the last manifest decision under the current participant owner and

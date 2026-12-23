@@ -13,13 +13,13 @@ impl Node {
         object: &Object,
         offset: u64,
         len: u64,
-    ) -> Result<Option<Vec<u8>>, NodeError> {
+    ) -> Result<Vec<u8>, NodeError> {
         let req = Request::Range(opaque(object, office)?, offset, len);
         let mut channel = self.drive_request("office", office, req).await?;
         if channel.recv().await.map_err(|_| failed())? != len.to_le_bytes() {
             return Err(failed());
         }
-        let segment = crate::node::content::receive_frames(
+        crate::node::content::receive_frames(
             &mut channel,
             usize::try_from(len).map_err(|_| failed())?,
             SEGMENT as usize,
@@ -27,20 +27,7 @@ impl Node {
             || true,
         )
         .await
-        .map_err(|_| failed())?;
-        // Authenticate this range independently. Only drive_resume verifies
-        // the full ordered stream, including any retained prefix.
-        let remaining = object
-            .size
-            .checked_sub(offset / FRAME * (256 << 10))
-            .ok_or_else(failed)?;
-        let mut verify = Verifier::for_suffix(object, remaining);
-        // A readable but damaged range says nothing about other offsets.
-        // Keep transport errors separate so unreachable nodes stay retired.
-        if verify.push(&segment).is_err() || !verify.frame.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(segment))
+        .map_err(|_| failed())
     }
 
     pub async fn drive_resume(
@@ -118,15 +105,17 @@ impl Node {
             };
             let request = self.fetch_segment(office, &object, offset, n);
             match tokio::time::timeout(Duration::from_secs(30), request).await {
-                Ok(Ok(Some(segment))) => {
+                Ok(Ok(segment)) => {
                     guard(&mut || Ok(()))?;
-                    verify.push(&segment)?;
+                    if !verify.accept_segment(&segment) {
+                        sources.reject_segment();
+                        continue;
+                    }
                     file.write_all(&segment).await.map_err(io)?;
                     file.flush().await.map_err(io)?;
                     offset += n;
                     sources.advanced();
                 }
-                Ok(Ok(None)) => sources.reject_segment(),
                 _ => {
                     sources.retire();
                 }

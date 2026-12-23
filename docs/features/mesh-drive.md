@@ -298,6 +298,10 @@ segment. A connection or protocol failure retires that holder for the repair.
 A holder with a corrupt segment can still supply a different segment once
 another holder supplies valid bytes for the current one. If every holder
 fails at the same offset, the repair stops with only the verified prefix.
+Each received frame is decrypted and hashed once per attempt. A failed
+segment discards all its digest updates before trying another holder. The
+checkpoint lives only in memory. Complete frames are read directly from the
+segment and only a split frame needs a separate buffer.
 Each request expires after thirty seconds. Older offices
 without range support still work with single-office repair.
 

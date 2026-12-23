@@ -185,31 +185,60 @@ pub(super) struct Verifier {
 }
 impl Verifier {
     pub(super) fn new(object: &Object) -> Self {
-        Self::for_suffix(object, object.size)
-    }
-
-    fn for_suffix(object: &Object, plaintext_len: u64) -> Self {
         Self {
             key: mesh_storage::EncryptionKey::from_derived_key(object.key),
-            stream: mesh_blob::BlobStreamVerifier::new(plaintext_len),
-            frame: Vec::with_capacity(300_000),
+            stream: mesh_blob::BlobStreamVerifier::new(object.size),
+            frame: Vec::new(),
         }
     }
-    pub(super) fn push(&mut self, part: &[u8]) -> Result<(), NodeError> {
-        self.frame.extend_from_slice(part);
-        while self.stream.remaining() > 0 {
-            let n = self.stream.remaining().min(256 * 1024) as usize;
-            if self.frame.len() < n + 28 {
-                break;
+
+    fn authenticate(
+        key: &mesh_storage::EncryptionKey,
+        stream: &mut mesh_blob::BlobStreamVerifier,
+        frame: &[u8],
+    ) -> Result<(), NodeError> {
+        let nonce = frame[..12].try_into().map_err(|_| failed())?;
+        let plain = mesh_storage::decrypt_data(&frame[12..], &nonce, key).map_err(|_| failed())?;
+        stream.push(&plain).map_err(|_| failed())
+    }
+
+    pub(super) fn push(&mut self, mut part: &[u8]) -> Result<(), NodeError> {
+        while !part.is_empty() {
+            if self.stream.remaining() == 0 {
+                return Err(failed());
             }
-            let nonce = self.frame[..12].try_into().map_err(|_| failed())?;
-            let plain = mesh_storage::decrypt_data(&self.frame[12..n + 28], &nonce, &self.key)
-                .map_err(|_| failed())?;
-            self.stream.push(&plain).map_err(|_| failed())?;
-            self.frame.drain(..n + 28);
+            let size = self.stream.remaining().min(256 << 10) as usize + 28;
+            if self.frame.is_empty() && part.len() >= size {
+                Self::authenticate(&self.key, &mut self.stream, &part[..size])?;
+                part = &part[size..];
+            } else {
+                let take = part.len().min(size - self.frame.len());
+                self.frame.extend_from_slice(&part[..take]);
+                part = &part[take..];
+                if self.frame.len() == size {
+                    Self::authenticate(&self.key, &mut self.stream, &self.frame)?;
+                    self.frame.clear();
+                }
+            }
         }
         Ok(())
     }
+
+    // Range boundaries must coincide with frame boundaries. A late bad
+    // frame must roll back even the valid frames from this same holder.
+    fn accept_segment(&mut self, segment: &[u8]) -> bool {
+        if !self.frame.is_empty() || segment.is_empty() {
+            return false;
+        }
+        let prefix = self.stream.clone();
+        if self.push(segment).is_err() || !self.frame.is_empty() {
+            self.stream = prefix;
+            self.frame.clear();
+            return false;
+        }
+        true
+    }
+
     pub(super) fn finish(self, object: &Object) -> Result<(), NodeError> {
         if !self.frame.is_empty() {
             return Err(failed());
@@ -218,5 +247,42 @@ impl Verifier {
             .finish(&object.digest)
             .map(|_| ())
             .map_err(|_| failed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_preserves_prefix_and_borrows_complete_frames() {
+        let plain = vec![17; (256 << 10) + 19];
+        let object = Object {
+            id: Uuid::new_v4(),
+            size: plain.len() as u64,
+            key: [9; 32],
+            digest: Sha256::digest(&plain).into(),
+        };
+        let key = mesh_storage::EncryptionKey::from_derived_key(object.key);
+        let mut bytes = Vec::new();
+        for chunk in plain.chunks(256 << 10) {
+            let (sealed, nonce) = mesh_storage::encrypt_data(chunk, &key).unwrap();
+            bytes.extend_from_slice(&nonce);
+            bytes.extend_from_slice(&sealed);
+        }
+        let mut verify = Verifier::new(&object);
+        let (first, tail) = bytes.split_at((256 << 10) + 28);
+        assert!(verify.accept_segment(first));
+        assert_eq!(verify.frame.capacity(), 0);
+        assert!(!verify.accept_segment(&tail[..tail.len() - 1]));
+        assert!(!verify.accept_segment(&[tail, &[1]].concat()));
+        assert!(verify.accept_segment(tail));
+        verify.finish(&object).unwrap();
+
+        let mut split = Verifier::new(&object);
+        split.push(&bytes[..5]).unwrap();
+        assert!(!split.accept_segment(first));
+        split.push(&bytes[5..]).unwrap();
+        split.finish(&object).unwrap();
     }
 }

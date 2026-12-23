@@ -240,15 +240,17 @@ mod tests {
         } else {
             (&second_remote, &remote)
         };
+        // Reject after seven valid frames to exercise digest rollback.
+        let bad_frame = 7 * ((256 << 10) + 28);
         let mut damaged = bytes.clone();
-        damaged[0] ^= 1;
+        damaged[bad_frame] ^= 1;
         std::fs::write(first, &damaged).unwrap();
         std::fs::write(last, &damaged).unwrap();
         std::fs::write(&path, b"untouched").unwrap();
         assert!(n.drive_resume(&id, 1, |commit| commit()).await.is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"untouched");
         assert_eq!(part.metadata().unwrap().len(), 0);
-        damaged[0] ^= 1;
+        damaged[bad_frame] ^= 1;
         *damaged.last_mut().unwrap() ^= 1;
         std::fs::write(last, damaged).unwrap();
         n.drive_resume(&id, 1, |commit| commit()).await.unwrap();
