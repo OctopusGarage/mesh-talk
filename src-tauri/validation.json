@@ -1036,6 +1036,7 @@
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/commands.rs",
+        "src-tauri/src/commands/auth_types.rs",
         "src-tauri/src/owner_commands.rs",
         "src-tauri/src/services/auth_service.rs",
         "src-tauri/src/chat_commands/state.rs",
