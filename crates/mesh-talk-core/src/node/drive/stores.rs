@@ -116,10 +116,23 @@ mod tests {
         (
             public.user_id(),
             tokio::spawn(async move {
+                let mut busy_once = true;
                 while let Ok((stream, _)) = listener.accept().await {
                     if let Ok(mut channel) = SecureChannel::accept(stream, &key).await
                         && let Ok(first) = channel.recv().await
                     {
+                        if busy_once
+                            && first.strip_prefix(PREFIX).is_some_and(|bytes| {
+                                matches!(
+                                    serde_json::from_slice::<Request>(bytes),
+                                    Ok(Request::Retain(..))
+                                )
+                            })
+                        {
+                            busy_once = false;
+                            channel.send(RETAIN_BUSY).await.unwrap();
+                            continue;
+                        }
                         service.serve(&mut channel, &first).await;
                     }
                 }

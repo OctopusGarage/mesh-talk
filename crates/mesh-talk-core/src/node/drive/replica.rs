@@ -58,12 +58,25 @@ impl Node {
             ReplicaAction::Release => Request::Release(opaque),
         };
         let transfer = async {
-            guard(&mut || Ok(()))?;
-            let mut channel = self.drive_request("office", office, request).await?;
-            let response = tokio::time::timeout(Duration::from_secs(12), channel.recv())
-                .await
-                .map_err(|_| failed())?
-                .map_err(|_| failed())?;
+            let mut delays = [100, 300, 900].into_iter();
+            let (mut channel, response) = loop {
+                guard(&mut || Ok(()))?;
+                let mut channel = self
+                    .drive_request("office", office, request.clone())
+                    .await?;
+                let response = tokio::time::timeout(Duration::from_secs(12), channel.recv())
+                    .await
+                    .map_err(|_| failed())?
+                    .map_err(|_| failed())?;
+                if !matches!(action, ReplicaAction::Retain) || response != RETAIN_BUSY {
+                    break (channel, response);
+                }
+                drop(channel);
+                let delay = delays.next().ok_or_else(failed)?;
+                let jitter = u64::from(Uuid::new_v4().as_bytes()[0]) % 100;
+                tokio::time::sleep(Duration::from_millis(delay + jitter)).await;
+                guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
+            };
             match action {
                 ReplicaAction::Retain => {
                     let offset = if response == b"ready" {

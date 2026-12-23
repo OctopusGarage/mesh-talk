@@ -12,6 +12,8 @@ mod share;
 mod stores;
 mod versions;
 pub(crate) use share::{PREFIX, Request};
+// Never a legacy "ready" or eight-byte resume offset. Only before Retain data.
+pub(crate) const RETAIN_BUSY: &[u8] = b"MTDR1-busy";
 #[cfg(test)]
 mod tests;
 use super::{Node, NodeError};

@@ -43,6 +43,14 @@ that same activation. Keep network and publication authority with the node.
 Carry that activation through body retrieval and retries. A Drive transfer
 also requires the host guard at publication, including after source fallback.
 
+## Bound Drive custody by service and device
+
+Keep two library slots. Serialize quota scans, reads, writes and removal per
+authenticated device. Reserve outstanding upload suffixes across devices
+before checking free space. Only a pre-body busy response permits automatic
+retry. Keep the original transfer deadline and authorization checks.
+See [standalone storage](features/mesh-drive.md#standalone-storage).
+
 ## Verify Drive byte streams independently of transport framing
 
 Foundation checks declared length and SHA-256 across arbitrary splits, including

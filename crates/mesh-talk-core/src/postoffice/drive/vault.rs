@@ -9,9 +9,50 @@ pub(super) struct Vault {
     pub bytes_per_device: u64,
     pub reserve_bytes: u64,
     #[serde(skip)]
-    writer: tokio::sync::Mutex<()>,
+    active: std::sync::Mutex<std::collections::BTreeMap<String, u64>>,
 }
+// A device owns its quota scan, partials and publications for the entire
+// operation. The map lock protects counters only and never spans I/O.
+struct Claim<'a> {
+    vault: &'a Vault,
+    device: String,
+}
+
+impl Drop for Claim<'_> {
+    fn drop(&mut self) {
+        self.vault
+            .active
+            .lock()
+            .expect("vault admission")
+            .remove(&self.device);
+    }
+}
+
+impl Claim<'_> {
+    fn reserve(&self, suffix: u64) -> Option<u64> {
+        let mut active = self.vault.active.lock().expect("vault admission");
+        *active.get_mut(&self.device)? = suffix;
+        active
+            .values()
+            .try_fold(self.vault.reserve_bytes, |total, bytes| {
+                total.checked_add(*bytes)
+            })
+    }
+}
+
 impl Vault {
+    fn claim(&self, device: String) -> Option<Claim<'_>> {
+        let mut active = self.active.lock().expect("vault admission");
+        if active.contains_key(&device) {
+            return None;
+        }
+        active.insert(device.clone(), 0);
+        Some(Claim {
+            vault: self,
+            device,
+        })
+    }
+
     pub(super) fn valid(&self) -> bool {
         self.root.is_absolute()
             && self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
@@ -62,22 +103,30 @@ impl Vault {
         let offset = saved.unwrap_or(0);
         ((count - reclaimed < 4096 || saved.is_some())
             && bytes <= self.bytes_per_device
-            && crate::storage::space::available_bytes(root).ok()?
-                >= self.reserve_bytes.checked_add(len.checked_sub(offset)?)?)
-        .then_some(offset)
+            && offset <= len)
+            .then_some(offset)
     }
     pub(super) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         ch: &mut SecureChannel<IO>,
         request: Request,
     ) -> Option<()> {
-        let _guard = self.writer.try_lock().ok()?;
-        let root = self.directory(&ch.peer_identity().user_id())?;
+        let Some(claim) = self.claim(ch.peer_identity().user_id()) else {
+            super::busy(ch, &request).await;
+            return None;
+        };
+        let root = self.directory(&claim.device)?;
         match request {
             Request::Retain(id, len) if len <= 65 << 30 => {
                 let path = root.join(id.to_string());
                 let partial = path.with_extension("upload");
                 let offset = self.admit(&root, &partial, len).await?;
+                // Publish our reservation before sampling free space. Later
+                // admissions count our entire suffix until this claim drops.
+                let required = claim.reserve(len.checked_sub(offset)?)?;
+                if crate::storage::space::available_bytes(&root).ok()? < required {
+                    return None;
+                }
                 let mut file = tokio::fs::OpenOptions::new()
                     .create(true)
                     .truncate(false)
@@ -179,6 +228,132 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+    #[test]
+    fn device_claims_isolate_cleanup_and_share_checked_disk_reservations() {
+        let vault = Vault {
+            root: PathBuf::new(),
+            bytes_per_device: 10,
+            reserve_bytes: 64 << 20,
+            active: Default::default(),
+        };
+        let one = vault.claim("first".into()).unwrap();
+        assert!(vault.claim("first".into()).is_none());
+        assert_eq!(one.reserve(4), Some(vault.reserve_bytes + 4));
+        let two = vault.claim("second".into()).unwrap();
+        assert_eq!(two.reserve(6), Some(vault.reserve_bytes + 10));
+        drop(one);
+        let replacement = vault.claim("first".into()).unwrap();
+        assert_eq!(replacement.reserve(0), Some(vault.reserve_bytes + 6));
+        assert_eq!(replacement.reserve(u64::MAX), None);
+        drop(replacement);
+        drop(two);
+        assert!(vault.active.lock().unwrap().is_empty());
+    }
+
+    async fn burst(devices: usize, rounds: usize) {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("library.json");
+        let clients: Vec<_> = (0..devices).map(|_| DeviceIdentity::generate()).collect();
+        let readers: Vec<_> = clients.iter().map(|client| client.user_id()).collect();
+        let office = DeviceIdentity::generate();
+        let body = serde_json::json!({"readers":readers,"files":[],"vault":{
+            "root":root.path(),"bytes_per_device":16777216,"reserve_bytes":67108864
+        }});
+        std::fs::write(&config, body.to_string()).unwrap();
+        let service = Service::load(&config).unwrap();
+        let mut busy_count = 0;
+        for _ in 0..rounds {
+            let id = Uuid::new_v4();
+            // Neither first writer can finish until a second device has
+            // received ready. A global writer mutex cannot pass this barrier.
+            let barrier = tokio::sync::Barrier::new(2);
+            let arrivals = std::sync::atomic::AtomicUsize::new(0);
+            let upload = |index: usize| {
+                let (a, b) = tokio::io::duplex(65536);
+                let (service, office, root, barrier, arrivals) =
+                    (&service, &office, root.path(), &barrier, &arrivals);
+                let client = &clients[index];
+                async move {
+                    let public = office.public();
+                    let path = root.join(client.user_id()).join(id.to_string());
+                    let (_, ok) = tokio::join!(
+                        async {
+                            let mut ch = SecureChannel::accept(a, office).await.unwrap();
+                            let first = ch.recv().await.unwrap();
+                            service.serve(&mut ch, &first).await;
+                        },
+                        async {
+                            let mut ch = SecureChannel::connect(b, client, Some(&public))
+                                .await
+                                .unwrap();
+                            let mut first = PREFIX.to_vec();
+                            first.extend(serde_json::to_vec(&Request::Retain(id, 32768)).unwrap());
+                            ch.send(&first).await.unwrap();
+                            let response = ch.recv().await.unwrap();
+                            if response == crate::node::drive::RETAIN_BUSY {
+                                assert!(!path.exists());
+                                return false;
+                            }
+                            assert_eq!(response, b"ready");
+                            if arrivals.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
+                                barrier.wait().await;
+                            }
+                            let data = vec![index as u8; 32768];
+                            let hash: [u8; 32] = Sha256::digest(&data).into();
+                            ch.send(&data).await.unwrap();
+                            ch.send(&hash).await.unwrap();
+                            assert_eq!(ch.recv().await.unwrap(), hash);
+                            assert_eq!(std::fs::read(path).unwrap(), data);
+                            true
+                        }
+                    );
+                    ok
+                }
+            };
+            let results = tokio::time::timeout(
+                Duration::from_secs(30),
+                futures_util::future::join_all((0..devices).map(upload)),
+            )
+            .await
+            .unwrap();
+            assert!(results.iter().filter(|ok| **ok).count() >= 2);
+            for (client, ok) in results.into_iter().enumerate() {
+                if !ok {
+                    busy_count += 1;
+                    assert!(upload(client).await);
+                }
+            }
+            assert_eq!(service.slots.available_permits(), 2);
+            assert_eq!(service.waiting.available_permits(), 6);
+            assert!(
+                service
+                    .library
+                    .vault
+                    .as_ref()
+                    .unwrap()
+                    .active
+                    .lock()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        eprintln!(
+            "{} uploads verified, {busy_count} busy replies retried",
+            devices * rounds
+        );
+    }
+
+    #[tokio::test]
+    async fn independent_devices_can_write_the_same_object_id_concurrently() {
+        burst(2, 1).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "explicit multi-device pressure run"]
+    async fn bounded_vault_pressure() {
+        burst(128, 8).await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn missing_trailer_releases_writer_and_allows_full_prefix_retry() {
         let root = tempfile::tempdir().unwrap();
@@ -186,7 +361,7 @@ mod tests {
             root: root.path().into(),
             bytes_per_device: 10,
             reserve_bytes: 64 << 20,
-            writer: Default::default(),
+            active: Default::default(),
         };
         let office = DeviceIdentity::generate();
         let client = DeviceIdentity::generate();
@@ -218,7 +393,7 @@ mod tests {
                     } else {
                         assert_eq!(first, b"ready");
                         ch.send(b"cipher").await.unwrap();
-                        assert!(vault.writer.try_lock().is_err());
+                        assert!(vault.claim(client.public().user_id()).is_none());
                         assert!(
                             tokio::time::timeout(Duration::from_secs(20), ch.recv())
                                 .await
@@ -228,7 +403,7 @@ mod tests {
                     }
                 }
             );
-            assert!(vault.writer.try_lock().is_ok());
+            assert!(vault.active.lock().unwrap().is_empty());
             assert_eq!(served.is_some(), retry);
             assert_eq!(path.exists(), retry);
             assert_eq!(partial.exists(), !retry);
@@ -243,7 +418,7 @@ mod tests {
             root: root.path().into(),
             bytes_per_device: 10,
             reserve_bytes: 64 << 20,
-            writer: Default::default(),
+            active: Default::default(),
         };
         let office = DeviceIdentity::generate();
         let client = DeviceIdentity::generate();
@@ -288,7 +463,7 @@ mod tests {
             root: root.path().into(),
             bytes_per_device: 10,
             reserve_bytes: 64 << 20,
-            writer: Default::default(),
+            active: Default::default(),
         };
         let partial = root.path().join(format!("{}.upload", Uuid::new_v4()));
         let other = root.path().join(format!("{}.upload", Uuid::new_v4()));
@@ -312,7 +487,7 @@ mod tests {
             root: root.path().into(),
             bytes_per_device: 10,
             reserve_bytes: 64 << 20,
-            writer: Default::default(),
+            active: Default::default(),
         };
         let office = DeviceIdentity::generate();
         let client = DeviceIdentity::generate();

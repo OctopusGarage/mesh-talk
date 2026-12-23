@@ -266,7 +266,20 @@ a dedicated profile, a private password file and the library configuration above
 Give each service exclusive use of its vault directory. The service opens a
 TCP listener without discovery, federation, a mailbox or a chat account.
 It admits up to eight handshakes/sessions, with ten seconds for authentication
-and the first request, two simultaneous library operations and one vault writer.
+and the first request. Two library operations may run at once. Different
+devices may upload concurrently. Each device has one exclusive vault operation
+so its cleanup and quota scan cannot race a read, write or release. The service
+counts outstanding suffixes against free space until each transfer ends.
+A transfer in progress can therefore cause a conservative space refusal.
+
+Up to six uploads wait in FIFO order for a library slot for at most 500 ms.
+An enrolled uploader may receive `MTDR1-busy` before any data is accepted.
+Older clients reject this non-offset reply. New clients retry at most three
+times after 100, 300 and 900 ms plus up to 99 ms of jitter, within the original
+five-minute deadline. They recheck permission and the object revision on retry.
+A quota refusal, disconnect or missing receipt never triggers this retry.
+To exercise concurrent uploads, run
+`cargo test -p mesh-talk-core --lib bounded_vault_pressure -- --ignored --nocapture`.
 The public key and bound port appear on standard output.
 
 Verify the full 128-hex-character public key with the operator. In **Storage

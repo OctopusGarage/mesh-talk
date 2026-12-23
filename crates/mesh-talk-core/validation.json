@@ -312,6 +312,10 @@
         "guide": "docs/features/mesh-drive.md",
         "invariants": [
           {
+            "name": "Two different devices can retain concurrently. A single device owns its quota scan and cleanup exclusively. Count both suffix reservations and release them on cancellation. Only explicit pre-body contention permits a bounded upload retry.",
+            "reference": "docs/features/mesh-drive.md#standalone-storage"
+          },
+          {
             "name": "Drive verifies exact length and digest before publication. Resumed custody includes the saved prefix and rejects a suffix-only checksum without a receipt or retained partial.",
             "reference": "docs/architecture/sdk-business-boundary.md#development-checkout-interfaces"
           },

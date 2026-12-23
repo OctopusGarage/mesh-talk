@@ -61,8 +61,36 @@ impl Publication {
 pub struct Service {
     library: Library,
     slots: tokio::sync::Semaphore,
+    waiting: tokio::sync::Semaphore,
 }
+async fn busy<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    ch: &mut SecureChannel<IO>,
+    request: &Request,
+) {
+    if matches!(request, Request::Retain(..)) {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(1),
+            ch.send(crate::node::drive::RETAIN_BUSY),
+        )
+        .await;
+    }
+}
+
 impl Service {
+    async fn acquire(&self, request: &Request) -> Option<tokio::sync::SemaphorePermit<'_>> {
+        if let Ok(permit) = self.slots.try_acquire() {
+            return Some(permit);
+        }
+        if !matches!(request, Request::Retain(..)) {
+            return None;
+        }
+        let _waiting = self.waiting.try_acquire().ok()?;
+        tokio::time::timeout(Duration::from_millis(500), self.slots.acquire())
+            .await
+            .ok()?
+            .ok()
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         let mut data = Vec::new();
         std::fs::File::open(path)?
@@ -95,6 +123,7 @@ impl Service {
         Ok(Self {
             library,
             slots: tokio::sync::Semaphore::new(2),
+            waiting: tokio::sync::Semaphore::new(6),
         })
     }
     pub async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
@@ -108,13 +137,14 @@ impl Service {
         {
             return;
         }
-        let Ok(_permit) = self.slots.try_acquire() else {
-            return;
-        };
         let Ok(request) = serde_json::from_slice::<Request>(&first[PREFIX.len()..]) else {
             return;
         };
         let _ = tokio::time::timeout(Duration::from_secs(300), async {
+            let Some(_permit) = self.acquire(&request).await else {
+                busy(ch, &request).await;
+                return None;
+            };
             match request {
                 Request::List(offset) => {
                     let page: Vec<_> = self
@@ -184,6 +214,39 @@ impl Service {
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+    #[tokio::test(start_paused = true)]
+    async fn upload_queue_is_bounded_fifo_and_reclaims_cancelled_waiters() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("library.json");
+        let reader = DeviceIdentity::generate();
+        std::fs::write(
+            &config,
+            serde_json::json!({"readers":[reader.user_id()],"files":[]}).to_string(),
+        )
+        .unwrap();
+        let service = Service::load(&config).unwrap();
+        let req = Request::Retain(Uuid::new_v4(), 1);
+        let first = service.acquire(&req).await.unwrap();
+        let _second = service.acquire(&req).await.unwrap();
+        let mut queue = Vec::new();
+        for _ in 0..6 {
+            let mut waiting = Box::pin(service.acquire(&req));
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+            queue.push(waiting);
+        }
+        assert!(service.acquire(&req).await.is_none());
+        assert!(service.acquire(&Request::List(0)).await.is_none());
+        drop(queue.pop());
+        assert_eq!(service.waiting.available_permits(), 1);
+        drop(first);
+        assert!(futures_util::poll!(&mut queue[1]).is_pending());
+        let _next = queue.remove(0).await.unwrap();
+        for waiting in queue {
+            assert!(waiting.await.is_none());
+        }
+        assert_eq!(service.waiting.available_permits(), 6);
+    }
+
     async fn fetch(service: &Service, reader: &DeviceIdentity, id: String) -> Option<Vec<u8>> {
         let office = DeviceIdentity::generate();
         let (client, server) = tokio::io::duplex(64 * 1024);
