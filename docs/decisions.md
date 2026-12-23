@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Isolate delivery control scheduling state
+
+Keep control-work keys, route snapshots, task ownership and retry completion
+state in `node/delivery_runtime/delivery_control.rs`. The delivery runtime
+continues to own network authorization, durable delivery and file transfer.
+This boundary lets scheduling changes evolve without widening the transport or
+storage interfaces. Core compilation is the minimum regression check for the
+parent-child ownership contract.
+
 ## Bound replica repair to two distinct holders
 
 The content source rotation tracks holder eligibility across retries. Drive
@@ -408,7 +417,7 @@ Prefer the last selected character for keyboard actions. A field-wide
 rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.
 The Rust translation preferences store the last selection service separately
 from chat policy per device profile. Use the active Mesh Talk popover colors.
-Option-click stays local and leaves the preference unchanged. Use one bounded selection ticket and
+Option-click previews locally and leaves the preference unchanged. Only an explicit replacement action may write back to the editor. Use one bounded selection ticket and
 revalidate the source before replacement. Never poll the clipboard or type
 into the current foreground application. See [settings](features/settings.md#desktop-chat-translation).
 
@@ -661,6 +670,10 @@ Keep bounded acknowledged runs in the existing signed publication receipt.
 Reapply current authorization and [mailbox qualification](network-design-reference.md)
 before reuse. Prefer extra probes on overflow to skipping an unknown rank.
 Only a fresh custody check can confirm an explicit target.
+A domain-wide deletion invalidates the completion and requires a new
+authorized selection. Retain only acknowledged positions that independently
+qualify against the current relay and logical order. A deletion elsewhere
+must not require a network round trip per unchanged historical event.
 
 ## Keep completed send work independent of receive checkpoint capacity
 
@@ -1565,7 +1578,28 @@ share the same work. Idle clients do no work.
 Version changes require explicit activation or the normal worker lifecycle.
 Do not replace an active editor or force a different window to reload.
 
+## Require an explicit decision before replacing conflicting desktop drafts
+
+A conflict advances the known linked version without authorizing a write.
+Only **Save local versions** retries the conflicting keys against that version.
+A new conflict pauses that key again. The mounted editor reads text and
+protection from the same owner as the save queue. Keep attachment progress
+separate from text admission so adding a file cannot resend accepted text.
+
+## Show reaction totals and personal participation
+
+A message shows the total for each emoji, including the current account's
+reaction. Mark that account's own reactions and keep them removable in writable
+chats. Neither the inline chips nor the paged summary presents a participant
+list. This display choice does not promise anonymity at the protocol level.
+
 ## Commit phone work before choosing a network route
+
+Use automatic routing in the phone UI. Adding a verified office makes it a
+candidate for that chat. Show the active route separately. Access denial and
+failed identity checks never authorize a switch. After an outage, restore the
+computer only after an authorized chat read and a fresh check for office work.
+Keep the saved backup available for the next outage.
 
 The PWA stores text and quotes together under the installation key. Other windows
 observe revision changes without sharing draft bodies. A send with a configured
