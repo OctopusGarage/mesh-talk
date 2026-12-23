@@ -526,6 +526,7 @@
       "id": "core-channel-fanout-rehearsal",
       "paths": [
         "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/session/session_reconciliation.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/tests/channel_mixed_version.rs",
         "scripts/channel-compat-rehearsal.sh"
