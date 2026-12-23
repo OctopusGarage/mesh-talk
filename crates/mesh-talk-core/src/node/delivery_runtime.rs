@@ -365,6 +365,28 @@ impl FileTransfer {
             recipient_observation: None,
         }
     }
+
+    /// Drop the current exchange and return to the dial phase. Keeping this
+    /// transition here prevents callers from forgetting to reset the sync
+    /// cursor when an endpoint closes during an optional protocol step.
+    fn restart_dial(&mut self) {
+        self.channel = None;
+        self.sync = super::session::SyncProgress::default();
+        self.phase = FilePhase::Dial;
+    }
+
+    fn restart_legacy_dial(&mut self) {
+        self.restart_dial();
+        self.legacy = true;
+    }
+
+    fn restart_after_failure(&mut self) {
+        self.restart_dial();
+        self.opaque = None;
+        self.route = None;
+        self.relay_custody = None;
+        self.candidate_cursor += 1;
+    }
 }
 
 type FileKey = (EventId, EventId);
@@ -4879,13 +4901,7 @@ impl Node {
                 // A cancelled read/write may have consumed part of a frame.
                 // Close the socket and restart from the remote's durable Have.
                 let transfer = transfers.get_mut(&key).unwrap();
-                transfer.channel = None;
-                transfer.sync = super::session::SyncProgress::default();
-                transfer.opaque = None;
-                transfer.route = None;
-                transfer.relay_custody = None;
-                transfer.phase = FilePhase::Dial;
-                transfer.candidate_cursor += 1;
+                transfer.restart_after_failure();
                 if transfer.candidate_cursor >= transfer.candidate_count {
                     transfers.remove(&key);
                 }
@@ -5078,10 +5094,7 @@ impl Node {
                             return Err(error);
                         }
                         Err(_) => {
-                            transfer.channel = None;
-                            transfer.legacy = true;
-                            transfer.sync = super::session::SyncProgress::default();
-                            transfer.phase = FilePhase::Dial;
+                            transfer.restart_legacy_dial();
                             return Ok(false);
                         }
                     }
@@ -5100,9 +5113,7 @@ impl Node {
                         .await
                         .is_err()
                     {
-                        transfer.channel = None;
-                        transfer.phase = FilePhase::Dial;
-                        transfer.sync = super::session::SyncProgress::default();
+                        transfer.restart_dial();
                         return Ok(false);
                     }
                 }
@@ -5124,9 +5135,7 @@ impl Node {
                             Err(_) => {
                                 // Older endpoints close on optional appended messages.
                                 // Reconnect once, then use their ordinary consent path.
-                                transfer.channel = None;
-                                transfer.phase = FilePhase::Dial;
-                                transfer.sync = super::session::SyncProgress::default();
+                                transfer.restart_dial();
                                 return Ok(false);
                             }
                         }
@@ -5178,10 +5187,7 @@ impl Node {
                     Err(_) => {
                         // Pre-consent clients do not understand the appended query.
                         // Their old automatic transfer path remains available.
-                        transfer.channel = None;
-                        transfer.legacy = true;
-                        transfer.sync = super::session::SyncProgress::default();
-                        transfer.phase = FilePhase::Dial;
+                        transfer.restart_legacy_dial();
                     }
                 }
             }
