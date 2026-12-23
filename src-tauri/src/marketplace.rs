@@ -87,6 +87,32 @@ mod tests {
         }
         assert!(public_address("8.8.8.8".parse().unwrap()));
         assert!(public_address("2606:4700::1111".parse().unwrap()));
+        assert!(public_address("2001:200::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn request_targets_ignore_teredo_candidates_when_public_addresses_exist() {
+        let addresses = vec![
+            SocketAddr::new("199.59.149.207".parse().unwrap(), 443),
+            SocketAddr::new("2001::c73b:946a".parse().unwrap(), 443),
+        ];
+
+        let filtered = public_request_targets(addresses).unwrap();
+
+        assert_eq!(
+            filtered,
+            vec![SocketAddr::new("199.59.149.207".parse().unwrap(), 443)]
+        );
+    }
+
+    #[test]
+    fn request_targets_still_reject_private_addresses_mixed_with_public() {
+        let addresses = vec![
+            SocketAddr::new("199.59.149.207".parse().unwrap(), 443),
+            SocketAddr::new("192.168.1.10".parse().unwrap(), 443),
+        ];
+
+        assert!(public_request_targets(addresses).is_err());
     }
 }
 
@@ -111,9 +137,32 @@ fn public_address(ip: IpAddr) -> bool {
         IpAddr::V6(ip) => {
             let [a, b, ..] = ip.segments();
             (0x2000..=0x3fff).contains(&a)
-                && !matches!((a, b), (0x2001, 0..=0x01ff | 0x0db8) | (0x2002 | 0x3fff, _))
+                && !matches!((a, b), (0x2001, 0x0000 | 0x0db8) | (0x2002 | 0x3fff, _))
         }
     }
+}
+
+fn public_request_targets(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, &'static str> {
+    let addresses = addresses
+        .into_iter()
+        // macOS resolvers can synthesize a Teredo candidate alongside a valid
+        // public A record. It is not a routable endpoint, so discard it while
+        // retaining the existing rejection for private addresses.
+        .filter(|address| !is_teredo(address.ip()))
+        .collect::<Vec<_>>();
+    if addresses.is_empty()
+        || addresses.len() > 32
+        || addresses
+            .iter()
+            .any(|address| !public_address(address.ip()))
+    {
+        return Err("Marketplace domain must resolve to public addresses");
+    }
+    Ok(addresses)
+}
+
+fn is_teredo(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(ip) if ip.segments()[0] == 0x2001 && ip.segments()[1] == 0)
 }
 
 fn public_https_host(url: &Url) -> Result<&str, &'static str> {
@@ -155,14 +204,7 @@ async fn download(
     })
     .await
     .map_err(|_| "Marketplace domain lookup ended unexpectedly")??;
-    if addresses.is_empty()
-        || addresses.len() > 32
-        || addresses
-            .iter()
-            .any(|address| !public_address(address.ip()))
-    {
-        return Err("Marketplace domain must resolve to public addresses");
-    }
+    let addresses = public_request_targets(addresses)?;
 
     let client = reqwest::Client::builder()
         .no_proxy()
