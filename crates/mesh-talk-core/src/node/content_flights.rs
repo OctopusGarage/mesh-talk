@@ -1,7 +1,10 @@
 //! Per-node hints for signed downloads. A reader only learns to check its
 //! own repository again. No bytes, permits or access decisions are shared.
 use crate::eventlog::event::{Author, ConversationId};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Mutex,
+};
 use tokio::sync::watch;
 
 type Key = (ConversationId, Author, u32);
@@ -16,11 +19,16 @@ impl Downloads {
     pub fn track(&self, file: ConversationId, author: Author, index: u32) -> Option<Flight<'_>> {
         let mut active = self.0.lock().expect("download tracking");
         let key = (file, author, index);
-        if active.len() >= MAX || active.contains_key(&key) {
+        if active.len() >= MAX {
             return None;
         }
-        active.insert(key, None);
-        Some(Flight(self, key))
+        match active.entry(key.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(None);
+                Some(Flight(self, key))
+            }
+            Entry::Occupied(_) => None,
+        }
     }
 
     pub fn observe(
@@ -77,5 +85,31 @@ mod tests {
         );
         drop(replacement);
         assert!(jobs.observe(file, author, 1).is_none());
+    }
+
+    #[test]
+    fn full_table_rejects_new_keys_but_keeps_existing_flights_unique() {
+        let jobs = Downloads::default();
+        let author = Author::from_ed25519([2; 32]);
+        let mut flights = Vec::new();
+        for index in 0..MAX as u32 {
+            flights.push(
+                jobs.track(ConversationId::new([index as u8; 32]), author, index)
+                    .unwrap(),
+            );
+        }
+        assert!(
+            jobs.track(ConversationId::new([255; 32]), author, u32::MAX)
+                .is_none()
+        );
+        assert!(
+            jobs.track(ConversationId::new([0; 32]), author, 0)
+                .is_none()
+        );
+        drop(flights.pop());
+        assert!(
+            jobs.track(ConversationId::new([255; 32]), author, u32::MAX)
+                .is_some()
+        );
     }
 }
