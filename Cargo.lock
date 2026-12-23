@@ -1652,7 +1652,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1989,7 +1989,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2515,7 +2515,7 @@ dependencies = [
  "gobject-sys 0.21.5",
  "libc",
  "system-deps 7.0.8",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3706,9 +3706,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-blob"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bada6fa97b61a373af2e156b59a3672eb16f7d95ab36a72b675616708499bd5"
+checksum = "a3d3e55f39c3ef50bb630b3294e685e9d82dc19568f9518e50d9020d3481c70c"
 dependencies = [
  "aes-gcm",
  "futures-util",
@@ -3722,9 +3722,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-connect"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a171be9042366a76a2fb3225ab450614a2c8729e9c4cce9eb71e0899534567c"
+checksum = "c602e7f2a9d54adce4437ff9f90350d2959c5075e1dfdb41f95037707e4a99e5"
 dependencies = [
  "futures-util",
  "if-addrs",
@@ -3738,9 +3738,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-e2ee"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf9239097cf287c1260b1e7e633dbff804801d3a0d3f125c4e6ce90998a3bd9f"
+checksum = "195d943a10f47bd9207da24ead385e0b717cead1c70125393e3222ad2ec47a31"
 dependencies = [
  "aes-gcm",
  "bincode",
@@ -3754,9 +3754,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-identity"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00c9c8ecc5165346a87c36bd630111d272ac416ef3a97c1d424263471fbb078c"
+checksum = "4546c19a1ea87a264350a029e851f288c338a78cd34506b31f098d9e0ae491c2"
 dependencies = [
  "bincode",
  "ed25519-dalek",
@@ -3773,9 +3773,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-mailbox"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74ba8aba019153b16e47677647e611979bd1764def6153b82c5eac622b071c5c"
+checksum = "fac944f46775de7745e1281bd993233e1230453320b7390212c0df4811eb30e0"
 dependencies = [
  "mesh-foundation-replication",
  "serde",
@@ -3784,18 +3784,18 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-replication"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a7447ca65c70867b1381305bde63dd604d6f900461014ae8ca1767be508662b"
+checksum = "a7e89b1f39c953af180283314acf060562f89db9751f144364069ab4d884a921"
 dependencies = [
  "sha2 0.10.9",
 ]
 
 [[package]]
 name = "mesh-foundation-storage"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f5652856812413070fea961680c89f82de035376df466b70e5e18307cbeb85d"
+checksum = "9a1b8891f5e7d6e64e1b9c13c4b56aa1f1d0c62efcefb04cd96631fb7f74c7f7"
 dependencies = [
  "aes-gcm",
  "bincode",
@@ -5325,7 +5325,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5733,7 +5733,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7198,10 +7198,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8244,7 +8244,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
