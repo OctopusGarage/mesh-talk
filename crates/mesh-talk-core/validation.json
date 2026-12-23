@@ -332,7 +332,7 @@
             "reference": "docs/features/mesh-drive.md#automatic-placement"
           },
           {
-            "name": "Resumable repairs overlap at most two distinct holders, commit out-of-order responses in offset order, verify saved frames, roll back the entire segment on late frame failure, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
+            "name": "Resumable repairs overlap at most two distinct holders, temporarily defer a slower holder after two authenticated full reads, reuse it immediately on exhaustion, commit out-of-order responses in offset order, verify saved frames, roll back the entire segment on late frame failure, combine complementary valid segments across damaged replicas, tolerate a lost source and preserve the original until full authenticated publication.",
             "reference": "docs/features/mesh-drive.md#resumable-repair"
           },
           {

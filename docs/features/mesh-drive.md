@@ -293,7 +293,7 @@ policy must allow it. Disabling post offices also disables standalone access.
 
 Choose **Resume from replicas** on a personal file to retrieve ciphertext
 in groups of eight authenticated frames. Up to sixteen receipt holders are
-tried in deterministic rotation. Each holder gets at most one request per
+tried in rotation. Each holder gets at most one request per
 segment. A connection or protocol failure retires that holder for the repair.
 A holder with a corrupt segment can still supply a different segment once
 another holder supplies valid bytes for the current one. If every holder
@@ -309,6 +309,14 @@ The later response waits in memory during earlier retries. Only contiguous
 authenticated bytes reach the partial file. A single holder or final segment
 uses one request at a time. Cancellation drops both pending reads and any
 uncommitted response. No additional work runs while idle.
+
+After two concurrent full segments pass verification, the client compares
+their request durations. If one took at least three times as long and at
+least 250 ms longer, the client holds that node in reserve for the next two
+verified segments. It can return sooner if all active holders fail at an
+offset. Only one node can be in reserve. With two holders this temporarily
+reduces concurrency to one. No timing history survives the repair.
+
 Each request expires after thirty seconds. Older offices
 without range support still work with single-office repair.
 

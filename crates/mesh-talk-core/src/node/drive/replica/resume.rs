@@ -7,9 +7,34 @@ const SEGMENT: u64 = FRAME * 8;
 static REPAIR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 enum SegmentResult {
-    Accepted,
+    Accepted(Option<Duration>),
     Damaged,
     Unreachable,
+}
+
+struct BufferedRange {
+    offset: u64,
+    holder: String,
+    bytes: Vec<u8>,
+    slower: Option<String>,
+}
+
+// Compare only full, concurrent reads. Ignore small scheduling differences
+// and require a substantial ratio before sacrificing parallelism.
+fn slower_holder<'a>(
+    head: (&'a str, Duration),
+    tail: (&'a str, Duration),
+    tail_len: usize,
+) -> Option<&'a str> {
+    let (fast, slow) = if head.1 <= tail.1 {
+        (head, tail)
+    } else {
+        (tail, head)
+    };
+    (tail_len == SEGMENT as usize
+        && slow.1 - fast.1 >= Duration::from_millis(250)
+        && slow.1 >= fast.1.saturating_mul(3))
+    .then_some(slow.0)
 }
 
 impl Node {
@@ -103,21 +128,23 @@ impl Node {
         // Each holder gets at most one request per offset. Only advancing
         // through an authenticated segment can replenish the candidate list.
         let mut sources = crate::node::content::Sources::new(sources);
-        let mut buffered: Option<(u64, String, Vec<u8>)> = None;
+        let mut buffered: Option<BufferedRange> = None;
         let fetch = async |office: &str, start: u64| {
+            let started = tokio::time::Instant::now();
             let request = self.fetch_segment(office, &object, start, SEGMENT.min(len - start));
             tokio::time::timeout(Duration::from_secs(30), request)
                 .await
                 .ok()
                 .and_then(Result::ok)
+                .map(|bytes| (bytes, started.elapsed()))
         };
         while offset < len {
             guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
             let next = offset + SEGMENT.min(len - offset);
             let ready = buffered
-                .take_if(|(start, _, _)| *start == offset)
-                .filter(|(_, holder, _)| sources.prioritize(holder))
-                .map(|(_, _, bytes)| bytes);
+                .take_if(|range| range.offset == offset)
+                .filter(|range| sources.prioritize(&range.holder));
+            let mut slower = None;
             let office = sources.current().ok_or_else(failed)?;
             // Hold at most one later range, including during head retries.
             // Both futures are scoped to this repair. Commit the head even
@@ -126,10 +153,13 @@ impl Node {
                 .standby()
                 .filter(|_| next < len && ready.is_none() && buffered.is_none());
             let head = async {
-                let segment = match ready {
-                    Some(bytes) => bytes,
+                let (segment, elapsed) = match ready {
+                    Some(range) => {
+                        slower = range.slower;
+                        (range.bytes, None)
+                    }
                     None => match fetch(office, offset).await {
-                        Some(bytes) => bytes,
+                        Some((bytes, elapsed)) => (bytes, Some(elapsed)),
                         None => return Ok(SegmentResult::Unreachable),
                     },
                 };
@@ -139,7 +169,7 @@ impl Node {
                 }
                 file.write_all(&segment).await.map_err(io)?;
                 file.flush().await.map_err(io)?;
-                Ok::<_, NodeError>(SegmentResult::Accepted)
+                Ok::<_, NodeError>(SegmentResult::Accepted(elapsed))
             };
             let ahead = async {
                 Ok(match standby {
@@ -150,14 +180,33 @@ impl Node {
             let (result, preview) = tokio::try_join!(head, ahead)?;
             // Apply transport failure before rotating either position.
             match preview {
-                Some((holder, Some(bytes))) => buffered = Some((next, holder, bytes)),
+                Some((holder, Some((bytes, elapsed)))) => {
+                    let candidate = match result {
+                        SegmentResult::Accepted(Some(time)) => {
+                            slower_holder((office, time), (&holder, elapsed), bytes.len())
+                                .map(str::to_owned)
+                        }
+                        _ => None,
+                    };
+                    buffered = Some(BufferedRange {
+                        offset: next,
+                        holder,
+                        bytes,
+                        slower: candidate,
+                    });
+                }
                 Some((_, None)) => sources.retire_standby(),
                 None => {}
             }
             match result {
-                SegmentResult::Accepted => {
+                SegmentResult::Accepted(_) => {
                     offset = next;
                     sources.advanced();
+                    // Apply a pair's observation only when its buffered
+                    // member has also passed ordered authentication.
+                    if let Some(holder) = slower {
+                        sources.defer(&holder, 2);
+                    }
                 }
                 SegmentResult::Damaged => sources.reject_segment(),
                 SegmentResult::Unreachable => sources.retire(),
@@ -174,5 +223,27 @@ impl Node {
             std::fs::rename(&part, &path).map_err(io)?;
             super::super::super::media_store::sync_parent(&path).map_err(io)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_comparable_reads_with_clear_skew_reduce_parallelism() {
+        let slower = |a, b, n| {
+            slower_holder(
+                ("a", Duration::from_millis(a)),
+                ("b", Duration::from_millis(b)),
+                n,
+            )
+        };
+        let full = SEGMENT as usize;
+        assert_eq!(slower(125, 375, full), Some("b"));
+        assert_eq!(slower(375, 125, full), Some("a"));
+        assert_eq!(slower(1, 250, full), None);
+        assert_eq!(slower(200, 599, full), None);
+        assert_eq!(slower(500, 10, full - 1), None);
     }
 }

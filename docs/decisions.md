@@ -8,7 +8,10 @@ verification when they affect future work.
 The content source rotation tracks holder eligibility across retries. Drive
 may read one adjacent segment ahead while the head is in flight. Only the
 ordered verifier can advance the partial file. Dropping the repair drops
-both requests. See [resumable repair](features/mesh-drive.md#resumable-repair).
+both requests. Compare only concurrent full segments after both authenticate.
+Reserve a slower holder for a bounded number of verified advances and use it
+immediately if the active set fails. Keep timing decisions local to the repair.
+See [resumable repair](features/mesh-drive.md#resumable-repair).
 
 ## Checkpoint the ordered digest for replica retries
 

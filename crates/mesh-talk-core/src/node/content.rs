@@ -31,6 +31,7 @@ pub(super) fn window<'a>(bytes: &Range<u64>, offset: u64, chunk: &'a [u8]) -> Op
 pub(super) struct Sources<T> {
     live: std::collections::VecDeque<T>,
     damaged: Vec<T>,
+    deferred: Option<(T, u8)>,
 }
 
 impl<T> Sources<T> {
@@ -38,6 +39,7 @@ impl<T> Sources<T> {
         Self {
             live: sources.into(),
             damaged: Vec::new(),
+            deferred: None,
         }
     }
     pub fn current(&self) -> Option<&T> {
@@ -61,18 +63,48 @@ impl<T> Sources<T> {
         self.live.make_contiguous()[..=index].rotate_right(1);
         true
     }
+    // Keep one slower provider in reserve. Only verified advances spend
+    // this budget. Exhausting the active set releases the reserve early.
+    pub fn defer(&mut self, source: &T, advances: u8)
+    where
+        T: PartialEq,
+    {
+        if advances == 0 || self.live.len() < 2 || self.deferred.is_some() {
+            return;
+        }
+        if let Some(index) = self.live.iter().position(|s| s == source) {
+            self.deferred = self.live.remove(index).map(|s| (s, advances));
+        }
+    }
+    fn release_reserve(&mut self) {
+        if let Some((source, _)) = self.deferred.take() {
+            self.live.push_back(source);
+        }
+    }
     pub fn retire(&mut self) {
         self.live.pop_front();
+        if self.live.is_empty() {
+            self.release_reserve();
+        }
     }
     pub fn reject_segment(&mut self) {
         if let Some(source) = self.live.pop_front() {
             self.damaged.push(source);
+            if self.live.is_empty() {
+                self.release_reserve();
+            }
         }
     }
     pub fn advanced(&mut self) {
         if let Some(source) = self.live.pop_front() {
             self.live.push_back(source);
             self.live.extend(self.damaged.drain(..));
+            if let Some((_, remaining)) = &mut self.deferred {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    self.release_reserve();
+                }
+            }
         }
     }
 }
@@ -231,6 +263,30 @@ mod tests {
         assert_eq!(window(&read.bytes, 6, b"ghijkl"), Some(&b"ghij"[..]));
         assert_eq!(window(&(0..0), 0, b""), Some(&b""[..]));
         assert!(window(&read.bytes, 11, b"x").is_none());
+    }
+
+    #[test]
+    fn deferred_sources_rejoin_after_progress_or_immediate_exhaustion() {
+        let mut sources = Sources::new(vec![1, 2]);
+        sources.defer(&1, 2);
+        assert_eq!(sources.current(), Some(&2));
+        assert_eq!(sources.standby(), None);
+        sources.advanced();
+        assert_eq!(sources.standby(), None);
+        sources.advanced();
+        assert_eq!(sources.standby(), Some(&1));
+
+        sources.defer(&1, 2);
+        sources.reject_segment();
+        assert_eq!(sources.current(), Some(&1));
+        sources.advanced();
+        sources.defer(&2, 2);
+        sources.retire();
+        assert_eq!(sources.current(), Some(&2));
+        sources.defer(&2, 2);
+        assert_eq!(sources.current(), Some(&2));
+        sources.advanced();
+        assert_eq!(sources.standby(), None);
     }
 
     #[test]
