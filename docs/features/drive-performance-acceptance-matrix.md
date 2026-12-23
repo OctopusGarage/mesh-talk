@@ -44,3 +44,13 @@ acceptance remains **insufficient evidence** for physical multi-source
 throughput, post-office network throughput, random range latency, and sustained
 disk pressure. Those are the next benchmark targets. No additional production
 optimization should be selected until these rows have matched measurements.
+
+### Latest loopback sample
+
+On 2026-12-23, revision `afc77a02c` passed
+`measure_large_file_range_transfer_over_loopback` on macOS 15.4.1
+(`aarch64-apple-darwin`) using an isolated direct-Cargo target. The 8 MiB
+payload used 171 chunks and 22 turns. The measured transfer phase was
+4.888750417 seconds and the test wall time was 7.91 seconds. This is a single
+loopback sample and is evidence of functional completion, not a throughput
+baseline for LAN, WAN, relay, or multi-source paths.
