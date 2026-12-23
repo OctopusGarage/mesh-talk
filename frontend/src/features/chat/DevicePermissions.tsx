@@ -268,16 +268,8 @@ export function DevicePermissions() {
   const { allowed, recheck } = usePermissions();
   const [review, setReview] = useState<Key[]>();
   const notification = useNotificationPermission((s) => s.permission?.status);
-  // Both checks lead to the same system pane. Keep one stable review and
-  // search destination even when event posting still needs attention.
-  const recoverInput =
-    allowed?.accessibility === "granted" && allowed.input === "unconfirmed";
   const statusFor = (key: Key) =>
-    key === "notifications"
-      ? notification
-      : key === "accessibility" && recoverInput
-        ? allowed.input
-        : allowed?.[key];
+    key === "notifications" ? notification : allowed?.[key];
   const remaining = keys.filter((key) => needsReview(statusFor(key)));
   const current = review?.[0];
   const next = review?.slice(1).filter((key) => remaining.includes(key)) ?? [];
@@ -309,7 +301,6 @@ export function DevicePermissions() {
           const Icon = target === "notifications" ? null : devices[target];
           const status = statusFor(target);
           const granted = status === "granted";
-          const inputIssue = target === "accessibility" && recoverInput;
           return (
             <div
               key={target}
@@ -336,7 +327,6 @@ export function DevicePermissions() {
                           : ""
                       }
                     >
-                      {inputIssue && t("permissions.remoteInput") + " · "}
                       {granted && (
                         <Check className="size-3" aria-hidden="true" />
                       )}
@@ -356,7 +346,7 @@ export function DevicePermissions() {
                   control={
                     status === "restricted" ? null : (
                       <PermissionLink
-                        target={inputIssue ? "input" : target}
+                        target={target}
                         compact
                         status={status ?? "unknown"}
                       />

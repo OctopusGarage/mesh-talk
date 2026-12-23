@@ -119,7 +119,7 @@ it("offers first-use requests, distinguishes restricted and limited, and refresh
   expect(events.stop).toHaveBeenCalled();
 });
 
-it("reviews missing access without requesting the next device or equating AX with input", async () => {
+it("keeps Accessibility granted when remote input is unconfirmed", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -131,37 +131,11 @@ it("reviews missing access without requesting the next device or equating AX wit
     photos: "limited",
   });
   await act(async () => root.render(createElement(DevicePermissions)));
-  const click = async (selector: string) =>
-    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
-  await click("[data-review]");
-  expect(document.activeElement?.id).toBe("permission-accessibility");
-  expect(host.textContent).toContain("permissions.remoteInput");
-  expect(host.textContent).toContain("permissions.skip");
-  invoke.mockResolvedValueOnce(undefined).mockResolvedValueOnce({
-    accessibility: "granted",
-    input: "unconfirmed",
-    microphone: "prompt",
-  });
-  await click("#permission-accessibility");
-  expect(invoke).toHaveBeenCalledWith("open_device_permission", {
-    target: "input",
-    request: true,
-    zh: true,
-  });
-  invoke.mockResolvedValueOnce({
-    accessibility: "granted",
-    input: "granted",
-    microphone: "prompt",
-    camera: "restricted",
-    photos: "limited",
-  });
-  await act(async () => events.changed());
-  const next = [...host.querySelectorAll("button")].find((b) =>
-    b.textContent?.includes("permissions.next"),
-  )!;
-  await act(async () => next.click());
-  expect(document.activeElement?.id).toBe("permission-microphone");
-  expect(invoke).toHaveBeenCalledTimes(4);
+  expect(host.querySelector("[data-review]")).toBeNull();
+  expect(
+    host.querySelector<HTMLButtonElement>("#permission-accessibility")?.textContent,
+  ).toBe("permissions.manage");
+  expect(host.textContent).toContain("notificationPermission.granted");
   await act(async () => root.unmount());
   host.remove();
 });
@@ -331,7 +305,7 @@ it("keeps settings and recovery actions independent of native drag support", asy
     host.querySelector("#permission-" + target)?.textContent;
   expect(action("screen")).toBe("permissions.enable");
   expect(action("input")).toBeUndefined();
-  expect(action("accessibility")).toBe("permissions.enable");
+  expect(action("accessibility")).toBe("permissions.manage");
   expect(action("camera")).toBe("notificationPermission.openSettings");
   expect(host.querySelector(".lucide-grip-vertical")).toBeNull();
   const before = host.textContent;
@@ -536,8 +510,9 @@ it("counts the shared Accessibility pane once and keeps both probes independent"
     input: "unconfirmed",
   });
   await act(async () => events.changed());
-  expect(host.textContent).toContain("permissions.remoteInput");
-  expect(button.textContent).toBe("permissions.enable");
+  expect(host.textContent).not.toContain("permissions.remoteInput");
+  expect(host.textContent).toContain("notificationPermission.granted");
+  expect(button.textContent).toBe("permissions.manage");
   invoke.mockResolvedValueOnce({ accessibility: "granted", input: "granted" });
   await act(async () => events.changed());
   expect(button.textContent).toBe("permissions.manage");
