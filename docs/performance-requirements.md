@@ -427,6 +427,17 @@ Release tracks and timers on stop or dismissal, revoke discarded preview URLs
 and drop captured bytes when the draft is removed or handed off. Check peak
 memory and return to idle on packaged desktops with repeated retakes.
 
+### Attachment receive discovery
+
+On an empty participant tail, one discovery check uses one database read
+guard and skips header decoding and the cursor transaction. Eight blocked
+conversations share one global discovery pass. Retain at most one page of
+128 headers at a time and discard the end observation when the pass ends.
+Exercise a full page, a later commit, a rewind and a missing cursor with
+the `receive_discovery_` regressions in the serving module. This bound
+covers discovery only. Measure event-body reads and candidate processing
+separately.
+
 ### Outgoing file preparation
 
 An open multiple-device picker or expanded personal download queries at most

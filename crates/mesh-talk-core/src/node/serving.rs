@@ -1627,26 +1627,33 @@ impl Node {
         self.process_file_events_reception(conv, "live");
     }
 
-    fn discover_file_receives(&self) -> Result<(), NodeError> {
+    /// Return whether the next conversation can advance another discovery page.
+    fn discover_file_receives(&self) -> Result<bool, NodeError> {
+        const PAGE: usize = 128;
+        #[cfg(test)]
+        file_recovery_tests::DISCOVERY_PASSES.set(file_recovery_tests::DISCOVERY_PASSES.get() + 1);
         let files = self.files.lock().expect("files lock").clone();
-        let after = files.receive_after()?;
+        let (after, pending) = files.receive_scan()?;
+        if !pending {
+            return Ok(false);
+        }
         let headers = self
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .committed_headers_page(after, 128)?;
+            .committed_headers_page(after, PAGE)?;
         files.discover_receives(
             after,
             &headers,
             Author::from_ed25519(self.identity.public().ed25519_pub),
         )?;
-        Ok(())
+        Ok(headers.len() == PAGE)
     }
 
     pub(in crate::node) fn retry_file_receives(&self) {
         let result = (|| -> Result<(), NodeError> {
-            self.discover_file_receives()?;
+            let mut more = self.discover_file_receives()?;
             if let Some(channel) = self.pending_channel_file() {
                 self.process_channel_file_reception(channel, "catch_up")?;
             }
@@ -1655,8 +1662,17 @@ impl Node {
                 .lock()
                 .expect("files lock")
                 .receive_conversations()?;
+            // Share only this pass's empty tail. A full page retains the
+            // previous work allowance. Live calls, subsequent turns and the
+            // producer's scheduling check observe new commits independently.
             for conversation in conversations {
-                self.process_file_events_reception(conversation, "catch_up");
+                let result = (|| {
+                    if more {
+                        more = self.discover_file_receives()?;
+                    }
+                    self.process_discovered_file_events(conversation, "catch_up")
+                })();
+                Self::report_file_reception(result);
             }
             Ok(())
         })();
@@ -1670,7 +1686,11 @@ impl Node {
         conv: ConversationId,
         context: &'static str,
     ) {
-        if let Err(error) = self.process_file_events_reception_turn(conv, context) {
+        Self::report_file_reception(self.process_file_events_reception_turn(conv, context));
+    }
+
+    fn report_file_reception(result: Result<(), NodeError>) {
+        if let Err(error) = result {
             log::warn!("process_file_events_reception deferred after storage failure: {error}");
         }
     }
@@ -1680,8 +1700,16 @@ impl Node {
         conv: ConversationId,
         context: &'static str,
     ) -> Result<(), NodeError> {
+        self.discover_file_receives()?;
+        self.process_discovered_file_events(conv, context)
+    }
+
+    fn process_discovered_file_events(
+        &self,
+        conv: ConversationId,
+        context: &'static str,
+    ) -> Result<(), NodeError> {
         (|| -> Result<(), NodeError> {
-            self.discover_file_receives()?;
             let is_channel = self
                 .channels
                 .lock()
@@ -4943,6 +4971,137 @@ mod post_office_drain_schedule_tests {
 mod file_recovery_tests {
     use crate::discovery::Announce;
     use crate::identity::{account::Account, device::DeviceIdentity};
+
+    std::thread_local! {
+        pub(super) static DISCOVERY_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn recovery_node(path: &std::path::Path) -> std::sync::Arc<crate::node::Node> {
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        crate::node::test_support::node_with_files(
+            path,
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        )
+        .0
+    }
+
+    #[test]
+    fn receive_discovery_empty_tail_uses_one_read() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        node.discover_file_receives().unwrap();
+        let before = READ_GUARDS.get();
+        for _ in 0..16 {
+            node.discover_file_receives().unwrap();
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+    }
+
+    #[test]
+    fn receive_discovery_empty_tail_is_shared_by_eight_conversations() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        node.discover_file_receives().unwrap();
+        node.storage.database().transaction(|c| {
+            for index in 1..=8u8 {
+                c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket+?3 FROM file_receive_scan",
+                    rusqlite::params![[index;32].as_slice(),[index+8;32].as_slice(),index])?;
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(
+            node.files
+                .lock()
+                .unwrap()
+                .receive_conversations()
+                .unwrap()
+                .len(),
+            8
+        );
+        DISCOVERY_PASSES.set(0);
+        node.retry_file_receives();
+        assert!(
+            node.files
+                .lock()
+                .unwrap()
+                .receive_conversations()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(DISCOVERY_PASSES.get(), 1);
+    }
+
+    #[test]
+    fn receive_discovery_rechecks_new_commits_rewinds_and_full_pages() {
+        use crate::eventlog::{ConversationId, Event, EventKind};
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let files = node.files.lock().unwrap().clone();
+        let sender = DeviceIdentity::generate();
+        let conversation = ConversationId::new([23; 32]);
+        let append = |sequence| {
+            node.log
+                .lock()
+                .unwrap()
+                .append_durable(Event::new(
+                    &sender,
+                    conversation,
+                    sequence,
+                    vec![],
+                    sequence,
+                    0,
+                    EventKind::Message,
+                    vec![1],
+                ))
+                .unwrap();
+        };
+        node.retry_file_receives();
+        assert!(!files.receive_scan().unwrap().1);
+        for sequence in 1..=129 {
+            append(sequence);
+        }
+        node.storage.database().transaction(|c| {
+            c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket FROM file_receive_scan",
+                      rusqlite::params![[51u8;32].as_slice(),[52u8;32].as_slice()])?;
+            Ok(())
+        }).unwrap();
+        DISCOVERY_PASSES.set(0);
+        node.retry_file_receives();
+        assert_eq!(DISCOVERY_PASSES.get(), 2);
+        let (after, pending) = files.receive_scan().unwrap();
+        assert!(after.is_some() && !pending);
+        append(130);
+        assert!(files.receive_scan().unwrap().1);
+        node.process_file_events_reception(conversation, "live");
+        let (end, pending) = files.receive_scan().unwrap();
+        assert!(end > after && !pending);
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute("UPDATE file_receive_scan SET after_commit=?1", [after])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(files.receive_scan().unwrap().1);
+        node.retry_file_receives();
+        assert_eq!(files.receive_scan().unwrap(), (end, false));
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute("DELETE FROM file_receive_scan", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(node.discover_file_receives().is_err());
+    }
 
     #[tokio::test]
     async fn successive_small_attachments_advance_and_resume_yielded_bulk() {

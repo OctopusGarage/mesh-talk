@@ -203,6 +203,14 @@ For group repair, read local held peers for up to 16 message keys together.
 Consume each set only under the same custody revision. Keep signed observations
 and replica policy live per row. See [repair budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
 
+## Scope file discovery to one recovery pass
+
+Observe the account cursor and the participant commit index under the same
+read guard. A catch-up pass can share an exhausted result only while visiting
+its selected conversations. A full page preserves the next discovery turn.
+Live calls and the next pass start fresh. Per-conversation ownership checks,
+rotation and the post-pull scheduling check remain independent.
+
 ## Resume pending attachment pulls when a direct route recovers
 
 A participant can stay visible while a direct path fails and returns at the

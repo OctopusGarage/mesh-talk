@@ -2823,6 +2823,12 @@ progress; semantic evidence must never enter HAVE or custody. The
 [incremental receive regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs)
 retain the actual checkpoint through reopen instead of deleting it before testing.
 
+A bounded queue may share a global discovery result within one retry pass.
+Keep independent per-item authorization and observation of later commits.
+Exercise an empty tail across multiple items, a full page followed by more
+work and a cursor rewind in `receive_discovery_rechecks_new_commits_rewinds_and_full_pages`
+and `receive_discovery_empty_tail_is_shared_by_eight_conversations`.
+
 Keep retry scheduling distinct from durable progress. A bounded volatile order
 may replace repeated ticket writes, but must reconcile current pending rows,
 retain oversized attempts and publish only after the database operation succeeds.
