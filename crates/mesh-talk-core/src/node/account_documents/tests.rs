@@ -937,7 +937,7 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report() {
     use crate::{discovery::Announce, node::account_devices::AccountDevice};
     use std::time::Duration;
