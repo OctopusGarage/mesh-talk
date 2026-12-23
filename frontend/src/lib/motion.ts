@@ -20,6 +20,37 @@ export const ease = [0.22, 1, 0.36, 1] as const;
 /** Standard timed transition for entrances. */
 export const transition: Transition = { duration: 0.22, ease };
 
+/** Shared motion tokens for small state changes. Keep these stable so related
+ * controls feel like one product instead of a collection of local timings. */
+export const motionTokens = {
+  fast: 0.12,
+  standard: 0.18,
+  surface: 0.22,
+  emphasis: 0.3,
+} as const;
+
+export const iconSwap: Variants = {
+  hidden: { opacity: 0, scale: 0.78, filter: "blur(2px)" },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    filter: "blur(0px)",
+    transition: { duration: motionTokens.fast, ease },
+  },
+  exit: {
+    opacity: 0,
+    scale: 0.86,
+    filter: "blur(2px)",
+    transition: { duration: 0.08, ease },
+  },
+};
+
+export const buttonState: Variants = {
+  idle: { opacity: 1, scale: 1 },
+  busy: { opacity: 0.88, scale: 0.98, transition: { duration: 0.1, ease } },
+  success: { opacity: 1, scale: [1, 1.04, 1], transition: { duration: 0.3, ease } },
+};
+
 /** A short, snappy transition for hover/tap micro-interactions. */
 const transitionFast: Transition = { duration: 0.13, ease };
 

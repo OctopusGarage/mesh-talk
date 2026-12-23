@@ -1743,6 +1743,11 @@ export function Composer({
           <Button
             size={voice.review ? "sm" : "icon"}
             data-testid="composer-send"
+            data-motion-state={
+              sendingFiles || queuing || admissionPending || voice.confirming || draft.waiting
+                ? "busy"
+                : "idle"
+            }
             aria-busy={
               sendingFiles ||
               queuing ||

@@ -91,7 +91,7 @@ function FoldedUnread({ rows }: { rows: readonly ConversationListRow[] }) {
   return count > 0 ? (
     <span
       aria-label={t("conversation.unreadSummary", { count })}
-      className="rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
+      className="motion-badge rounded-full bg-primary px-1.5 text-[11px] text-primary-foreground"
     >
       {count > 999 ? "999+" : count}
     </span>

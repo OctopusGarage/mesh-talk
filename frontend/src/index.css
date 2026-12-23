@@ -1788,6 +1788,44 @@ select.app-select:disabled {
 }
 
 /* State changes stay local. No timeline row animates simply because it mounted. */
+/* Shared state feedback recipes. They are opt-in so mounting a row never
+   causes an unrelated animation. */
+@media (prefers-reduced-motion: no-preference) {
+  .motion-badge {
+    animation: motion-badge-in 180ms cubic-bezier(0.2, 0.85, 0.25, 1.2);
+  }
+  .motion-button[data-motion-state="busy"] > svg,
+  [data-testid="composer-send"][data-motion-state="busy"] > svg {
+    animation: motion-button-spin 700ms linear infinite;
+  }
+  .motion-error-shake {
+    animation: motion-error-shake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+  }
+  .motion-success-check path {
+    animation: confirm-action 260ms ease-out both;
+  }
+  .motion-chip-enter {
+    animation: motion-chip-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes motion-badge-in {
+  from { opacity: 0; transform: translate3d(5px, -3px, 0) scale(0.72); }
+  70% { transform: translate3d(-1px, 0, 0) scale(1.06); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes motion-button-spin { to { transform: rotate(360deg); } }
+@keyframes motion-error-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+@keyframes motion-chip-enter {
+  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.96); filter: blur(2px); }
+  to { opacity: 1; transform: none; filter: blur(0); }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .reply-context,
   .workspace-feedback > *,
