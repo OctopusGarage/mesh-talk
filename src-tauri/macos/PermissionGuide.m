@@ -500,9 +500,13 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
 }
 - (void)instructions {
     if (self.completed) return;
+    // Accessibility may be granted while this guide is still attached to
+    // System Settings. Do not keep presenting the stale-entry repair action
+    // after the current bundle is trusted.
+    BOOL trusted = statusFor(self.kind) == Allowed;
     // A duplicate cannot be distinguished from first use by the permission probe.
     // Let the user choose replacement before spending a drag on a stale entry.
-    self.repair.hidden = !self.seenMissing || self.row.switchOnly || self.row.dragging ||
+    self.repair.hidden = trusted || !self.seenMissing || self.row.switchOnly || self.row.dragging ||
         self.resetDone || self.manual;
     if (self.repair && self.repair.enabled == self.row.repairing) {
         self.repair.enabled = !self.row.repairing;
@@ -564,6 +568,10 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     NSArray *args = repairArguments(self.kind, NSBundle.mainBundle.bundleIdentifier);
     if (!args) { [self finishRepair:NO]; return; }
     // Only reset an unconfirmed entry. Input and Accessibility share a pane.
+    if (statusFor(self.kind) == Allowed) {
+        [self close];
+        return;
+    }
     if (statusFor(self.kind) != Unconfirmed ||
         (self.kind == 2 && statusFor(3) == Allowed)) {
         [self.repair cancelGesture];
