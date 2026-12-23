@@ -10,6 +10,8 @@ Use the [idle load and spikes goal](prompts/recurring-optimization-goals.md#idle
 
 The [performance investigation workflow](prompts/recurring-optimization-goals.md#performance-investigation-workflow) covers desktop and post-office profiling, the [six Rust and process tools](prompts/recurring-optimization-goals.md#run-the-six-profiling-tools), comparable measurements and the handoff between sessions.
 
+For transfer and range-read work, use the [Drive and transfer performance acceptance matrix](../features/drive-performance-acceptance-matrix.md). It separates functional recovery evidence from matched throughput, latency and resource measurements.
+
 Use the [runtime logs and reliability goal](prompts/recurring-optimization-goals.md#runtime-logs-and-reliability) to investigate recent failures, verify fixes and track unresolved issues across periodic checks.
 
 For a fresh assessment of the current checkout, use the [codebase architecture and module depth goal](prompts/recurring-optimization-goals.md#codebase-architecture-and-module-depth).
@@ -101,6 +103,31 @@ establish physical keyboard, camera, safe-area or OS trust behavior.
 
 ```bash
 node scripts/ai-eval.mjs --suite docs/evals/mobile-pwa-ai-eval-suite.json --report target/ai-eval/mobile-pwa.json
+```
+
+For MT-PWA-018 and MT-PWA-021, include the implementation of
+`Route::permits` when reviewing delivery ownership across a route change.
+Resolve the locked mailbox dependency from the current build. Keep the
+machine-specific path in a temporary copy of the suite. An offline metadata
+failure means the dependency sources need to be fetched before review.
+
+```bash
+mkdir -p tmp
+set -o pipefail
+cargo metadata --offline --locked --format-version 1 --filter-platform wasm32-unknown-unknown |
+  python3 -c '
+import json, sys
+from pathlib import Path
+packages = json.load(sys.stdin)["packages"]
+mailbox, = [p for p in packages if p["name"] == "mesh-foundation-mailbox"]
+source = Path(mailbox["manifest_path"]).parent / "src/outbox.rs"
+suite = json.loads(Path("docs/evals/mobile-pwa-ai-eval-suite.json").read_text())
+for case in suite["cases"]:
+    if case["id"] in ("MT-PWA-018", "MT-PWA-021"):
+        case["context_files"].append(str(source))
+Path("tmp/mobile-pwa-linked.json").write_text(json.dumps(suite))
+'
+node scripts/ai-eval.mjs --suite tmp/mobile-pwa-linked.json --case MT-PWA-021 --report tmp/route-review.json
 ```
 
 The [tray menu suite](tray-menu-ai-eval-suite.json) reviews native menu actions,
