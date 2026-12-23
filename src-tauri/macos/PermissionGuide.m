@@ -505,12 +505,10 @@ static NSArray *repairArguments(int kind, NSString *bundle) {
     // after the current bundle is trusted.
     BOOL trusted = statusFor(self.kind) == Allowed;
     // A duplicate cannot be distinguished from first use by the permission probe.
-    // Let the user choose replacement before spending a drag on a stale entry.
-    // Accessibility entries can be replaced directly by dropping the current
-    // app bundle onto the existing row. Do not make users perform a separate
-    // reset gesture before starting that drag.
-    BOOL directReplace = self.kind == 2 || self.kind == 3;
-    self.repair.hidden = trusted || directReplace || !self.seenMissing || self.row.switchOnly || self.row.dragging ||
+    // macOS does not reliably replace an existing TCC row when the drag source
+    // is the same installed bundle path. Keep the explicit reset step so the
+    // following drag always registers the current bundle.
+    self.repair.hidden = trusted || !self.seenMissing || self.row.switchOnly || self.row.dragging ||
         self.resetDone || self.manual;
     if (self.repair && self.repair.enabled == self.row.repairing) {
         self.repair.enabled = !self.row.repairing;
