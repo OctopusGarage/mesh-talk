@@ -206,8 +206,13 @@ async fn download(
     .map_err(|_| "Marketplace domain lookup ended unexpectedly")??;
     let addresses = public_request_targets(addresses)?;
 
+    // Keep reqwest's automatic system proxy resolver enabled. The client is
+    // configured with reqwest's `system-proxy` feature, which reads the
+    // platform proxy settings on macOS and Windows and falls back to the
+    // standard proxy environment variables. Calling `no_proxy()` here would
+    // force a direct connection and made Marketplace unreachable on machines
+    // whose network access depends on a local proxy.
     let client = reqwest::Client::builder()
-        .no_proxy()
         .redirect(Policy::none())
         .resolve_to_addrs(host, &addresses)
         .build()
